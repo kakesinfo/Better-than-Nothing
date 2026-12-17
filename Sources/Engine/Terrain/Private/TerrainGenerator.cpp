@@ -30,9 +30,19 @@ namespace BetterThanNothing
 
 	float TerrainGenerator::SampleHeight(const float worldX, const float worldZ) const
 	{
-		const float fbm = FBM2D(worldX * m_config.hillFrequency, worldZ * m_config.hillFrequency, 4, 2.0f, 0.5f, m_config.seed);
-		const float ridge = RidgedFBM2D(worldX * m_config.hillFrequency * 0.65f, worldZ * m_config.hillFrequency * 0.65f, 3, 2.0f, 0.5f, m_config.seed + 77u);
-		float		height = fbm * m_config.hillAmplitude + (ridge - 0.35f) * 3.0f;
+		const float freq = m_config.hillFrequency;
+		const float warpX = FBM2D(worldX * freq * 0.65f + 13.7f, worldZ * freq * 0.65f - 7.3f, 3, 2.0f, 0.5f, m_config.seed + 17u) * 14.0f;
+		const float warpZ = FBM2D(worldX * freq * 0.65f - 21.4f, worldZ * freq * 0.65f + 19.1f, 3, 2.0f, 0.5f, m_config.seed + 53u) * 14.0f;
+		const float wx = worldX + warpX;
+		const float wz = worldZ + warpZ;
+
+		const float hills = FBM2D(wx * freq, wz * freq, 5, 2.04f, 0.48f, m_config.seed);
+		const float detail = FBM2D(worldX * freq * 3.8f, worldZ * freq * 3.8f, 3, 2.1f, 0.45f, m_config.seed + 311u);
+		const float radialDist = std::sqrt(worldX * worldX + worldZ * worldZ);
+		const float ringMask = QuinticSmoothstep(std::clamp((radialDist - 55.0f) / (128.0f - 55.0f), 0.0f, 1.0f));
+		const float ridges = RidgedFBM2D(wx * freq * 0.72f, wz * freq * 0.72f, 4, 2.05f, 0.5f, m_config.seed + 733u);
+
+		float height = hills * m_config.hillAmplitude + detail * 1.15f + ringMask * ridges * m_config.mountainAmplitude;
 
 		for (const TerrainWaterBasin& basin : m_config.waterBasins)
 		{

@@ -23,5 +23,5 @@ TEST(RenderSettingsTest, ReturnsSameSingletonInstanceWithExpectedDefaults)
 	EXPECT_FLOAT_EQ(a.waterWaveScale, 1.0f);
 	EXPECT_FLOAT_EQ(a.waterFoamIntensity, 1.0f);
 	EXPECT_FLOAT_EQ(a.cloudDensity, 1.0f);
-	EXPECT_EQ(a.targetFps, 60);
+	EXPECT_EQ(a.targetFps, 0);
 }

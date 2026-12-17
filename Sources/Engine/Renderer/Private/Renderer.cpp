@@ -85,10 +85,26 @@ namespace BetterThanNothing
 		// Set 2: Point lights SSBO
 		m_renderingDevice->CreateDescriptorSetLayout("PointLights", DescriptorType::StorageBuffer, ShaderStageFlags::Fragment);
 
+		// Set 3: atmosphere and split-sum IBL for forward PBR materials
+		const std::array<DescriptorBindingDesc, 4> forwardIblBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("ForwardIBL", forwardIblBindings);
+
 		m_renderingDevice->CreatePipelineLayout("Forward", [&](PipelineLayoutBlueprint* blueprint) {
 			blueprint->AddDescriptorSetLayout("GlobalUniforms");
 			blueprint->AddDescriptorSetLayout("Material");
 			blueprint->AddDescriptorSetLayout("PointLights");
+			blueprint->AddPushConstant<DynamicUniformData>(EShaderType::Vertex);
+		});
+		m_renderingDevice->CreatePipelineLayout("Forward::PBR", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Material");
+			blueprint->AddDescriptorSetLayout("PointLights");
+			blueprint->AddDescriptorSetLayout("ForwardIBL");
 			blueprint->AddPushConstant<DynamicUniformData>(EShaderType::Vertex);
 		});
 
@@ -101,7 +117,7 @@ namespace BetterThanNothing
 			blueprint->SetVertexLayout(vertexLayout)
 				->AddShader(vertShader)
 				->AddShader(fragShader)
-				->SetPipelineLayout("Forward")
+				->SetPipelineLayout("Forward::PBR")
 				->SetDepthTest(true)
 				->SetDepthWrite(true)
 				->SetBlendEnable(false)
@@ -112,7 +128,7 @@ namespace BetterThanNothing
 			blueprint->SetVertexLayout(vertexLayout)
 				->AddShader(vertShader)
 				->AddShader(fragShader)
-				->SetPipelineLayout("Forward")
+				->SetPipelineLayout("Forward::PBR")
 				->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
 				->SetDepthFormat(TextureFormat::D32_SFLOAT)
 				->SetUseMsaa(false)
@@ -265,6 +281,21 @@ namespace BetterThanNothing
 		});
 		const auto taaComp = m_resourceManager->LoadShader("Shaders/postprocess/taa.comp");
 		m_resourceManager->CreateComputePipeline("PostProcess::TAA", taaComp, "PostProcess::TAA");
+
+		const std::array<DescriptorBindingDesc, 2> rcasBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("PostProcess::RCAS", rcasBindings);
+		m_renderingDevice->CreatePipelineLayout("PostProcess::RCAS", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("PostProcess::RCAS");
+			blueprint->AddPushConstant<RcasPushConstants>(EShaderType::Compute);
+		});
+		m_resourceManager->CreateComputePipeline(
+			"PostProcess::RCAS",
+			m_resourceManager->LoadShader("Shaders/postprocess/rcas.comp"),
+			"PostProcess::RCAS"
+		);
 
 		// RT Shadow Trace
 		if (m_renderingDevice->IsRayQuerySupported())
@@ -618,6 +649,11 @@ namespace BetterThanNothing
 				if (handle.IsValid())
 					m_renderingDevice->DestroyDescriptorSet(handle);
 			}
+			for (const Handle& handle : m_rcasDescriptorSets[p])
+			{
+				if (handle.IsValid())
+					m_renderingDevice->DestroyDescriptorSet(handle);
+			}
 			for (const Handle& handle : m_rtShadowClassifyDescriptorSets[p])
 			{
 				if (handle.IsValid())
@@ -773,6 +809,12 @@ namespace BetterThanNothing
 		m_skyPrefilterDescriptorSet = m_renderingDevice->CreateDescriptorSet("Sky::PrefilterEnv");
 		m_renderingDevice->UpdateDescriptorCombinedImage(m_skyPrefilterDescriptorSet, 0, m_skyViewLUT, m_skyViewSampler);
 		m_renderingDevice->UpdateDescriptorStorageImage(m_skyPrefilterDescriptorSet, 1, m_prefilteredEnvLUT);
+
+		m_forwardIblDescriptorSet = m_renderingDevice->CreateDescriptorSet("ForwardIBL");
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_forwardIblDescriptorSet, 0, m_transmittanceLUT, m_linearClampSampler);
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_forwardIblDescriptorSet, 1, m_irradianceLUT, m_skyViewSampler);
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_forwardIblDescriptorSet, 2, m_prefilteredEnvLUT, m_skyViewSampler);
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_forwardIblDescriptorSet, 3, m_brdfLUT, m_linearClampSampler);
 	}
 
 	void Renderer::DestroyAtmosphereLuts()
@@ -790,6 +832,7 @@ namespace BetterThanNothing
 		destroySetIfValid(m_skyViewDescriptorSet);
 		destroySetIfValid(m_skyIrradianceDescriptorSet);
 		destroySetIfValid(m_skyPrefilterDescriptorSet);
+		destroySetIfValid(m_forwardIblDescriptorSet);
 		auto destroyIfValid = [&](Handle& handle) {
 			if (handle.IsValid())
 			{
@@ -851,6 +894,7 @@ namespace BetterThanNothing
 		m_waterDepthCopy = createTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_taaHistory[0] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_taaHistory[1] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
+		m_rcasResolved = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_rtShadowRaw = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
 		m_rtShadowPing = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
 		m_rtShadowPong = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
@@ -903,10 +947,12 @@ namespace BetterThanNothing
 			{
 				m_taaDescriptorSets[p].resize(frameCount);
 				m_tonemapDescriptorSets[p].resize(frameCount);
+				m_rcasDescriptorSets[p].resize(frameCount);
 				for (uint32_t i = 0; i < frameCount; ++i)
 				{
 					m_taaDescriptorSets[p][i] = m_renderingDevice->CreateDescriptorSet("PostProcess::TAA");
 					m_tonemapDescriptorSets[p][i] = m_renderingDevice->CreateDescriptorSet("PostProcess::ToneMap");
+					m_rcasDescriptorSets[p][i] = m_renderingDevice->CreateDescriptorSet("PostProcess::RCAS");
 				}
 			}
 			const uint32_t readIdx = p;
@@ -921,6 +967,10 @@ namespace BetterThanNothing
 				m_renderingDevice->UpdateDescriptorStorageImage(taaSet, 4, m_taaHistory[writeIdx]);
 
 				m_renderingDevice->UpdateDescriptorCombinedImage(m_tonemapDescriptorSets[p][i], 0, m_taaHistory[writeIdx], m_linearClampSampler);
+
+				const Handle rcasSet = m_rcasDescriptorSets[p][i];
+				m_renderingDevice->UpdateDescriptorCombinedImage(rcasSet, 0, m_taaHistory[writeIdx], m_linearClampSampler);
+				m_renderingDevice->UpdateDescriptorStorageImage(rcasSet, 1, m_rcasResolved);
 			}
 		}
 
@@ -1107,6 +1157,7 @@ namespace BetterThanNothing
 		destroyIfValid(m_waterDepthCopy);
 		destroyIfValid(m_taaHistory[0]);
 		destroyIfValid(m_taaHistory[1]);
+		destroyIfValid(m_rcasResolved);
 		destroyIfValid(m_rtShadowRaw);
 		destroyIfValid(m_rtShadowPing);
 		destroyIfValid(m_rtShadowPong);
@@ -1196,6 +1247,9 @@ namespace BetterThanNothing
 		ctx.deferredLightingDescriptorSet = m_deferredDescriptorSets[frameIndex];
 		ctx.taaDescriptorSet = m_taaDescriptorSets[readIdx][frameIndex];
 		ctx.tonemapDescriptorSet = m_tonemapDescriptorSets[readIdx][frameIndex];
+		ctx.rcasResolved = m_rcasResolved;
+		ctx.rcasDescriptorSet = m_rcasDescriptorSets[readIdx][frameIndex];
+		ctx.linearClampSampler = m_linearClampSampler;
 		ctx.rtShadowTraceDescriptorSet = m_rtShadowTraceDescriptorSets.size() > frameIndex ? m_rtShadowTraceDescriptorSets[frameIndex] : Handle{};
 		ctx.rtShadowClassifyDescriptorSet = m_rtShadowClassifyDescriptorSets[readIdx][frameIndex];
 		for (uint32_t f = 0; f < 3; ++f)
@@ -1513,6 +1567,12 @@ namespace BetterThanNothing
 			if (pipeline->layoutName == "GBuffer::Terrain")
 			{
 				packet.descriptorSetCount = 2;
+			}
+			else if (pipeline->layoutName == "Forward::PBR")
+			{
+				packet.descriptorSets[2] = pointLightSetHandle;
+				packet.descriptorSets[3] = m_forwardIblDescriptorSet;
+				packet.descriptorSetCount = 4;
 			}
 			else
 			{

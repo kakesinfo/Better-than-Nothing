@@ -17,7 +17,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     vec3 cameraPosition;
     float cameraExposure;
 
-    uint pointLightCount;
+    uint pointLightsCount;
     uint frameIndex;
     uint screenWidth;
     uint screenHeight;
@@ -26,6 +26,16 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     uint toneMapMode;
     uint flags;
     float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+
+    float atmosphereDensityScale;
+    float _pad0;
+    float _pad1;
+    float _pad2;
 } globalUniforms;
 
 layout(push_constant) uniform constants {
@@ -43,8 +53,7 @@ layout(location = 1) out vec3 fragColor;
 layout(location = 2) out vec2 fragTexCoord;
 layout(location = 3) out vec3 fragNormal;
 
-void main()
-{
+void main() {
     vec4 worldPos = dynamicUniforms.model * vec4(inPosition, 1.0);
     gl_Position = globalUniforms.viewProj * worldPos;
 

@@ -335,6 +335,9 @@ namespace BetterThanNothing
 
 				const auto&	  gltfNode = gltfModel.nodes[nodeIdx];
 				const Matrix4 worldMat = parentMat * nodeLocalTransforms[nodeIdx];
+				const glm::mat4 worldGlm = worldMat.Value();
+				const glm::mat3 normalMat = glm::transpose(glm::inverse(glm::mat3(worldGlm)));
+				const bool		flipWinding = glm::determinant(glm::mat3(worldGlm)) < 0.0f;
 
 				if (gltfNode.mesh >= 0 && static_cast<size_t>(gltfNode.mesh) < gltfModel.meshes.size())
 				{
@@ -361,20 +364,28 @@ namespace BetterThanNothing
 							const Vector4 tp = worldMat * Vector4(v.position.GetX(), v.position.GetY(), v.position.GetZ(), 1.0f);
 							v.position = Vector3(tp.GetX(), tp.GetY(), tp.GetZ());
 
-							const Vector4 tn = worldMat * Vector4(v.normal.GetX(), v.normal.GetY(), v.normal.GetZ(), 0.0f);
-							Vector3		  n(tn.GetX(), tn.GetY(), tn.GetZ());
-							if (n.SquaredMagnitude() > 1e-8f)
-								n = n.Normalized();
-							else
-								n = Vector3(0.0f, 1.0f, 0.0f);
-							v.normal = n;
+							glm::vec3 n = normalMat * v.normal.Value();
+							const float nLen = glm::length(n);
+							v.normal = nLen > 1e-6f ? Vector3(n / nLen) : Vector3(0.0f, 1.0f, 0.0f);
 
 							target.vertices.push_back(v);
 						}
 
 						target.indices.reserve(target.indices.size() + primIndices.size());
-						for (const uint32_t idx : primIndices)
-							target.indices.push_back(baseVertex + idx);
+						if (flipWinding)
+						{
+							for (size_t i = 0; i + 2 < primIndices.size(); i += 3)
+							{
+								target.indices.push_back(baseVertex + primIndices[i]);
+								target.indices.push_back(baseVertex + primIndices[i + 2]);
+								target.indices.push_back(baseVertex + primIndices[i + 1]);
+							}
+						}
+						else
+						{
+							for (const uint32_t idx : primIndices)
+								target.indices.push_back(baseVertex + idx);
+						}
 					}
 				}
 

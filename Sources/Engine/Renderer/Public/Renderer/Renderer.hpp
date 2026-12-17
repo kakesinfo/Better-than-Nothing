@@ -114,6 +114,7 @@ namespace BetterThanNothing
 		Handle	 m_waterSceneColorCopy{};
 		Handle	 m_waterDepthCopy{};
 		Handle	 m_taaHistory[2]{};
+		Handle	 m_rcasResolved{};
 		Handle	 m_rtShadowRaw{};
 		Handle	 m_rtShadowPing{};
 		Handle	 m_rtShadowPong{};
@@ -143,6 +144,7 @@ namespace BetterThanNothing
 		std::vector<Handle>					m_deferredDescriptorSets;
 		std::vector<Handle>					m_taaDescriptorSets[2];
 		std::vector<Handle>					m_tonemapDescriptorSets[2];
+		std::vector<Handle>					m_rcasDescriptorSets[2];
 		std::vector<Handle>					m_rtShadowTraceDescriptorSets;
 		std::vector<Handle>					m_rtShadowClassifyDescriptorSets[2];
 		std::vector<Handle>					m_rtShadowFilterDescriptorSets[3];
@@ -156,6 +158,7 @@ namespace BetterThanNothing
 		Handle								m_skyViewDescriptorSet{};
 		Handle								m_skyIrradianceDescriptorSet{};
 		Handle								m_skyPrefilterDescriptorSet{};
+		Handle								m_forwardIblDescriptorSet{};
 		std::vector<Handle>					m_skyRenderDescriptorSets;
 		std::vector<Handle>					m_waterDescriptorSets;
 		Vector3								m_lightDirection{0.0f, -1.0f, 0.0f};

@@ -18,6 +18,6 @@ format:
 	time { find Sources -name "*.cpp" -o -name "*.hpp" | xargs clang-format -i; }
 
 fclean:
-	rm -rf build
+	rm -rf .build
 
 re: fclean all

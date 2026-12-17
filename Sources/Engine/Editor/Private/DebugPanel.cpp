@@ -98,7 +98,7 @@ namespace BetterThanNothing
 				ImGui::TextDisabled("Vertices: %u | Total draws: %llu",
 									m_cachedMetrics.verticesRendered,
 									static_cast<unsigned long long>(m_cachedMetrics.totalDrawCalls));
-				ImGui::TextDisabled("Frame count: %u | VSync: FIFO", m_cachedMetrics.frameCount);
+				ImGui::TextDisabled("Frame count: %u | VSync: MAILBOX", m_cachedMetrics.frameCount);
 
 				ImGui::SeparatorText("Post-Processing");
 				static constexpr const char* kToneMapNames[] = {"AgX", "ACES", "Reinhard"};
@@ -109,6 +109,11 @@ namespace BetterThanNothing
 				ImGui::Checkbox("Enable TAA", &settings.enableTAA);
 				if (settings.enableTAA)
 					ImGui::SliderFloat("TAA Blend", &settings.taaBlendFactor, 0.02f, 0.5f, "%.2f");
+
+				ImGui::SeparatorText("Native RCAS Sharpening");
+				ImGui::Checkbox("Enable Sharpening", &settings.fsrEnableSharpening);
+				if (settings.fsrEnableSharpening)
+					ImGui::SliderFloat("Sharpness", &settings.fsrSharpness, 0.0f, 2.0f, "%.2f");
 
 				ImGui::EndTabItem();
 			}

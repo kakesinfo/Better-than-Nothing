@@ -1,0 +1,115 @@
+#version 450
+
+// Robust Contrast Adaptive Sharpening, ported from AMD FidelityFX FSR1.
+// The input is compressed to [0,1] with Reinhard before filtering and restored
+// afterwards, because this engine stores pre-exposed HDR values in the target.
+//
+// MIT License
+// Copyright (C) 2026 Advanced Micro Devices, Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D inputTex;
+layout(set = 0, binding = 1, rgba16f) writeonly uniform image2D outputTex;
+
+layout(push_constant) uniform RcasPushConstants {
+    float sharpness;
+    float padding0;
+    float padding1;
+    float padding2;
+} pc;
+
+const float RCAS_LIMIT = 0.25 - (1.0 / 16.0);
+
+float Reciprocal(float x)
+{
+    float signValue = x < 0.0 ? -1.0 : 1.0;
+    return signValue / max(abs(x), 1e-6);
+}
+
+vec3 Reciprocal(vec3 x)
+{
+    return vec3(Reciprocal(x.x), Reciprocal(x.y), Reciprocal(x.z));
+}
+
+float LumaTimes2(vec3 c)
+{
+    return c.b * 0.5 + (c.r * 0.5 + c.g);
+}
+
+vec4 LoadRcas(ivec2 p, ivec2 dims)
+{
+    vec4 c = texelFetch(inputTex, clamp(p, ivec2(0), dims - 1), 0);
+    c.rgb = max(c.rgb, vec3(0.0));
+    c.rgb = c.rgb / (vec3(1.0) + c.rgb);
+    return c;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = imageSize(outputTex);
+    if (pixel.x >= dims.x || pixel.y >= dims.y)
+        return;
+
+    // Five-tap cross: b / d e f / h.
+    vec4 b4 = LoadRcas(pixel + ivec2(0, -1), dims);
+    vec4 d4 = LoadRcas(pixel + ivec2(-1, 0), dims);
+    vec4 e4 = LoadRcas(pixel, dims);
+    vec4 f4 = LoadRcas(pixel + ivec2(1, 0), dims);
+    vec4 h4 = LoadRcas(pixel + ivec2(0, 1), dims);
+    vec3 b = b4.rgb;
+    vec3 d = d4.rgb;
+    vec3 e = e4.rgb;
+    vec3 f = f4.rgb;
+    vec3 h = h4.rgb;
+
+    float bL = LumaTimes2(b);
+    float dL = LumaTimes2(d);
+    float eL = LumaTimes2(e);
+    float fL = LumaTimes2(f);
+    float hL = LumaTimes2(h);
+
+    // Normalized high-pass noise detection.
+    float nz = 0.25 * bL + 0.25 * dL + 0.25 * fL + 0.25 * hL - eL;
+    float localMax = max(max(max(bL, dL), eL), max(fL, hL));
+    float localMin = min(min(min(bL, dL), eL), min(fL, hL));
+    nz = clamp(abs(nz) * Reciprocal(localMax - localMin), 0.0, 1.0);
+    nz = 1.0 - 0.5 * nz;
+
+    vec3 mn4 = min(min(min(b, d), f), h);
+    vec3 mx4 = max(max(max(b, d), f), h);
+    float lowerLimiterMultiplier = clamp(eL * Reciprocal(min(min(min(bL, dL), fL), hL)), 0.0, 1.0);
+
+    vec3 hitMin = mn4 * Reciprocal(4.0 * mx4) * lowerLimiterMultiplier;
+    vec3 hitMax = (vec3(1.0) - mx4) * Reciprocal(4.0 * mn4 - vec3(4.0));
+    vec3 lobeRGB = max(-hitMin, hitMax);
+    float lobeMax = max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b));
+    float lobe = max(-RCAS_LIMIT, min(lobeMax, 0.0)) * exp2(-pc.sharpness);
+    lobe *= nz;
+
+    float rcpL = Reciprocal(4.0 * lobe + 1.0);
+    vec3 filtered = (lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpL;
+
+    filtered = clamp(filtered, vec3(0.0), vec3(0.999999));
+    vec3 hdr = min(filtered / (vec3(1.0) - filtered), vec3(65000.0));
+    imageStore(outputTex, pixel, vec4(hdr, e4.a));
+}

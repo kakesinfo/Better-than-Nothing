@@ -64,6 +64,10 @@ namespace BetterThanNothing
 		bool enableTAA = true;
 		float taaBlendFactor = 0.1f;
 
+		// Native RCAS sharpening (FidelityFX formula, without the Windows-only FSR upscaler backend)
+		bool  fsrEnableSharpening = true;
+		float fsrSharpness = 0.70f;
+
 		bool enableRTShadows = true;
 		bool enableScreenSpaceShadows = true;
 		bool enableClouds = true;
@@ -87,13 +91,13 @@ namespace BetterThanNothing
 		bool  enableProceduralGrass = true;
 		float grassWindStrength = 1.0f;
 		float grassWindSpeed = 1.0f;
-		float grassFadeDistance = 85.0f;
+		float grassFadeDistance = 145.0f;
 
 		float waterLevel = -1.6f;
 		float waterWaveScale = 1.0f;
 		float waterFoamIntensity = 1.0f;
 
-		int targetFps = 60;
+		int targetFps = 0;
 		int sssDebugMode = 0;
 
 		float sssSurfaceThickness = 0.005f;

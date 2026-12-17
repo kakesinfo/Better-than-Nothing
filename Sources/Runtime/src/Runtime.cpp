@@ -51,20 +51,20 @@ namespace BetterThanNothing
 		scene->SetDirectionalLight(directionalLight);
 
 		PointLightData redLight{};
-		redLight.color = Vector3(1.0f, 0.0f, 0.0f);
-		redLight.position = Vector3(15.0f, 0.0f, 5.0f);
+		redLight.color = Vector3(1.0f, 0.15f, 0.1f);
+		redLight.position = Vector3(15.0f, 1.5f, 5.0f);
 		redLight.luminousPowerLm = 150000.0f;
 		redLight.radius = 25.0f;
 
 		PointLightData greenLight{};
-		greenLight.color = Vector3(0.0f, 1.0f, 0.0f);
-		greenLight.position = Vector3(0.0f, 0.0f, -5.0f);
+		greenLight.color = Vector3(0.15f, 1.0f, 0.2f);
+		greenLight.position = Vector3(0.0f, 1.5f, -5.0f);
 		greenLight.luminousPowerLm = 150000.0f;
 		greenLight.radius = 25.0f;
 
 		PointLightData blueLight{};
-		blueLight.color = Vector3(0.0f, 0.0f, 1.0f);
-		blueLight.position = Vector3(-10.0f, 0.0f, 5.0f);
+		blueLight.color = Vector3(0.15f, 0.3f, 1.0f);
+		blueLight.position = Vector3(-10.0f, 1.5f, 5.0f);
 		blueLight.luminousPowerLm = 150000.0f;
 		blueLight.radius = 25.0f;
 

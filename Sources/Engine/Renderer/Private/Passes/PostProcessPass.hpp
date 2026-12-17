@@ -22,6 +22,14 @@
 
 namespace BetterThanNothing
 {
+	struct RcasPushConstants
+	{
+		float sharpness = 0.70f;
+		float padding[3] = {0.0f, 0.0f, 0.0f};
+	};
+
+	static_assert(sizeof(RcasPushConstants) == 16);
+
 	class PostProcessPass final : public IRenderPass
 	{
 	public:

@@ -18,6 +18,7 @@
 
 #include "PostProcessPass.hpp"
 
+#include <Common/RenderSettings.hpp>
 #include <RenderingDevice/RenderPassDescription.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
 #include <ResourceManager/ResourceManager.hpp>
@@ -28,7 +29,7 @@ namespace BetterThanNothing
 {
 	void PostProcessPass::Execute(RenderPassContext& ctx)
 	{
-		if (!ctx.hdrColor.IsValid() || !ctx.taaResolved.IsValid() || !ctx.taaDescriptorSet.IsValid() || !ctx.tonemapDescriptorSet.IsValid())
+		if (!ctx.hdrColor.IsValid() || !ctx.taaResolved.IsValid() || !ctx.taaDescriptorSet.IsValid() || !ctx.tonemapDescriptorSet.IsValid() || !ctx.linearClampSampler.IsValid())
 			return;
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
@@ -51,6 +52,28 @@ namespace BetterThanNothing
 		renderingDevice->Dispatch(groupX, groupY, 1);
 
 		renderingDevice->TransitionTexture(ctx.taaResolved, ImageLayout::ShaderReadOnly);
+
+		Handle toneMapSource = ctx.taaResolved;
+		const auto& settings = RenderSettings::Get();
+		if (settings.fsrEnableSharpening && settings.debugView == EDebugViewMode::Final && ctx.rcasResolved.IsValid() && ctx.rcasDescriptorSet.IsValid())
+		{
+			renderingDevice->TransitionTexture(ctx.rcasResolved, ImageLayout::General);
+
+			const PipelineResourceCache* rcasPipeline = ctx.resourceManager->GetPipelineData("PostProcess::RCAS");
+			renderingDevice->BindComputePipeline(rcasPipeline->pipeline);
+			const std::array<Handle, 1> rcasSets = {ctx.rcasDescriptorSet};
+			renderingDevice->BindComputeDescriptorSets("PostProcess::RCAS", 0, rcasSets);
+
+			RcasPushConstants push{};
+			push.sharpness = settings.fsrSharpness;
+			renderingDevice->PushComputeConstants("PostProcess::RCAS", &push, sizeof(push));
+			renderingDevice->Dispatch(groupX, groupY, 1);
+			renderingDevice->ComputeBarrier();
+			renderingDevice->TransitionTexture(ctx.rcasResolved, ImageLayout::ShaderReadOnly);
+			toneMapSource = ctx.rcasResolved;
+		}
+
+		renderingDevice->UpdateDescriptorCombinedImage(ctx.tonemapDescriptorSet, 0, toneMapSource, ctx.linearClampSampler);
 
 		ColorAttachmentDesc swapAttachment{};
 		swapAttachment.useSwapChainImage = true;

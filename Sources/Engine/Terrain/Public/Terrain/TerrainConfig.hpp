@@ -54,7 +54,7 @@ namespace BetterThanNothing
 
 	struct TerrainConfig
 	{
-		uint32_t seed = 1337u;
+		uint32_t seed = 4207u;
 		int32_t	 chunkMinX = -4;
 		int32_t	 chunkMaxX = 3;
 		int32_t	 chunkMinZ = -4;
@@ -62,8 +62,9 @@ namespace BetterThanNothing
 		float	 chunkSize = 32.0f;
 		uint32_t quadsPerChunk = 32u;
 		float	 waterLevel = -1.60f;
-		float	 hillAmplitude = 10.0f;
-		float	 hillFrequency = 0.012f;
+		float	 hillAmplitude = 9.5f;
+		float	 mountainAmplitude = 22.0f;
+		float	 hillFrequency = 0.015f;
 
 		TerrainFlattenZone					sponzaPlateau{};
 		std::vector<TerrainWaterBasin>		waterBasins;
@@ -72,7 +73,7 @@ namespace BetterThanNothing
 		[[nodiscard]] static TerrainConfig CreateSponzaLandscapeDefaults()
 		{
 			TerrainConfig cfg{};
-			cfg.seed = 1337u;
+			cfg.seed = 4207u;
 			cfg.chunkMinX = -4;
 			cfg.chunkMaxX = 3;
 			cfg.chunkMinZ = -4;
@@ -80,8 +81,9 @@ namespace BetterThanNothing
 			cfg.chunkSize = 32.0f;
 			cfg.quadsPerChunk = 32u;
 			cfg.waterLevel = -1.60f;
-			cfg.hillAmplitude = 10.0f;
-			cfg.hillFrequency = 0.012f;
+			cfg.hillAmplitude = 9.5f;
+			cfg.mountainAmplitude = 22.0f;
+			cfg.hillFrequency = 0.015f;
 
 			cfg.sponzaPlateau = {
 				.minX = -19.4f,
@@ -89,14 +91,14 @@ namespace BetterThanNothing
 				.minZ = -12.0f,
 				.maxZ = 11.2f,
 				.targetHeight = -0.18f,
-				.blendMargin = 8.0f,
+				.blendMargin = 13.0f,
 			};
 
 			cfg.waterBasins = {
-				{.centerX = 48.0f, .centerZ = 0.0f, .radiusX = 22.0f, .radiusZ = 18.0f, .depth = 2.6f, .blendMargin = 10.0f},
-				{.centerX = -50.0f, .centerZ = 4.0f, .radiusX = 24.0f, .radiusZ = 20.0f, .depth = 2.8f, .blendMargin = 10.0f},
-				{.centerX = 2.0f, .centerZ = 46.0f, .radiusX = 26.0f, .radiusZ = 18.0f, .depth = 2.5f, .blendMargin = 10.0f},
-				{.centerX = -4.0f, .centerZ = -46.0f, .radiusX = 24.0f, .radiusZ = 19.0f, .depth = 2.7f, .blendMargin = 10.0f},
+				{.centerX = 48.0f, .centerZ = -20.0f, .radiusX = 28.0f, .radiusZ = 22.0f, .depth = 4.8f, .blendMargin = 10.0f},
+				{.centerX = -46.0f, .centerZ = 24.0f, .radiusX = 25.0f, .radiusZ = 21.0f, .depth = 4.4f, .blendMargin = 10.0f},
+				{.centerX = -10.0f, .centerZ = -42.0f, .radiusX = 26.0f, .radiusZ = 16.0f, .depth = 4.0f, .blendMargin = 10.0f},
+				{.centerX = 36.0f, .centerZ = 38.0f, .radiusX = 22.0f, .radiusZ = 19.0f, .depth = 3.9f, .blendMargin = 10.0f},
 			};
 
 			// 0: Sand/Shore (Ground049A), 1: Grass (Grass002), 2: Dirt (Ground071), 3: Mossy Rock (Ground086), 4: Gravel (Ground108)

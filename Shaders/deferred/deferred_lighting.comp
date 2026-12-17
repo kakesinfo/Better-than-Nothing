@@ -186,8 +186,9 @@ vec3 SampleSunTransmittance(float viewHeightKm, float cosZenith)
 vec2 DirToEquirectUV(vec3 dir)
 {
     float phi = atan(dir.z, dir.x);
-    float theta = acos(clamp(dir.y, -1.0, 1.0));
-    return vec2(phi / (2.0 * PI) + 0.5, theta / PI);
+    float elevation = asin(clamp(dir.y, -1.0, 1.0));
+    float v = elevation / PI + 0.5;
+    return vec2(phi / (2.0 * PI) + 0.5, clamp(v, 0.015, 0.985));
 }
 
 vec3 SampleIrradiance(vec3 N)

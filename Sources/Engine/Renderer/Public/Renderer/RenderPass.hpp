@@ -81,6 +81,9 @@ namespace BetterThanNothing
 		Handle deferredLightingDescriptorSet{};
 		Handle taaDescriptorSet{};
 		Handle tonemapDescriptorSet{};
+		Handle rcasResolved{};
+		Handle rcasDescriptorSet{};
+		Handle linearClampSampler{};
 		Handle rtShadowTraceDescriptorSet{};
 		Handle rtShadowClassifyDescriptorSet{};
 		Handle rtShadowFilterDescriptorSets[3]{};
