@@ -72,12 +72,13 @@ namespace BetterThanNothing
 		scene->AddPointLight(greenLight);
 		scene->AddPointLight(blueLight);
 
-		auto sponza = scene->LoadModel(".assets/sponza/sponza.obj", true);
-		sponza.GetTransform().SetScale(0.01f);
+		// TerrainSystem terrainSystem;
+		// terrainSystem.BuildTerrainAndWater(scene);
+		// terrainSystem.ScatterTrees(scene);
 
-		TerrainSystem terrainSystem;
-		terrainSystem.BuildTerrainAndWater(scene);
-		terrainSystem.ScatterTrees(scene);
+		scene->LoadModel(".assets/main_sponza/NewSponza_Main_glTF_003.gltf", true);
+		scene->LoadModel(".assets/main_sponza/NewSponza_Curtains_glTF.gltf", true);
+		scene->LoadModel(".assets/main_sponza/NewSponza_IvyGrowth_glTF.gltf", true);
 
 		auto robot = scene->LoadModel(".assets/robot/robot.obj", true);
 		robot.GetTransform().SetPosition(0.0f, 1.0f, 0.0f);

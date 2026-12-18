@@ -62,9 +62,9 @@ namespace BetterThanNothing
 	struct TerrainMaterialCreateInfo
 	{
 		std::string				   name;
-		std::array<ResourceId, 5> albedoTextures{};
-		std::array<ResourceId, 5> normalTextures{};
-		std::array<ResourceId, 5> roughnessTextures{};
+		std::array<ResourceId, 8> albedoTextures{};
+		std::array<ResourceId, 8> normalTextures{};
+		std::array<ResourceId, 8> roughnessTextures{};
 	};
 
 	struct ModelNodeResource

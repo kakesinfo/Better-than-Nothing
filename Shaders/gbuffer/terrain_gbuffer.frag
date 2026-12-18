@@ -1,12 +1,15 @@
 #version 450
 
 // Multi-Layer Terrain PBR G-Buffer Fragment Shader
-// Blends 5 PBR texture packs (Color + NormalGL + Roughness):
+// Blends 8 PBR texture packs (Color + NormalGL + Roughness):
 //   Layer 0: Ground049A (Dry Sand / Riverbed / Shore)
 //   Layer 1: Grass002   (Lush Meadow Grass)
 //   Layer 2: Ground071  (Forest Dirt / Twigs)
 //   Layer 3: Ground086  (Mossy Rock / Hillsides)
 //   Layer 4: Ground108  (Rocky Gravel / Steep Cliffs)
+//   Layer 5: Grass001   (Grass variant)
+//   Layer 6: Grass003   (Grass variant)
+//   Layer 7: Grass004   (Grass variant)
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -71,8 +74,20 @@ layout(set = 1, binding = 12) uniform sampler2D gravelAlbedo;
 layout(set = 1, binding = 13) uniform sampler2D gravelNormal;
 layout(set = 1, binding = 14) uniform sampler2D gravelRoughness;
 
+layout(set = 1, binding = 15) uniform sampler2D grass001Albedo;
+layout(set = 1, binding = 16) uniform sampler2D grass001Normal;
+layout(set = 1, binding = 17) uniform sampler2D grass001Roughness;
+
+layout(set = 1, binding = 18) uniform sampler2D grass003Albedo;
+layout(set = 1, binding = 19) uniform sampler2D grass003Normal;
+layout(set = 1, binding = 20) uniform sampler2D grass003Roughness;
+
+layout(set = 1, binding = 21) uniform sampler2D grass004Albedo;
+layout(set = 1, binding = 22) uniform sampler2D grass004Normal;
+layout(set = 1, binding = 23) uniform sampler2D grass004Roughness;
+
 layout(location = 0) in vec3 inWorldPos;
-layout(location = 1) in vec3 inColor; // (wSand, wGrass, wDirt); wRock = max(0, 1 - r - g - b)
+layout(location = 1) in vec3 inColor; // (wSand, wGrass, wDirt); wRock = max(0, 1 - r - g - b); wGrass is split between four variants
 layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) in vec3 inWorldNormal;
 layout(location = 4) in vec4 inCurrClipPos;
@@ -195,6 +210,18 @@ void main() {
     wMossyRock /= totalW;
     wGravel /= totalW;
 
+    // The vertex format stores one base grass weight. Split it procedurally between
+    // Grass002 (layer 1) and the three additional grass layers (5, 6 and 7).
+    float grassVariant002 = 0.25 + ValueNoise(inWorldPos.xz * 0.11 + vec2(2.7, 9.2));
+    float grassVariant001 = 0.25 + ValueNoise(inWorldPos.xz * 0.11 + vec2(13.1, 4.6));
+    float grassVariant003 = 0.25 + ValueNoise(inWorldPos.xz * 0.11 + vec2(7.4, 17.8));
+    float grassVariant004 = 0.25 + ValueNoise(inWorldPos.xz * 0.11 + vec2(19.3, 1.5));
+    float grassVariantSum = max(grassVariant002 + grassVariant001 + grassVariant003 + grassVariant004, 1e-5);
+    float wGrass002 = wGrass * grassVariant002 / grassVariantSum;
+    float wGrass001 = wGrass * grassVariant001 / grassVariantSum;
+    float wGrass003 = wGrass * grassVariant003 / grassVariantSum;
+    float wGrass004 = wGrass * grassVariant004 / grassVariantSum;
+
     vec3 albedo = vec3(0.0);
     vec3 normalTS = vec3(0.0, 0.0, 0.001);
     float roughness = 0.0;
@@ -204,11 +231,25 @@ void main() {
         normalTS += wSand * SampleTerrainNormalTS(sandNormal, uv * 0.75, 0.45 * normalDistFade);
         roughness += wSand * SampleTerrainRoughness(sandRoughness, uv * 0.75, 0.85, 0.96);
     }
-    if (wGrass > 0.005) {
-        vec3 grassCol = SampleTerrainAlbedo(grassAlbedo, uv, farUV, farBlend);
-        albedo += wGrass * grassCol;
-        normalTS += wGrass * SampleTerrainNormalTS(grassNormal, uv, 0.50 * normalDistFade);
-        roughness += wGrass * SampleTerrainRoughness(grassRoughness, uv, 0.88, 0.98);
+    if (wGrass002 > 0.005) {
+        albedo += wGrass002 * SampleTerrainAlbedo(grassAlbedo, uv, farUV, farBlend);
+        normalTS += wGrass002 * SampleTerrainNormalTS(grassNormal, uv, 0.50 * normalDistFade);
+        roughness += wGrass002 * SampleTerrainRoughness(grassRoughness, uv, 0.88, 0.98);
+    }
+    if (wGrass001 > 0.005) {
+        albedo += wGrass001 * SampleTerrainAlbedo(grass001Albedo, uv, farUV, farBlend);
+        normalTS += wGrass001 * SampleTerrainNormalTS(grass001Normal, uv, 0.50 * normalDistFade);
+        roughness += wGrass001 * SampleTerrainRoughness(grass001Roughness, uv, 0.88, 0.98);
+    }
+    if (wGrass003 > 0.005) {
+        albedo += wGrass003 * SampleTerrainAlbedo(grass003Albedo, uv, farUV, farBlend);
+        normalTS += wGrass003 * SampleTerrainNormalTS(grass003Normal, uv, 0.50 * normalDistFade);
+        roughness += wGrass003 * SampleTerrainRoughness(grass003Roughness, uv, 0.88, 0.98);
+    }
+    if (wGrass004 > 0.005) {
+        albedo += wGrass004 * SampleTerrainAlbedo(grass004Albedo, uv, farUV, farBlend);
+        normalTS += wGrass004 * SampleTerrainNormalTS(grass004Normal, uv, 0.50 * normalDistFade);
+        roughness += wGrass004 * SampleTerrainRoughness(grass004Roughness, uv, 0.88, 0.98);
     }
     if (wDirt > 0.005) {
         albedo += wDirt * SampleTerrainAlbedo(dirtAlbedo, uv * 0.85, farUV * 0.85, farBlend);

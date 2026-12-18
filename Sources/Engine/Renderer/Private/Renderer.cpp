@@ -178,8 +178,8 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		std::array<DescriptorBindingDesc, 15> terrainBindings{};
-		for (uint32_t b = 0; b < 15u; ++b)
+		std::array<DescriptorBindingDesc, 24> terrainBindings{};
+		for (uint32_t b = 0; b < 24u; ++b)
 			terrainBindings[b] = {.binding = b, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment};
 		m_renderingDevice->CreateDescriptorSetLayout("TerrainMaterial", terrainBindings);
 		m_renderingDevice->CreatePipelineLayout("GBuffer::Terrain", [&](PipelineLayoutBlueprint* blueprint) {

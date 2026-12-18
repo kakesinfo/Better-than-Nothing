@@ -10,6 +10,10 @@ TEST(TerrainConfigTest, SponzaLandscapeDefaultsAreConsistent)
 	EXPECT_FLOAT_EQ(cfg.sponzaPlateau.targetHeight, -0.18f);
 	EXPECT_FLOAT_EQ(cfg.waterLevel, -1.60f);
 	EXPECT_EQ(cfg.waterBasins.size(), 4u);
+	EXPECT_EQ(cfg.layers.size(), 8u);
+	EXPECT_EQ(cfg.layers[5].albedoPath, ".assets/Grass001_8K-JPG/Grass001_8K-JPG_Color.jpg");
+	EXPECT_EQ(cfg.layers[6].albedoPath, ".assets/Grass003_8K-JPG/Grass003_8K-JPG_Color.jpg");
+	EXPECT_EQ(cfg.layers[7].albedoPath, ".assets/Grass004_8K-JPG/Grass004_8K-JPG_Color.jpg");
 	EXPECT_EQ(cfg.quadsPerChunk, 32u);
 	EXPECT_FLOAT_EQ(cfg.chunkSize, 32.0f);
 	for (const auto& layer : cfg.layers)

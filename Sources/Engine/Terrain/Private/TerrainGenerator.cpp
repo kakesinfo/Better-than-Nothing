@@ -97,7 +97,8 @@ namespace BetterThanNothing
 		const float dirt = QuinticSmoothstep(std::clamp((noiseVal - 0.55f) / 0.35f, 0.0f, 1.0f)) * (1.0f - rock) * 0.55f;
 		const float grass = std::max(0.0f, 1.0f - std::min(1.0f, sand + dirt + mossyRock + gravel));
 
-		// [0: Sand, 1: Grass, 2: Dirt, 3: MossyRock, 4: Gravel]
+		// Base biomes [0: Sand, 1: shared Grass, 2: Dirt, 3: MossyRock, 4: Gravel].
+		// Grass001/002/003/004 are blended from the shared grass weight in the shader.
 		std::array<float, 5> weights = {sand, grass, dirt, mossyRock, gravel};
 		const float			 sum = weights[0] + weights[1] + weights[2] + weights[3] + weights[4];
 		if (sum > 1e-5f)

@@ -28,7 +28,7 @@
 
 namespace BetterThanNothing
 {
-	std::array<std::string, 5> TerrainSystem::s_textureOverrides{};
+	std::array<std::string, 8> TerrainSystem::s_textureOverrides{};
 
 	TerrainSystem::TerrainSystem(const TerrainConfig& config)
 		: m_config(config), m_generator(config)
@@ -42,7 +42,7 @@ namespace BetterThanNothing
 			s_textureOverrides[idx] = texturePath;
 	}
 
-	const std::array<std::string, 5>& TerrainSystem::GetTextureOverrides()
+	const std::array<std::string, 8>& TerrainSystem::GetTextureOverrides()
 	{
 		return s_textureOverrides;
 	}
@@ -105,8 +105,8 @@ namespace BetterThanNothing
 		ResourceManager* rm = scene->GetResourceManager();
 
 		std::vector<std::string> pathsToPreload;
-		pathsToPreload.reserve(15);
-		for (size_t i = 0; i < 5u; ++i)
+		pathsToPreload.reserve(m_config.layers.size() * 3u);
+		for (size_t i = 0; i < m_config.layers.size(); ++i)
 		{
 			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
 			for (const std::string& p : {albedoPath, m_config.layers[i].normalPath, m_config.layers[i].roughnessPath})
@@ -126,7 +126,7 @@ namespace BetterThanNothing
 
 		TerrainMaterialCreateInfo matInfo{};
 		matInfo.name = "SponzaTerrainMaterial";
-		for (size_t i = 0; i < 5u; ++i)
+		for (size_t i = 0; i < m_config.layers.size(); ++i)
 		{
 			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
 			matInfo.albedoTextures[i] = loadOrDefault(albedoPath, rm->GetDefaultTexture());

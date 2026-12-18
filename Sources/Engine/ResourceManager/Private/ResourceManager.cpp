@@ -252,7 +252,7 @@ namespace BetterThanNothing
 			return it->second;
 
 		const Handle descriptorSet = m_renderingDevice->CreateDescriptorSet("TerrainMaterial");
-		for (uint32_t layer = 0; layer < 5u; ++layer)
+		for (uint32_t layer = 0; layer < static_cast<uint32_t>(info.albedoTextures.size()); ++layer)
 		{
 			const ResourceId albId = info.albedoTextures[layer] != InvalidResourceId ? info.albedoTextures[layer] : GetDefaultTexture();
 			const ResourceId nrmId = info.normalTextures[layer] != InvalidResourceId ? info.normalTextures[layer] : GetDefaultNormalTexture();

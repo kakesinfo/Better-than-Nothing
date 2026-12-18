@@ -9,8 +9,23 @@ TEST(TerrainSystemTest, MapTextureStoresOverrideByType)
 {
 	TerrainSystem::mapTexture(TerrainSystem::GrassTexture, "Assets/Textures/CustomGrass.jpg");
 	const auto& overrides = TerrainSystem::GetTextureOverrides();
+	EXPECT_EQ(overrides.size(), 8u);
 	EXPECT_EQ(overrides[static_cast<size_t>(TerrainSystem::GrassTexture)], "Assets/Textures/CustomGrass.jpg");
 	TerrainSystem::mapTexture(TerrainSystem::GrassTexture, "");
+}
+
+TEST(TerrainSystemTest, MapTextureStoresAdditionalGrassOverrides)
+{
+	TerrainSystem::mapTexture(TerrainSystem::Grass001Texture, "Assets/Textures/Grass001.jpg");
+	TerrainSystem::mapTexture(TerrainSystem::Grass003Texture, "Assets/Textures/Grass003.jpg");
+	TerrainSystem::mapTexture(TerrainSystem::Grass004Texture, "Assets/Textures/Grass004.jpg");
+	const auto& overrides = TerrainSystem::GetTextureOverrides();
+	EXPECT_EQ(overrides[5], "Assets/Textures/Grass001.jpg");
+	EXPECT_EQ(overrides[6], "Assets/Textures/Grass003.jpg");
+	EXPECT_EQ(overrides[7], "Assets/Textures/Grass004.jpg");
+	TerrainSystem::mapTexture(TerrainSystem::Grass001Texture, "");
+	TerrainSystem::mapTexture(TerrainSystem::Grass003Texture, "");
+	TerrainSystem::mapTexture(TerrainSystem::Grass004Texture, "");
 }
 
 TEST(TerrainSystemTest, ComputeTreePositionsRespectsSpacingAndExclusions)

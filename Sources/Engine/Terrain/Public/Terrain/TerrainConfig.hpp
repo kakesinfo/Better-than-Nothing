@@ -68,7 +68,7 @@ namespace BetterThanNothing
 
 		TerrainFlattenZone					sponzaPlateau{};
 		std::vector<TerrainWaterBasin>		waterBasins;
-		std::array<TerrainLayerTextures, 5> layers{};
+		std::array<TerrainLayerTextures, 8> layers{};
 
 		[[nodiscard]] static TerrainConfig CreateSponzaLandscapeDefaults()
 		{
@@ -102,11 +102,15 @@ namespace BetterThanNothing
 			};
 
 			// 0: Sand/Shore (Ground049A), 1: Grass (Grass002), 2: Dirt (Ground071), 3: Mossy Rock (Ground086), 4: Gravel (Ground108)
+			// 5: Grass001, 6: Grass003, 7: Grass004. Grass variants share the base grass splat weight in the shader.
 			cfg.layers[0] = {".assets/Ground049A_8K-JPG/Ground049A_8K-JPG_Color.jpg", ".assets/Ground049A_8K-JPG/Ground049A_8K-JPG_NormalGL.jpg", ".assets/Ground049A_8K-JPG/Ground049A_8K-JPG_Roughness.jpg"};
 			cfg.layers[1] = {".assets/Grass002_8K-JPG/Grass002_8K-JPG_Color.jpg", ".assets/Grass002_8K-JPG/Grass002_8K-JPG_NormalGL.jpg", ".assets/Grass002_8K-JPG/Grass002_8K-JPG_Roughness.jpg"};
 			cfg.layers[2] = {".assets/Ground071_8K-JPG/Ground071_8K-JPG_Color.jpg", ".assets/Ground071_8K-JPG/Ground071_8K-JPG_NormalGL.jpg", ".assets/Ground071_8K-JPG/Ground071_8K-JPG_Roughness.jpg"};
 			cfg.layers[3] = {".assets/Ground086_8K-JPG/Ground086_8K-JPG_Color.jpg", ".assets/Ground086_8K-JPG/Ground086_8K-JPG_NormalGL.jpg", ".assets/Ground086_8K-JPG/Ground086_8K-JPG_Roughness.jpg"};
 			cfg.layers[4] = {".assets/Ground108_8K-JPG/Ground108_8K-JPG_Color.jpg", ".assets/Ground108_8K-JPG/Ground108_8K-JPG_NormalGL.jpg", ".assets/Ground108_8K-JPG/Ground108_8K-JPG_Roughness.jpg"};
+			cfg.layers[5] = {".assets/Grass001_8K-JPG/Grass001_8K-JPG_Color.jpg", ".assets/Grass001_8K-JPG/Grass001_8K-JPG_NormalGL.jpg", ".assets/Grass001_8K-JPG/Grass001_8K-JPG_Roughness.jpg"};
+			cfg.layers[6] = {".assets/Grass003_8K-JPG/Grass003_8K-JPG_Color.jpg", ".assets/Grass003_8K-JPG/Grass003_8K-JPG_NormalGL.jpg", ".assets/Grass003_8K-JPG/Grass003_8K-JPG_Roughness.jpg"};
+			cfg.layers[7] = {".assets/Grass004_8K-JPG/Grass004_8K-JPG_Color.jpg", ".assets/Grass004_8K-JPG/Grass004_8K-JPG_NormalGL.jpg", ".assets/Grass004_8K-JPG/Grass004_8K-JPG_Roughness.jpg"};
 
 			return cfg;
 		}

@@ -39,7 +39,10 @@ namespace BetterThanNothing
 			GrassTexture = 1,
 			RockTexture = 2,
 			MudTexture = 3,
-			SandTexture = 4
+			SandTexture = 4,
+			Grass001Texture = 5,
+			Grass003Texture = 6,
+			Grass004Texture = 7
 		};
 
 		static constexpr TerrainTextureType DirtTexture = TerrainTextureType::DirtTexture;
@@ -47,11 +50,14 @@ namespace BetterThanNothing
 		static constexpr TerrainTextureType RockTexture = TerrainTextureType::RockTexture;
 		static constexpr TerrainTextureType MudTexture = TerrainTextureType::MudTexture;
 		static constexpr TerrainTextureType SandTexture = TerrainTextureType::SandTexture;
+		static constexpr TerrainTextureType Grass001Texture = TerrainTextureType::Grass001Texture;
+		static constexpr TerrainTextureType Grass003Texture = TerrainTextureType::Grass003Texture;
+		static constexpr TerrainTextureType Grass004Texture = TerrainTextureType::Grass004Texture;
 
 		explicit TerrainSystem(const TerrainConfig& config = TerrainConfig::CreateSponzaLandscapeDefaults());
 
 		static void								 mapTexture(TerrainTextureType type, const std::string& texturePath);
-		[[nodiscard]] static const std::array<std::string, 5>& GetTextureOverrides();
+		[[nodiscard]] static const std::array<std::string, 8>& GetTextureOverrides();
 
 		[[nodiscard]] std::vector<Vector3> ComputeTreePositions(const TreeScatterConfig& config = TreeScatterConfig{}) const;
 
@@ -64,6 +70,6 @@ namespace BetterThanNothing
 		TerrainConfig	 m_config;
 		TerrainGenerator m_generator;
 
-		static std::array<std::string, 5> s_textureOverrides;
+		static std::array<std::string, 8> s_textureOverrides;
 	};
 }

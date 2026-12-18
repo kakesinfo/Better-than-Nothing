@@ -36,6 +36,8 @@ namespace BetterThanNothing
 		[[nodiscard]] float				   SampleHeight(float worldX, float worldZ) const;
 		[[nodiscard]] Vector3			   SampleNormal(float worldX, float worldZ) const;
 		[[nodiscard]] float				   SampleSlope(float worldX, float worldZ) const;
+		// Base biome weights: sand, shared grass, dirt, mossy rock and gravel.
+		// The terrain shader splits the shared grass weight between all grass variants.
 		[[nodiscard]] std::array<float, 5> ComputeSplatWeights(float worldX, float worldZ, float height, float slope) const;
 
 		[[nodiscard]] MeshData GenerateChunkMesh(int32_t chunkX, int32_t chunkZ) const;
