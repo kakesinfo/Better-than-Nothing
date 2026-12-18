@@ -37,6 +37,7 @@ namespace BetterThanNothing
 		inline constexpr uint32_t SunMoved = 1u << 7;
 		inline constexpr uint32_t LightTilingEnabled = 1u << 8;
 		inline constexpr uint32_t BloomEnabled = 1u << 9;
+		inline constexpr uint32_t LightGroupsEnabled = 1u << 10;
 	}
 
 	struct GlobalUniformData
