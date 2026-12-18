@@ -1,0 +1,285 @@
+#version 450
+
+// Light tiling cull pass (one workgroup per 16x16-pixel tile).
+// Builds a per-tile list of point lights whose sphere overlaps the tile's
+// view-space bounds (screen rect + min/max scene depth). The deferred lighting
+// pass then only evaluates the lights retained for each pixel's tile.
+//
+// Overflow policy: when a tile receives more than maxLightsPerTile lights, the
+// tile's count word gets the OVERFLOW_FLAG bit set and the extra lights are not
+// stored. The lighting pass detects the flag and falls back to the full light
+// list for that tile, so no light is ever dropped (stable frame-to-frame, no
+// flickering patches) at the cost of a slower tile.
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+struct PointLightData {
+    vec3 position;
+    float radius;
+    vec3 color;
+    float luminousPowerLm;
+};
+
+layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
+    mat4 projection;
+    mat4 view;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+
+    vec3 lightDirection;
+    float sunAngularRadius;
+
+    vec3 lightColor;
+    float sunIlluminanceLux;
+
+    vec3 cameraPosition;
+    float cameraExposure;
+
+    uint pointLightCount;
+    uint frameIndex;
+    uint screenWidth;
+    uint screenHeight;
+
+    uint debugView;
+    uint toneMapMode;
+    uint flags;
+    float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+
+    float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+} globalUniforms;
+
+layout(set = 1, binding = 4) uniform sampler2D depthTex;
+
+layout(std430, set = 1, binding = 5) readonly buffer PointLightBuffer {
+    PointLightData lights[];
+} pointLights;
+
+layout(std430, set = 1, binding = 14) buffer TileLightCountBuffer {
+    uint counts[];
+} tileLightCounts;
+
+layout(std430, set = 1, binding = 15) buffer TileLightIndexBuffer {
+    uint indices[];
+} tileLightIndices;
+
+// 2-level light hierarchy v1: spatial groups built on the CPU (4x4x4 grid over
+// the uploaded lights). Group AABBs are world-space and each group owns a
+// contiguous range of the light buffer. Must match LIGHT_GROUP_COUNT on the C++
+// side and the std430 layout of LightGroupData (PointLightData.hpp):
+// bmin @0, bmax @16, startIndex @28, count @32, stride 48 — natural std430
+// offsets (a member after a vec3 sits at its natural offset, cf. PointLightData).
+struct LightGroupData {
+    vec3 bmin;
+    vec3 bmax;
+    uint startIndex;
+    uint count;
+};
+
+layout(std430, set = 1, binding = 17) readonly buffer LightGroupBuffer {
+    LightGroupData groups[];
+} lightGroups;
+
+const uint LIGHT_GROUP_COUNT = 64u;
+
+shared float sDepthMin[256];
+shared float sDepthMax[256];
+shared uint sHitGroups[LIGHT_GROUP_COUNT];
+shared uint sHitGroupCount;
+
+// High bit of a tile's count word: the tile saw more lights than maxLightsPerTile.
+const uint OVERFLOW_FLAG = 0x80000000u;
+
+// Appends a light to the tile's list, setting the overflow flag when the tile's
+// cap is exceeded (the lighting pass then falls back to the full light list).
+void AppendLightToTile(uint tileIndex, uint lightIndex)
+{
+    // Mask the flag bit out of the returned word: atomicAdd returns the old
+    // word, which may already carry OVERFLOW_FLAG.
+    const uint slot = atomicAdd(tileLightCounts.counts[tileIndex], 1u) & 0x7FFFFFFFu;
+    if (slot < globalUniforms.maxLightsPerTile)
+    {
+        tileLightIndices.indices[tileIndex * globalUniforms.maxLightsPerTile + slot] = lightIndex;
+    }
+    else
+    {
+        // No carry into bit 31 is possible (count <= pointLightCount << 2^31),
+        // so atomicAdd keeps the flag intact once set.
+        atomicOr(tileLightCounts.counts[tileIndex], OVERFLOW_FLAG);
+    }
+}
+
+void main()
+{
+    const uint lid = gl_LocalInvocationIndex;
+    const uvec2 tile = uvec2(gl_WorkGroupID.xy);
+    const uint tileIndex = tile.y * globalUniforms.tileCountX + tile.x;
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    const vec2 screenSize = vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+
+    // 1) Min/max scene depth over the tile (one thread per pixel).
+    float depth = 1.0;
+    if (pixel.x < int(globalUniforms.screenWidth) && pixel.y < int(globalUniforms.screenHeight))
+        depth = textureLod(depthTex, (vec2(pixel) + 0.5) / screenSize, 0.0).r;
+
+    sDepthMin[lid] = depth;
+    sDepthMax[lid] = depth;
+    barrier();
+
+    for (uint stride = 128u; stride > 0u; stride >>= 1u)
+    {
+        if (lid < stride)
+        {
+            sDepthMin[lid] = min(sDepthMin[lid], sDepthMin[lid + stride]);
+            sDepthMax[lid] = max(sDepthMax[lid], sDepthMax[lid + stride]);
+        }
+        barrier();
+    }
+
+    const float depthMin = sDepthMin[0];
+    const float depthMax = sDepthMax[0];
+
+    // Tile fully covered by sky: no surface to light.
+    if (depthMin >= 1.0)
+        return;
+
+    // 2) Tile view-space AABB: unproject the tile rect corners at the min/max
+    // depths. Intermediate depths are contained (perspective scales monotonically),
+    // so this bounds every surface point of the tile conservatively.
+    //
+    // Cull against the UNJITTERED projection (invProj = view * inverse(unjitteredViewProj)):
+    // the TAA jitter would otherwise shift the tile bounds sub-pixel every frame and make
+    // light lists flicker in/out of tiles (same rationale as the CPU frustum cull).
+    // The small margin below covers the residual sub-pixel mismatch with the jittered
+    // depth buffer; a light lost in that margin contributes ~0 (window -> 0 at radius).
+    const mat4 invProj = globalUniforms.view * inverse(globalUniforms.unjitteredViewProj);
+    const vec2 tileMinPx = vec2(tile * globalUniforms.tileSizePx);
+    const vec2 tileMaxPx = min(tileMinPx + vec2(globalUniforms.tileSizePx), screenSize);
+    const vec2 ndcMin = clamp(tileMinPx / screenSize * 2.0 - 1.0, vec2(-1.0), vec2(1.0));
+    const vec2 ndcMax = clamp(tileMaxPx / screenSize * 2.0 - 1.0, vec2(-1.0), vec2(1.0));
+
+    vec3 boundsMin = vec3(1e30);
+    vec3 boundsMax = vec3(-1e30);
+    for (uint corner = 0u; corner < 4u; ++corner)
+    {
+        const vec2 ndc = vec2(
+            (corner & 1u) == 0u ? ndcMin.x : ndcMax.x,
+            (corner & 2u) == 0u ? ndcMin.y : ndcMax.y
+        );
+        for (uint d = 0u; d < 2u; ++d)
+        {
+            const float sceneDepth = d == 0u ? depthMin : depthMax;
+            vec4 viewPos = invProj * vec4(ndc, sceneDepth, 1.0);
+            if (abs(viewPos.w) > 1e-6)
+            {
+                viewPos.xyz /= viewPos.w;
+                boundsMin = min(boundsMin, viewPos.xyz);
+                boundsMax = max(boundsMax, viewPos.xyz);
+            }
+        }
+    }
+
+    // 3) Stride over the lights: keep the ones whose sphere overlaps the tile AABB.
+    // Conservative margin for the unjittered/jittered sub-pixel mismatch (see above).
+    const vec3 boundsMargin = (boundsMax - boundsMin) * 0.02 + vec3(0.01);
+    boundsMin -= boundsMargin;
+    boundsMax += boundsMargin;
+
+    // 3) Keep the lights whose sphere overlaps the tile AABB. Two paths:
+    // the 2-level hierarchy (flag bit 10) rejects whole spatial groups first,
+    // the default path strides over every uploaded light.
+    if ((globalUniforms.flags & (1u << 10)) != 0u)
+    {
+        // Group AABBs are world-space: bring the tile bounds to world space.
+        // Conservative — the AABB of the transformed corners contains the true
+        // oriented box, so no light is ever dropped.
+        const mat4 invView = inverse(globalUniforms.view);
+        vec3 worldMin = vec3(1e30);
+        vec3 worldMax = vec3(-1e30);
+        for (uint corner = 0u; corner < 8u; ++corner)
+        {
+            const vec3 c = vec3(
+                (corner & 1u) == 0u ? boundsMin.x : boundsMax.x,
+                (corner & 2u) == 0u ? boundsMin.y : boundsMax.y,
+                (corner & 4u) == 0u ? boundsMin.z : boundsMax.z);
+            const vec3 w = (invView * vec4(c, 1.0)).xyz;
+            worldMin = min(worldMin, w);
+            worldMax = max(worldMax, w);
+        }
+
+        // Phase 1: collect the groups whose AABB overlaps the tile bounds.
+        if (lid == 0u)
+            sHitGroupCount = 0u;
+        barrier();
+        for (uint g = lid; g < LIGHT_GROUP_COUNT; g += 256u)
+        {
+            const LightGroupData group = lightGroups.groups[g];
+            if (all(lessThanEqual(group.bmin, worldMax)) && all(greaterThanEqual(group.bmax, worldMin)))
+            {
+                const uint slot = atomicAdd(sHitGroupCount, 1u);
+                sHitGroups[slot] = g;
+            }
+        }
+        barrier();
+
+        // Phase 2: test only the lights of the retained groups (world-space
+        // sphere vs tile AABB), strided across the whole workgroup.
+        for (uint h = 0u; h < sHitGroupCount; ++h)
+        {
+            const LightGroupData group = lightGroups.groups[sHitGroups[h]];
+            for (uint i = group.startIndex + lid; i < group.startIndex + group.count; i += 256u)
+            {
+                const PointLightData light = pointLights.lights[i];
+                const vec3 closest = clamp(light.position, worldMin, worldMax);
+                const vec3 delta = light.position - closest;
+                if (dot(delta, delta) > light.radius * light.radius)
+                    continue;
+                AppendLightToTile(tileIndex, i);
+            }
+        }
+    }
+    else
+    {
+        const mat4 view = globalUniforms.view;
+        for (uint i = lid; i < globalUniforms.pointLightCount; i += 256u)
+        {
+            const PointLightData light = pointLights.lights[i];
+            const vec3 center = (view * vec4(light.position, 1.0)).xyz;
+            const vec3 closest = clamp(center, boundsMin, boundsMax);
+            const vec3 delta = center - closest;
+            if (dot(delta, delta) > light.radius * light.radius)
+                continue;
+
+            AppendLightToTile(tileIndex, i);
+        }
+    }
+}

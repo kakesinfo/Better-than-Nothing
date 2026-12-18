@@ -54,6 +54,12 @@ namespace BetterThanNothing
 		motionAttachment.storeOp = StoreOp::Store;
 		motionAttachment.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
 
+		ColorAttachmentDesc emissiveAttachment{};
+		emissiveAttachment.target = ctx.gbufferEmissive;
+		emissiveAttachment.loadOp = LoadOp::Clear;
+		emissiveAttachment.storeOp = StoreOp::Store;
+		emissiveAttachment.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+
 		DepthAttachmentDesc depthAttachment{};
 		depthAttachment.target = ctx.depthTarget;
 		depthAttachment.loadOp = LoadOp::Clear;
@@ -62,7 +68,7 @@ namespace BetterThanNothing
 		depthAttachment.clearStencil = 0;
 
 		RenderPassDescriptor passDesc{};
-		passDesc.colorAttachments = {albedoAttachment, normalAttachment, materialAttachment, motionAttachment};
+		passDesc.colorAttachments = {albedoAttachment, normalAttachment, materialAttachment, motionAttachment, emissiveAttachment};
 		passDesc.depthAttachment = depthAttachment;
 		passDesc.width = ctx.viewportWidth;
 		passDesc.height = ctx.viewportHeight;

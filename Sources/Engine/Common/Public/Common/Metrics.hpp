@@ -29,6 +29,8 @@ namespace BetterThanNothing
 		uint32_t frameCount = 0;
 		uint32_t drawCalls = 0;
 		uint32_t culledDrawCalls = 0;
+		uint32_t culledLights = 0;
+		uint32_t pointLights = 0;
 		uint32_t verticesRendered = 0;
 		uint64_t totalDrawCalls = 0;
 		uint64_t totalVerticesRendered = 0;
@@ -54,6 +56,16 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.culledDrawCalls++;
 		}
 
+		static void AddCulledLight()
+		{
+			s_currentFrameMetrics.culledLights++;
+		}
+
+		static void SetPointLightCount(const uint32_t count)
+		{
+			s_currentFrameMetrics.pointLights = count;
+		}
+
 		static void SetFrameTime(const float frameTime) { s_currentFrameMetrics.frameTime = frameTime; }
 
 		static void SetFps(const float fps)
@@ -72,6 +84,8 @@ namespace BetterThanNothing
 		{
 			s_currentFrameMetrics.drawCalls = 0;
 			s_currentFrameMetrics.culledDrawCalls = 0;
+			s_currentFrameMetrics.culledLights = 0;
+			s_currentFrameMetrics.pointLights = 0;
 			s_currentFrameMetrics.verticesRendered = 0;
 			s_currentFrameMetrics.frameTime = 0.0f;
 		}

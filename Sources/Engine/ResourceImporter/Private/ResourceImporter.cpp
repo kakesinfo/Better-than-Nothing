@@ -45,7 +45,7 @@ namespace BetterThanNothing
 		return m_textureImporter->Import({input, maxDimension});
 	}
 
-	ImportedModel ResourceImporter::ImportModel(const std::string& path, bool preTransform) const
+	ImportedModel ResourceImporter::ImportModel(const std::string& path, bool preTransform, const float lightIntensityScale) const
 	{
 		std::string ext = std::filesystem::path(path).extension().string();
 		std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -54,7 +54,7 @@ namespace BetterThanNothing
 			return m_objImporter->Import({path, preTransform});
 
 		if (ext == ".gltf" || ext == ".glb")
-			return m_gltfImporter->Import({path, preTransform});
+			return m_gltfImporter->Import({path, preTransform, lightIntensityScale});
 
 		throw std::runtime_error("Unsupported model file type: " + path);
 	}

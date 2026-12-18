@@ -59,5 +59,7 @@ namespace BetterThanNothing
 		ImGui::GetWindowDrawList()->AddLine(ImVec2(pos.x, lineY), ImVec2(pos.x + size.x, lineY), IM_COL32(255, 255, 0, 100));
 
 		ImGui::Text("Frame Time: %.3f ms", m_cachedMetrics.frameTime);
+		ImGui::Text("Draw Calls: %u (culled: %u)", m_cachedMetrics.drawCalls, m_cachedMetrics.culledDrawCalls);
+		ImGui::Text("Culled Lights: %u", m_cachedMetrics.culledLights);
 	}
 }

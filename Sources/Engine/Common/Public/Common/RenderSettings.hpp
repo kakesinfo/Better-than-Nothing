@@ -36,7 +36,8 @@ namespace BetterThanNothing
 		DiffuseIrradiance = 8,
 		Depth = 9,
 		ScreenSpaceShadows = 10,
-		CloudTransmittance = 11
+		CloudTransmittance = 11,
+		LightTileHeatmap = 12
 	};
 
 	enum class EToneMapMode : uint32_t
@@ -71,6 +72,28 @@ namespace BetterThanNothing
 		bool enableRTShadows = true;
 		bool enableScreenSpaceShadows = true;
 		bool enableClouds = true;
+		bool enableLightTiling = true;
+		// 2-level light hierarchy (spatial groups tested before individual lights in
+		// the cull pass). Opt-in: disable if a scene's light distribution makes the
+		// group tests cost more than they save.
+		bool enableLightGroups = false;
+		// Max point lights uploaded per frame (nearest-to-camera selection).
+		// GPU buffers are allocated up to 8192; raise this to trade FPS for light count.
+		int   maxPointLights = 1000;
+
+		// Exclude very heavy meshes (e.g. merged candle meshes with millions of
+		// triangles) from the ray-tracing TLAS: their BLAS build cost and memory
+		// footprint dominate without visible benefit for shadows/AO.
+		bool excludeHeavyMeshesFromRT = true;
+		int  rtHeavyMeshTriangleThreshold = 1000000;
+
+		// Emissive materials & bloom post-process
+		bool  enableBloom = true;
+		float bloomThreshold = 1.0f;
+		float bloomIntensity = 0.1f;
+		// Multiplies material emissiveFactor; compensates the scene's exposure
+		// calibration (daylight EV (~14) makes unit emissive invisible).
+		float emissiveIntensity = 10000.0f;
 
 		float aoRadius = 1.5f;
 		float aoStrength = 1.4f;

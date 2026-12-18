@@ -60,6 +60,16 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudDensity;
     float cloudSpeed;
     float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float _pad0;
+    float _pad1;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D gbufferAlbedoTex;
@@ -71,6 +81,16 @@ layout(set = 1, binding = 4) uniform sampler2D depthTex;
 layout(std430, set = 1, binding = 5) readonly buffer PointLightBuffer {
     PointLightData lights[];
 } pointLights;
+
+layout(std430, set = 1, binding = 14) readonly buffer TileLightCountBuffer {
+    uint counts[];
+} tileLightCounts;
+
+layout(std430, set = 1, binding = 15) readonly buffer TileLightIndexBuffer {
+    uint indices[];
+} tileLightIndices;
+
+layout(set = 1, binding = 16) uniform sampler2D gbufferEmissiveTex;
 
 layout(set = 1, binding = 6, rgba16f) writeonly uniform image2D outHdrColor;
 layout(set = 1, binding = 7) uniform sampler2D rtShadowDenoisedTex;
@@ -150,6 +170,24 @@ vec3 EvaluatePBR(vec3 albedo, vec3 N, vec3 V, vec3 L, float metallic, float roug
     float NdotL = max(dot(N, L), 0.0);
 
     return (kD * albedo / PI + specular) * NdotL;
+}
+
+// Point light contribution with Lagarde smooth distance attenuation.
+vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 albedo, vec3 N, vec3 V, float metallic, float roughness, vec3 energyCompensation)
+{
+    PointLightData light = pointLights.lights[lightIndex];
+    vec3 toLight = light.position - worldPos;
+    float dist = length(toLight);
+    if (dist > light.radius || dist < 1e-5)
+        return vec3(0.0);
+
+    vec3 L = toLight / dist;
+    float distRatio = dist / max(light.radius, 1e-4);
+    float window = pow(clamp(1.0 - pow(distRatio, 4.0), 0.0, 1.0), 2.0);
+    float attenuation = window / (dist * dist + 1.0);
+    vec3 radiance = light.color * (light.luminousPowerLm / (4.0 * PI)) * attenuation;
+
+    return EvaluatePBR(albedo, N, V, L, metallic, roughness, energyCompensation) * radiance;
 }
 
 vec3 MultiBounceAO(float ao, vec3 albedo)
@@ -288,7 +326,7 @@ void main()
     vec3 diffuseIrradiance = SampleIrradiance(N) * globalUniforms.irradianceIntensity;
 
     uint dbg = globalUniforms.debugView;
-    if (dbg >= 1u && dbg <= 11u)
+    if (dbg >= 1u && dbg <= 12u)
     {
         vec3 debugOut = vec3(0.0);
         if (dbg == 1u)
@@ -313,6 +351,28 @@ void main()
             debugOut = vec3(sssVisibility);
         else if (dbg == 11u)
             debugOut = vec3(cloudTransmittance);
+        else if (dbg == 12u)
+        {
+            // Light tile heatmap: blue (0 lights) -> red (maxLightsPerTile),
+            // magenta = tile overflowed its cap (full-list fallback active).
+            vec3 heatColor = vec3(0.0);
+            if ((globalUniforms.flags & (1u << 8)) != 0u && globalUniforms.tileCountX > 0u)
+            {
+                const uvec2 tile = uvec2(pixelCoord) / max(globalUniforms.tileSizePx, 1u);
+                const uint tileIndex = tile.y * globalUniforms.tileCountX + tile.x;
+                const uint rawCount = tileLightCounts.counts[tileIndex];
+                if ((rawCount & 0x80000000u) != 0u)
+                {
+                    heatColor = vec3(1.0, 0.0, 1.0);
+                }
+                else
+                {
+                    const float heat = float(min(rawCount, globalUniforms.maxLightsPerTile)) / max(float(globalUniforms.maxLightsPerTile), 1.0);
+                    heatColor = vec3(heat, 1.0 - abs(heat - 0.5) * 2.0, 1.0 - heat);
+                }
+            }
+            debugOut = heatColor;
+        }
 
         imageStore(outHdrColor, pixelCoord, vec4(debugOut, 1.0));
         return;
@@ -337,22 +397,34 @@ void main()
     vec3 sunRadiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * combinedShadow * cloudTransmittance;
     vec3 Lo = EvaluatePBR(albedo, N, V, sunL, metallic, roughness, energyCompensation) * sunRadiance;
 
-    // Point Lights with Lagarde smooth distance attenuation
-    for (uint i = 0u; i < globalUniforms.pointLightCount; ++i)
+    // Point Lights: either the per-tile culled lists (light tiling) or the full
+    // brute-force loop (A/B fallback when tiling is disabled).
+    if ((globalUniforms.flags & (1u << 8)) != 0u)
     {
-        PointLightData light = pointLights.lights[i];
-        vec3 toLight = light.position - worldPos;
-        float dist = length(toLight);
-        if (dist > light.radius || dist < 1e-5)
-            continue;
-
-        vec3 L = toLight / dist;
-        float distRatio = dist / max(light.radius, 1e-4);
-        float window = pow(clamp(1.0 - pow(distRatio, 4.0), 0.0, 1.0), 2.0);
-        float attenuation = window / (dist * dist + 1.0);
-        vec3 radiance = light.color * (light.luminousPowerLm / (4.0 * PI)) * attenuation;
-
-        Lo += EvaluatePBR(albedo, N, V, L, metallic, roughness, energyCompensation) * radiance;
+        const uvec2 tile = uvec2(pixelCoord) / max(globalUniforms.tileSizePx, 1u);
+        const uint tileIndex = tile.y * globalUniforms.tileCountX + tile.x;
+        const uint rawCount = tileLightCounts.counts[tileIndex];
+        if ((rawCount & 0x80000000u) != 0u)
+        {
+            // Tile overflowed its per-tile cap: use the full light list for this
+            // tile rather than dropping lights (stable, no flickering patches).
+            for (uint i = 0u; i < globalUniforms.pointLightCount; ++i)
+                Lo += EvaluatePointLightContribution(i, worldPos, albedo, N, V, metallic, roughness, energyCompensation);
+        }
+        else
+        {
+            const uint lightCount = min(rawCount, globalUniforms.maxLightsPerTile);
+            for (uint k = 0u; k < lightCount; ++k)
+            {
+                const uint lightIndex = tileLightIndices.indices[tileIndex * globalUniforms.maxLightsPerTile + k];
+                Lo += EvaluatePointLightContribution(lightIndex, worldPos, albedo, N, V, metallic, roughness, energyCompensation);
+            }
+        }
+    }
+    else
+    {
+        for (uint i = 0u; i < globalUniforms.pointLightCount; ++i)
+            Lo += EvaluatePointLightContribution(i, worldPos, albedo, N, V, metallic, roughness, energyCompensation);
     }
 
     // Split-Sum IBL (irradianceLUT + prefilteredEnvLUT + brdfLUT) modulated by Multi-Bounce & Specular AO
@@ -370,7 +442,10 @@ void main()
     vec3 ambientDiffuse = kD * (albedo / PI) * diffuseIrradiance * diffuseAO;
     vec3 ambientSpecular = prefilteredColor * (F0 * brdf.x + brdf.y * roughGrazingAtten) * energyCompensation * specularAO;
     vec3 ambient = ambientDiffuse + ambientSpecular;
-    vec3 hdrLuminance = ambient + Lo;
+    // Material emissive (e.g. candle flames), scaled by the global emissiveIntensity
+    // setting which compensates the scene's exposure calibration.
+    vec3 emissive = textureLod(gbufferEmissiveTex, uv, 0.0).rgb * globalUniforms.emissiveIntensity;
+    vec3 hdrLuminance = ambient + Lo + emissive;
     vec3 preExposedHdr = clamp(hdrLuminance * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
 
     imageStore(outHdrColor, pixelCoord, vec4(preExposedHdr, 1.0));

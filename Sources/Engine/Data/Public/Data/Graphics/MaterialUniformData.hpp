@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <Math/Vector3.hpp>
 #include <Math/Vector4.hpp>
 #include <cstddef>
 
@@ -30,11 +31,14 @@ namespace BetterThanNothing
 		float roughnessFactor = 1.0f;
 		float alphaCutoff = 0.5f;
 		float _pad = 0.0f;
+		alignas(16) Vector3 emissiveFactor = Vector3::Zero;
+		float _pad2 = 0.0f;
 	};
 
 	static_assert(offsetof(MaterialUniformData, baseColorFactor) == 0);
 	static_assert(offsetof(MaterialUniformData, metallicFactor) == 16);
 	static_assert(offsetof(MaterialUniformData, roughnessFactor) == 20);
 	static_assert(offsetof(MaterialUniformData, alphaCutoff) == 24);
-	static_assert(sizeof(MaterialUniformData) == 32);
+	static_assert(offsetof(MaterialUniformData, emissiveFactor) == 32);
+	static_assert(sizeof(MaterialUniformData) == 48);
 }

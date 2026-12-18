@@ -45,6 +45,28 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float aoRadius;
     float aoPower;
     float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
 } globalUniforms;
 
 layout(location = 0) in vec3 fragPosition;
@@ -63,11 +85,23 @@ layout(set = 1, binding = 3) uniform MaterialUniformBuffer {
     float roughnessFactor;
     float alphaCutoff;
     float _pad;
+    vec3 emissiveFactor;
+    float _pad2;
 } material;
 
 layout(std430, set = 2, binding = 0) readonly buffer PointLightBuffer {
     PointLightData lights[];
 } pointLights;
+
+// Per-tile light lists built by the light cull compute pass (same protocol as the
+// deferred lighting pass: high bit of a count word = tile overflowed its cap).
+layout(std430, set = 2, binding = 1) readonly buffer TileLightCountBuffer {
+    uint counts[];
+} tileLightCounts;
+
+layout(std430, set = 2, binding = 2) readonly buffer TileLightIndexBuffer {
+    uint indices[];
+} tileLightIndices;
 
 layout(set = 3, binding = 0) uniform sampler2D transmittanceLUT;
 layout(set = 3, binding = 1) uniform sampler2D irradianceLUT;
@@ -198,6 +232,20 @@ float ComputeSmoothDistanceAttenuation(float distSq, float radius) {
     return invDistSq * smoothFactor * smoothFactor;
 }
 
+vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3 V, vec3 albedo, float metallic, float roughness, vec3 F0, vec3 energyCompensation) {
+    PointLightData light = pointLights.lights[lightIndex];
+    vec3 toLight = light.position - worldPos;
+    float distSq = dot(toLight, toLight);
+    if (distSq >= light.radius * light.radius)
+        return vec3(0.0);
+
+    float dist = sqrt(max(distSq, 1e-8));
+    vec3 L = toLight / dist;
+    float luminousIntensityCd = light.luminousPowerLm / (4.0 * PI);
+    float illuminanceLux = luminousIntensityCd * ComputeSmoothDistanceAttenuation(distSq, light.radius);
+    return EvaluatePBR(N, V, L, light.color * illuminanceLux, albedo, metallic, roughness, F0, energyCompensation);
+}
+
 void main() {
     vec4 textureColor = texture(texSampler, fragTexCoord);
     vec3 albedo = pow(textureColor.rgb, vec3(2.2)) * material.baseColorFactor.rgb * fragColor;
@@ -227,18 +275,33 @@ void main() {
     vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(camR, sunDir.y), 0.0).rgb * sunHorizonFade;
     LoNits += EvaluatePBR(N, V, sunDir, globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans, albedo, metallic, roughness, F0, energyCompensation);
 
-    for (uint i = 0u; i < globalUniforms.pointLightsCount; ++i) {
-        PointLightData light = pointLights.lights[i];
-        vec3 toLight = light.position - fragPosition;
-        float distSq = dot(toLight, toLight);
-        if (distSq >= light.radius * light.radius)
-            continue;
-
-        float dist = sqrt(max(distSq, 1e-8));
-        vec3 L = toLight / dist;
-        float luminousIntensityCd = light.luminousPowerLm / (4.0 * PI);
-        float illuminanceLux = luminousIntensityCd * ComputeSmoothDistanceAttenuation(distSq, light.radius);
-        LoNits += EvaluatePBR(N, V, L, light.color * illuminanceLux, albedo, metallic, roughness, F0, energyCompensation);
+    // Point lights: per-tile culled lists when light tiling is enabled (same
+    // overflow fallback as the deferred pass: full list, no dropped lights),
+    // otherwise the full brute-force loop.
+    if ((globalUniforms.flags & (1u << 8)) != 0u && globalUniforms.tileCountX > 0u)
+    {
+        const uvec2 tile = uvec2(gl_FragCoord.xy) / max(globalUniforms.tileSizePx, 1u);
+        const uint tileIndex = tile.y * globalUniforms.tileCountX + tile.x;
+        const uint rawCount = tileLightCounts.counts[tileIndex];
+        if ((rawCount & 0x80000000u) != 0u)
+        {
+            for (uint i = 0u; i < globalUniforms.pointLightsCount; ++i)
+                LoNits += EvaluatePointLightContribution(i, fragPosition, N, V, albedo, metallic, roughness, F0, energyCompensation);
+        }
+        else
+        {
+            const uint lightCount = min(rawCount, globalUniforms.maxLightsPerTile);
+            for (uint k = 0u; k < lightCount; ++k)
+            {
+                const uint lightIndex = tileLightIndices.indices[tileIndex * globalUniforms.maxLightsPerTile + k];
+                LoNits += EvaluatePointLightContribution(lightIndex, fragPosition, N, V, albedo, metallic, roughness, F0, energyCompensation);
+            }
+        }
+    }
+    else
+    {
+        for (uint i = 0u; i < globalUniforms.pointLightsCount; ++i)
+            LoNits += EvaluatePointLightContribution(i, fragPosition, N, V, albedo, metallic, roughness, F0, energyCompensation);
     }
 
     // Irradiance Lighting (Split-Sum IBL)
@@ -250,6 +313,7 @@ void main() {
     float roughGrazingAtten = mix(1.0 - roughness * roughness, 1.0, metallic);
     vec3 specularIndirect = prefilteredNits * (F0 * envBRDF.x + envBRDF.y * roughGrazingAtten) * energyCompensation;
 
-    vec3 preExposedHdr = clamp((diffuseIndirect + specularIndirect + LoNits) * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
+    vec3 emissiveNits = material.emissiveFactor * globalUniforms.emissiveIntensity;
+    vec3 preExposedHdr = clamp((diffuseIndirect + specularIndirect + LoNits + emissiveNits) * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
     outColor = vec4(preExposedHdr, alpha);
 }

@@ -30,6 +30,11 @@ namespace BetterThanNothing
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
 
+		// The forward shader reads the per-tile light lists written by the light cull
+		// compute dispatch in the deferred lighting pass: make those writes visible
+		// to fragment-shader reads before recording any draw.
+		renderingDevice->ComputeToFragmentBarrier();
+
 		ColorAttachmentDesc colorAttachment{};
 		colorAttachment.target = ctx.hdrColor;
 		colorAttachment.loadOp = LoadOp::Load;

@@ -10,7 +10,7 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(DynamicUniformData, model) == 0);
 	static_assert(offsetof(DynamicUniformData, prevModel) == 64);
 
-	static_assert(sizeof(GlobalUniformData) == 544);
+	static_assert(sizeof(GlobalUniformData) == 576);
 	static_assert(offsetof(GlobalUniformData, viewProj) == 128);
 	static_assert(offsetof(GlobalUniformData, invViewProj) == 192);
 	static_assert(offsetof(GlobalUniformData, unjitteredViewProj) == 256);
@@ -26,6 +26,12 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(GlobalUniformData, skyLuminanceNits) == 464);
 	static_assert(offsetof(GlobalUniformData, time) == 496);
 	static_assert(offsetof(GlobalUniformData, cloudShadowStrength) == 540);
+	static_assert(offsetof(GlobalUniformData, tileCountX) == 544);
+	static_assert(offsetof(GlobalUniformData, tileCountY) == 548);
+	static_assert(offsetof(GlobalUniformData, maxLightsPerTile) == 552);
+	static_assert(offsetof(GlobalUniformData, tileSizePx) == 556);
+	static_assert(offsetof(GlobalUniformData, emissiveIntensity) == 560);
+	static_assert(offsetof(GlobalUniformData, bloomIntensity) == 564);
 
 	SUCCEED();
 }
