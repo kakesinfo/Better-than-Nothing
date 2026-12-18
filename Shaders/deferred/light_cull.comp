@@ -95,7 +95,9 @@ layout(std430, set = 1, binding = 15) buffer TileLightIndexBuffer {
 // 2-level light hierarchy v1: spatial groups built on the CPU (4x4x4 grid over
 // the uploaded lights). Group AABBs are world-space and each group owns a
 // contiguous range of the light buffer. Must match LIGHT_GROUP_COUNT on the C++
-// side and the std430 layout of LightGroupData (PointLightData.hpp).
+// side and the std430 layout of LightGroupData (PointLightData.hpp):
+// bmin @0, bmax @16, startIndex @28, count @32, stride 48 — natural std430
+// offsets (a member after a vec3 sits at its natural offset, cf. PointLightData).
 struct LightGroupData {
     vec3 bmin;
     vec3 bmax;

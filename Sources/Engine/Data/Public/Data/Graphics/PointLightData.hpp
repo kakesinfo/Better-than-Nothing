@@ -39,22 +39,20 @@ namespace BetterThanNothing
 
 	// Spatial group of point lights (2-level light hierarchy v1): a world-space
 	// AABB plus the contiguous range of lights it contains in the upload buffer.
-	// Matches the std430 layout of LightGroupData in light_cull.comp.
+	// Matches the NATURAL std430 layout of LightGroupData in light_cull.comp:
+	// after a vec3 (12 bytes) the next member sits at its natural offset, so
+	// startIndex lands at 28 (not 32) — same convention as PointLightData above.
 	struct LightGroupData
 	{
-		alignas(16) Vector3 bmin;
-		float		 _pad0 = 0.0f;
-		alignas(16) Vector3 bmax;
-		float		 _pad1 = 0.0f;
-		uint32_t	 startIndex = 0;
-		uint32_t	 count = 0;
-		uint32_t	 _pad2 = 0;
-		uint32_t	 _pad3 = 0;
+		alignas(16) Vector3 bmin;		// @0, ends at 12
+		alignas(16) Vector3 bmax;		// @16 (align 16), ends at 28
+		uint32_t	 startIndex = 0;	// @28
+		uint32_t	 count = 0;			// @32
 	};
 
 	static_assert(offsetof(LightGroupData, bmin) == 0);
 	static_assert(offsetof(LightGroupData, bmax) == 16);
-	static_assert(offsetof(LightGroupData, startIndex) == 32);
-	static_assert(offsetof(LightGroupData, count) == 36);
+	static_assert(offsetof(LightGroupData, startIndex) == 28);
+	static_assert(offsetof(LightGroupData, count) == 32);
 	static_assert(sizeof(LightGroupData) == 48);
 }
