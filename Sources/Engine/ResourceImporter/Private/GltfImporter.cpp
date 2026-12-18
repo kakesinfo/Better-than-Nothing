@@ -158,6 +158,7 @@ namespace BetterThanNothing
 			mat.id = static_cast<uint32_t>(matIdx);
 			mat.alphaMode = Internal_RetrieveAlphaMode(gltfMat.alphaMode);
 			mat.alphaCutoff = static_cast<float>(gltfMat.alphaCutoff);
+			mat.doubleSided = gltfMat.doubleSided;
 
 			if (gltfMat.pbrMetallicRoughness.baseColorFactor.size() == 4)
 			{

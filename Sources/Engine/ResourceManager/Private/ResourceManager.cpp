@@ -194,18 +194,29 @@ namespace BetterThanNothing
 		const ResourceId  diffuseId = info.diffuseTextureId != InvalidResourceId ? info.diffuseTextureId : GetDefaultTexture();
 		const ResourceId  normalId = info.normalTextureId != InvalidResourceId ? info.normalTextureId : GetDefaultNormalTexture();
 		const ResourceId  mrId = info.metallicRoughnessTextureId != InvalidResourceId ? info.metallicRoughnessTextureId : GetDefaultMetallicRoughnessTexture();
-		const std::string pipelineName = !info.pipelineName.empty()
+		std::string pipelineName = !info.pipelineName.empty()
 											 ? info.pipelineName
 											 : (info.alphaMode == EAlphaMode::Blend
 													? "Forward::Transparent"
 													: (info.alphaMode == EAlphaMode::Mask ? "GBuffer::Masked" : "GBuffer::Opaque"));
+		// glTF doubleSided materials must not be back-face culled. GBuffer::Masked,
+		// GBuffer::Grass and the terrain pipelines already use CullMode::None, so only
+		// the opaque gbuffer and forward transparent pipelines need a double-sided variant.
+		if (info.doubleSided && info.pipelineName.empty())
+		{
+			if (pipelineName == "GBuffer::Opaque")
+				pipelineName = "GBuffer::OpaqueDoubleSided";
+			else if (pipelineName == "Forward::Transparent")
+				pipelineName = "Forward::TransparentDoubleSided";
+		}
 
 		const std::string cacheKey = std::to_string(diffuseId) + "|" + std::to_string(normalId) + "|" + std::to_string(mrId) + "|" +
 									 std::to_string(static_cast<uint8_t>(info.alphaMode)) + "|" + pipelineName + "|" +
 									 std::to_string(info.baseColorFactor.GetX()) + "," + std::to_string(info.baseColorFactor.GetY()) + "," +
 									 std::to_string(info.baseColorFactor.GetZ()) + "," + std::to_string(info.baseColorFactor.GetW()) + "|" +
 									 std::to_string(info.metallicFactor) + "|" + std::to_string(info.roughnessFactor) + "|" + std::to_string(info.alphaCutoff) + "|" +
-									 std::to_string(info.emissiveFactor.GetX()) + "," + std::to_string(info.emissiveFactor.GetY()) + "," + std::to_string(info.emissiveFactor.GetZ());
+									 std::to_string(info.emissiveFactor.GetX()) + "," + std::to_string(info.emissiveFactor.GetY()) + "," + std::to_string(info.emissiveFactor.GetZ()) + "|" +
+									 (info.doubleSided ? "ds" : "ss");
 		if (const auto it = m_materialsLUT.find(cacheKey); it != m_materialsLUT.end())
 			return it->second;
 
@@ -368,6 +379,7 @@ namespace BetterThanNothing
 				matInfo.metallicFactor = importedMat.metallicFactor;
 				matInfo.roughnessFactor = importedMat.roughnessFactor;
 				matInfo.emissiveFactor = importedMat.emissiveFactor;
+			matInfo.doubleSided = importedMat.doubleSided;
 
 				if (importedMat.diffuseTexturePath.has_value())
 					matInfo.diffuseTextureId = LoadTexture(importedMat.diffuseTexturePath.value());

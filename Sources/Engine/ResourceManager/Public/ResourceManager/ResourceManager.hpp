@@ -59,6 +59,7 @@ namespace BetterThanNothing
 		EAlphaMode	alphaMode{};
 		float		alphaCutoff = 0.5f;
 		std::string pipelineName;
+		bool		doubleSided = false;
 	};
 
 	struct TerrainMaterialCreateInfo

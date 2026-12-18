@@ -145,6 +145,22 @@ namespace BetterThanNothing
 				->SetAlphaToCoverage(false);
 		});
 
+		// Double-sided variant of the forward transparent pipeline (glTF doubleSided).
+		m_resourceManager->CreatePipeline("Forward::TransparentDoubleSided", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(vertShader)
+				->AddShader(fragShader)
+				->SetPipelineLayout("Forward::PBR")
+				->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(false)
+				->SetBlendEnable(true)
+				->SetAlphaToCoverage(false)
+				->SetCullMode(CullMode::None);
+		});
+
 		const auto gbufferVert = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer.vert");
 		const auto gbufferFrag = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer.frag");
 		const std::vector<TextureFormat> gbufferFormats = {
@@ -168,6 +184,23 @@ namespace BetterThanNothing
 				->SetDepthTest(true)
 				->SetDepthWrite(true)
 				->SetCullMode(CullMode::Back);
+		});
+
+		// Double-sided variant of the opaque gbuffer pipeline (glTF doubleSided materials,
+		// e.g. the candle flames): same shaders and formats, but no back-face culling.
+		m_resourceManager->CreatePipeline("GBuffer::OpaqueDoubleSided", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(gbufferVert)
+				->AddShader(gbufferFrag)
+				->SetPipelineLayout("Forward")
+				->SetColorFormats(gbufferFormats)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetBlendEnable(false)
+				->SetAlphaToCoverage(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(true)
+				->SetCullMode(CullMode::None);
 		});
 
 		m_resourceManager->CreatePipeline("GBuffer::Masked", [&](PipelineBlueprint* blueprint) {
