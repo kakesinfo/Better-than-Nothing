@@ -89,8 +89,15 @@ namespace BetterThanNothing
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Material", materialBindings);
 
-		// Set 2: Point lights SSBO
-		m_renderingDevice->CreateDescriptorSetLayout("PointLights", DescriptorType::StorageBuffer, ShaderStageFlags::Fragment);
+		// Set 2: Point lights SSBO (binding 0) + the per-tile light lists built by the
+		// cull compute pass (bindings 1/2), so forward passes can use the same culled
+		// lists as the deferred lighting pass.
+		const std::array<DescriptorBindingDesc, 3> pointLightBindings = {{
+			{.binding = 0, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 2, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("PointLights", pointLightBindings);
 
 		// Set 3: atmosphere and split-sum IBL for forward PBR materials
 		const std::array<DescriptorBindingDesc, 4> forwardIblBindings = {{
@@ -1096,6 +1103,15 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
 		}
 
+		// Forward passes consume the same per-tile light lists through the PointLights
+		// set (bindings 1/2); write them whenever the tile buffers are (re)created.
+		for (uint32_t i = 0; i < frameCount && i < m_pointLightDescriptorSets.size(); ++i)
+		{
+			const Handle set = m_pointLightDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 1, m_tileLightCountBuffers[i], tileCountBufferSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 2, m_tileLightIndexBuffers[i], tileIndexBufferSize);
+		}
+
 		for (uint32_t p = 0; p < 2; ++p)
 		{
 			if (m_taaDescriptorSets[p].size() != frameCount)
@@ -2080,7 +2096,10 @@ namespace BetterThanNothing
 			const auto	   handle = m_pointLightBuffer.at(i);
 			constexpr auto size = MAX_LIGHT_CAPACITY * sizeof(PointLightData);
 
-			m_pointLightDescriptorSets[i] = m_renderingDevice->CreateStorageBufferDescriptorSet(handle, size, "PointLights");
+			m_pointLightDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("PointLights");
+			// Bindings 1/2 (per-tile light lists) are written in EnsureRenderTargets
+			// once the tile buffers exist.
+			m_renderingDevice->UpdateDescriptorStorageBuffer(m_pointLightDescriptorSets[i], 0, handle, size);
 		}
 
 		Logger::Log<SUCCESS>("Point light descriptor sets: ok (count: {})", m_pointLightDescriptorSets.size());

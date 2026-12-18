@@ -80,6 +80,9 @@ namespace BetterThanNothing::RenderingApi
 		void PipelineBarrier(VkPipelineStageFlags srcStageMask, VkPipelineStageFlags dstStageMask, VkDependencyFlags dependencyFlags, uint32_t memoryBarrierCount, const VkMemoryBarrier* memoryBarriers, uint32_t bufferMemoryBarrierCount, const VkBufferMemoryBarrier* bufferMemoryBarriers, uint32_t imageMemoryBarrierCount, const VkImageMemoryBarrier* imageMemoryBarriers) const;
 		void PipelineBarrier2(const VkDependencyInfo& dependencyInfo) const;
 		void ComputeBarrier() const;
+		// Makes compute-shader writes (e.g. the light cull tile lists) visible to
+		// subsequent fragment-shader reads (e.g. the forward transparent pass).
+		void ComputeToFragmentBarrier() const;
 		[[nodiscard]] static VkMemoryBarrier2 MakeComputeMemoryBarrier();
 		void BlitImage(VkImage srcImage, VkImageLayout srcImageLayout, VkImage dstImage, VkImageLayout dstImageLayout, const VkImageBlit* blit, VkFilter filter);
 		void CopyImage(VkImage srcImage, VkImageLayout srcImageLayout, VkImage dstImage, VkImageLayout dstImageLayout, const VkImageCopy& region) const;

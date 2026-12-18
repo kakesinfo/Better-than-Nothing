@@ -225,6 +225,7 @@ namespace BetterThanNothing
 		void BindComputeDescriptorSets(std::string_view layoutName, uint32_t firstSet, std::span<const Handle> sets);
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ);
 		void ComputeBarrier();
+		void ComputeToFragmentBarrier();
 		void PushComputeConstants(std::string_view layoutName, const void* data, uint32_t size);
 
 		void WaitIdle() const;
