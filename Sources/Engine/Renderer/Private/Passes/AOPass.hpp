@@ -33,6 +33,24 @@ namespace BetterThanNothing
 		uint32_t pad = 0;
 	};
 
+	// Continuous AO denoiser push constants (matches Shaders/ao/ao_denoise.comp).
+	// stepSize == 0 runs the temporal accumulation + spatial moments stage,
+	// stepSize 1/2/4 run the variance-guided A-Trous filter strides.
+	struct AODenoisePushConstants
+	{
+		int32_t	 stepSize = 0;
+		float	 depthSigma = 0.015f;
+		float	 normalSigma = 8.0f;
+		float	 variancePhi = 6.0f;
+		float	 stabilityBias = 0.05f;
+		float	 radianceClipStdK = 2.0f;
+		float	 disocclusionThreshold = 0.025f;
+		uint32_t historyValid = 0;
+	};
+
+	static_assert(sizeof(AOPushConstants) == 16);
+	static_assert(sizeof(AODenoisePushConstants) == 32);
+
 	class AOPass final : public IRenderPass
 	{
 	public:
@@ -41,5 +59,8 @@ namespace BetterThanNothing
 
 		[[nodiscard]] static EAOMode					   ResolveEffectiveMode(EAOMode requested, bool rayQuerySupported, bool hasTlas);
 		[[nodiscard]] static std::pair<uint32_t, uint32_t> ComputeDispatchGroups(uint32_t width, uint32_t height);
+
+	private:
+		EAOMode m_lastMode = EAOMode::Off;
 	};
 }

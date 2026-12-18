@@ -88,6 +88,8 @@ void main() {
 
     outAlbedo = vec4(clamp(bladeAlbedo, 0.0, 1.0), 1.0);
     outNormal = EncodeOctahedral(N);
-    outMaterial = vec4(0.0, roughness, bladeAO, 1.0);
+    // Alpha stores the shading-model tag: 0 = procedural grass, 1 = default.
+    // Grass keeps its analytical root AO but bypasses screen-space/ray-traced AO.
+    outMaterial = vec4(0.0, roughness, bladeAO, 0.0);
     outMotion = currUV - prevUV;
 }

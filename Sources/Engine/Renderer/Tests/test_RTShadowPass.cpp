@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "Passes/RTShadowPass.hpp"
+#include "Passes/FfxShadowDenoiser.hpp"
 
 using namespace BetterThanNothing;
 
@@ -19,11 +20,13 @@ TEST(RTShadowPassTest, ComputeDispatchGroupsCoversFullScreen)
 	EXPECT_EQ(gy2, 271u);
 }
 
-TEST(RTShadowPassTest, FilterStepSizesArePowersOfTwo)
+TEST(FfxShadowDenoiserTest, DispatchGroupsCoverFullScreen)
 {
-	constexpr auto steps = RTShadowPass::GetFilterStepSizes();
-	ASSERT_EQ(steps.size(), 3u);
-	EXPECT_EQ(steps[0], 1);
-	EXPECT_EQ(steps[1], 2);
-	EXPECT_EQ(steps[2], 4);
+	const auto [prepareX, prepareY] = FfxShadowDenoiser::ComputePrepareDispatchGroups(1921, 1081);
+	EXPECT_EQ(prepareX, 61u);
+	EXPECT_EQ(prepareY, 68u);
+
+	const auto [filterX, filterY] = FfxShadowDenoiser::ComputeFilterDispatchGroups(1921, 1081);
+	EXPECT_EQ(filterX, 241u);
+	EXPECT_EQ(filterY, 136u);
 }

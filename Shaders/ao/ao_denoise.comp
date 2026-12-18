@@ -1,5 +1,17 @@
 #version 460
 
+// Continuous spatio-temporal AO denoiser for RTAO / GTAO, adapted from
+// origin/test/full-pass:Shaders/ao/ao_denoise.comp.
+//
+// Raw AO stays continuous (no Bernoulli conversion): the filter propagates
+// mean+variance through RG16F targets.
+// - Pass 0 (stepSize == 0): 5x5 cross-bilateral spatial moments + temporal
+//   reprojection (depth/normal/motion) with neighborhood variance clamping.
+// - Pass 1..3 (stepSize == 1, 2, 4): variance-guided A-Trous wavelet filter.
+// The history gate combines the per-pass push constant (mode change, reset
+// requests, first frames) with the global HistoryValid flag so uninitialized
+// history is never sampled.
+
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
@@ -30,21 +42,27 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float taaBlendFactor;
 } globalUniforms;
 
-layout(set = 1, binding = 0) uniform sampler2D aoRawTex;
-layout(set = 1, binding = 1) uniform sampler2D aoHistoryTex;
+layout(push_constant) uniform AODenoisePushConstants {
+    int stepSize; // 0 = temporal accumulation + spatial moments, >0 = A-Trous stride (1, 2, 4)
+    float depthSigma;
+    float normalSigma;
+    float variancePhi;
+    float stabilityBias;
+    float radianceClipStdK;
+    float disocclusionThreshold;
+    uint historyValid;
+} push;
+
+layout(set = 1, binding = 0) uniform sampler2D rawAOTex;
+layout(set = 1, binding = 1) uniform sampler2D historyAOTex;
 layout(set = 1, binding = 2) uniform sampler2D depthTex;
 layout(set = 1, binding = 3) uniform sampler2D prevDepthTex;
 layout(set = 1, binding = 4) uniform sampler2D gbufferNormalTex;
 layout(set = 1, binding = 5) uniform sampler2D prevNormalTex;
 layout(set = 1, binding = 6) uniform sampler2D gbufferMotionTex;
-layout(set = 1, binding = 7, r16f) writeonly uniform image2D outAODenoised;
+layout(set = 1, binding = 7, rg16f) writeonly uniform image2D outAODenoised;
 
-float LinearizeDepth(float d)
-{
-    const float nearP = 0.1;
-    const float farP = 1000.0;
-    return (nearP * farP) / max(farP - d * (farP - nearP), 1e-5);
-}
+const uint FLAG_HISTORY_VALID = 1u << 3;
 
 vec3 DecodeOctahedral(vec2 e)
 {
@@ -59,73 +77,153 @@ vec3 DecodeOctahedral(vec2 e)
 
 void main()
 {
-    ivec2 pixelCoord = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 screenSize = ivec2(int(globalUniforms.screenWidth), int(globalUniforms.screenHeight));
-    if (pixelCoord.x >= screenSize.x || pixelCoord.y >= screenSize.y)
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(int(globalUniforms.screenWidth), int(globalUniforms.screenHeight));
+    if (pixel.x >= size.x || pixel.y >= size.y)
         return;
 
-    float centerDepth = texelFetch(depthTex, pixelCoord, 0).r;
+    vec2 texelSize = 1.0 / vec2(size);
+    vec2 uv = (vec2(pixel) + 0.5) * texelSize;
+    float centerDepth = textureLod(depthTex, uv, 0.0).r;
     if (centerDepth >= 1.0)
     {
-        imageStore(outAODenoised, pixelCoord, vec4(1.0, 0.0, 0.0, 0.0));
+        imageStore(outAODenoised, pixel, vec4(1.0, 0.0, 0.0, 0.0));
         return;
     }
 
-    vec3 centerNormal = DecodeOctahedral(texelFetch(gbufferNormalTex, pixelCoord, 0).rg);
-    float phiDepth = max(centerDepth * 0.02, 1e-4);
+    vec3 centerNormal = DecodeOctahedral(textureLod(gbufferNormalTex, uv, 0.0).rg);
 
-    // 5x5 spatial bilateral filter over raw AO
-    float sumAO = 0.0;
-    float sumWeight = 0.0;
-
-    for (int dy = -2; dy <= 2; ++dy)
+    // =========================================================================
+    // STAGE 1 (stepSize == 0): 5x5 bilateral spatial moments + temporal filter
+    // =========================================================================
+    if (push.stepSize <= 0)
     {
-        for (int dx = -2; dx <= 2; ++dx)
+        float rawAO = textureLod(rawAOTex, uv, 0.0).r;
+
+        float sumAO = 0.0;
+        float sumAOSq = 0.0;
+        float sumWeight = 0.0;
+        float depthThresh = max(centerDepth * max(push.depthSigma, 0.002), 1e-4);
+
+        for (int dy = -2; dy <= 2; ++dy)
         {
-            ivec2 q = clamp(pixelCoord + ivec2(dx, dy), ivec2(0), screenSize - 1);
-            float qDepth = texelFetch(depthTex, q, 0).r;
-            if (qDepth >= 1.0)
+            for (int dx = -2; dx <= 2; ++dx)
+            {
+                vec2 sUV = clamp(uv + vec2(dx, dy) * texelSize, vec2(0.0), vec2(1.0));
+                float sDepth = textureLod(depthTex, sUV, 0.0).r;
+                if (sDepth >= 1.0)
+                    continue;
+
+                vec3 sNormal = DecodeOctahedral(textureLod(gbufferNormalTex, sUV, 0.0).rg);
+                float sAO = textureLod(rawAOTex, sUV, 0.0).r;
+
+                float wSpatial = exp(-float(dx * dx + dy * dy) / 4.0);
+                float wDepth = exp(-abs(sDepth - centerDepth) / depthThresh);
+                float wNormal = pow(max(dot(centerNormal, sNormal), 0.0), max(push.normalSigma, 1.0));
+                float w = wSpatial * wDepth * wNormal;
+
+                sumAO += sAO * w;
+                sumAOSq += (sAO * sAO) * w;
+                sumWeight += w;
+            }
+        }
+
+        float spatialMean = (sumWeight > 1e-5) ? (sumAO / sumWeight) : rawAO;
+        float spatialVar = (sumWeight > 1e-5) ? max(sumAOSq / sumWeight - spatialMean * spatialMean, 0.0) : 0.05;
+        float spatialStd = sqrt(spatialVar);
+
+        float meanAO = spatialMean;
+        float varianceAO = spatialVar;
+
+        // Temporal accumulation with depth + normal disocclusion check and
+        // neighborhood variance clamping of the reprojected history.
+        if (push.historyValid != 0u && (globalUniforms.flags & FLAG_HISTORY_VALID) != 0u)
+        {
+            vec2 motion = textureLod(gbufferMotionTex, uv, 0.0).rg;
+            vec2 prevUV = uv - motion;
+            if (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0)
+            {
+                float prevDepth = textureLod(prevDepthTex, prevUV, 0.0).r;
+                vec3 prevNormal = DecodeOctahedral(textureLod(prevNormalTex, prevUV, 0.0).rg);
+
+                float disocclThresh = max(push.disocclusionThreshold, 0.001);
+                float depthDiff = abs(centerDepth - prevDepth) / max(1e-4, centerDepth * disocclThresh);
+                if (prevDepth < 1.0 && depthDiff < 1.0 && dot(centerNormal, prevNormal) > 0.7)
+                {
+                    vec2 hist = textureLod(historyAOTex, prevUV, 0.0).rg;
+                    float clipK = max(push.radianceClipStdK, 0.25);
+                    float clampRadius = max(spatialStd * clipK, 0.10);
+                    float clampedHist = clamp(hist.r, spatialMean - clampRadius, spatialMean + clampRadius);
+
+                    float alpha = clamp(push.stabilityBias, 0.01, 0.95);
+                    meanAO = mix(clampedHist, spatialMean, alpha);
+                    float instVar = (rawAO - meanAO) * (rawAO - meanAO);
+                    varianceAO = mix(hist.g, max(instVar, spatialVar * 0.5), alpha);
+                }
+            }
+        }
+
+        imageStore(outAODenoised, pixel, vec4(clamp(meanAO, 0.0, 1.0), max(varianceAO, 0.0), 0.0, 0.0));
+        return;
+    }
+
+    // =========================================================================
+    // STAGE 2 (stepSize == 1, 2, 4): variance-guided A-Trous wavelet filter
+    // =========================================================================
+    vec2 centerAO = textureLod(rawAOTex, uv, 0.0).rg;
+
+    // 3x3 smoothed local variance estimate
+    float filteredVar = 0.0;
+    const float varKernel[3] = float[3](0.25, 0.5, 0.25);
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            vec2 sUV = clamp(uv + vec2(dx, dy) * texelSize, vec2(0.0), vec2(1.0));
+            filteredVar += textureLod(rawAOTex, sUV, 0.0).g * varKernel[dx + 1] * varKernel[dy + 1];
+        }
+    }
+
+    float sigmaAO = max(push.variancePhi * sqrt(max(filteredVar, 0.0)), 0.06);
+    float depthThresh = max(centerDepth * push.depthSigma, 1e-4);
+
+    const float kernel[3] = float[3](0.25, 0.5, 0.25);
+    const float centerWeight = kernel[1] * kernel[1];
+    float sumMean = centerAO.r * centerWeight;
+    float sumVar = centerAO.g * centerWeight * centerWeight;
+    float sumWeight = centerWeight;
+
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            if (dx == 0 && dy == 0)
                 continue;
 
-            float qAO = texelFetch(aoRawTex, q, 0).r;
-            vec3 qNormal = DecodeOctahedral(texelFetch(gbufferNormalTex, q, 0).rg);
+            vec2 sampleUV = uv + vec2(dx * push.stepSize, dy * push.stepSize) * texelSize;
+            if (sampleUV.x < 0.0 || sampleUV.x > 1.0 || sampleUV.y < 0.0 || sampleUV.y > 1.0)
+                continue;
 
-            float wSpatial = exp(-float(dx * dx + dy * dy) / 4.5);
-            float wDepth = exp(-abs(centerDepth - qDepth) / phiDepth);
-            float wNormal = pow(max(0.0, dot(centerNormal, qNormal)), 16.0);
-            float w = wSpatial * wDepth * wNormal;
+            float sampleDepth = textureLod(depthTex, sampleUV, 0.0).r;
+            if (sampleDepth >= 1.0)
+                continue;
 
-            sumAO += qAO * w;
+            vec3 sampleNormal = DecodeOctahedral(textureLod(gbufferNormalTex, sampleUV, 0.0).rg);
+            vec2 sampleAO = textureLod(rawAOTex, sampleUV, 0.0).rg;
+
+            float wDepth = exp(-abs(sampleDepth - centerDepth) / depthThresh);
+            float wNormal = pow(max(dot(centerNormal, sampleNormal), 0.0), push.normalSigma);
+            float wAO = exp(-abs(sampleAO.r - centerAO.r) / sigmaAO);
+            float wSpatial = kernel[dx + 1] * kernel[dy + 1];
+
+            float w = wSpatial * wDepth * wNormal * wAO;
+            sumMean += sampleAO.r * w;
+            sumVar += sampleAO.g * w * w;
             sumWeight += w;
         }
     }
 
-    float spatialAO = (sumWeight > 1e-5) ? (sumAO / sumWeight) : texelFetch(aoRawTex, pixelCoord, 0).r;
-
-    // Temporal reprojection with depth + normal rejection
-    vec2 uv = (vec2(pixelCoord) + 0.5) / vec2(screenSize);
-    vec2 motion = texelFetch(gbufferMotionTex, pixelCoord, 0).rg;
-    vec2 prevUv = uv - motion;
-
-    bool validHistory = (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0 && globalUniforms.frameIndex > 0u);
-    float finalAO = spatialAO;
-
-    if (validHistory)
-    {
-        float prevDepth = textureLod(prevDepthTex, prevUv, 0.0).r;
-        vec3 prevNormal = DecodeOctahedral(textureLod(prevNormalTex, prevUv, 0.0).rg);
-
-        float linCurr = LinearizeDepth(centerDepth);
-        float linPrev = LinearizeDepth(prevDepth);
-        float relDepthDiff = abs(linCurr - linPrev) / max(linCurr, 0.1);
-        float normalDot = dot(centerNormal, prevNormal);
-
-        if (prevDepth < 1.0 && relDepthDiff <= 0.08 && normalDot >= 0.92)
-        {
-            float histAO = textureLod(aoHistoryTex, prevUv, 0.0).r;
-            finalAO = mix(histAO, spatialAO, 0.20);
-        }
-    }
-
-    imageStore(outAODenoised, pixelCoord, vec4(clamp(finalAO, 0.0, 1.0), 0.0, 0.0, 0.0));
+    float outMean = sumMean / sumWeight;
+    float outVar = sumVar / (sumWeight * sumWeight);
+    imageStore(outAODenoised, pixel, vec4(clamp(outMean, 0.0, 1.0), max(outVar, 0.0), 0.0, 0.0));
 }

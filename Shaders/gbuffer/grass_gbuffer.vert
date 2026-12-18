@@ -51,7 +51,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float grassWindStrength;
     float grassWindSpeed;
     float grassFadeDistance;
-    float _padGrass;
+    float deltaTime;
 } globalUniforms;
 
 layout(push_constant) uniform PushConstants {
@@ -106,7 +106,7 @@ void main() {
     float distScale = 1.0 - smoothstep(fadeStart, fadeEnd, distToCam);
 
     vec3 currWind = EvaluateWindOffset(baseWorld.xz, h, stiffness, phase, globalUniforms.time);
-    vec3 prevWind = EvaluateWindOffset(prevBaseWorld.xz, h, stiffness, phase, globalUniforms.time - 0.0166);
+    vec3 prevWind = EvaluateWindOffset(prevBaseWorld.xz, h, stiffness, phase, globalUniforms.time - globalUniforms.deltaTime);
 
     // Collapse blade height toward root when fading out at distance
     float verticalCollapse = (1.0 - distScale) * h * 0.55;

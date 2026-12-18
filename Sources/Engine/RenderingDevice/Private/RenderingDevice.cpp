@@ -406,7 +406,9 @@ namespace BetterThanNothing
 
 		const auto					   commandBuffer = m_self->commandBuffers.at(m_currentFrameIndex)->Handle();
 		const VkSemaphore			   waitSemaphores[] = {m_self->imageAvailableSemaphores.at(m_currentFrameIndex)->Handle()};
-		constexpr VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+		// The acquire semaphore also guards the swapchain image layout transitions
+		// recorded throughout the frame, not only the final color attachment write.
+		constexpr VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
 		const VkSemaphore			   signalSemaphores[] = {m_self->swapChain->GetImageFinishedSemaphore(imageIndex)};
 
 		VkSubmitInfo submitInfo{};

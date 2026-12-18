@@ -32,6 +32,32 @@ namespace BetterThanNothing
 	class Scene;
 	class Editor;
 
+	struct FfxShadowDenoiserResources
+	{
+		Handle input{};
+		Handle output{};
+		Handle scratch[2]{};
+		Handle moments[2]{};
+		Handle tileMaskBuffer{};
+		Handle tileMetaBuffer{};
+		Handle prepareDescriptorSet{};
+		Handle classifyDescriptorSets[2]{};
+		Handle filterDescriptorSets[3]{};
+	};
+
+	// Continuous AO denoiser resources (mean+variance spatio-temporal filter,
+	// see Shaders/ao/ao_denoise.comp). Unlike the FFX shadow denoiser, raw AO
+	// stays continuous: input is R16F, every other target is RG16F (mean+variance).
+	struct AODenoiserResources
+	{
+		Handle input{}; // Raw continuous AO written by the RTAO/GTAO passes (R16F)
+		Handle output{}; // Final denoised AO sampled by deferred lighting (RG16F)
+		Handle scratch[2]{}; // Ping-pong mean+variance targets for the A-Trous passes (RG16F)
+		Handle history{}; // Temporal mean+variance history (RG16F)
+		Handle temporalDescriptorSet{};
+		Handle filterDescriptorSets[3]{}; // One set per A-Trous step (1, 2, 4)
+	};
+
 	struct RenderPassContext
 	{
 		RenderingDevice* renderingDevice = nullptr;
@@ -40,6 +66,7 @@ namespace BetterThanNothing
 		Scene*			 scene = nullptr;
 
 		uint32_t frameIndex = 0;
+		uint32_t temporalFrameIndex = 0;
 		uint32_t swapChainImageIndex = 0;
 		uint32_t viewportWidth = 0;
 		uint32_t viewportHeight = 0;
@@ -58,18 +85,11 @@ namespace BetterThanNothing
 		Handle waterDepthCopy{};
 		Handle taaHistoryRead{};
 		Handle taaResolved{};
-		Handle rtShadowRaw{};
-		Handle rtShadowPing{};
-		Handle rtShadowPong{};
-		Handle rtShadowDenoised{};
-		Handle rtShadowMomentsRead{};
-		Handle rtShadowMomentsWrite{};
-		Handle sssTarget{};
+		FfxShadowDenoiserResources rtShadowDenoiser{};
+		Handle					 sssOutput{};
+		AODenoiserResources		 aoDenoiser{};
 		Handle aoRaw{};
 		Handle aoDenoised{};
-		Handle aoHistory{};
-		Handle rtShadowTileMaskBuffer{};
-		Handle rtShadowTileMetaBuffer{};
 		Handle topLevelAS{};
 		Handle transmittanceLUT{};
 		Handle multiScatteringLUT{};
@@ -85,12 +105,9 @@ namespace BetterThanNothing
 		Handle rcasDescriptorSet{};
 		Handle linearClampSampler{};
 		Handle rtShadowTraceDescriptorSet{};
-		Handle rtShadowClassifyDescriptorSet{};
-		Handle rtShadowFilterDescriptorSets[3]{};
 		Handle sssDescriptorSet{};
 		Handle rtaoDescriptorSet{};
 		Handle gtaoDescriptorSet{};
-		Handle aoDenoiseDescriptorSet{};
 		Handle skyBrdfDescriptorSet{};
 		Handle skyTransmittanceDescriptorSet{};
 		Handle skyMultiScatteringDescriptorSet{};
@@ -100,7 +117,13 @@ namespace BetterThanNothing
 		Handle skyRenderDescriptorSet{};
 
 		Matrix4 unjitteredViewProj = Matrix4::Identity;
+		Matrix4 projection = Matrix4::Identity;
+		Matrix4 inverseProjection = Matrix4::Identity;
+		Matrix4 inverseViewProj = Matrix4::Identity;
+		Matrix4 previousView = Matrix4::Identity;
+		Vector3 cameraPosition{};
 		Vector3 lightDirection{0.0f, -1.0f, 0.0f};
+		bool	resetShadowHistory = false;
 
 		DrawStream* opaqueStream = nullptr;
 		DrawStream* transparentStream = nullptr;

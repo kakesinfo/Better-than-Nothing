@@ -27,9 +27,117 @@
 #include <glslang/Public/resource_limits_c.h>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 namespace BetterThanNothing
 {
+	namespace
+	{
+		struct ShaderIncludeResult
+		{
+			glsl_include_result_t result{};
+			std::string			  name;
+			std::string			  data;
+		};
+
+		struct ShaderIncludeContext
+		{
+			std::filesystem::path mainPath;
+			std::filesystem::path projectRoot;
+			std::unordered_map<glsl_include_result_t*, std::unique_ptr<ShaderIncludeResult>> allocations;
+		};
+
+		glsl_include_result_t* Internal_ReadShaderInclude(
+			void* context,
+			const char* headerName,
+			const char* includerName,
+			const size_t includeDepth)
+		{
+			if (!context || !headerName || includeDepth > 32u)
+				return nullptr;
+
+			auto& includeContext = *static_cast<ShaderIncludeContext*>(context);
+			const std::filesystem::path header(headerName);
+			std::filesystem::path		  resolvedPath;
+			std::error_code				  ec;
+
+			auto tryPath = [&](const std::filesystem::path& candidate) {
+				if (resolvedPath.empty() && std::filesystem::is_regular_file(candidate, ec))
+					resolvedPath = std::filesystem::weakly_canonical(candidate, ec);
+			};
+
+			if (header.is_absolute())
+			{
+				tryPath(header);
+			}
+			else
+			{
+				const std::filesystem::path includer = (includerName && *includerName)
+					? std::filesystem::path(includerName)
+					: includeContext.mainPath;
+				tryPath(includer.parent_path() / header);
+				tryPath(includeContext.projectRoot / header);
+				tryPath(includeContext.projectRoot / "ThirdParty/fidelityfx/gpu" / header);
+			}
+
+			if (resolvedPath.empty())
+				return nullptr;
+
+			std::ifstream file(resolvedPath, std::ios::ate | std::ios::binary);
+			if (!file.is_open())
+				return nullptr;
+
+			const std::streampos endPos = file.tellg();
+			if (endPos < 0)
+				return nullptr;
+
+			auto output = std::make_unique<ShaderIncludeResult>();
+			output->name = resolvedPath.string();
+			output->data.resize(static_cast<size_t>(endPos));
+			file.seekg(0, std::ios::beg);
+			if (!output->data.empty())
+				file.read(output->data.data(), static_cast<std::streamsize>(output->data.size()));
+			if (!file)
+				return nullptr;
+
+			output->result.header_name = output->name.c_str();
+			output->result.header_data = output->data.c_str();
+			output->result.header_length = output->data.size();
+			glsl_include_result_t* result = &output->result;
+			includeContext.allocations.emplace(result, std::move(output));
+			return result;
+		}
+
+		glsl_include_result_t* Internal_IncludeLocal(
+			void* context,
+			const char* headerName,
+			const char* includerName,
+			const size_t includeDepth)
+		{
+			return Internal_ReadShaderInclude(context, headerName, includerName, includeDepth);
+		}
+
+		glsl_include_result_t* Internal_IncludeSystem(
+			void* context,
+			const char* headerName,
+			const char* includerName,
+			const size_t includeDepth)
+		{
+			return Internal_ReadShaderInclude(context, headerName, includerName, includeDepth);
+		}
+
+		int Internal_FreeShaderInclude(void* context, glsl_include_result_t* result)
+		{
+			if (context && result)
+			{
+				auto& includeContext = *static_cast<ShaderIncludeContext*>(context);
+				if (const auto it = includeContext.allocations.find(result); it != includeContext.allocations.end())
+					includeContext.allocations.erase(it);
+			}
+			return 0;
+		}
+	}
+
 	static EShaderType Internal_GetShaderType(const std::string& path)
 	{
 		const std::string ext = std::filesystem::path(path).extension().string();
@@ -86,6 +194,10 @@ namespace BetterThanNothing
 		file.close();
 
 		const EShaderType shaderType = Internal_GetShaderType(input);
+		ShaderIncludeContext includeContext{
+			.mainPath = std::filesystem::path(resolvedPath),
+			.projectRoot = std::filesystem::path(AssetPath::GetProjectRoot()),
+		};
 
 		const glslang_input_t glslInput = {
 			.language = GLSLANG_SOURCE_GLSL,
@@ -101,8 +213,12 @@ namespace BetterThanNothing
 			.forward_compatible = false,
 			.messages = GLSLANG_MSG_DEFAULT_BIT,
 			.resource = glslang_default_resource(),
-			.callbacks = {},
-			.callbacks_ctx = nullptr,
+			.callbacks = {
+				.include_system = Internal_IncludeSystem,
+				.include_local = Internal_IncludeLocal,
+				.free_include_result = Internal_FreeShaderInclude,
+			},
+			.callbacks_ctx = &includeContext,
 		};
 
 		using ShaderPtr = std::unique_ptr<glslang_shader_t, decltype(&glslang_shader_delete)>;

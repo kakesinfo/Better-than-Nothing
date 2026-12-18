@@ -1,0 +1,99 @@
+#version 450
+
+// Resource adapter for the official AMD FidelityFX Shadow Denoiser.
+// Packs one visibility sample per pixel into AMD's 8x4 lit-pixel bitmasks.
+// The optional stochastic mode converts a continuous visibility input to a
+// Bernoulli sample; the current ray-traced shadow path supplies binary visibility.
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D inputVisibility;
+layout(std430, set = 0, binding = 1) writeonly buffer TileMaskBuffer
+{
+    uint tileMasks[];
+};
+layout(set = 0, binding = 2, rg16f) writeonly uniform image2D scratch0;
+layout(set = 0, binding = 3, rg16f) writeonly uniform image2D scratch1;
+layout(set = 0, binding = 4, rgba16f) writeonly uniform image2D moments0;
+layout(set = 0, binding = 5, rgba16f) writeonly uniform image2D moments1;
+layout(set = 0, binding = 6, rg16f) writeonly uniform image2D outputVisibility;
+
+layout(push_constant) uniform FfxShadowsPrepareConstants
+{
+    uvec2 bufferDimensions;
+    uint frameIndex;
+    uint stochasticInput;
+    uint resetHistory;
+    uint copyInputToOutput;
+} pc;
+
+shared uint s_tileMask;
+
+float InterleavedGradientNoise(vec2 pixelCoord, uint frame)
+{
+    const vec2 p = pixelCoord + vec2(float(frame & 63u) * 5.588238 + 17.0);
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+void main()
+{
+    const ivec2 dimensions = ivec2(pc.bufferDimensions);
+    const ivec2 tileDimensions = (dimensions + ivec2(7, 3)) / ivec2(8, 4);
+    const ivec2 baseTile = ivec2(gl_WorkGroupID.xy) * 4;
+
+    // Match AMD's prepare dispatch: one 8x4 workgroup handles a 4x4
+    // array of 8x4 tiles instead of launching one workgroup per tile.
+    for (int tileY = 0; tileY < 4; ++tileY)
+    {
+        for (int tileX = 0; tileX < 4; ++tileX)
+        {
+            const ivec2 tile = baseTile + ivec2(tileX, tileY);
+            // This condition is uniform across the workgroup, so all
+            // barriers below remain balanced at the screen edges.
+            if (tile.x >= tileDimensions.x || tile.y >= tileDimensions.y)
+                continue;
+
+            if (gl_LocalInvocationIndex == 0u)
+                s_tileMask = 0u;
+            barrier();
+
+            const ivec2 pixel = tile * ivec2(8, 4) + ivec2(gl_LocalInvocationID.xy);
+            const bool inBounds = all(lessThan(pixel, dimensions));
+
+            float visibility = 0.0;
+            if (inBounds)
+                visibility = clamp(texelFetch(inputVisibility, pixel, 0).r, 0.0, 1.0);
+
+            if (inBounds && pc.resetHistory != 0u)
+            {
+                imageStore(scratch0, pixel, vec4(0.0));
+                imageStore(scratch1, pixel, vec4(0.0));
+                imageStore(moments0, pixel, vec4(0.0));
+                imageStore(moments1, pixel, vec4(0.0));
+            }
+
+            if (inBounds && pc.copyInputToOutput != 0u)
+                imageStore(outputVisibility, pixel, vec4(visibility, 0.0, 0.0, 0.0));
+
+            if (inBounds && pc.copyInputToOutput == 0u)
+            {
+                const bool lit = pc.stochasticInput != 0u
+                    ? visibility > InterleavedGradientNoise(vec2(pixel), pc.frameIndex)
+                    : visibility >= 0.5;
+                if (lit)
+                {
+                    const uint lane = gl_LocalInvocationID.y * 8u + gl_LocalInvocationID.x;
+                    atomicOr(s_tileMask, 1u << lane);
+                }
+            }
+
+            barrier();
+            if (gl_LocalInvocationIndex == 0u && pc.copyInputToOutput == 0u)
+            {
+                const uint tileIndex = uint(tile.y * tileDimensions.x + tile.x);
+                tileMasks[tileIndex] = s_tileMask;
+            }
+            barrier();
+        }
+    }
+}

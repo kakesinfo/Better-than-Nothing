@@ -19,7 +19,6 @@
 #pragma once
 
 #include <Renderer/RenderPass.hpp>
-#include <array>
 #include <cstdint>
 #include <utility>
 
@@ -40,6 +39,8 @@ namespace BetterThanNothing
 		void						   Execute(RenderPassContext& ctx) override;
 
 		[[nodiscard]] static std::pair<uint32_t, uint32_t> ComputeDispatchGroups(uint32_t width, uint32_t height);
-		[[nodiscard]] static constexpr std::array<int32_t, 3> GetFilterStepSizes() { return {1, 2, 4}; }
+
+	private:
+		bool m_wasActive = false;
 	};
 }

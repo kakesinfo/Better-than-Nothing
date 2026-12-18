@@ -27,3 +27,25 @@ TEST(AOPassTest, ComputeDispatchGroupsCoversFullScreen)
 	EXPECT_EQ(gx2, 241u);
 	EXPECT_EQ(gy2, 136u);
 }
+
+TEST(AOPassTest, DenoisePushConstantsMatchShaderLayout)
+{
+	// Must stay in sync with the push_constant block of Shaders/ao/ao_denoise.comp:
+	// stepSize, depthSigma, normalSigma, variancePhi, stabilityBias,
+	// radianceClipStdK, disocclusionThreshold, historyValid (8 x 4 bytes).
+	EXPECT_EQ(sizeof(AODenoisePushConstants), 32u);
+	EXPECT_EQ(offsetof(AODenoisePushConstants, stepSize), 0u);
+	EXPECT_EQ(offsetof(AODenoisePushConstants, depthSigma), 4u);
+	EXPECT_EQ(offsetof(AODenoisePushConstants, normalSigma), 8u);
+	EXPECT_EQ(offsetof(AODenoisePushConstants, variancePhi), 12u);
+	EXPECT_EQ(offsetof(AODenoisePushConstants, stabilityBias), 16u);
+	EXPECT_EQ(offsetof(AODenoisePushConstants, radianceClipStdK), 20u);
+	EXPECT_EQ(offsetof(AODenoisePushConstants, disocclusionThreshold), 24u);
+	EXPECT_EQ(offsetof(AODenoisePushConstants, historyValid), 28u);
+
+	const AODenoisePushConstants defaults{};
+	EXPECT_EQ(defaults.stepSize, 0);
+	EXPECT_EQ(defaults.historyValid, 0u);
+	EXPECT_GT(defaults.depthSigma, 0.0f);
+	EXPECT_GT(defaults.normalSigma, 0.0f);
+}

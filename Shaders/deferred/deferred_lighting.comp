@@ -276,6 +276,10 @@ void main()
     float sssVisibility = ((globalUniforms.flags & (1u << 5)) != 0u) ? textureLod(sssTex, uv, 0.0).r : 1.0;
     float combinedShadow = min(shadowVisibility, sssVisibility);
     float aoSample = ((globalUniforms.flags & (1u << 4)) != 0u) ? textureLod(aoDenoisedTex, uv, 0.0).r : 1.0;
+    // Procedural grass is animated per-vertex and is not in the RT TLAS.
+    // Its analytical bladeAO is stable; screen-space/ray-traced AO is not.
+    if (matData.a < 0.5)
+        aoSample = 1.0;
     float combinedAO = min(ao, aoSample);
 
     vec3 worldPos = (depth < 1.0) ? ReconstructWorldPos(uv, depth, globalUniforms.invViewProj) : vec3(0.0);

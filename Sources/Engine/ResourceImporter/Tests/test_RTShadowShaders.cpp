@@ -12,6 +12,14 @@ TEST(RTShadowShadersTest, CompileRTShadowsComputeShader)
 	EXPECT_FALSE(comp.spirv.empty());
 }
 
+TEST(RTShadowShadersTest, CompileFFXPrepareComputeShader)
+{
+	ResourceImporter	 importer;
+	const ImportedShader comp = importer.ImportShader(AssetPath::Resolve("Shaders/rtshadows/ffx_shadows_prepare.comp"));
+	EXPECT_EQ(comp.type, EShaderType::Compute);
+	EXPECT_FALSE(comp.spirv.empty());
+}
+
 TEST(RTShadowShadersTest, CompileFFXTileClassificationComputeShader)
 {
 	ResourceImporter	 importer;

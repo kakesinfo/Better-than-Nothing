@@ -142,9 +142,8 @@ namespace BetterThanNothing
 	void ScreenSpaceShadowPass::Execute(RenderPassContext& ctx)
 	{
 		const auto& settings = RenderSettings::Get();
-		if (!settings.enableScreenSpaceShadows || !ctx.renderingDevice || !ctx.sssTarget.IsValid() || !ctx.sssDescriptorSet.IsValid())
-			return;
-		if (ctx.viewportWidth == 0 || ctx.viewportHeight == 0)
+		if (!settings.enableScreenSpaceShadows || !ctx.renderingDevice || !ctx.sssOutput.IsValid() ||
+			!ctx.sssDescriptorSet.IsValid() || ctx.viewportWidth == 0 || ctx.viewportHeight == 0)
 			return;
 
 		const Vector3		  sunDir = -ctx.lightDirection;
@@ -154,7 +153,7 @@ namespace BetterThanNothing
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
 		renderingDevice->TransitionTexture(ctx.depthTarget, ImageLayout::ShaderReadOnly);
-		renderingDevice->TransitionTexture(ctx.sssTarget, ImageLayout::General);
+		renderingDevice->TransitionTexture(ctx.sssOutput, ImageLayout::General);
 
 		const PipelineResourceCache* pipeline = ctx.resourceManager->GetPipelineData("SSS::Bend");
 		renderingDevice->BindComputePipeline(pipeline->pipeline);
@@ -205,6 +204,6 @@ namespace BetterThanNothing
 		}
 
 		renderingDevice->ComputeBarrier();
-		renderingDevice->TransitionTexture(ctx.sssTarget, ImageLayout::ShaderReadOnly);
+		renderingDevice->TransitionTexture(ctx.sssOutput, ImageLayout::ShaderReadOnly);
 	}
 }

@@ -35,6 +35,7 @@ layout(set = 1, binding = 0) uniform sampler2D depthTex;
 layout(set = 1, binding = 1) uniform sampler2D gbufferNormalTex;
 layout(set = 1, binding = 2) uniform accelerationStructureEXT topLevelAS;
 layout(set = 1, binding = 3, r16f) writeonly uniform image2D outAORaw;
+layout(set = 1, binding = 4) uniform sampler2D gbufferMaterialTex;
 
 layout(push_constant) uniform AOPushConstants {
     float aoRadius;
@@ -63,10 +64,28 @@ vec3 ReconstructWorldPos(vec2 uv, float depth, mat4 invViewProj)
     return worldPos.xyz / worldPos.w;
 }
 
-float InterleavedGradientNoise(vec2 pixelCoord, uint frame)
+uvec2 Pcg2d(uvec2 v)
 {
-    vec2 p = pixelCoord + float(frame & 63u) * 5.588238;
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v = v ^ (v >> 16u);
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v = v ^ (v >> 16u);
+    return v;
+}
+
+vec2 SampleRandom2D(uvec2 pixelCoord, uint frame)
+{
+    // Per-pixel Cranley-Patterson rotation with the 2D R2 low-discrepancy
+    // sequence in exact 32-bit fixed-point arithmetic (uniform 2D hemisphere
+    // coverage with no 64-frame wraparound discontinuity).
+    // 0xC13FA9A9u = round(2^32 / g), 0x91E10DA5u = round(2^32 / g^2), g = 1.32471795724...
+    uvec2 h = Pcg2d(pixelCoord);
+    uvec2 r2 = uvec2(frame * 0xC13FA9A9u, frame * 0x91E10DA5u);
+    uvec2 bits = h + r2;
+    return vec2(bits >> 8u) * (1.0 / 16777216.0);
 }
 
 void BuildOrthonormalBasis(vec3 n, out vec3 tangent, out vec3 bitangent)
@@ -100,6 +119,14 @@ void main()
         return;
     }
 
+    // Grass uses its analytical root AO and is excluded from the TLAS.
+    // Skipping it also avoids temporal noise from per-vertex wind motion.
+    if (texelFetch(gbufferMaterialTex, pixelCoord, 0).a < 0.5)
+    {
+        imageStore(outAORaw, pixelCoord, vec4(1.0, 0.0, 0.0, 0.0));
+        return;
+    }
+
     vec2 uv = (vec2(pixelCoord) + 0.5) / vec2(screenSize);
     vec3 worldPos = ReconstructWorldPos(uv, depth, globalUniforms.invViewProj);
 
@@ -114,36 +141,43 @@ void main()
     vec3 tangent, bitangent;
     BuildOrthonormalBasis(N, tangent, bitangent);
 
-    float u1 = InterleavedGradientNoise(vec2(pixelCoord), globalUniforms.frameIndex);
-    float u2 = InterleavedGradientNoise(vec2(pixelCoord) + vec2(17.0, 31.0), globalUniforms.frameIndex + 1u);
-    vec3 localDir = SampleCosineHemisphere(vec2(u1, u2));
-    vec3 rayDir = normalize(tangent * localDir.x + bitangent * localDir.y + N * localDir.z);
-
+    vec2 u = SampleRandom2D(uvec2(pixelCoord), pc.frameIndex);
     float bias = max(0.005, distToCam * 0.0005);
     vec3 rayOrigin = worldPos + N * bias;
 
-    rayQueryEXT rayQuery;
-    rayQueryInitializeEXT(
-        rayQuery,
-        topLevelAS,
-        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-        0xFFu,
-        rayOrigin,
-        0.001,
-        rayDir,
-        pc.aoRadius
-    );
-
-    while (rayQueryProceedEXT(rayQuery)) {}
-
-    float ao = 1.0;
-    if (rayQueryGetIntersectionTypeEXT(rayQuery, true) != gl_RayQueryCommittedIntersectionNoneEXT)
+    float aoSum = 0.0;
+    for (int i = 0; i < 2; ++i)
     {
-        float tHit = rayQueryGetIntersectionTEXT(rayQuery, true);
-        float normDist = clamp(tHit / max(pc.aoRadius, 1e-4), 0.0, 1.0);
-        float occ = 1.0 - normDist * normDist;
-        ao = clamp(1.0 - occ * pc.aoStrength, 0.0, 1.0);
+        vec2 ui = (i == 0)
+            ? vec2(u.x * 0.5, u.y)
+            : vec2(0.5 + u.x * 0.5, fract(u.y + 0.5));
+        vec3 localDir = SampleCosineHemisphere(ui);
+        vec3 rayDir = normalize(tangent * localDir.x + bitangent * localDir.y + N * localDir.z);
+
+        rayQueryEXT rayQuery;
+        rayQueryInitializeEXT(
+            rayQuery,
+            topLevelAS,
+            gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
+            0xFFu,
+            rayOrigin,
+            0.001,
+            rayDir,
+            pc.aoRadius
+        );
+
+        while (rayQueryProceedEXT(rayQuery)) {}
+
+        float aoSample = 1.0;
+        if (rayQueryGetIntersectionTypeEXT(rayQuery, true) != gl_RayQueryCommittedIntersectionNoneEXT)
+        {
+            float tHit = rayQueryGetIntersectionTEXT(rayQuery, true);
+            float normDist = clamp(tHit / max(pc.aoRadius, 1e-4), 0.0, 1.0);
+            float occ = 1.0 - normDist * normDist;
+            aoSample = clamp(1.0 - occ * pc.aoStrength, 0.0, 1.0);
+        }
+        aoSum += aoSample;
     }
 
-    imageStore(outAORaw, pixelCoord, vec4(ao, 0.0, 0.0, 0.0));
+    imageStore(outAORaw, pixelCoord, vec4(aoSum * 0.5, 0.0, 0.0, 0.0));
 }

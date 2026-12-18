@@ -20,6 +20,7 @@
 #include "Renderer/RenderSettings.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
+#include "Passes/FfxShadowDenoiser.hpp"
 #include "Passes/AOPass.hpp"
 #include "Passes/EditorPass.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
@@ -300,12 +301,11 @@ namespace BetterThanNothing
 		// RT Shadow Trace
 		if (m_renderingDevice->IsRayQuerySupported())
 		{
-			const std::array<DescriptorBindingDesc, 5> rtShadowTraceBindings = {{
+			const std::array<DescriptorBindingDesc, 4> rtShadowTraceBindings = {{
 				{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 				{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 				{.binding = 2, .type = DescriptorType::AccelerationStructure, .count = 1, .stages = ShaderStageFlags::Compute},
 				{.binding = 3, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
-				{.binding = 4, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			}};
 			m_renderingDevice->CreateDescriptorSetLayout("RTShadow::Trace", rtShadowTraceBindings);
 			m_renderingDevice->CreatePipelineLayout("RTShadow::Trace", [&](PipelineLayoutBlueprint* blueprint) {
@@ -317,44 +317,64 @@ namespace BetterThanNothing
 			m_resourceManager->CreateComputePipeline("RTShadow::Trace", rtShadowTraceComp, "RTShadow::Trace");
 		}
 
-		// FFX Shadows Tile Classification
-		const std::array<DescriptorBindingDesc, 11> rtShadowClassifyBindings = {{
+		// Official AMD FidelityFX Shadow Denoiser (SDK 1.1.4 GPU algorithms).
+		const std::array<DescriptorBindingDesc, 7> ffxPrepareBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 4, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 5, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 6, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("FfxShadows::Prepare", ffxPrepareBindings);
+		m_renderingDevice->CreatePipelineLayout("FfxShadows::Prepare", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("FfxShadows::Prepare");
+			blueprint->AddPushConstant<FfxShadowsPreparePushConstants>(EShaderType::Compute);
+		});
+		m_resourceManager->CreateComputePipeline(
+			"FfxShadows::Prepare",
+			m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_prepare.comp"),
+			"FfxShadows::Prepare");
+
+		const std::array<DescriptorBindingDesc, 10> ffxClassifyBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 4, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 5, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 6, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 7, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 6, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 7, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 8, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 9, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 10, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 9, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
-		m_renderingDevice->CreateDescriptorSetLayout("RTShadow::FFXTileClassification", rtShadowClassifyBindings);
-		m_renderingDevice->CreatePipelineLayout("RTShadow::FFXTileClassification", [&](PipelineLayoutBlueprint* blueprint) {
-			blueprint->AddDescriptorSetLayout("GlobalUniforms");
-			blueprint->AddDescriptorSetLayout("RTShadow::FFXTileClassification");
+		m_renderingDevice->CreateDescriptorSetLayout("FfxShadows::TileClassification", ffxClassifyBindings);
+		m_renderingDevice->CreatePipelineLayout("FfxShadows::TileClassification", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("FfxShadows::TileClassification");
+			blueprint->AddPushConstant<FfxShadowsTilePushConstants>(EShaderType::Compute);
 		});
-		const auto ffxClassifyComp = m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_tile_classification.comp");
-		m_resourceManager->CreateComputePipeline("RTShadow::FFXTileClassification", ffxClassifyComp, "RTShadow::FFXTileClassification");
+		m_resourceManager->CreateComputePipeline(
+			"FfxShadows::TileClassification",
+			m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_tile_classification.comp"),
+			"FfxShadows::TileClassification");
 
-		// FFX Shadows Spatial Filter
-		const std::array<DescriptorBindingDesc, 5> rtShadowFilterBindings = {{
+		const std::array<DescriptorBindingDesc, 5> ffxFilterBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 3, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 4, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 4, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
-		m_renderingDevice->CreateDescriptorSetLayout("RTShadow::FFXFilterSoftShadows", rtShadowFilterBindings);
-		m_renderingDevice->CreatePipelineLayout("RTShadow::FFXFilterSoftShadows", [&](PipelineLayoutBlueprint* blueprint) {
-			blueprint->AddDescriptorSetLayout("GlobalUniforms");
-			blueprint->AddDescriptorSetLayout("RTShadow::FFXFilterSoftShadows");
-			blueprint->AddPushConstant<int32_t>(EShaderType::Compute);
+		m_renderingDevice->CreateDescriptorSetLayout("FfxShadows::Filter", ffxFilterBindings);
+		m_renderingDevice->CreatePipelineLayout("FfxShadows::Filter", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("FfxShadows::Filter");
+			blueprint->AddPushConstant<FfxShadowsFilterPushConstants>(EShaderType::Compute);
 		});
-		const auto ffxFilterComp = m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_filter.comp");
-		m_resourceManager->CreateComputePipeline("RTShadow::FFXFilterSoftShadows", ffxFilterComp, "RTShadow::FFXFilterSoftShadows");
+		m_resourceManager->CreateComputePipeline(
+			"FfxShadows::Filter",
+			m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_filter.comp"),
+			"FfxShadows::Filter");
 
 		// Bend Studio Screen-Space Shadows
 		const std::array<DescriptorBindingDesc, 2> sssBindings = {{
@@ -369,14 +389,15 @@ namespace BetterThanNothing
 		const auto bendSssComp = m_resourceManager->LoadShader("Shaders/rtshadows/bend_sss.comp");
 		m_resourceManager->CreateComputePipeline("SSS::Bend", bendSssComp, "SSS::Bend");
 
-		// Ambient Occlusion (RTAO, GTAO, Denoiser)
+		// Ambient Occlusion (RTAO and GTAO, both followed by the common AMD denoiser)
 		if (m_renderingDevice->IsRayQuerySupported())
 		{
-			const std::array<DescriptorBindingDesc, 4> rtaoBindings = {{
+			const std::array<DescriptorBindingDesc, 5> rtaoBindings = {{
 				{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 				{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 				{.binding = 2, .type = DescriptorType::AccelerationStructure, .count = 1, .stages = ShaderStageFlags::Compute},
 				{.binding = 3, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+				{.binding = 4, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			}};
 			m_renderingDevice->CreateDescriptorSetLayout("AO::RTAO", rtaoBindings);
 			m_renderingDevice->CreatePipelineLayout("AO::RTAO", [&](PipelineLayoutBlueprint* blueprint) {
@@ -388,10 +409,11 @@ namespace BetterThanNothing
 			m_resourceManager->CreateComputePipeline("AO::RTAO", rtaoComp, "AO::RTAO");
 		}
 
-		const std::array<DescriptorBindingDesc, 3> gtaoBindings = {{
+		const std::array<DescriptorBindingDesc, 4> gtaoBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("AO::GTAO", gtaoBindings);
 		m_renderingDevice->CreatePipelineLayout("AO::GTAO", [&](PipelineLayoutBlueprint* blueprint) {
@@ -402,6 +424,9 @@ namespace BetterThanNothing
 		const auto gtaoComp = m_resourceManager->LoadShader("Shaders/ao/gtao.comp");
 		m_resourceManager->CreateComputePipeline("AO::GTAO", gtaoComp, "AO::GTAO");
 
+		// Continuous AO denoiser (mean+variance temporal reprojection followed by
+		// variance-guided A-Trous steps 1/2/4). Replaces the Bernoulli conversion
+		// that previously fed the AMD shadow denoiser with binary AO samples.
 		const std::array<DescriptorBindingDesc, 8> aoDenoiseBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -416,6 +441,7 @@ namespace BetterThanNothing
 		m_renderingDevice->CreatePipelineLayout("AO::Denoise", [&](PipelineLayoutBlueprint* blueprint) {
 			blueprint->AddDescriptorSetLayout("GlobalUniforms");
 			blueprint->AddDescriptorSetLayout("AO::Denoise");
+			blueprint->AddPushConstant<AODenoisePushConstants>(EShaderType::Compute);
 		});
 		const auto aoDenoiseComp = m_resourceManager->LoadShader("Shaders/ao/ao_denoise.comp");
 		m_resourceManager->CreateComputePipeline("AO::Denoise", aoDenoiseComp, "AO::Denoise");
@@ -654,25 +680,39 @@ namespace BetterThanNothing
 				if (handle.IsValid())
 					m_renderingDevice->DestroyDescriptorSet(handle);
 			}
-			for (const Handle& handle : m_rtShadowClassifyDescriptorSets[p])
-			{
-				if (handle.IsValid())
-					m_renderingDevice->DestroyDescriptorSet(handle);
-			}
 		}
 		for (const Handle& handle : m_rtShadowTraceDescriptorSets)
 		{
 			if (handle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(handle);
 		}
-		for (uint32_t f = 0; f < 3; ++f)
-		{
-			for (const Handle& handle : m_rtShadowFilterDescriptorSets[f])
+		auto destroyDenoiserDescriptors = [&](FfxShadowDescriptorSets& descriptors) {
+			auto destroySets = [&](std::vector<Handle>& sets) {
+				for (const Handle& handle : sets)
+				{
+					if (handle.IsValid())
+						m_renderingDevice->DestroyDescriptorSet(handle);
+				}
+				sets.clear();
+			};
+			destroySets(descriptors.prepare);
+			for (uint32_t p = 0; p < 2; ++p)
+				destroySets(descriptors.classify[p]);
+			for (uint32_t f = 0; f < 3; ++f)
+				destroySets(descriptors.filter[f]);
+		};
+		destroyDenoiserDescriptors(m_rtShadowDescriptors);
+		auto destroyAoDenoiseSets = [&](std::vector<Handle>& sets) {
+			for (const Handle& handle : sets)
 			{
 				if (handle.IsValid())
 					m_renderingDevice->DestroyDescriptorSet(handle);
 			}
-		}
+			sets.clear();
+		};
+		destroyAoDenoiseSets(m_aoDenoiseTemporalDescriptorSets);
+		for (uint32_t f = 0; f < 3; ++f)
+			destroyAoDenoiseSets(m_aoDenoiseFilterDescriptorSets[f]);
 		for (const Handle& handle : m_sssDescriptorSets)
 		{
 			if (handle.IsValid())
@@ -684,11 +724,6 @@ namespace BetterThanNothing
 				m_renderingDevice->DestroyDescriptorSet(handle);
 		}
 		for (const Handle& handle : m_gtaoDescriptorSets)
-		{
-			if (handle.IsValid())
-				m_renderingDevice->DestroyDescriptorSet(handle);
-		}
-		for (const Handle& handle : m_aoDenoiseDescriptorSets)
 		{
 			if (handle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(handle);
@@ -895,25 +930,44 @@ namespace BetterThanNothing
 		m_taaHistory[0] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_taaHistory[1] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_rcasResolved = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
-		m_rtShadowRaw = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
-		m_rtShadowPing = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
-		m_rtShadowPong = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
-		m_rtShadowDenoised = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
-		m_rtShadowMoments[0] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
-		m_rtShadowMoments[1] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
-		m_sssTarget = createTarget(TextureFormat::R16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
-		m_aoRaw = createTarget(TextureFormat::R16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
-		m_aoDenoised = createTarget(TextureFormat::R16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
-		m_aoHistory = createTarget(TextureFormat::R16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
-
 		const uint32_t tileCount = ComputeRTShadowTileCount(width, height);
 		const size_t   tileBufferSize = static_cast<size_t>(tileCount) * sizeof(uint32_t);
 		BufferDescription tileBufDesc{};
 		tileBufDesc.size = tileBufferSize;
 		tileBufDesc.bufferUsage = BufferUsageFlags::Storage;
 		tileBufDesc.memoryUsage = BufferMemoryUsage::GpuOnly;
-		m_rtShadowTileMaskBuffer = m_renderingDevice->CreateBuffer(tileBufDesc);
-		m_rtShadowTileMetaBuffer = m_renderingDevice->CreateBuffer(tileBufDesc);
+
+		auto createDenoiserTargets = [&](FfxShadowDenoiserResources& resources, const TextureFormat inputFormat) {
+			resources.input = createTarget(inputFormat, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+			resources.output = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+			for (uint32_t i = 0; i < 2; ++i)
+			{
+				resources.scratch[i] = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+				resources.moments[i] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+			}
+			resources.tileMaskBuffer = m_renderingDevice->CreateBuffer(tileBufDesc);
+			resources.tileMetaBuffer = m_renderingDevice->CreateBuffer(tileBufDesc);
+		};
+		createDenoiserTargets(m_rtShadowDenoiser, TextureFormat::R16G16_SFLOAT);
+		m_sssOutput = createTarget(TextureFormat::R16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+
+		// AO runs a continuous mean+variance denoiser instead of the AMD shadow
+		// denoiser: raw R16F input, RG16F ping-pong scratch (scratch[1] is also
+		// the history copy source) and final output, plus an RG16F history.
+		m_aoDenoiser.input = createTarget(TextureFormat::R16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+		m_aoDenoiser.output = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+		for (uint32_t i = 0; i < 2; ++i)
+		{
+			m_aoDenoiser.scratch[i] = createTarget(
+				TextureFormat::R16G16_SFLOAT,
+				TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
+		}
+		m_aoDenoiser.history = createTarget(
+			TextureFormat::R16G16_SFLOAT,
+			TextureUsageFlags::TransferDst | TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+		m_aoRaw = m_aoDenoiser.input;
+		m_aoDenoised = m_aoDenoiser.output;
+		m_resetShadowHistory = true;
 
 		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
 		if (m_deferredDescriptorSets.size() != frameCount)
@@ -932,8 +986,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_depthTarget, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_COUNT * sizeof(PointLightData));
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 6, m_hdrColor);
-			m_renderingDevice->UpdateDescriptorCombinedImage(set, 7, m_rtShadowDenoised, m_computeNearestSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(set, 8, m_sssTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 7, m_rtShadowDenoiser.output, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 8, m_sssOutput, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 9, m_aoDenoised, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 10, m_transmittanceLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_irradianceLUT, m_skyViewSampler);
@@ -987,57 +1041,115 @@ namespace BetterThanNothing
 				const Handle set = m_rtShadowTraceDescriptorSets[i];
 				m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, m_depthTarget, m_computeNearestSampler);
 				m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, m_gbufferNormal, m_computeNearestSampler);
-				m_renderingDevice->UpdateDescriptorStorageImage(set, 3, m_rtShadowRaw);
-				m_renderingDevice->UpdateDescriptorStorageBuffer(set, 4, m_rtShadowTileMaskBuffer, tileBufferSize);
+				m_renderingDevice->UpdateDescriptorStorageImage(set, 3, m_rtShadowDenoiser.input);
 			}
 		}
 
-		for (uint32_t p = 0; p < 2; ++p)
-		{
-			if (m_rtShadowClassifyDescriptorSets[p].size() != frameCount)
-			{
-				m_rtShadowClassifyDescriptorSets[p].resize(frameCount);
-				for (uint32_t i = 0; i < frameCount; ++i)
-					m_rtShadowClassifyDescriptorSets[p][i] = m_renderingDevice->CreateDescriptorSet("RTShadow::FFXTileClassification");
-			}
-			const uint32_t readIdx = p;
-			const uint32_t writeIdx = 1u - p;
+		auto ensureDenoiserDescriptors = [&](FfxShadowDenoiserResources& resources, FfxShadowDescriptorSets& descriptors) {
+			auto recreateSets = [&](std::vector<Handle>& sets, const std::string_view layoutName) {
+				if (sets.size() == frameCount)
+					return;
+				for (const Handle& set : sets)
+				{
+					if (set.IsValid())
+						m_renderingDevice->DestroyDescriptorSet(set);
+				}
+				sets.clear();
+				sets.resize(frameCount);
+				for (Handle& set : sets)
+					set = m_renderingDevice->CreateDescriptorSet(layoutName);
+			};
+
+			recreateSets(descriptors.prepare, "FfxShadows::Prepare");
 			for (uint32_t i = 0; i < frameCount; ++i)
 			{
-				const Handle set = m_rtShadowClassifyDescriptorSets[p][i];
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, m_rtShadowRaw, m_computeNearestSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, m_depthTarget, m_computeNearestSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_prevDepthTarget, m_linearClampSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, m_gbufferNormal, m_computeNearestSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_prevNormalTarget, m_linearClampSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 5, m_gbufferMotion, m_computeNearestSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 6, m_rtShadowMoments[readIdx], m_linearClampSampler);
-				m_renderingDevice->UpdateDescriptorStorageImage(set, 7, m_rtShadowMoments[writeIdx]);
-				m_renderingDevice->UpdateDescriptorStorageImage(set, 8, m_rtShadowPing);
-				m_renderingDevice->UpdateDescriptorStorageBuffer(set, 9, m_rtShadowTileMaskBuffer, tileBufferSize);
-				m_renderingDevice->UpdateDescriptorStorageBuffer(set, 10, m_rtShadowTileMetaBuffer, tileBufferSize);
+				const Handle set = descriptors.prepare[i];
+				m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, resources.input, m_computeNearestSampler);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(set, 1, resources.tileMaskBuffer, tileBufferSize);
+				m_renderingDevice->UpdateDescriptorStorageImage(set, 2, resources.scratch[0]);
+				m_renderingDevice->UpdateDescriptorStorageImage(set, 3, resources.scratch[1]);
+				m_renderingDevice->UpdateDescriptorStorageImage(set, 4, resources.moments[0]);
+				m_renderingDevice->UpdateDescriptorStorageImage(set, 5, resources.moments[1]);
+				m_renderingDevice->UpdateDescriptorStorageImage(set, 6, resources.output);
 			}
-		}
 
-		const std::array<Handle, 3> filterInputs = {m_rtShadowPing, m_rtShadowPong, m_rtShadowPing};
-		const std::array<Handle, 3> filterOutputs = {m_rtShadowPong, m_rtShadowPing, m_rtShadowDenoised};
+			for (uint32_t p = 0; p < 2; ++p)
+			{
+				recreateSets(descriptors.classify[p], "FfxShadows::TileClassification");
+				for (uint32_t i = 0; i < frameCount; ++i)
+				{
+					const Handle set = descriptors.classify[p][i];
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, m_depthTarget, m_computeNearestSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, m_gbufferMotion, m_computeNearestSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_gbufferNormal, m_computeNearestSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, resources.scratch[1], m_linearClampSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_prevDepthTarget, m_computeNearestSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 5, resources.moments[p], m_computeNearestSampler);
+					m_renderingDevice->UpdateDescriptorStorageBuffer(set, 6, resources.tileMaskBuffer, tileBufferSize);
+					m_renderingDevice->UpdateDescriptorStorageBuffer(set, 7, resources.tileMetaBuffer, tileBufferSize);
+					m_renderingDevice->UpdateDescriptorStorageImage(set, 8, resources.scratch[0]);
+					m_renderingDevice->UpdateDescriptorStorageImage(set, 9, resources.moments[1u - p]);
+				}
+			}
+
+			const std::array<Handle, 3> filterInputs = {resources.scratch[0], resources.scratch[1], resources.scratch[0]};
+			const std::array<Handle, 3> filterOutputs = {resources.scratch[1], resources.scratch[0], resources.output};
+			for (uint32_t f = 0; f < 3; ++f)
+			{
+				recreateSets(descriptors.filter[f], "FfxShadows::Filter");
+				for (uint32_t i = 0; i < frameCount; ++i)
+				{
+					const Handle set = descriptors.filter[f][i];
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, m_depthTarget, m_computeNearestSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, m_gbufferNormal, m_computeNearestSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, filterInputs[f], m_computeNearestSampler);
+					m_renderingDevice->UpdateDescriptorStorageBuffer(set, 3, resources.tileMetaBuffer, tileBufferSize);
+					m_renderingDevice->UpdateDescriptorStorageImage(set, 4, filterOutputs[f]);
+				}
+			}
+		};
+		ensureDenoiserDescriptors(m_rtShadowDenoiser, m_rtShadowDescriptors);
+
+		// AO continuous denoiser sets: one temporal set plus one set per A-Trous
+		// step, per frame in flight. Descriptor updates are immediate, so each
+		// dispatch recorded in the same command buffer needs its own set.
+		auto recreateAoDenoiseSets = [&](std::vector<Handle>& sets) {
+			if (sets.size() == frameCount)
+				return;
+			for (const Handle& set : sets)
+			{
+				if (set.IsValid())
+					m_renderingDevice->DestroyDescriptorSet(set);
+			}
+			sets.clear();
+			sets.resize(frameCount);
+			for (Handle& set : sets)
+				set = m_renderingDevice->CreateDescriptorSet("AO::Denoise");
+		};
+		auto updateAoDenoiseSet = [&](const Handle& set, const Handle& source, const Handle& destination) {
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, source, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, m_aoDenoiser.history, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_depthTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, m_prevDepthTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_gbufferNormal, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 5, m_prevNormalTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 6, m_gbufferMotion, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(set, 7, destination);
+		};
+
+		recreateAoDenoiseSets(m_aoDenoiseTemporalDescriptorSets);
+		for (uint32_t f = 0; f < 3; ++f)
+			recreateAoDenoiseSets(m_aoDenoiseFilterDescriptorSets[f]);
+
+		for (uint32_t i = 0; i < frameCount; ++i)
+			updateAoDenoiseSet(m_aoDenoiseTemporalDescriptorSets[i], m_aoRaw, m_aoDenoiser.scratch[0]);
+
+		const std::array<Handle, 3> aoFilterSources = {m_aoDenoiser.scratch[0], m_aoDenoiser.scratch[1], m_aoDenoiser.scratch[0]};
+		const std::array<Handle, 3> aoFilterDestinations = {m_aoDenoiser.scratch[1], m_aoDenoiser.scratch[0], m_aoDenoiser.output};
 		for (uint32_t f = 0; f < 3; ++f)
 		{
-			if (m_rtShadowFilterDescriptorSets[f].size() != frameCount)
-			{
-				m_rtShadowFilterDescriptorSets[f].resize(frameCount);
-				for (uint32_t i = 0; i < frameCount; ++i)
-					m_rtShadowFilterDescriptorSets[f][i] = m_renderingDevice->CreateDescriptorSet("RTShadow::FFXFilterSoftShadows");
-			}
 			for (uint32_t i = 0; i < frameCount; ++i)
-			{
-				const Handle set = m_rtShadowFilterDescriptorSets[f][i];
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, filterInputs[f], m_computeNearestSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, m_depthTarget, m_computeNearestSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_gbufferNormal, m_computeNearestSampler);
-				m_renderingDevice->UpdateDescriptorStorageImage(set, 3, filterOutputs[f]);
-				m_renderingDevice->UpdateDescriptorStorageBuffer(set, 4, m_rtShadowTileMetaBuffer, tileBufferSize);
-			}
+				updateAoDenoiseSet(m_aoDenoiseFilterDescriptorSets[f][i], aoFilterSources[f], aoFilterDestinations[f]);
 		}
 
 		if (m_sssDescriptorSets.size() != frameCount)
@@ -1050,7 +1162,7 @@ namespace BetterThanNothing
 		{
 			const Handle set = m_sssDescriptorSets[i];
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, m_depthTarget, m_pointBorderWhiteSampler);
-			m_renderingDevice->UpdateDescriptorStorageImage(set, 1, m_sssTarget);
+			m_renderingDevice->UpdateDescriptorStorageImage(set, 1, m_sssOutput);
 		}
 
 		if (m_renderingDevice->IsRayQuerySupported())
@@ -1067,18 +1179,15 @@ namespace BetterThanNothing
 				m_renderingDevice->UpdateDescriptorCombinedImage(rtaoSet, 0, m_depthTarget, m_computeNearestSampler);
 				m_renderingDevice->UpdateDescriptorCombinedImage(rtaoSet, 1, m_gbufferNormal, m_computeNearestSampler);
 				m_renderingDevice->UpdateDescriptorStorageImage(rtaoSet, 3, m_aoRaw);
+				m_renderingDevice->UpdateDescriptorCombinedImage(rtaoSet, 4, m_gbufferMaterial, m_computeNearestSampler);
 			}
 		}
 
 		if (m_gtaoDescriptorSets.size() != frameCount)
 		{
 			m_gtaoDescriptorSets.resize(frameCount);
-			m_aoDenoiseDescriptorSets.resize(frameCount);
 			for (uint32_t i = 0; i < frameCount; ++i)
-			{
 				m_gtaoDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("AO::GTAO");
-				m_aoDenoiseDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("AO::Denoise");
-			}
 		}
 		for (uint32_t i = 0; i < frameCount; ++i)
 		{
@@ -1086,16 +1195,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(gtaoSet, 0, m_depthTarget, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(gtaoSet, 1, m_gbufferNormal, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(gtaoSet, 2, m_aoRaw);
-
-			const Handle denoiseSet = m_aoDenoiseDescriptorSets[i];
-			m_renderingDevice->UpdateDescriptorCombinedImage(denoiseSet, 0, m_aoRaw, m_computeNearestSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(denoiseSet, 1, m_aoHistory, m_linearClampSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(denoiseSet, 2, m_depthTarget, m_computeNearestSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(denoiseSet, 3, m_prevDepthTarget, m_linearClampSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(denoiseSet, 4, m_gbufferNormal, m_computeNearestSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(denoiseSet, 5, m_prevNormalTarget, m_linearClampSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(denoiseSet, 6, m_gbufferMotion, m_computeNearestSampler);
-			m_renderingDevice->UpdateDescriptorStorageImage(denoiseSet, 7, m_aoDenoised);
+			m_renderingDevice->UpdateDescriptorCombinedImage(gtaoSet, 3, m_gbufferMaterial, m_computeNearestSampler);
 		}
 
 		if (m_skyRenderDescriptorSets.size() != frameCount)
@@ -1158,16 +1258,6 @@ namespace BetterThanNothing
 		destroyIfValid(m_taaHistory[0]);
 		destroyIfValid(m_taaHistory[1]);
 		destroyIfValid(m_rcasResolved);
-		destroyIfValid(m_rtShadowRaw);
-		destroyIfValid(m_rtShadowPing);
-		destroyIfValid(m_rtShadowPong);
-		destroyIfValid(m_rtShadowDenoised);
-		destroyIfValid(m_rtShadowMoments[0]);
-		destroyIfValid(m_rtShadowMoments[1]);
-		destroyIfValid(m_sssTarget);
-		destroyIfValid(m_aoRaw);
-		destroyIfValid(m_aoDenoised);
-		destroyIfValid(m_aoHistory);
 
 		auto destroyBufferIfValid = [&](Handle& handle) {
 			if (handle.IsValid())
@@ -1176,8 +1266,28 @@ namespace BetterThanNothing
 				handle = {};
 			}
 		};
-		destroyBufferIfValid(m_rtShadowTileMaskBuffer);
-		destroyBufferIfValid(m_rtShadowTileMetaBuffer);
+		auto destroyDenoiserTargets = [&](FfxShadowDenoiserResources& resources) {
+			destroyIfValid(resources.input);
+			destroyIfValid(resources.output);
+			for (uint32_t i = 0; i < 2; ++i)
+			{
+				destroyIfValid(resources.scratch[i]);
+				destroyIfValid(resources.moments[i]);
+			}
+			destroyBufferIfValid(resources.tileMaskBuffer);
+			destroyBufferIfValid(resources.tileMetaBuffer);
+			resources = {};
+		};
+		destroyDenoiserTargets(m_rtShadowDenoiser);
+		destroyIfValid(m_sssOutput);
+		destroyIfValid(m_aoDenoiser.input);
+		destroyIfValid(m_aoDenoiser.output);
+		for (uint32_t i = 0; i < 2; ++i)
+			destroyIfValid(m_aoDenoiser.scratch[i]);
+		destroyIfValid(m_aoDenoiser.history);
+		m_aoDenoiser = {};
+		m_aoRaw = {};
+		m_aoDenoised = {};
 	}
 
 	void Renderer::RenderFrame(Scene* scene)
@@ -1204,6 +1314,7 @@ namespace BetterThanNothing
 		ctx.editor = m_editor;
 		ctx.scene = scene;
 		ctx.frameIndex = frameIndex;
+		ctx.temporalFrameIndex = m_frameIndex > 0u ? m_frameIndex - 1u : 0u;
 		ctx.swapChainImageIndex = imageIndex;
 		ctx.viewportWidth = viewportWidth;
 		ctx.viewportHeight = viewportHeight;
@@ -1225,18 +1336,11 @@ namespace BetterThanNothing
 		ctx.waterDepthCopy = m_waterDepthCopy;
 		ctx.taaHistoryRead = m_taaHistory[readIdx];
 		ctx.taaResolved = m_taaHistory[writeIdx];
-		ctx.rtShadowRaw = m_rtShadowRaw;
-		ctx.rtShadowPing = m_rtShadowPing;
-		ctx.rtShadowPong = m_rtShadowPong;
-		ctx.rtShadowDenoised = m_rtShadowDenoised;
-		ctx.rtShadowMomentsRead = m_rtShadowMoments[readIdx];
-		ctx.rtShadowMomentsWrite = m_rtShadowMoments[writeIdx];
-		ctx.sssTarget = m_sssTarget;
+		ctx.rtShadowDenoiser = m_rtShadowDenoiser;
+		ctx.sssOutput = m_sssOutput;
+		ctx.aoDenoiser = m_aoDenoiser;
 		ctx.aoRaw = m_aoRaw;
 		ctx.aoDenoised = m_aoDenoised;
-		ctx.aoHistory = m_aoHistory;
-		ctx.rtShadowTileMaskBuffer = m_rtShadowTileMaskBuffer;
-		ctx.rtShadowTileMetaBuffer = m_rtShadowTileMetaBuffer;
 		ctx.transmittanceLUT = m_transmittanceLUT;
 		ctx.multiScatteringLUT = m_multiScatteringLUT;
 		ctx.skyViewLUT = m_skyViewLUT;
@@ -1251,13 +1355,26 @@ namespace BetterThanNothing
 		ctx.rcasDescriptorSet = m_rcasDescriptorSets[readIdx][frameIndex];
 		ctx.linearClampSampler = m_linearClampSampler;
 		ctx.rtShadowTraceDescriptorSet = m_rtShadowTraceDescriptorSets.size() > frameIndex ? m_rtShadowTraceDescriptorSets[frameIndex] : Handle{};
-		ctx.rtShadowClassifyDescriptorSet = m_rtShadowClassifyDescriptorSets[readIdx][frameIndex];
+
+		auto assignDenoiserDescriptors = [&](FfxShadowDenoiserResources& resources, const FfxShadowDescriptorSets& descriptors) {
+			resources.prepareDescriptorSet = descriptors.prepare.size() > frameIndex ? descriptors.prepare[frameIndex] : Handle{};
+			for (uint32_t p = 0; p < 2; ++p)
+				resources.classifyDescriptorSets[p] = descriptors.classify[p].size() > frameIndex ? descriptors.classify[p][frameIndex] : Handle{};
+			for (uint32_t f = 0; f < 3; ++f)
+				resources.filterDescriptorSets[f] = descriptors.filter[f].size() > frameIndex ? descriptors.filter[f][frameIndex] : Handle{};
+		};
+		assignDenoiserDescriptors(ctx.rtShadowDenoiser, m_rtShadowDescriptors);
+		ctx.aoDenoiser.temporalDescriptorSet =
+			m_aoDenoiseTemporalDescriptorSets.size() > frameIndex ? m_aoDenoiseTemporalDescriptorSets[frameIndex] : Handle{};
 		for (uint32_t f = 0; f < 3; ++f)
-			ctx.rtShadowFilterDescriptorSets[f] = m_rtShadowFilterDescriptorSets[f][frameIndex];
+		{
+			ctx.aoDenoiser.filterDescriptorSets[f] = m_aoDenoiseFilterDescriptorSets[f].size() > frameIndex
+				? m_aoDenoiseFilterDescriptorSets[f][frameIndex]
+				: Handle{};
+		}
 		ctx.sssDescriptorSet = m_sssDescriptorSets[frameIndex];
 		ctx.rtaoDescriptorSet = m_rtaoDescriptorSets.size() > frameIndex ? m_rtaoDescriptorSets[frameIndex] : Handle{};
 		ctx.gtaoDescriptorSet = m_gtaoDescriptorSets[frameIndex];
-		ctx.aoDenoiseDescriptorSet = m_aoDenoiseDescriptorSets[frameIndex];
 		ctx.skyBrdfDescriptorSet = m_skyBrdfDescriptorSet;
 		ctx.skyTransmittanceDescriptorSet = m_skyTransmittanceDescriptorSet;
 		ctx.skyMultiScatteringDescriptorSet = m_skyMultiScatteringDescriptorSet;
@@ -1266,6 +1383,12 @@ namespace BetterThanNothing
 		ctx.skyPrefilterDescriptorSet = m_skyPrefilterDescriptorSet;
 		ctx.skyRenderDescriptorSet = m_skyRenderDescriptorSets[frameIndex];
 		ctx.unjitteredViewProj = m_prevUnjitteredViewProj;
+		ctx.projection = m_denoiserProjection;
+		ctx.inverseProjection = m_denoiserInverseProjection;
+		ctx.inverseViewProj = m_denoiserInverseViewProj;
+		ctx.previousView = m_denoiserPreviousView;
+		ctx.cameraPosition = m_denoiserCameraPosition;
+		ctx.resetShadowHistory = m_resetShadowHistory;
 		ctx.lightDirection = m_lightDirection;
 		ctx.opaqueStream = m_opaqueDrawStream.get();
 		ctx.transparentStream = m_transparentDrawStream.get();
@@ -1280,6 +1403,7 @@ namespace BetterThanNothing
 			m_renderingDevice->CopyTexture(m_gbufferNormal, m_prevNormalTarget);
 
 		m_temporalReadIndex = 1u - m_temporalReadIndex;
+		m_resetShadowHistory = false;
 
 		m_renderingDevice->EndFrame(imageIndex);
 	}
@@ -1392,6 +1516,12 @@ namespace BetterThanNothing
 		const Matrix4& viewMatrix = camera->GetViewMatrix();
 		const Matrix4  projMatrix = camera->GetProjectionMatrix(aspectRatio);
 		const Matrix4  unjitteredViewProj = projMatrix * viewMatrix;
+		m_denoiserPreviousView = m_denoiserCurrentView;
+		m_denoiserCurrentView = viewMatrix;
+		m_denoiserProjection = projMatrix;
+		m_denoiserInverseProjection = projMatrix.Inverted();
+		m_denoiserInverseViewProj = unjitteredViewProj.Inverted();
+		m_denoiserCameraPosition = camera->GetPosition();
 		Matrix4		   jitteredProj = projMatrix;
 		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && swapW > 0 && swapH > 0)
 		{
@@ -1430,6 +1560,8 @@ namespace BetterThanNothing
 		m_lastFrameElapsedSeconds = elapsedTime;
 
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
+		if (sunMoved)
+			m_resetShadowHistory = true;
 
 		uint32_t flags = 0u;
 		if (m_rtSupported && settings.enableRTShadows && tlasValid)

@@ -37,10 +37,10 @@ namespace BetterThanNothing
 		renderingDevice->TransitionTexture(ctx.gbufferMaterial, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.gbufferMotion, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.depthTarget, ImageLayout::ShaderReadOnly);
-		if (ctx.rtShadowDenoised.IsValid())
-			renderingDevice->TransitionTexture(ctx.rtShadowDenoised, ImageLayout::ShaderReadOnly);
-		if (ctx.sssTarget.IsValid())
-			renderingDevice->TransitionTexture(ctx.sssTarget, ImageLayout::ShaderReadOnly);
+		if (ctx.rtShadowDenoiser.output.IsValid())
+			renderingDevice->TransitionTexture(ctx.rtShadowDenoiser.output, ImageLayout::ShaderReadOnly);
+		if (ctx.sssOutput.IsValid())
+			renderingDevice->TransitionTexture(ctx.sssOutput, ImageLayout::ShaderReadOnly);
 		if (ctx.aoDenoised.IsValid())
 			renderingDevice->TransitionTexture(ctx.aoDenoised, ImageLayout::ShaderReadOnly);
 		if (ctx.transmittanceLUT.IsValid())

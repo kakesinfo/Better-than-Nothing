@@ -143,6 +143,11 @@ namespace BetterThanNothing::RenderingApi
 		VkPhysicalDeviceFeatures deviceFeatures{};
 		deviceFeatures.samplerAnisotropy = VK_TRUE;
 		deviceFeatures.sampleRateShading = VK_TRUE; // Enable sample shading for better quality MSAA
+		deviceFeatures.shaderStorageImageExtendedFormats = VK_TRUE;
+
+		VkPhysicalDeviceShaderFloat16Int8Features float16Features{};
+		float16Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+		float16Features.shaderFloat16 = VK_TRUE;
 
 		VkPhysicalDeviceSynchronization2Features sync2Features{};
 		sync2Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
@@ -175,7 +180,8 @@ namespace BetterThanNothing::RenderingApi
 		VkPhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures{};
 		dynamicRenderingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
 		dynamicRenderingFeatures.dynamicRendering = VK_TRUE;
-		dynamicRenderingFeatures.pNext = &sync2Features;
+		dynamicRenderingFeatures.pNext = &float16Features;
+		float16Features.pNext = &sync2Features;
 
 		VkDeviceCreateInfo createInfo{};
 		createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -426,16 +432,34 @@ namespace BetterThanNothing::RenderingApi
 		VkPhysicalDeviceSynchronization2Features sync2Features{};
 		sync2Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
 
+		VkPhysicalDeviceShaderFloat16Int8Features float16Features{};
+		float16Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+		float16Features.pNext = &sync2Features;
+
 		VkPhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures{};
 		dynamicRenderingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
-		dynamicRenderingFeatures.pNext = &sync2Features;
+		dynamicRenderingFeatures.pNext = &float16Features;
 
 		VkPhysicalDeviceFeatures2 supportedFeatures2{};
 		supportedFeatures2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
 		supportedFeatures2.pNext = &dynamicRenderingFeatures;
 		vkGetPhysicalDeviceFeatures2(device, &supportedFeatures2);
 
-		return queueFamiliesSupported && extensionsSupported && swapchainSupported && supportedFeatures2.features.samplerAnisotropy && supportedFeatures2.features.sampleRateShading && dynamicRenderingFeatures.dynamicRendering && sync2Features.synchronization2;
+		VkPhysicalDeviceSubgroupProperties subgroupProperties{};
+		subgroupProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+		VkPhysicalDeviceProperties2 properties2{};
+		properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+		properties2.pNext = &subgroupProperties;
+		vkGetPhysicalDeviceProperties2(device, &properties2);
+
+		constexpr VkSubgroupFeatureFlags requiredSubgroupOperations = VK_SUBGROUP_FEATURE_VOTE_BIT | VK_SUBGROUP_FEATURE_QUAD_BIT;
+		const bool subgroupsSupported = (subgroupProperties.supportedOperations & requiredSubgroupOperations) == requiredSubgroupOperations &&
+			(subgroupProperties.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+
+		return queueFamiliesSupported && extensionsSupported && swapchainSupported &&
+			supportedFeatures2.features.samplerAnisotropy && supportedFeatures2.features.sampleRateShading &&
+			supportedFeatures2.features.shaderStorageImageExtendedFormats && float16Features.shaderFloat16 &&
+			dynamicRenderingFeatures.dynamicRendering && sync2Features.synchronization2 && subgroupsSupported;
 	}
 
 	VkPhysicalDevice Device::FindSuitableDevice(const std::vector<VkPhysicalDevice>& devices) const

@@ -115,17 +115,11 @@ namespace BetterThanNothing
 		Handle	 m_waterDepthCopy{};
 		Handle	 m_taaHistory[2]{};
 		Handle	 m_rcasResolved{};
-		Handle	 m_rtShadowRaw{};
-		Handle	 m_rtShadowPing{};
-		Handle	 m_rtShadowPong{};
-		Handle	 m_rtShadowDenoised{};
-		Handle	 m_rtShadowMoments[2]{};
-		Handle	 m_sssTarget{};
+		FfxShadowDenoiserResources m_rtShadowDenoiser{};
+		Handle					 m_sssOutput{};
+		AODenoiserResources		 m_aoDenoiser{};
 		Handle	 m_aoRaw{};
 		Handle	 m_aoDenoised{};
-		Handle	 m_aoHistory{};
-		Handle	 m_rtShadowTileMaskBuffer{};
-		Handle	 m_rtShadowTileMetaBuffer{};
 		Handle	 m_transmittanceLUT{};
 		Handle	 m_multiScatteringLUT{};
 		Handle	 m_skyViewLUT{};
@@ -135,6 +129,13 @@ namespace BetterThanNothing
 		uint32_t m_temporalReadIndex = 0;
 		uint64_t m_lastSwapChainGeneration = 0;
 		Matrix4	 m_prevUnjitteredViewProj = Matrix4::Identity;
+		Matrix4	 m_denoiserProjection = Matrix4::Identity;
+		Matrix4	 m_denoiserInverseProjection = Matrix4::Identity;
+		Matrix4	 m_denoiserInverseViewProj = Matrix4::Identity;
+		Matrix4	 m_denoiserPreviousView = Matrix4::Identity;
+		Matrix4	 m_denoiserCurrentView = Matrix4::Identity;
+		Vector3	 m_denoiserCameraPosition{};
+		bool	 m_resetShadowHistory = true;
 		uint32_t m_frameIndex = 0;
 
 		std::vector<Handle>					m_globalUniformBuffer;
@@ -145,13 +146,23 @@ namespace BetterThanNothing
 		std::vector<Handle>					m_taaDescriptorSets[2];
 		std::vector<Handle>					m_tonemapDescriptorSets[2];
 		std::vector<Handle>					m_rcasDescriptorSets[2];
+		struct FfxShadowDescriptorSets
+		{
+			std::vector<Handle> prepare;
+			std::vector<Handle> classify[2];
+			std::vector<Handle> filter[3];
+		};
+
 		std::vector<Handle>					m_rtShadowTraceDescriptorSets;
-		std::vector<Handle>					m_rtShadowClassifyDescriptorSets[2];
-		std::vector<Handle>					m_rtShadowFilterDescriptorSets[3];
+		FfxShadowDescriptorSets				m_rtShadowDescriptors{};
+		// AO continuous denoiser: one temporal set + one set per A-Trous step,
+		// per frame in flight (descriptor updates are immediate, so dispatches
+		// sharing a command buffer must not share a set with different resources).
+		std::vector<Handle>					m_aoDenoiseTemporalDescriptorSets;
+		std::vector<Handle>					m_aoDenoiseFilterDescriptorSets[3];
 		std::vector<Handle>					m_sssDescriptorSets;
 		std::vector<Handle>					m_rtaoDescriptorSets;
 		std::vector<Handle>					m_gtaoDescriptorSets;
-		std::vector<Handle>					m_aoDenoiseDescriptorSets;
 		Handle								m_skyBrdfDescriptorSet{};
 		Handle								m_skyTransmittanceDescriptorSet{};
 		Handle								m_skyMultiScatteringDescriptorSet{};
