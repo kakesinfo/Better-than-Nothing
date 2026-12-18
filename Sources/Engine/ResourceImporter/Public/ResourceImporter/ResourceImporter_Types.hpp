@@ -69,8 +69,9 @@ namespace BetterThanNothing
 		Vector4					   baseColorFactor = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
 		float					   metallicFactor = 0.0f;
 		float					   roughnessFactor = 1.0f;
-		// glTF emissiveFactor (linear RGB, [0,1] per component). Multiplied by the
-		// global emissiveIntensity render setting at shading time.
+		// glTF emissiveFactor (linear RGB, [0,1] per component), pre-multiplied by
+		// KHR_materials_emissive_strength when present (components may then exceed 1).
+		// Multiplied by the global emissiveIntensity render setting at shading time.
 		Vector3					   emissiveFactor = Vector3::Zero;
 		// glTF doubleSided: when true the material must be rendered with culling disabled.
 		bool					   doubleSided = false;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 
 using namespace BetterThanNothing;
 
@@ -24,4 +25,52 @@ TEST(GltfImporterTest, PreTransformMergesTreeElmByMaterialAndConvertsFoliageToMa
 		return mat.alphaMode == EImportedAlphaMode::Mask;
 	});
 	EXPECT_TRUE(hasMask);
+}
+
+TEST(GltfImporterTest, EmissiveStrengthAndDoubleSidedAreImported)
+{
+	const std::filesystem::path dir = std::filesystem::temp_directory_path() / "btn_gltf_importer_test";
+	std::filesystem::create_directories(dir);
+	const std::filesystem::path filePath = dir / "emissive_strength.gltf";
+
+	{
+		std::ofstream out(filePath);
+		out << R"({
+			"asset": { "version": "2.0" },
+			"scene": 0,
+			"scenes": [ { "nodes": [] } ],
+			"extensionsUsed": ["KHR_materials_emissive_strength"],
+			"materials": [
+				{
+					"name": "StrengthMat",
+					"emissiveFactor": [1.0, 0.5, 0.25],
+					"doubleSided": true,
+					"extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": 4.0 } }
+				},
+				{
+					"name": "PlainMat",
+					"emissiveFactor": [0.0, 1.0, 0.0]
+				}
+			]
+		})";
+	}
+
+	GltfImporter	  importer;
+	const ImportedModel model = importer.Import({filePath.string(), true});
+
+	ASSERT_EQ(model.materials.size(), 2u);
+
+	// KHR_materials_emissive_strength folds into emissiveFactor: (1, 0.5, 0.25) * 4.
+	EXPECT_NEAR(model.materials[0].emissiveFactor.GetX(), 4.0f, 1e-4f);
+	EXPECT_NEAR(model.materials[0].emissiveFactor.GetY(), 2.0f, 1e-4f);
+	EXPECT_NEAR(model.materials[0].emissiveFactor.GetZ(), 1.0f, 1e-4f);
+	EXPECT_TRUE(model.materials[0].doubleSided);
+
+	// A material without the extension keeps its authored values.
+	EXPECT_NEAR(model.materials[1].emissiveFactor.GetX(), 0.0f, 1e-4f);
+	EXPECT_NEAR(model.materials[1].emissiveFactor.GetY(), 1.0f, 1e-4f);
+	EXPECT_NEAR(model.materials[1].emissiveFactor.GetZ(), 0.0f, 1e-4f);
+	EXPECT_FALSE(model.materials[1].doubleSided);
+
+	std::filesystem::remove_all(dir);
 }

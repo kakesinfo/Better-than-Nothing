@@ -181,6 +181,22 @@ namespace BetterThanNothing
 				);
 			}
 
+			// KHR_materials_emissive_strength: tinygltf does not parse this extension
+			// natively, so read it from the raw extensions map and fold the strength into
+			// emissiveFactor. Components may exceed 1.0 afterwards, which is fine: the
+			// emissive gbuffer target is RGBA16F.
+			if (const auto extIt = gltfMat.extensions.find("KHR_materials_emissive_strength");
+				extIt != gltfMat.extensions.end())
+			{
+				const tinygltf::Value& ext = extIt->second;
+				if (ext.IsObject() && ext.Has("emissiveStrength"))
+				{
+					const tinygltf::Value& strengthValue = ext.Get("emissiveStrength");
+					if (strengthValue.IsNumber())
+						mat.emissiveFactor = mat.emissiveFactor * static_cast<float>(strengthValue.GetNumberAsDouble());
+				}
+			}
+
 			std::string lowerName = gltfMat.name;
 			std::ranges::transform(lowerName, lowerName.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
 			if (mat.alphaMode == EImportedAlphaMode::Blend &&
