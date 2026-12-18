@@ -36,7 +36,8 @@ namespace BetterThanNothing
 		DiffuseIrradiance = 8,
 		Depth = 9,
 		ScreenSpaceShadows = 10,
-		CloudTransmittance = 11
+		CloudTransmittance = 11,
+		LightTileHeatmap = 12
 	};
 
 	enum class EToneMapMode : uint32_t
@@ -71,6 +72,15 @@ namespace BetterThanNothing
 		bool enableRTShadows = true;
 		bool enableScreenSpaceShadows = true;
 		bool enableClouds = true;
+		bool enableLightTiling = true;
+
+		// Emissive materials & bloom post-process
+		bool  enableBloom = true;
+		float bloomThreshold = 1.0f;
+		float bloomIntensity = 0.1f;
+		// Multiplies material emissiveFactor; compensates the scene's exposure
+		// calibration (daylight EV (~14) makes unit emissive invisible).
+		float emissiveIntensity = 10000.0f;
 
 		float aoRadius = 1.5f;
 		float aoStrength = 1.4f;

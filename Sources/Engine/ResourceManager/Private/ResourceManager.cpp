@@ -204,7 +204,8 @@ namespace BetterThanNothing
 									 std::to_string(static_cast<uint8_t>(info.alphaMode)) + "|" + pipelineName + "|" +
 									 std::to_string(info.baseColorFactor.GetX()) + "," + std::to_string(info.baseColorFactor.GetY()) + "," +
 									 std::to_string(info.baseColorFactor.GetZ()) + "," + std::to_string(info.baseColorFactor.GetW()) + "|" +
-									 std::to_string(info.metallicFactor) + "|" + std::to_string(info.roughnessFactor) + "|" + std::to_string(info.alphaCutoff);
+									 std::to_string(info.metallicFactor) + "|" + std::to_string(info.roughnessFactor) + "|" + std::to_string(info.alphaCutoff) + "|" +
+									 std::to_string(info.emissiveFactor.GetX()) + "," + std::to_string(info.emissiveFactor.GetY()) + "," + std::to_string(info.emissiveFactor.GetZ());
 		if (const auto it = m_materialsLUT.find(cacheKey); it != m_materialsLUT.end())
 			return it->second;
 
@@ -217,6 +218,7 @@ namespace BetterThanNothing
 		uboData.metallicFactor = info.metallicFactor;
 		uboData.roughnessFactor = info.roughnessFactor;
 		uboData.alphaCutoff = (info.alphaMode == EAlphaMode::Mask) ? info.alphaCutoff : 0.0f;
+		uboData.emissiveFactor = info.emissiveFactor;
 
 		const Handle uboHandle = m_renderingDevice->CreateUniformBuffer(sizeof(MaterialUniformData));
 		m_renderingDevice->CopyDataToBuffer(uboHandle, &uboData, sizeof(MaterialUniformData));
@@ -308,14 +310,14 @@ namespace BetterThanNothing
 		return meshId;
 	}
 
-	ResourceId ResourceManager::LoadModel(const std::string& path, bool preTransform)
+	ResourceId ResourceManager::LoadModel(const std::string& path, bool preTransform, const float lightIntensityScale)
 	{
 		const std::string resolvedPath = AssetPath::Resolve(path);
-		const std::string cacheKey = resolvedPath + (preTransform ? "|pre" : "|raw");
+		const std::string cacheKey = resolvedPath + (preTransform ? "|pre" : "|raw") + "|lights=" + std::to_string(lightIntensityScale);
 		if (const auto it = m_modelsLUT.find(cacheKey); it != m_modelsLUT.end())
 			return it->second;
 
-		const ImportedModel importedModel = m_importer->ImportModel(resolvedPath, preTransform);
+		const ImportedModel importedModel = m_importer->ImportModel(resolvedPath, preTransform, lightIntensityScale);
 
 		// Batch all vertex/index/texture GPU uploads for this model into minimal command buffer submissions
 		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
@@ -365,6 +367,7 @@ namespace BetterThanNothing
 				matInfo.baseColorFactor = importedMat.baseColorFactor;
 				matInfo.metallicFactor = importedMat.metallicFactor;
 				matInfo.roughnessFactor = importedMat.roughnessFactor;
+				matInfo.emissiveFactor = importedMat.emissiveFactor;
 
 				if (importedMat.diffuseTexturePath.has_value())
 					matInfo.diffuseTextureId = LoadTexture(importedMat.diffuseTexturePath.value());
@@ -399,6 +402,20 @@ namespace BetterThanNothing
 			node.localTransform = importedNode.transform;
 			node.meshIndices = importedNode.meshes;
 			node.children = importedNode.children;
+
+			if (importedNode.light.has_value())
+			{
+				const auto&	  importedLight = importedNode.light.value();
+				ModelLightResource light{};
+				light.type = importedLight.type == EImportedLightType::Directional ? EModelLightType::Directional : EModelLightType::Point;
+				light.color = importedLight.color;
+				light.luminousPowerLm = importedLight.luminousPowerLm;
+				light.illuminanceLux = importedLight.illuminanceLux;
+				light.radius = importedLight.radius;
+				light.direction = importedLight.direction;
+				node.light = std::move(light);
+			}
+
 			model.nodes.push_back(std::move(node));
 		}
 		model.rootNodes = importedModel.rootNodes;

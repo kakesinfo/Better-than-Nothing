@@ -79,6 +79,11 @@ namespace BetterThanNothing
 		scene->LoadModel(".assets/main_sponza/NewSponza_Main_glTF_003.gltf", true);
 		scene->LoadModel(".assets/main_sponza/NewSponza_Curtains_glTF.gltf", true);
 		scene->LoadModel(".assets/main_sponza/NewSponza_IvyGrowth_glTF.gltf", true);
+		// The candle asset authors each flame at 1 candela (~12.6 lm), which is invisible at
+		// this scene's daylight-calibrated exposure (EV100 ~13.9). Scale intensities at import
+		// so the flames cast a subtle warm pool; the emissive material + bloom carry the glow.
+		// Tune this factor to taste (1.0 = asset-authored values).
+		scene->LoadModel(".assets/pkg_d_10k_candles/NewSponza_4_Combined_glTF.gltf", true, 5000.0f);
 
 		auto robot = scene->LoadModel(".assets/robot/robot.obj", true);
 		robot.GetTransform().SetPosition(0.0f, 1.0f, 0.0f);

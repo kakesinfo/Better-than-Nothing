@@ -45,6 +45,28 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float aoRadius;
     float aoPower;
     float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
 } globalUniforms;
 
 layout(location = 0) in vec3 fragPosition;
@@ -63,6 +85,8 @@ layout(set = 1, binding = 3) uniform MaterialUniformBuffer {
     float roughnessFactor;
     float alphaCutoff;
     float _pad;
+    vec3 emissiveFactor;
+    float _pad2;
 } material;
 
 layout(std430, set = 2, binding = 0) readonly buffer PointLightBuffer {
@@ -250,6 +274,7 @@ void main() {
     float roughGrazingAtten = mix(1.0 - roughness * roughness, 1.0, metallic);
     vec3 specularIndirect = prefilteredNits * (F0 * envBRDF.x + envBRDF.y * roughGrazingAtten) * energyCompensation;
 
-    vec3 preExposedHdr = clamp((diffuseIndirect + specularIndirect + LoNits) * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
+    vec3 emissiveNits = material.emissiveFactor * globalUniforms.emissiveIntensity;
+    vec3 preExposedHdr = clamp((diffuseIndirect + specularIndirect + LoNits + emissiveNits) * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
     outColor = vec4(preExposedHdr, alpha);
 }

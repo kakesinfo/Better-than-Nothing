@@ -36,6 +36,8 @@ namespace BetterThanNothing
 		renderingDevice->TransitionTexture(ctx.gbufferNormal, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.gbufferMaterial, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.gbufferMotion, ImageLayout::ShaderReadOnly);
+		if (ctx.gbufferEmissive.IsValid())
+			renderingDevice->TransitionTexture(ctx.gbufferEmissive, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.depthTarget, ImageLayout::ShaderReadOnly);
 		if (ctx.rtShadowDenoiser.output.IsValid())
 			renderingDevice->TransitionTexture(ctx.rtShadowDenoiser.output, ImageLayout::ShaderReadOnly);
@@ -53,10 +55,29 @@ namespace BetterThanNothing
 			renderingDevice->TransitionTexture(ctx.brdfLUT, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.hdrColor, ImageLayout::General);
 
+		const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.deferredLightingDescriptorSet};
+
+		// Light tiling: clear the per-tile counts, cull the lights into per-tile
+		// lists, then make the lists visible to the lighting dispatch.
+		if (ctx.lightTilingEnabled && ctx.tileLightCountBuffer.IsValid() && ctx.lightTileCountX > 0 && ctx.lightTileCountY > 0)
+		{
+			const PipelineResourceCache* cullPipeline = ctx.resourceManager->GetPipelineData("Deferred::LightCull");
+			if (cullPipeline)
+			{
+				const uint32_t tileCount = ctx.lightTileCountX * ctx.lightTileCountY;
+				m_zeroedTileCounts.assign(tileCount, 0u);
+				renderingDevice->CopyDataToBuffer(ctx.tileLightCountBuffer, m_zeroedTileCounts.data(), tileCount * sizeof(uint32_t));
+
+				renderingDevice->BindComputePipeline(cullPipeline->pipeline);
+				renderingDevice->BindComputeDescriptorSets("DeferredLighting", 0, sets);
+				renderingDevice->Dispatch(ctx.lightTileCountX, ctx.lightTileCountY, 1);
+				renderingDevice->ComputeBarrier();
+			}
+		}
+
 		const PipelineResourceCache* pipeline = ctx.resourceManager->GetPipelineData("Deferred::Lighting");
 		renderingDevice->BindComputePipeline(pipeline->pipeline);
 
-		const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.deferredLightingDescriptorSet};
 		renderingDevice->BindComputeDescriptorSets("DeferredLighting", 0, sets);
 
 		const uint32_t groupX = (ctx.viewportWidth + 7) / 8;

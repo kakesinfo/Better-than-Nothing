@@ -69,6 +69,9 @@ namespace BetterThanNothing
 		Vector4					   baseColorFactor = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
 		float					   metallicFactor = 0.0f;
 		float					   roughnessFactor = 1.0f;
+		// glTF emissiveFactor (linear RGB, [0,1] per component). Multiplied by the
+		// global emissiveIntensity render setting at shading time.
+		Vector3					   emissiveFactor = Vector3::Zero;
 	};
 
 	struct ImportedMesh
@@ -84,12 +87,34 @@ namespace BetterThanNothing
 		Vector3 max = Vector3::Zero;
 	};
 
+	enum class EImportedLightType : uint8_t
+	{
+		Point,
+		Directional
+	};
+
+	// Engine-ready punctual light (KHR_lights_punctual), already converted to the
+	// engine's photometric units: point lights store total luminous flux in lumens
+	// (glTF candela * 4PI), directional lights store illuminance in lux (glTF value
+	// unchanged). Spot lights are not supported by the engine yet and are skipped.
+	struct ImportedLight
+	{
+		EImportedLightType type = EImportedLightType::Point;
+		Vector3			   color = Vector3::One;
+		float			   luminousPowerLm = 0.0f;
+		float			   illuminanceLux = 0.0f;
+		float			   radius = 25.0f;
+		// Directional only: world-space emission direction (glTF node -Z axis).
+		Vector3 direction = Vector3(0.0f, -1.0f, 0.0f);
+	};
+
 	struct ImportedNode
 	{
 		std::string				name;
 		Matrix4					transform = Matrix4::Identity;
 		std::vector<ImportedId> meshes;
 		std::vector<ImportedId> children;
+		std::optional<ImportedLight> light;
 	};
 
 	struct ImportedModel

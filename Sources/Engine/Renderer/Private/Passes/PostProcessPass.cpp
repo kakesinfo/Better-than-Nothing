@@ -23,6 +23,7 @@
 #include <RenderingDevice/RenderingDevice.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
+#include <algorithm>
 #include <array>
 
 namespace BetterThanNothing
@@ -53,8 +54,67 @@ namespace BetterThanNothing
 
 		renderingDevice->TransitionTexture(ctx.taaResolved, ImageLayout::ShaderReadOnly);
 
-		Handle toneMapSource = ctx.taaResolved;
 		const auto& settings = RenderSettings::Get();
+
+		// Bloom: prefilter + separable blur at half resolution; the result is
+		// added to the HDR image in the tonemap shader (flag-gated).
+		if (settings.enableBloom && ctx.bloomTargetA.IsValid() && ctx.bloomTargetB.IsValid() &&
+			ctx.bloomPrefilterDescriptorSet.IsValid() && ctx.bloomBlurHDescriptorSet.IsValid() && ctx.bloomBlurVDescriptorSet.IsValid())
+		{
+			const PipelineResourceCache* prefilterPipeline = ctx.resourceManager->GetPipelineData("PostProcess::BloomPrefilter");
+			const PipelineResourceCache* blurPipeline = ctx.resourceManager->GetPipelineData("PostProcess::BloomBlur");
+			if (prefilterPipeline && blurPipeline)
+			{
+				const uint32_t halfW = std::max(1u, ctx.viewportWidth / 2u);
+				const uint32_t halfH = std::max(1u, ctx.viewportHeight / 2u);
+				const uint32_t groupX = (halfW + 7u) / 8u;
+				const uint32_t groupY = (halfH + 7u) / 8u;
+
+				BloomPushConstants push{};
+				push.threshold = settings.bloomThreshold;
+
+				// Prefilter: taaResolved -> bloomA (half res).
+				renderingDevice->UpdateDescriptorCombinedImage(ctx.bloomPrefilterDescriptorSet, 0, ctx.taaResolved, ctx.linearClampSampler);
+				renderingDevice->TransitionTexture(ctx.bloomTargetA, ImageLayout::General);
+				renderingDevice->BindComputePipeline(prefilterPipeline->pipeline);
+				const std::array<Handle, 1> prefilterSet = {ctx.bloomPrefilterDescriptorSet};
+				renderingDevice->BindComputeDescriptorSets("PostProcess::Bloom", 0, prefilterSet);
+				push.texelSizeX = 1.0f / static_cast<float>(ctx.viewportWidth);
+				push.texelSizeY = 1.0f / static_cast<float>(ctx.viewportHeight);
+				renderingDevice->PushComputeConstants("PostProcess::Bloom", &push, sizeof(push));
+				renderingDevice->Dispatch(groupX, groupY, 1);
+				renderingDevice->ComputeBarrier();
+
+				// Blur H: bloomA -> bloomB.
+				renderingDevice->TransitionTexture(ctx.bloomTargetA, ImageLayout::ShaderReadOnly);
+				renderingDevice->TransitionTexture(ctx.bloomTargetB, ImageLayout::General);
+				renderingDevice->BindComputePipeline(blurPipeline->pipeline);
+				const std::array<Handle, 1> blurHSet = {ctx.bloomBlurHDescriptorSet};
+				renderingDevice->BindComputeDescriptorSets("PostProcess::Bloom", 0, blurHSet);
+				push.texelSizeX = 1.0f / static_cast<float>(halfW);
+				push.texelSizeY = 1.0f / static_cast<float>(halfH);
+				push.directionX = 1.0f;
+				push.directionY = 0.0f;
+				renderingDevice->PushComputeConstants("PostProcess::Bloom", &push, sizeof(push));
+				renderingDevice->Dispatch(groupX, groupY, 1);
+				renderingDevice->ComputeBarrier();
+
+				// Blur V: bloomB -> bloomA.
+				renderingDevice->TransitionTexture(ctx.bloomTargetB, ImageLayout::ShaderReadOnly);
+				renderingDevice->TransitionTexture(ctx.bloomTargetA, ImageLayout::General);
+				const std::array<Handle, 1> blurVSet = {ctx.bloomBlurVDescriptorSet};
+				renderingDevice->BindComputeDescriptorSets("PostProcess::Bloom", 0, blurVSet);
+				push.directionX = 0.0f;
+				push.directionY = 1.0f;
+				renderingDevice->PushComputeConstants("PostProcess::Bloom", &push, sizeof(push));
+				renderingDevice->Dispatch(groupX, groupY, 1);
+				renderingDevice->ComputeBarrier();
+
+				renderingDevice->TransitionTexture(ctx.bloomTargetA, ImageLayout::ShaderReadOnly);
+			}
+		}
+
+		Handle toneMapSource = ctx.taaResolved;
 		if (settings.fsrEnableSharpening && settings.debugView == EDebugViewMode::Final && ctx.rcasResolved.IsValid() && ctx.rcasDescriptorSet.IsValid())
 		{
 			renderingDevice->TransitionTexture(ctx.rcasResolved, ImageLayout::General);

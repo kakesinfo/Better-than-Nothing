@@ -9,6 +9,8 @@ layout(set = 1, binding = 3) uniform MaterialUniformBuffer {
     float roughnessFactor;
     float alphaCutoff;
     float _pad;
+    vec3 emissiveFactor;
+    float _pad2;
 } material;
 
 layout(location = 0) in vec3 inWorldPos;
@@ -22,6 +24,7 @@ layout(location = 0) out vec4 outAlbedo;   // R8G8B8A8_UNORM: linear albedo.rgb,
 layout(location = 1) out vec2 outNormal;   // R16G16_SFLOAT: octahedral encoded world normal
 layout(location = 2) out vec4 outMaterial; // R8G8B8A8_UNORM: metallic, roughness, ao, shadingModel
 layout(location = 3) out vec2 outMotion;   // R16G16_SFLOAT: screen-space velocity (currUV - prevUV)
+layout(location = 4) out vec4 outEmissive; // R16G16B16A16_SFLOAT: material emissiveFactor.rgb
 
 // Exact screen-space Jacobian TBN for Vulkan (handles top-down dFdy, arbitrary rotations, and mirrored UVs)
 vec3 PerturbNormal(vec3 N, vec3 pos, vec2 uv) {
@@ -97,4 +100,5 @@ void main() {
     outNormal = EncodeOctahedral(N);
     outMaterial = vec4(metallic, roughness, 1.0, 1.0);
     outMotion = currUV - prevUV;
+    outEmissive = vec4(material.emissiveFactor, 1.0);
 }

@@ -83,6 +83,17 @@ namespace BetterThanNothing
 			return true;
 		}
 
+		[[nodiscard]] bool IntersectsSphere(const Vector3& center, const float radius) const
+		{
+			// A sphere is fully outside when it lies behind any frustum plane.
+			for (const Plane& plane : m_planes)
+			{
+				if (plane.SignedDistance(center) < -radius)
+					return false;
+			}
+			return true;
+		}
+
 		[[nodiscard]] bool IntersectsLocalAABB(const Vector3& localMin, const Vector3& localMax, const Matrix4& worldMatrix) const
 		{
 			const Vector3 localCenter = (localMin + localMax) * 0.5f;
