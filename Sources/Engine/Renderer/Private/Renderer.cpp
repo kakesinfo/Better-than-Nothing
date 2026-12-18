@@ -1556,6 +1556,12 @@ namespace BetterThanNothing
 			if (!meshData || !meshData->vertexBuffer.IsValid() || !meshData->indexBuffer.IsValid() || meshData->indexCount == 0)
 				continue;
 
+			// Skip very heavy meshes (e.g. the 19.5M-triangle merged candle mesh): building
+			// and storing their BLAS dominates the RT cost without visible benefit.
+			if (settings.excludeHeavyMeshesFromRT &&
+				meshData->indexCount / 3u > static_cast<uint32_t>(std::max(settings.rtHeavyMeshTriangleThreshold, 0)))
+				continue;
+
 			Handle blasHandle{};
 			if (const auto it = m_blasCache.find(meshComp.meshId); it != m_blasCache.end())
 			{

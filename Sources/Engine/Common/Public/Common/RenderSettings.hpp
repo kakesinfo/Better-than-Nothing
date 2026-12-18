@@ -77,6 +77,12 @@ namespace BetterThanNothing
 		// GPU buffers are allocated up to 8192; raise this to trade FPS for light count.
 		int   maxPointLights = 1000;
 
+		// Exclude very heavy meshes (e.g. merged candle meshes with millions of
+		// triangles) from the ray-tracing TLAS: their BLAS build cost and memory
+		// footprint dominate without visible benefit for shadows/AO.
+		bool excludeHeavyMeshesFromRT = true;
+		int  rtHeavyMeshTriangleThreshold = 1000000;
+
 		// Emissive materials & bloom post-process
 		bool  enableBloom = true;
 		float bloomThreshold = 1.0f;

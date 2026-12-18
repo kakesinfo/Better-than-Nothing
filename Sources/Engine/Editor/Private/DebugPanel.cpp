@@ -115,6 +115,9 @@ namespace BetterThanNothing
 
 				ImGui::Checkbox("Light Tiling (clustered cull)", &settings.enableLightTiling);
 				ImGui::SliderInt("Max Point Lights", &settings.maxPointLights, 64, 8192, "%d", ImGuiSliderFlags_Logarithmic);
+				ImGui::Checkbox("Exclude Heavy Meshes from RT", &settings.excludeHeavyMeshesFromRT);
+				if (settings.excludeHeavyMeshesFromRT)
+					ImGui::SliderInt("RT Heavy Mesh Threshold (tris)", &settings.rtHeavyMeshTriangleThreshold, 100000, 20000000, "%d", ImGuiSliderFlags_Logarithmic);
 
 				ImGui::SeparatorText("Emissive & Bloom");
 				ImGui::Checkbox("Enable Bloom", &settings.enableBloom);
