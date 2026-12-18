@@ -18,6 +18,7 @@
 
 #include "Renderer/Renderer.hpp"
 #include "Renderer/RenderSettings.hpp"
+#include "Renderer/LightSelection.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
 #include "Passes/FfxShadowDenoiser.hpp"
@@ -63,6 +64,10 @@ namespace BetterThanNothing
 	// Tiles that exceed this fall back to the full light list (overflow flag in
 	// light_cull.comp) instead of dropping lights.
 	constexpr uint32_t MAX_LIGHTS_PER_TILE = 256;
+	// Nearest-N selection hysteresis: a light selected by the previous upload has
+	// its distance sort key scaled by this factor, so lights hovering around the
+	// cap boundary do not pop in and out between frames.
+	constexpr float LIGHT_SELECTION_HYSTERESIS_KEEP = 0.5f;
 
 	Renderer::Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
 		: m_renderingDevice(renderingDevice), m_resourceManager(resourceManager), m_editor(editor)
@@ -1883,6 +1888,7 @@ namespace BetterThanNothing
 	uint32_t Renderer::UploadPointLights(const Scene* scene, const uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const
 	{
 		m_pointLightsScratch.clear();
+		m_pointLightEntitiesScratch.clear();
 
 		const auto lightView = scene->GetView<TransformComponent, PointLightComponent>();
 		for (auto [entity, transform, light] : lightView.each())
@@ -1904,19 +1910,37 @@ namespace BetterThanNothing
 			data.color = light.color;
 			data.luminousPowerLm = light.luminousPowerLm;
 			m_pointLightsScratch.push_back(data);
+			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
 		}
 
 		// Cap the upload to the lights NEAREST the camera: with thousands of candles,
 		// keeping the first N in entity order would light an arbitrary region of the
 		// scene while the visible area stays dark. The cap is a live render setting.
 		const uint32_t maxLights = std::clamp(static_cast<uint32_t>(std::max(RenderSettings::Get().maxPointLights, 1)), 1u, MAX_LIGHT_CAPACITY);
-		if (m_pointLightsScratch.size() > maxLights)
+		const uint32_t collectedCount = static_cast<uint32_t>(m_pointLightsScratch.size());
+
+		const PointLightData* uploadData = m_pointLightsScratch.data();
+		uint32_t			  count = collectedCount;
+
+		if (collectedCount > maxLights)
 		{
-			const auto byDistanceToCamera = [&](const PointLightData& a, const PointLightData& b) {
-				return Vector3::Distance2(a.position, cameraPosition) < Vector3::Distance2(b.position, cameraPosition);
-			};
-			std::ranges::nth_element(m_pointLightsScratch, m_pointLightsScratch.begin() + maxLights, byDistanceToCamera);
-			m_pointLightsScratch.resize(maxLights);
+			// Hysteresis: lights selected by the previous upload get a distance bonus,
+			// so a light hovering around the cap boundary stays in the set instead of
+			// flickering (see LightSelection.hpp).
+			m_pointLightSelectionScratch = SelectNearestLightIndices(
+				m_pointLightsScratch,
+				m_pointLightEntitiesScratch,
+				cameraPosition,
+				maxLights,
+				LIGHT_SELECTION_HYSTERESIS_KEEP,
+				m_prevSelectedLightEntities);
+
+			m_pointLightsSelectedScratch.clear();
+			m_pointLightsSelectedScratch.reserve(maxLights);
+			for (const uint32_t index : m_pointLightSelectionScratch)
+				m_pointLightsSelectedScratch.push_back(m_pointLightsScratch[index]);
+			uploadData = m_pointLightsSelectedScratch.data();
+			count = maxLights;
 
 			if (!m_warnedLightLimit)
 			{
@@ -1924,12 +1948,18 @@ namespace BetterThanNothing
 				m_warnedLightLimit = true;
 			}
 		}
+		else
+		{
+			// Everything fits: refresh the hysteresis set with the full selection.
+			m_prevSelectedLightEntities.clear();
+			for (const uint32_t entityId : m_pointLightEntitiesScratch)
+				m_prevSelectedLightEntities.insert(entityId);
+		}
 
-		const auto count = static_cast<uint32_t>(m_pointLightsScratch.size());
 		if (count > 0)
 		{
 			const auto handle = m_pointLightBuffer.at(frameIndex);
-			m_renderingDevice->CopyDataToBuffer(handle, m_pointLightsScratch.data(), count * sizeof(PointLightData));
+			m_renderingDevice->CopyDataToBuffer(handle, uploadData, count * sizeof(PointLightData));
 		}
 
 		return count;

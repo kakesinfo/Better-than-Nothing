@@ -28,6 +28,7 @@
 #include <chrono>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace BetterThanNothing
@@ -193,6 +194,13 @@ namespace BetterThanNothing
 		Handle								m_pointBorderWhiteSampler{};
 		Handle								m_skyViewSampler{};
 		mutable std::vector<PointLightData> m_pointLightsScratch;
+		// Nearest-N upload selection with hysteresis (anti-popping): entity ids
+		// parallel to the scratch list, selection indices, contiguous staging for
+		// the chosen lights and the previous upload's selected set.
+		mutable std::vector<uint32_t>		 m_pointLightEntitiesScratch;
+		mutable std::vector<uint32_t>		 m_pointLightSelectionScratch;
+		mutable std::vector<PointLightData> m_pointLightsSelectedScratch;
+		mutable std::unordered_set<uint32_t> m_prevSelectedLightEntities;
 		mutable bool						m_warnedLightLimit = false;
 
 		bool								  m_rtSupported = false;
