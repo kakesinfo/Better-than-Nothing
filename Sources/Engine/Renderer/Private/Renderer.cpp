@@ -56,7 +56,9 @@
 
 namespace BetterThanNothing
 {
-	constexpr uint32_t MAX_LIGHT_COUNT = 1000;
+	// GPU buffer capacity ceiling; the actual uploaded count is the live
+	// RenderSettings::maxPointLights value (nearest-to-camera selection).
+	constexpr uint32_t MAX_LIGHT_CAPACITY = 8192;
 	constexpr uint32_t LIGHT_TILE_SIZE_PX = 16;
 	// Tiles that exceed this fall back to the full light list (overflow flag in
 	// light_cull.comp) instead of dropping lights.
@@ -1047,7 +1049,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_gbufferMaterial, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, m_gbufferMotion, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_depthTarget, m_computeNearestSampler);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_COUNT * sizeof(PointLightData));
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_CAPACITY * sizeof(PointLightData));
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, m_gbufferEmissive, m_computeNearestSampler);
@@ -1851,18 +1853,19 @@ namespace BetterThanNothing
 
 		// Cap the upload to the lights NEAREST the camera: with thousands of candles,
 		// keeping the first N in entity order would light an arbitrary region of the
-		// scene while the visible area stays dark.
-		if (m_pointLightsScratch.size() > MAX_LIGHT_COUNT)
+		// scene while the visible area stays dark. The cap is a live render setting.
+		const uint32_t maxLights = std::clamp(static_cast<uint32_t>(std::max(RenderSettings::Get().maxPointLights, 1)), 1u, MAX_LIGHT_CAPACITY);
+		if (m_pointLightsScratch.size() > maxLights)
 		{
 			const auto byDistanceToCamera = [&](const PointLightData& a, const PointLightData& b) {
 				return Vector3::Distance2(a.position, cameraPosition) < Vector3::Distance2(b.position, cameraPosition);
 			};
-			std::ranges::nth_element(m_pointLightsScratch, m_pointLightsScratch.begin() + MAX_LIGHT_COUNT, byDistanceToCamera);
-			m_pointLightsScratch.resize(MAX_LIGHT_COUNT);
+			std::ranges::nth_element(m_pointLightsScratch, m_pointLightsScratch.begin() + maxLights, byDistanceToCamera);
+			m_pointLightsScratch.resize(maxLights);
 
 			if (!m_warnedLightLimit)
 			{
-				Logger::Log<WARNING>("Point light count exceeds MAX_LIGHT_COUNT ({}); only the nearest lights are uploaded", MAX_LIGHT_COUNT);
+				Logger::Log<WARNING>("Point light count exceeds the upload cap ({}); only the nearest lights are uploaded", maxLights);
 				m_warnedLightLimit = true;
 			}
 		}
@@ -2019,7 +2022,7 @@ namespace BetterThanNothing
 	void Renderer::CreatePointLightBuffers()
 	{
 		const uint32_t	   count = m_renderingDevice->GetMaxFramesInFlight();
-		constexpr uint32_t bufferSize = MAX_LIGHT_COUNT * sizeof(PointLightData);
+		constexpr uint32_t bufferSize = MAX_LIGHT_CAPACITY * sizeof(PointLightData);
 
 		m_pointLightBuffer.resize(count);
 		for (uint32_t i = 0; i < count; i++)
@@ -2036,7 +2039,7 @@ namespace BetterThanNothing
 		for (size_t i = 0; i < frameCount; i++)
 		{
 			const auto	   handle = m_pointLightBuffer.at(i);
-			constexpr auto size = MAX_LIGHT_COUNT * sizeof(PointLightData);
+			constexpr auto size = MAX_LIGHT_CAPACITY * sizeof(PointLightData);
 
 			m_pointLightDescriptorSets[i] = m_renderingDevice->CreateStorageBufferDescriptorSet(handle, size, "PointLights");
 		}
