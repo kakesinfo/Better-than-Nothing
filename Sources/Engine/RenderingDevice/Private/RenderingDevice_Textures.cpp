@@ -57,6 +57,10 @@ namespace BetterThanNothing
 				return VK_FORMAT_D24_UNORM_S8_UINT;
 			case TextureFormat::D32_SFLOAT_S8_UINT:
 				return VK_FORMAT_D32_SFLOAT_S8_UINT;
+			case TextureFormat::BC7_UNORM:
+				return VK_FORMAT_BC7_UNORM_BLOCK;
+			case TextureFormat::BC7_SRGB:
+				return VK_FORMAT_BC7_SRGB_BLOCK;
 			case TextureFormat::Undefined:
 			default:
 				return fallback;

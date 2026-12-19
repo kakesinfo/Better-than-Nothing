@@ -33,11 +33,17 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
+extern "C" {
+#include <bc7enc.h>
+}
+
 namespace BetterThanNothing
 {
 	namespace
 	{
-		constexpr uint32_t TEXTURE_CACHE_VERSION = 2; // Bumped: now stores KTX2 instead of raw RGBA
+		constexpr uint32_t TEXTURE_CACHE_VERSION = 3; // Bumped: now stores BC7 instead of Basis
+		constexpr uint32_t BC7_BLOCK_SIZE = 16;		  // 16 bytes per 4x4 block
+		constexpr uint32_t BC7_BLOCK_DIM = 4;		  // 4x4 pixels per block
 
 		// Checks if the file extension indicates a KTX texture
 		bool IsKtxExtension(const std::filesystem::path& path)
@@ -54,82 +60,77 @@ namespace BetterThanNothing
 			const uint64_t paramHash  = CacheManager::CombineHashes({
 				CacheManager::HashString(std::to_string(maxDimension)),
 				CacheManager::HashString(std::to_string(TEXTURE_CACHE_VERSION)),
-				CacheManager::HashString("ktx2-basis-etc1s")
+				CacheManager::HashString("bc7-srgb")
 			});
 			const uint64_t combined = CacheManager::CombineHashes({sourceHash, paramHash});
 			return CacheManager::FormatHash(combined);
 		}
 
-		// === KTX Helper Functions ===
+		// === BC7 Encoding ===
 
-		// Transcodes a KTX2 texture to RGBA8 and extracts the image data.
-		// Returns true on success, false on failure.
-		bool TranscodeKtxToRGBA(ktxTexture2* ktxTex, ImportedTexture& outTexture)
+		// Encodes RGBA8 pixel data to BC7 compressed blocks using bc7enc.
+		// Returns the compressed data in outBuffer. Returns true on success.
+		bool EncodeToBC7(const uint8_t* rgbaData, const uint32_t width, const uint32_t height, std::vector<uint8_t>& outBuffer)
 		{
-			if (ktxTexture2_NeedsTranscoding(ktxTex))
+			static bool s_bc7Initialized = false;
+			if (!s_bc7Initialized)
 			{
-				const KTX_error_code result = ktxTexture2_TranscodeBasis(ktxTex, KTX_TTF_RGBA32, 0);
-				if (result != KTX_SUCCESS)
+				bc7enc_compress_block_init();
+				s_bc7Initialized = true;
+			}
+
+			const uint32_t blocksX = (width + BC7_BLOCK_DIM - 1) / BC7_BLOCK_DIM;
+			const uint32_t blocksY = (height + BC7_BLOCK_DIM - 1) / BC7_BLOCK_DIM;
+			const size_t   totalBlocks = static_cast<size_t>(blocksX) * blocksY;
+
+			outBuffer.resize(totalBlocks * BC7_BLOCK_SIZE);
+
+			bc7enc_compress_block_params params;
+			bc7enc_compress_block_params_init(&params);
+			params.m_uber_level = 2;	// Good quality/speed tradeoff (0-4)
+			params.m_max_partitions_mode = 32;
+
+			// Process each 4x4 block
+			for (uint32_t by = 0; by < blocksY; ++by)
+			{
+				for (uint32_t bx = 0; bx < blocksX; ++bx)
 				{
-					Logger::Log<WARNING>("Failed to transcode KTX2 texture: {}", ktxErrorString(result));
-					return false;
+					// Gather 4x4 pixels (with edge clamping for non-multiple-of-4 sizes)
+					uint8_t blockPixels[BC7_BLOCK_DIM * BC7_BLOCK_DIM * 4];
+
+					for (uint32_t py = 0; py < BC7_BLOCK_DIM; ++py)
+					{
+						for (uint32_t px = 0; px < BC7_BLOCK_DIM; ++px)
+						{
+							const uint32_t srcX = std::min(bx * BC7_BLOCK_DIM + px, width - 1);
+							const uint32_t srcY = std::min(by * BC7_BLOCK_DIM + py, height - 1);
+							const size_t  srcIdx = (static_cast<size_t>(srcY) * width + srcX) * 4;
+							const size_t  dstIdx = (py * BC7_BLOCK_DIM + px) * 4;
+
+							blockPixels[dstIdx + 0] = rgbaData[srcIdx + 0];
+							blockPixels[dstIdx + 1] = rgbaData[srcIdx + 1];
+							blockPixels[dstIdx + 2] = rgbaData[srcIdx + 2];
+							blockPixels[dstIdx + 3] = rgbaData[srcIdx + 3];
+						}
+					}
+
+					uint8_t* blockDst = outBuffer.data() + (static_cast<size_t>(by) * blocksX + bx) * BC7_BLOCK_SIZE;
+					bc7enc_compress_block(blockDst, blockPixels, &params);
 				}
 			}
 
-			outTexture.width = ktxTex->baseWidth;
-			outTexture.height = ktxTex->baseHeight;
-			outTexture.channels = 4;
-			outTexture.size = outTexture.width * outTexture.height * outTexture.channels;
-
-			ktxTexture* baseTex = reinterpret_cast<ktxTexture*>(ktxTex);
-			const ktx_size_t imageSize = ktxTexture_GetImageSize(baseTex, 0);
-			if (imageSize != outTexture.size)
-			{
-				outTexture.size = static_cast<uint32_t>(imageSize);
-			}
-
-			outTexture.data.resize(outTexture.size);
-			ktx_size_t offset;
-			const KTX_error_code result = ktxTexture_GetImageOffset(baseTex, 0, 0, 0, &offset);
-			if (result != KTX_SUCCESS)
-			{
-				Logger::Log<WARNING>("Failed to get KTX image offset: {}", ktxErrorString(result));
-				return false;
-			}
-
-			std::memcpy(outTexture.data.data(), ktxTexture_GetData(baseTex) + offset, outTexture.size);
 			return true;
 		}
 
-		// Loads a KTX/KTX2 file and transcodes to RGBA8.
-		bool LoadKtxTexture(const std::string& path, ImportedTexture& outTexture)
-		{
-			ktxTexture2* ktxTex = nullptr;
-			const KTX_error_code result = ktxTexture2_CreateFromNamedFile(
-				path.c_str(),
-				KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
-				&ktxTex
-			);
+		// === KTX2 Container for BC7 ===
 
-			if (result != KTX_SUCCESS || !ktxTex)
-			{
-				Logger::Log<WARNING>("Failed to load KTX texture from {}: {}", path, ktxErrorString(result));
-				return false;
-			}
-
-			const bool success = TranscodeKtxToRGBA(ktxTex, outTexture);
-			ktxTexture_Destroy(reinterpret_cast<ktxTexture*>(ktxTex));
-			return success;
-		}
-
-		// Creates a KTX2 texture from RGBA8 data and compresses it with Basis Universal.
-		// Returns the KTX2 file data in outBuffer. Returns true on success.
-		bool CreateCompressedKtx2(const ImportedTexture& texture, std::vector<uint8_t>& outBuffer, const bool useUastc = false)
+		// Creates a KTX2 file containing BC7 compressed data.
+		bool CreateKtx2FromBC7(const std::vector<uint8_t>& bc7Data, const uint32_t width, const uint32_t height, std::vector<uint8_t>& outBuffer)
 		{
 			ktxTextureCreateInfo createInfo{};
-			createInfo.vkFormat = VK_FORMAT_R8G8B8A8_SRGB;
-			createInfo.baseWidth = texture.width;
-			createInfo.baseHeight = texture.height;
+			createInfo.vkFormat = VK_FORMAT_BC7_SRGB_BLOCK;
+			createInfo.baseWidth = width;
+			createInfo.baseHeight = height;
 			createInfo.baseDepth = 1;
 			createInfo.numDimensions = 2;
 			createInfo.numLevels = 1;
@@ -139,74 +140,26 @@ namespace BetterThanNothing
 			createInfo.generateMipmaps = KTX_FALSE;
 
 			ktxTexture2* ktxTex = nullptr;
-			KTX_error_code result = ktxTexture2_Create(
-				&createInfo,
-				KTX_TEXTURE_CREATE_ALLOC_STORAGE,
-				&ktxTex
-			);
-
+			KTX_error_code result = ktxTexture2_Create(&createInfo, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &ktxTex);
 			if (result != KTX_SUCCESS || !ktxTex)
 			{
-				Logger::Log<WARNING>("Failed to create KTX2 texture: {}", ktxErrorString(result));
+				Logger::Log<WARNING>("Failed to create KTX2 for BC7: {}", ktxErrorString(result));
 				return false;
 			}
 
 			ktxTexture* baseTex = reinterpret_cast<ktxTexture*>(ktxTex);
 
-			// Copy RGBA data into the KTX texture
-			result = ktxTexture_SetImageFromMemory(
-				baseTex,
-				0, // level
-				0, // layer
-				0, // faceSlice
-				texture.data.data(),
-				texture.size
-			);
-
+			result = ktxTexture_SetImageFromMemory(baseTex, 0, 0, 0, bc7Data.data(), bc7Data.size());
 			if (result != KTX_SUCCESS)
 			{
-				Logger::Log<WARNING>("Failed to set KTX image data: {}", ktxErrorString(result));
+				Logger::Log<WARNING>("Failed to set BC7 data in KTX2: {}", ktxErrorString(result));
 				ktxTexture_Destroy(baseTex);
 				return false;
 			}
 
-			// Compress with Basis Universal
-			if (useUastc)
-			{
-				ktxBasisParams params{};
-				params.structSize = sizeof(ktxBasisParams);
-				params.threadCount = 0; // Auto-detect
-				params.compressionLevel = 2; // Default ETC1S compression level
-				params.qualityLevel = 128;  // Default quality (1-255)
-				params.uastc = KTX_TRUE;
-				params.uastcFlags = KTX_PACK_UASTC_LEVEL_DEFAULT;
-				params.uastcRDO = KTX_TRUE;
-				params.uastcRDOQualityScalar = 1.0f;
-
-				result = ktxTexture2_CompressBasisEx(ktxTex, &params);
-			}
-			else
-			{
-				// ETC1S: smaller files, faster encoding
-				result = ktxTexture2_CompressBasis(ktxTex, 128); // Quality 128 (default)
-			}
-
-			if (result != KTX_SUCCESS)
-			{
-				Logger::Log<WARNING>("Failed to compress KTX2 with Basis: {}", ktxErrorString(result));
-				ktxTexture_Destroy(baseTex);
-				return false;
-			}
-
-			// Write to memory
 			ktx_size_t ktxDataSize = 0;
 			ktx_uint8_t* ktxData = nullptr;
-			result = ktxTexture_WriteToMemory(
-				baseTex,
-				&ktxData,
-				&ktxDataSize
-			);
-
+			result = ktxTexture_WriteToMemory(baseTex, &ktxData, &ktxDataSize);
 			if (result != KTX_SUCCESS || !ktxData || ktxDataSize == 0)
 			{
 				Logger::Log<WARNING>("Failed to write KTX2 to memory: {}", ktxErrorString(result));
@@ -222,26 +175,116 @@ namespace BetterThanNothing
 			return true;
 		}
 
-		// Reads a KTX2 file from a memory buffer and transcodes to RGBA8.
-		bool LoadKtx2FromMemory(const std::vector<uint8_t>& buffer, ImportedTexture& outTexture)
+		// Extracts BC7 data from a KTX2 file in memory.
+		bool ExtractBC7FromKtx2(const std::vector<uint8_t>& ktx2Data, ImportedTexture& outTexture)
 		{
 			ktxTexture2* ktxTex = nullptr;
 			const KTX_error_code result = ktxTexture2_CreateFromMemory(
-				buffer.data(),
-				buffer.size(),
+				ktx2Data.data(), ktx2Data.size(),
 				KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
 				&ktxTex
 			);
 
 			if (result != KTX_SUCCESS || !ktxTex)
 			{
-				Logger::Log<WARNING>("Failed to create KTX2 from memory: {}", ktxErrorString(result));
+				Logger::Log<WARNING>("Failed to load KTX2 from memory: {}", ktxErrorString(result));
 				return false;
 			}
 
-			const bool success = TranscodeKtxToRGBA(ktxTex, outTexture);
-			ktxTexture_Destroy(reinterpret_cast<ktxTexture*>(ktxTex));
-			return success;
+			ktxTexture* baseTex = reinterpret_cast<ktxTexture*>(ktxTex);
+
+			outTexture.width = ktxTex->baseWidth;
+			outTexture.height = ktxTex->baseHeight;
+			outTexture.channels = 4;
+			outTexture.format = EImportedTextureFormat::BC7;
+			outTexture.isCompressed = true;
+
+			const ktx_size_t imageSize = ktxTexture_GetImageSize(baseTex, 0);
+			outTexture.size = static_cast<uint32_t>(imageSize);
+			outTexture.data.resize(imageSize);
+
+			ktx_size_t offset;
+			const KTX_error_code offsetResult = ktxTexture_GetImageOffset(baseTex, 0, 0, 0, &offset);
+			if (offsetResult != KTX_SUCCESS)
+			{
+				Logger::Log<WARNING>("Failed to get KTX2 image offset: {}", ktxErrorString(offsetResult));
+				ktxTexture_Destroy(baseTex);
+				return false;
+			}
+
+			std::memcpy(outTexture.data.data(), ktxTexture_GetData(baseTex) + offset, imageSize);
+			ktxTexture_Destroy(baseTex);
+			return true;
+		}
+
+		// Loads a KTX2 file that contains BC7 data directly (no transcode needed).
+		bool LoadBC7Ktx2File(const std::string& path, ImportedTexture& outTexture)
+		{
+			ktxTexture2* ktxTex = nullptr;
+			const KTX_error_code result = ktxTexture2_CreateFromNamedFile(
+				path.c_str(),
+				KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
+				&ktxTex
+			);
+
+			if (result != KTX_SUCCESS || !ktxTex)
+			{
+				Logger::Log<WARNING>("Failed to load KTX2 file: {}", ktxErrorString(result));
+				return false;
+			}
+
+			// Check if it's already BC7
+			if (ktxTex->vkFormat == VK_FORMAT_BC7_SRGB_BLOCK || ktxTex->vkFormat == VK_FORMAT_BC7_UNORM_BLOCK)
+			{
+				ktxTexture* baseTex = reinterpret_cast<ktxTexture*>(ktxTex);
+
+				outTexture.width = ktxTex->baseWidth;
+				outTexture.height = ktxTex->baseHeight;
+				outTexture.channels = 4;
+				outTexture.format = EImportedTextureFormat::BC7;
+				outTexture.isCompressed = true;
+
+				const ktx_size_t imageSize = ktxTexture_GetImageSize(baseTex, 0);
+				outTexture.size = static_cast<uint32_t>(imageSize);
+				outTexture.data.resize(imageSize);
+
+				ktx_size_t offset;
+				ktxTexture_GetImageOffset(baseTex, 0, 0, 0, &offset);
+				std::memcpy(outTexture.data.data(), ktxTexture_GetData(baseTex) + offset, imageSize);
+
+				ktxTexture_Destroy(baseTex);
+				return true;
+			}
+
+			// Not BC7 - needs transcoding (Basis source). Transcode to RGBA8 for now.
+			if (ktxTexture2_NeedsTranscoding(ktxTex))
+			{
+				const KTX_error_code transcodeResult = ktxTexture2_TranscodeBasis(ktxTex, KTX_TTF_RGBA32, 0);
+				if (transcodeResult != KTX_SUCCESS)
+				{
+					Logger::Log<WARNING>("Failed to transcode KTX2: {}", ktxErrorString(transcodeResult));
+					ktxTexture_Destroy(reinterpret_cast<ktxTexture*>(ktxTex));
+					return false;
+				}
+			}
+
+			ktxTexture* baseTex = reinterpret_cast<ktxTexture*>(ktxTex);
+			outTexture.width = ktxTex->baseWidth;
+			outTexture.height = ktxTex->baseHeight;
+			outTexture.channels = 4;
+			outTexture.format = EImportedTextureFormat::RGBA8;
+			outTexture.isCompressed = false;
+
+			const ktx_size_t imageSize = ktxTexture_GetImageSize(baseTex, 0);
+			outTexture.size = static_cast<uint32_t>(imageSize);
+			outTexture.data.resize(imageSize);
+
+			ktx_size_t offset;
+			ktxTexture_GetImageOffset(baseTex, 0, 0, 0, &offset);
+			std::memcpy(outTexture.data.data(), ktxTexture_GetData(baseTex) + offset, imageSize);
+
+			ktxTexture_Destroy(baseTex);
+			return true;
 		}
 	}
 
@@ -293,33 +336,43 @@ namespace BetterThanNothing
 			std::vector<uint8_t> cachedData;
 			if (CacheManager::TryRead("Textures", cacheKey, "ktx2", cachedData))
 			{
-				// Cache stores KTX2-compressed data, transcode to RGBA8
-				if (LoadKtx2FromMemory(cachedData, texture))
+				if (ExtractBC7FromKtx2(cachedData, texture))
 				{
-					Logger::Log<INFO>("Texture cache hit (KTX2): {} (key: {})", resolvedPath, cacheKey);
+					Logger::Log<INFO>("Texture cache hit (BC7): {} (key: {}, {}x{}, {} bytes)",
+						resolvedPath, cacheKey, texture.width, texture.height, texture.size);
 					return texture;
 				}
-				Logger::Log<WARNING>("Texture cache entry invalid KTX2, redecoding: {}", resolvedPath);
+				Logger::Log<WARNING>("Texture cache entry invalid, redecoding: {}", resolvedPath);
 			}
 		}
 
 		// === Cache miss: load from source ===
+		std::vector<uint8_t> rgbaData;
+		uint32_t			 width = 0, height = 0;
+
 		if (isKtxSource)
 		{
-			// Direct KTX/KTX2 file loading
-			if (!LoadKtxTexture(resolvedPath, texture))
+			// Load KTX2 file - may already be BC7 or need transcode
+			if (!LoadBC7Ktx2File(resolvedPath, texture))
+				throw std::runtime_error("Failed to load KTX texture: " + resolvedPath);
+
+			// If already BC7, return directly
+			if (texture.isCompressed)
 			{
-				std::stringstream ss;
-				ss << "Failed to load KTX texture from path: " << resolvedPath;
-				throw std::runtime_error(ss.str());
+				Logger::Log<INFO>("Loaded BC7 KTX2 directly: {} ({}x{})", resolvedPath, texture.width, texture.height);
+				return texture;
 			}
-			Logger::Log<INFO>("Loaded KTX texture directly: {} ({}x{})", resolvedPath, texture.width, texture.height);
+
+			// Was transcoded to RGBA8, continue to BC7 encoding below
+			rgbaData = std::move(texture.data);
+			width = texture.width;
+			height = texture.height;
 		}
 		else
 		{
 			// Standard image loading via stb_image
-			int width, height;
-			uint8_t* pixels = stbi_load(resolvedPath.c_str(), &width, &height, nullptr, STBI_rgb_alpha);
+			int w, h;
+			uint8_t* pixels = stbi_load(resolvedPath.c_str(), &w, &h, nullptr, STBI_rgb_alpha);
 
 			if (!pixels)
 			{
@@ -328,47 +381,51 @@ namespace BetterThanNothing
 				throw std::runtime_error(ss.str());
 			}
 
-			texture.width = static_cast<uint32_t>(width);
-			texture.height = static_cast<uint32_t>(height);
-			texture.channels = STBI_rgb_alpha;
-			texture.size = texture.width * texture.height * texture.channels;
-
-			texture.data.resize(texture.size);
-			std::memcpy(texture.data.data(), pixels, texture.size);
-
+			width = static_cast<uint32_t>(w);
+			height = static_cast<uint32_t>(h);
+			const size_t rgbaSize = static_cast<size_t>(width) * height * 4;
+			rgbaData.resize(rgbaSize);
+			std::memcpy(rgbaData.data(), pixels, rgbaSize);
 			stbi_image_free(pixels);
 
 			// Apply downsampling if needed
-			while (input.maxDimension > 0 && (texture.width > input.maxDimension || texture.height > input.maxDimension))
+			while (input.maxDimension > 0 && (width > input.maxDimension || height > input.maxDimension))
 			{
 				std::vector<uint8_t> downsampled;
-				uint32_t			 nextW = 0;
-				uint32_t			 nextH = 0;
-				DownsampleHalfRGBA(texture.data.data(), texture.width, texture.height, downsampled, nextW, nextH);
-				texture.data = std::move(downsampled);
-				texture.width = nextW;
-				texture.height = nextH;
-				texture.size = static_cast<uint32_t>(texture.data.size());
+				uint32_t nextW = 0, nextH = 0;
+				DownsampleHalfRGBA(rgbaData.data(), width, height, downsampled, nextW, nextH);
+				rgbaData = std::move(downsampled);
+				width = nextW;
+				height = nextH;
 			}
 		}
 
-		// === Store in cache as compressed KTX2 ===
+		// === Encode to BC7 ===
+		std::vector<uint8_t> bc7Data;
+		if (!EncodeToBC7(rgbaData.data(), width, height, bc7Data))
+			throw std::runtime_error("Failed to encode texture to BC7: " + resolvedPath);
+
+		texture.width = width;
+		texture.height = height;
+		texture.channels = 4;
+		texture.size = static_cast<uint32_t>(bc7Data.size());
+		texture.data = std::move(bc7Data);
+		texture.format = EImportedTextureFormat::BC7;
+		texture.isCompressed = true;
+
+		// === Store in cache as KTX2/BC7 ===
 		if (CacheManager::IsEnabled() && !texture.data.empty())
 		{
 			std::vector<uint8_t> ktx2Data;
-			// Use ETC1S for cache (smaller files, good quality for most textures)
-			if (CreateCompressedKtx2(texture, ktx2Data, false))
+			if (CreateKtx2FromBC7(texture.data, width, height, ktx2Data))
 			{
 				if (CacheManager::TryWrite("Textures", cacheKey, "ktx2", ktx2Data.data(), ktx2Data.size()))
 				{
-					const float compressionRatio = static_cast<float>(texture.size) / static_cast<float>(ktx2Data.size());
-					Logger::Log<INFO>("Texture cached as KTX2 (ETC1S): {} (key: {}, {}x{}, ratio: {:.1f}:1)",
-						resolvedPath, cacheKey, texture.width, texture.height, compressionRatio);
+					const size_t rawSize = static_cast<size_t>(width) * height * 4;
+					const float compressionRatio = static_cast<float>(rawSize) / static_cast<float>(texture.size);
+					Logger::Log<INFO>("Texture cached as BC7: {} (key: {}, {}x{}, ratio: {:.1f}:1)",
+						resolvedPath, cacheKey, width, height, compressionRatio);
 				}
-			}
-			else
-			{
-				Logger::Log<WARNING>("Failed to compress texture for cache: {}", resolvedPath);
 			}
 		}
 

@@ -47,6 +47,12 @@ namespace BetterThanNothing
 		std::vector<uint32_t> spirv;
 	};
 
+	enum class EImportedTextureFormat : uint8_t
+	{
+		RGBA8 =	0,	// Raw RGBA8 uncompressed (4 bytes per pixel)
+		BC7 =		1,	// BC7 compressed (4x4 pixel blocks, 16 bytes per block)
+	};
+
 	struct ImportedTexture
 	{
 		std::string				   name;
@@ -56,6 +62,9 @@ namespace BetterThanNothing
 		uint32_t				   height = 0;
 		uint32_t				   channels = 0;
 		uint32_t				   size = 0;
+		// Compressed format info (BC7)
+		EImportedTextureFormat	   format = EImportedTextureFormat::RGBA8;
+		bool					   isCompressed = false;
 	};
 
 	struct ImportedMaterial
