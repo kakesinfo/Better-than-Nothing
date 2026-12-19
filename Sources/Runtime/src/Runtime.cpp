@@ -32,6 +32,9 @@
 #include <Math/Vector3.hpp>
 #include <Terrain/TerrainSystem.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <memory>
 
 namespace BetterThanNothing
@@ -94,6 +97,45 @@ namespace BetterThanNothing
 
 			obj.GetTransform().Rotate(20.0f * deltaTime, Vector3::Up);
 		};
+
+		// --- Light stress test (benchmarking only) -------------------------------
+		// Spawns N point lights in a dense grid inside the atrium (NO geometry), to
+		// A/B the tiled path vs the light BVH path at high light counts without the
+		// mesh cost polluting the measurement. Enable with an environment variable:
+		//   BTN_STRESS_LIGHTS=5000 ./Runtime
+		// Optional: BTN_STRESS_LIGHT_CD sets the per-light candela (default is
+		// adaptive, ~30000/N clamped to [20, 3000], so the image stays readable).
+		// The grid spans ~40x40 m at y=3 m, centered on the atrium, so most lights
+		// stay inside the initial camera view. Clamped to the GPU buffer capacity.
+		const char* stressEnv = std::getenv("BTN_STRESS_LIGHTS");
+		const int   stressCount = stressEnv ? std::atoi(stressEnv) : 0;
+		if (stressCount > 0)
+		{
+			constexpr int kMaxStressLights = 16384; // GPU light buffer capacity
+			const int     clamped = std::min(stressCount, kMaxStressLights);
+			const int     side = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(clamped))));
+			const float   spacing = 40.0f / static_cast<float>(side);
+			const char*   cdEnv = std::getenv("BTN_STRESS_LIGHT_CD");
+			const float   candela = cdEnv ? static_cast<float>(std::atof(cdEnv))
+			                               : std::clamp(30000.0f / static_cast<float>(clamped), 20.0f, 3000.0f);
+
+			int spawned = 0;
+			for (int iz = 0; iz < side && spawned < clamped; ++iz)
+			{
+				for (int ix = 0; ix < side && spawned < clamped; ++ix)
+				{
+					LightData light{};
+					light.position = Vector3((ix - (side - 1) * 0.5f) * spacing, 3.0f, (iz - (side - 1) * 0.5f) * spacing);
+					light.color = Vector3(1.0f, 0.62f, 0.32f);
+					light.luminousPowerLm = candela * 12.566370614359172f; // candela -> lumens (x4PI)
+					light.radius = 10.0f;
+					scene->AddPointLight(light, "StressLight");
+					++spawned;
+				}
+			}
+			Logger::Log<WARNING>("Light stress test: spawned {} point lights (BTN_STRESS_LIGHTS={}{})",
+				spawned, stressCount, stressCount > kMaxStressLights ? " clamped to 16384" : "");
+		}
 	}
 
 	void Runtime::OnUpdate(Scene* scene, const float deltaTime)
