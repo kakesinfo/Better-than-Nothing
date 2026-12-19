@@ -21,7 +21,7 @@
 #include "RenderPass.hpp"
 #include "RenderingDevice/Handle.hpp"
 #include <Common/ResourceId.hpp>
-#include <Data/Graphics/PointLightData.hpp>
+#include <Data/Graphics/LightData.hpp>
 #include <Math/Matrix4.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
 #include <RenderingDevice/Types.hpp>
@@ -193,17 +193,17 @@ namespace BetterThanNothing
 		Handle								m_linearClampSampler{};
 		Handle								m_pointBorderWhiteSampler{};
 		Handle								m_skyViewSampler{};
-		mutable std::vector<PointLightData> m_pointLightsScratch;
+		mutable std::vector<LightData> m_pointLightsScratch;
 		// Nearest-N upload selection with hysteresis (anti-popping): entity ids
 		// parallel to the scratch list, selection indices, contiguous staging for
 		// the chosen lights and the previous upload's selected set.
 		mutable std::vector<uint32_t>		 m_pointLightEntitiesScratch;
 		mutable std::vector<uint32_t>		 m_pointLightSelectionScratch;
-		mutable std::vector<PointLightData> m_pointLightsSelectedScratch;
+		mutable std::vector<LightData> m_pointLightsSelectedScratch;
 		mutable std::unordered_set<uint32_t> m_prevSelectedLightEntities;
 		// 2-level light hierarchy v1: group-reordered upload staging, group
 		// descriptors, counting-sort scratch and the per-frame group SSBOs.
-		mutable std::vector<PointLightData> m_pointLightsGroupedScratch;
+		mutable std::vector<LightData> m_pointLightsGroupedScratch;
 		mutable std::vector<LightGroupData> m_lightGroupsScratch;
 		mutable std::vector<uint32_t>		 m_lightGroupReorderScratch;
 		std::vector<Handle>					 m_lightGroupBuffers;

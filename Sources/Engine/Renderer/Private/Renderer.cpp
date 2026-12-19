@@ -1100,7 +1100,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_gbufferMaterial, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, m_gbufferMotion, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_depthTarget, m_computeNearestSampler);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_CAPACITY * sizeof(PointLightData));
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_CAPACITY * sizeof(LightData));
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 17, m_lightGroupBuffers[i], LIGHT_GROUP_COUNT * sizeof(LightGroupData));
@@ -1899,25 +1899,60 @@ namespace BetterThanNothing
 		m_pointLightsScratch.clear();
 		m_pointLightEntitiesScratch.clear();
 
+		// Conservative margin: a light slightly outside the frustum can still illuminate
+		// visible pixels near the screen edges; culling it would cause popping.
+		constexpr float kCullRadiusMargin = 1.5f;
+
 		const auto lightView = scene->GetView<TransformComponent, PointLightComponent>();
 		for (auto [entity, transform, light] : lightView.each())
 		{
 			const Vector3 position = transform.GetWorldPosition();
 
-			// Conservative margin: a light slightly outside the frustum can still illuminate
-			// visible pixels near the screen edges; culling it would cause popping.
-			constexpr float kCullRadiusMargin = 1.5f;
 			if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
 			{
 				Metrics::AddCulledLight();
 				continue;
 			}
 
-			PointLightData data{};
+			LightData data{};
 			data.position = position;
 			data.radius = light.radius;
 			data.color = light.color;
 			data.luminousPowerLm = light.luminousPowerLm;
+			data.type = ELightType::Point;
+			m_pointLightsScratch.push_back(data);
+			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
+		}
+
+		// Spot lights share the same upload buffer as point lights: LightData carries
+		// the cone parameters and the shaders branch on LightData::type. The cull is
+		// the same conservative sphere test (the cone only shapes the beam at shading).
+		const auto spotView = scene->GetView<TransformComponent, SpotLightComponent>();
+		for (auto [entity, transform, light] : spotView.each())
+		{
+			const Vector3 position = transform.GetWorldPosition();
+
+			if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
+			{
+				Metrics::AddCulledLight();
+				continue;
+			}
+
+			// Emission direction = the node's world -Z axis (glTF convention), so
+			// rotating the node rotates the beam.
+			const glm::mat4& worldMat = transform.worldMatrix.Value();
+			const glm::vec3  dirGlm = glm::vec3(worldMat * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
+			const float	  dirLen = glm::length(dirGlm);
+
+			LightData data{};
+			data.position = position;
+			data.radius = light.radius;
+			data.color = light.color;
+			data.luminousPowerLm = light.luminousPowerLm;
+			data.direction = dirLen > 1e-6f ? Vector3(dirGlm / dirLen) : Vector3(0.0f, -1.0f, 0.0f);
+			data.cosInnerCone = std::cos(light.innerConeAngle);
+			data.cosOuterCone = std::cos(light.outerConeAngle);
+			data.type = ELightType::Spot;
 			m_pointLightsScratch.push_back(data);
 			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
 		}
@@ -1928,8 +1963,8 @@ namespace BetterThanNothing
 		const uint32_t maxLights = std::clamp(static_cast<uint32_t>(std::max(RenderSettings::Get().maxPointLights, 1)), 1u, MAX_LIGHT_CAPACITY);
 		const uint32_t collectedCount = static_cast<uint32_t>(m_pointLightsScratch.size());
 
-		const std::vector<PointLightData>* selectedLights = &m_pointLightsScratch;
-		const PointLightData*			  uploadData = m_pointLightsScratch.data();
+		const std::vector<LightData>* selectedLights = &m_pointLightsScratch;
+		const LightData*			  uploadData = m_pointLightsScratch.data();
 		uint32_t						  count = collectedCount;
 
 		if (collectedCount > maxLights)
@@ -1989,7 +2024,7 @@ namespace BetterThanNothing
 		if (count > 0)
 		{
 			const auto handle = m_pointLightBuffer.at(frameIndex);
-			m_renderingDevice->CopyDataToBuffer(handle, uploadData, count * sizeof(PointLightData));
+			m_renderingDevice->CopyDataToBuffer(handle, uploadData, count * sizeof(LightData));
 		}
 
 		return count;
@@ -2146,7 +2181,7 @@ namespace BetterThanNothing
 	void Renderer::CreatePointLightBuffers()
 	{
 		const uint32_t	   count = m_renderingDevice->GetMaxFramesInFlight();
-		constexpr uint32_t bufferSize = MAX_LIGHT_CAPACITY * sizeof(PointLightData);
+		constexpr uint32_t bufferSize = MAX_LIGHT_CAPACITY * sizeof(LightData);
 
 		m_pointLightBuffer.resize(count);
 		for (uint32_t i = 0; i < count; i++)
@@ -2163,7 +2198,7 @@ namespace BetterThanNothing
 		for (size_t i = 0; i < frameCount; i++)
 		{
 			const auto	   handle = m_pointLightBuffer.at(i);
-			constexpr auto size = MAX_LIGHT_CAPACITY * sizeof(PointLightData);
+			constexpr auto size = MAX_LIGHT_CAPACITY * sizeof(LightData);
 
 			m_pointLightDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("PointLights");
 			// Bindings 1/2 (per-tile light lists) are written in EnsureRenderTargets

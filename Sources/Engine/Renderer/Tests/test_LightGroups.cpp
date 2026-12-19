@@ -5,9 +5,9 @@ using namespace BetterThanNothing;
 
 namespace
 {
-	PointLightData MakeLight(const float x, const float y, const float z, const float radius = 1.0f)
+	LightData MakeLight(const float x, const float y, const float z, const float radius = 1.0f)
 	{
-		PointLightData data{};
+		LightData data{};
 		data.position = Vector3(x, y, z);
 		data.radius = radius;
 		return data;
@@ -16,7 +16,7 @@ namespace
 
 TEST(LightGroupsTest, EmptyInputYieldsOnlyEmptyGroups)
 {
-	std::vector<PointLightData> lights;
+	std::vector<LightData> lights;
 	std::vector<LightGroupData> groups;
 	std::vector<uint32_t>		reordered;
 
@@ -34,7 +34,7 @@ TEST(LightGroupsTest, EmptyInputYieldsOnlyEmptyGroups)
 
 TEST(LightGroupsTest, AllLightsAreReorderedIntoContiguousGroupRanges)
 {
-	std::vector<PointLightData> lights;
+	std::vector<LightData> lights;
 	for (int i = 0; i < 8; ++i)
 		lights.push_back(MakeLight(static_cast<float>(i) * 10.0f, 0.0f, 0.0f));
 
@@ -64,7 +64,7 @@ TEST(LightGroupsTest, AllLightsAreReorderedIntoContiguousGroupRanges)
 		total += group.count;
 		for (uint32_t k = 0; k < group.count; ++k)
 		{
-			const PointLightData& light = lights[reordered[group.startIndex + k]];
+			const LightData& light = lights[reordered[group.startIndex + k]];
 			EXPECT_LE(group.bmin.GetX(), light.position.GetX() - light.radius + 1e-4f);
 			EXPECT_GE(group.bmax.GetX(), light.position.GetX() + light.radius - 1e-4f);
 			EXPECT_LE(group.bmin.GetY(), light.position.GetY() - light.radius + 1e-4f);
@@ -77,7 +77,7 @@ TEST(LightGroupsTest, AllLightsAreReorderedIntoContiguousGroupRanges)
 TEST(LightGroupsTest, ClusteredLightsOccupyFewGroups)
 {
 	// Two tight clusters far apart along X: most of the 4x4x4 grid stays empty.
-	std::vector<PointLightData> lights;
+	std::vector<LightData> lights;
 	for (int i = 0; i < 16; ++i)
 	{
 		lights.push_back(MakeLight(0.1f * static_cast<float>(i), 0.0f, 0.0f));

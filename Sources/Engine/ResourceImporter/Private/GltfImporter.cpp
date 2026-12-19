@@ -58,7 +58,7 @@ namespace BetterThanNothing
 
 		// Converts a glTF KHR_lights_punctual light definition to the engine's photometric
 		// units. Returns nullopt for lights the engine cannot represent: zero-intensity
-		// lights (they would contribute nothing) and spot lights (no engine component yet).
+		// lights (they would contribute nothing).
 		std::optional<ImportedLight> Internal_ConvertLightDefinition(const tinygltf::Light& gltfLight, const float intensityScale)
 		{
 			if (gltfLight.intensity <= 0.0)
@@ -81,14 +81,21 @@ namespace BetterThanNothing
 				// glTF directional intensity is already expressed in lux.
 				light.illuminanceLux = intensity;
 			}
-			else if (gltfLight.type == "point")
+			else if (gltfLight.type == "point" || gltfLight.type == "spot")
 			{
-				light.type = EImportedLightType::Point;
-				// glTF point intensity is in candela; the engine stores the total
-				// luminous flux in lumens (the deferred shader divides by 4PI).
+				light.type = gltfLight.type == "spot" ? EImportedLightType::Spot : EImportedLightType::Point;
+				// glTF point/spot intensity is in candela; the engine stores the total
+				// luminous flux in lumens (the deferred shader divides by 4PI). For spots
+				// the cone attenuation shapes the beam on top of this flux.
 				light.luminousPowerLm = intensity * kFourPi;
 				// glTF range 0 means infinite; the engine needs a finite cutoff radius.
 				light.radius = gltfLight.range > 0.0 ? static_cast<float>(gltfLight.range) : kDefaultImportedLightRadius;
+				if (light.type == EImportedLightType::Spot)
+				{
+					// glTF stores the cone angles in radians (inner < outer).
+					light.innerConeAngle = static_cast<float>(gltfLight.spot.innerConeAngle);
+					light.outerConeAngle = static_cast<float>(gltfLight.spot.outerConeAngle);
+				}
 			}
 			else
 			{
@@ -447,7 +454,7 @@ namespace BetterThanNothing
 					if (converted.has_value())
 					{
 						ImportedLight light = converted.value();
-						if (light.type == EImportedLightType::Directional)
+						if (light.type == EImportedLightType::Directional || light.type == EImportedLightType::Spot)
 							light.direction = Internal_LightDirectionFromWorldMatrix(worldMat);
 
 						ImportedNode lightNode{};

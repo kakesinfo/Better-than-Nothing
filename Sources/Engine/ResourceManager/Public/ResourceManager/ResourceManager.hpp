@@ -73,7 +73,8 @@ namespace BetterThanNothing
 	enum class EModelLightType : uint8_t
 	{
 		Point,
-		Directional
+		Directional,
+		Spot
 	};
 
 	// Runtime punctual light attached to a model node, already in engine photometric
@@ -86,6 +87,9 @@ namespace BetterThanNothing
 		float			illuminanceLux = 0.0f;
 		float			radius = 25.0f;
 		Vector3			direction = Vector3(0.0f, -1.0f, 0.0f);
+		// Spot only: cone angles in radians (inner < outer).
+		float			innerConeAngle = 0.0f;
+		float			outerConeAngle = 0.7853981634f;
 	};
 
 	struct ModelNodeResource

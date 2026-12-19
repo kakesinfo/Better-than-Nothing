@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include <Data/Graphics/PointLightData.hpp>
+#include <Data/Graphics/LightData.hpp>
 #include <Math/Vector3.hpp>
 
 #include <algorithm>
@@ -35,7 +35,7 @@ namespace BetterThanNothing
 	// groups get an inverted AABB that never intersects anything.
 	// Out vectors are resized by the call and reused across frames by the caller.
 	inline void BuildLightGroups(
-		const std::vector<PointLightData>& lights,
+		const std::vector<LightData>& lights,
 		const uint32_t					 gridDim,
 		std::vector<LightGroupData>&		 outGroups,
 		std::vector<uint32_t>&			 outReorderedIndices)
@@ -106,7 +106,7 @@ namespace BetterThanNothing
 		// Group AABBs bound their lights' spheres.
 		for (uint32_t i = 0; i < static_cast<uint32_t>(lights.size()); ++i)
 		{
-			const PointLightData& light = lights[i];
+			const LightData& light = lights[i];
 			LightGroupData&		 group = outGroups[cellOf[i]];
 			const Vector3		 lo(light.position.GetX() - light.radius, light.position.GetY() - light.radius, light.position.GetZ() - light.radius);
 			const Vector3		 hi(light.position.GetX() + light.radius, light.position.GetY() + light.radius, light.position.GetZ() + light.radius);

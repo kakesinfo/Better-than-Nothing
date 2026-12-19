@@ -13,11 +13,15 @@
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
-struct PointLightData {
+struct LightData {
     vec3 position;
     float radius;
     vec3 color;
     float luminousPowerLm;
+    vec3 direction;      // spot emission axis (world space)
+    float cosInnerCone;
+    float cosOuterCone;
+    uint type;           // 0 = point, 1 = spot (matches ELightType / LightData.hpp)
 };
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
@@ -81,7 +85,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 layout(set = 1, binding = 4) uniform sampler2D depthTex;
 
 layout(std430, set = 1, binding = 5) readonly buffer PointLightBuffer {
-    PointLightData lights[];
+    LightData lights[];
 } pointLights;
 
 layout(std430, set = 1, binding = 14) buffer TileLightCountBuffer {
@@ -95,9 +99,9 @@ layout(std430, set = 1, binding = 15) buffer TileLightIndexBuffer {
 // 2-level light hierarchy v1: spatial groups built on the CPU (4x4x4 grid over
 // the uploaded lights). Group AABBs are world-space and each group owns a
 // contiguous range of the light buffer. Must match LIGHT_GROUP_COUNT on the C++
-// side and the std430 layout of LightGroupData (PointLightData.hpp):
+// side and the std430 layout of LightGroupData (LightData.hpp):
 // bmin @0, bmax @16, startIndex @28, count @32, stride 48 — natural std430
-// offsets (a member after a vec3 sits at its natural offset, cf. PointLightData).
+// offsets (a member after a vec3 sits at its natural offset, cf. LightData).
 struct LightGroupData {
     vec3 bmin;
     vec3 bmax;
@@ -258,7 +262,7 @@ void main()
             const LightGroupData group = lightGroups.groups[sHitGroups[h]];
             for (uint i = group.startIndex + lid; i < group.startIndex + group.count; i += 256u)
             {
-                const PointLightData light = pointLights.lights[i];
+                const LightData light = pointLights.lights[i];
                 const vec3 closest = clamp(light.position, worldMin, worldMax);
                 const vec3 delta = light.position - closest;
                 if (dot(delta, delta) > light.radius * light.radius)
@@ -272,7 +276,7 @@ void main()
         const mat4 view = globalUniforms.view;
         for (uint i = lid; i < globalUniforms.pointLightCount; i += 256u)
         {
-            const PointLightData light = pointLights.lights[i];
+            const LightData light = pointLights.lights[i];
             const vec3 center = (view * vec4(light.position, 1.0)).xyz;
             const vec3 closest = clamp(center, boundsMin, boundsMax);
             const vec3 delta = center - closest;

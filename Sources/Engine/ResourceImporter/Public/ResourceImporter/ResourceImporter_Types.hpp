@@ -93,7 +93,8 @@ namespace BetterThanNothing
 	enum class EImportedLightType : uint8_t
 	{
 		Point,
-		Directional
+		Directional,
+		Spot
 	};
 
 	// Engine-ready punctual light (KHR_lights_punctual), already converted to the
@@ -107,8 +108,11 @@ namespace BetterThanNothing
 		float			   luminousPowerLm = 0.0f;
 		float			   illuminanceLux = 0.0f;
 		float			   radius = 25.0f;
-		// Directional only: world-space emission direction (glTF node -Z axis).
+		// Directional and spot: world-space emission direction (glTF node -Z axis).
 		Vector3 direction = Vector3(0.0f, -1.0f, 0.0f);
+		// Spot only: cone angles in radians (glTF native units, inner < outer).
+		float			   innerConeAngle = 0.0f;
+		float			   outerConeAngle = 0.7853981634f; // glTF default: PI/4
 	};
 
 	struct ImportedNode

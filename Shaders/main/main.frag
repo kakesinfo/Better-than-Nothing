@@ -2,11 +2,15 @@
 
 // Forward Transparent PBR Pass with Irradiance Lighting (Split-Sum IBL) & Fixed Vulkan Jacobian Normal Mapping
 
-struct PointLightData {
+struct LightData {
     vec3 position;
     float radius;
     vec3 color;
     float luminousPowerLm;
+    vec3 direction;      // spot emission axis (world space)
+    float cosInnerCone;
+    float cosOuterCone;
+    uint type;           // 0 = point, 1 = spot (matches ELightType / LightData.hpp)
 };
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
@@ -90,7 +94,7 @@ layout(set = 1, binding = 3) uniform MaterialUniformBuffer {
 } material;
 
 layout(std430, set = 2, binding = 0) readonly buffer PointLightBuffer {
-    PointLightData lights[];
+    LightData lights[];
 } pointLights;
 
 // Per-tile light lists built by the light cull compute pass (same protocol as the
@@ -233,7 +237,7 @@ float ComputeSmoothDistanceAttenuation(float distSq, float radius) {
 }
 
 vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3 V, vec3 albedo, float metallic, float roughness, vec3 F0, vec3 energyCompensation) {
-    PointLightData light = pointLights.lights[lightIndex];
+    LightData light = pointLights.lights[lightIndex];
     vec3 toLight = light.position - worldPos;
     float distSq = dot(toLight, toLight);
     if (distSq >= light.radius * light.radius)
@@ -241,8 +245,17 @@ vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3
 
     float dist = sqrt(max(distSq, 1e-8));
     vec3 L = toLight / dist;
+    // Spot cone attenuation (same convention as the deferred pass).
+    float coneAttenuation = 1.0;
+    if (light.type == 1u)
+    {
+        const float cosAngle = dot(-L, light.direction);
+        coneAttenuation = smoothstep(light.cosOuterCone, light.cosInnerCone, cosAngle);
+        if (coneAttenuation <= 0.0)
+            return vec3(0.0);
+    }
     float luminousIntensityCd = light.luminousPowerLm / (4.0 * PI);
-    float illuminanceLux = luminousIntensityCd * ComputeSmoothDistanceAttenuation(distSq, light.radius);
+    float illuminanceLux = luminousIntensityCd * ComputeSmoothDistanceAttenuation(distSq, light.radius) * coneAttenuation;
     return EvaluatePBR(N, V, L, light.color * illuminanceLux, albedo, metallic, roughness, F0, energyCompensation);
 }
 

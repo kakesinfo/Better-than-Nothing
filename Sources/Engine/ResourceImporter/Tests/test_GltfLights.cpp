@@ -11,8 +11,8 @@ namespace
 {
 	// Minimal glTF with 5 KHR_lights_punctual definitions: a point light with range,
 	// a directional light, a zero-intensity point light (skipped), a spot light
-	// (unsupported by the engine, skipped) and a point light without range (default
-	// radius). No buffers/meshes required.
+	// (cone angles + default range) and a point light without range (default radius).
+	// No buffers/meshes required.
 	constexpr const char* kLightTestGltf = R"(
 {
 	"asset": { "version": "2.0" },
@@ -62,10 +62,10 @@ TEST(GltfImporterTest, KhrLightsPunctual_PreTransformSpawnsLightNodes)
 	GltfImporter	  importer;
 	const ImportedModel model = importer.Import({path.string(), true});
 
-	// Root + one node per supported light (zero-intensity and spot are skipped).
+	// Root + one node per supported light (only the zero-intensity light is skipped).
 	ASSERT_EQ(model.rootNodes.size(), 1u);
-	ASSERT_EQ(model.nodes.size(), 4u);
-	ASSERT_EQ(model.nodes[0].children.size(), 3u);
+	ASSERT_EQ(model.nodes.size(), 5u);
+	ASSERT_EQ(model.nodes[0].children.size(), 4u);
 
 	const ImportedNode& pointNode = model.nodes[model.nodes[0].children[0]];
 	ASSERT_TRUE(pointNode.light.has_value());
@@ -91,8 +91,21 @@ TEST(GltfImporterTest, KhrLightsPunctual_PreTransformSpawnsLightNodes)
 	EXPECT_NEAR(sunNode.light->direction.GetY(), 1.0f, 1e-5f);
 	EXPECT_NEAR(sunNode.light->direction.GetZ(), 0.0f, 1e-5f);
 
+	// Spot light: candela * 4PI -> lumens, cone angles in radians, default radius
+	// (no glTF range), emission direction = node -Z (no rotation here).
+	const ImportedNode& spotNode = model.nodes[model.nodes[0].children[2]];
+	ASSERT_TRUE(spotNode.light.has_value());
+	EXPECT_EQ(spotNode.light->type, EImportedLightType::Spot);
+	EXPECT_NEAR(spotNode.light->luminousPowerLm, 4.0f * kFourPi, 1e-3f);
+	EXPECT_FLOAT_EQ(spotNode.light->innerConeAngle, 0.1f);
+	EXPECT_FLOAT_EQ(spotNode.light->outerConeAngle, 0.5f);
+	EXPECT_FLOAT_EQ(spotNode.light->radius, 3.0f);
+	EXPECT_NEAR(spotNode.light->direction.GetX(), 0.0f, 1e-5f);
+	EXPECT_NEAR(spotNode.light->direction.GetY(), 0.0f, 1e-5f);
+	EXPECT_NEAR(spotNode.light->direction.GetZ(), -1.0f, 1e-5f);
+
 	// Point light without glTF range gets the engine's default cutoff radius.
-	const ImportedNode& nolimitNode = model.nodes[model.nodes[0].children[2]];
+	const ImportedNode& nolimitNode = model.nodes[model.nodes[0].children[3]];
 	ASSERT_TRUE(nolimitNode.light.has_value());
 	EXPECT_EQ(nolimitNode.light->type, EImportedLightType::Point);
 	EXPECT_FLOAT_EQ(nolimitNode.light->radius, 3.0f);
@@ -119,9 +132,12 @@ TEST(GltfImporterTest, KhrLightsPunctual_HierarchyModeAttachesLightsToNodes)
 	EXPECT_FLOAT_EQ(model.nodes[1].light->illuminanceLux, 3.0f);
 	EXPECT_NEAR(model.nodes[1].light->direction.GetY(), 1.0f, 1e-5f);
 
-	// Zero-intensity and spot lights are skipped.
+	// Zero-intensity light is skipped; the spot light is imported with its cone.
 	EXPECT_FALSE(model.nodes[2].light.has_value());
-	EXPECT_FALSE(model.nodes[3].light.has_value());
+	ASSERT_TRUE(model.nodes[3].light.has_value());
+	EXPECT_EQ(model.nodes[3].light->type, EImportedLightType::Spot);
+	EXPECT_FLOAT_EQ(model.nodes[3].light->innerConeAngle, 0.1f);
+	EXPECT_FLOAT_EQ(model.nodes[3].light->outerConeAngle, 0.5f);
 
 	ASSERT_TRUE(model.nodes[4].light.has_value());
 	EXPECT_FLOAT_EQ(model.nodes[4].light->radius, 3.0f);
@@ -136,7 +152,7 @@ TEST(GltfImporterTest, KhrLightsPunctual_IntensityScaleMultipliesPhotometricUnit
 	GltfImporter	  importer;
 	const ImportedModel model = importer.Import({path.string(), true, 1000.0f});
 
-	ASSERT_EQ(model.nodes.size(), 4u);
+	ASSERT_EQ(model.nodes.size(), 5u);
 
 	// Point light: candela * 4PI * scale -> lumens.
 	const ImportedNode& pointNode = model.nodes[model.nodes[0].children[0]];

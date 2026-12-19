@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include <Data/Graphics/PointLightData.hpp>
+#include <Data/Graphics/LightData.hpp>
 #include <Math/Vector3.hpp>
 
 #include <algorithm>
@@ -35,7 +35,7 @@ namespace BetterThanNothing
 	// frames. prevSelectedEntities is updated to the new selection.
 	// Precondition: lights.size() > maxLights and entityIds.size() == lights.size().
 	inline std::vector<uint32_t> SelectNearestLightIndices(
-		const std::vector<PointLightData>& lights,
+		const std::vector<LightData>& lights,
 		const std::vector<uint32_t>&		 entityIds,
 		const Vector3&						 cameraPosition,
 		const uint32_t						 maxLights,

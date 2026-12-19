@@ -7,9 +7,9 @@ using namespace BetterThanNothing;
 
 namespace
 {
-	PointLightData MakeLight(const float x, const float y, const float z)
+	LightData MakeLight(const float x, const float y, const float z)
 	{
-		PointLightData data{};
+		LightData data{};
 		data.position = Vector3(x, y, z);
 		data.radius = 1.0f;
 		return data;
@@ -23,7 +23,7 @@ namespace
 
 TEST(LightSelectionTest, KeepsNearestLightsWithoutHysteresis)
 {
-	std::vector<PointLightData>	  lights = {MakeLight(10.0f, 0.0f, 0.0f), MakeLight(1.0f, 0.0f, 0.0f), MakeLight(5.0f, 0.0f, 0.0f)};
+	std::vector<LightData>	  lights = {MakeLight(10.0f, 0.0f, 0.0f), MakeLight(1.0f, 0.0f, 0.0f), MakeLight(5.0f, 0.0f, 0.0f)};
 	std::vector<uint32_t>		  ids = {0u, 1u, 2u};
 	std::unordered_set<uint32_t> prev;
 
@@ -43,7 +43,7 @@ TEST(LightSelectionTest, HysteresisKeepsPreviouslySelectedBoundaryLight)
 	// Light 0 (distance 10) was selected last frame; light 2 (distance 9) is new.
 	// Without hysteresis light 2 would displace light 0; with keep = 0.5 light 0's
 	// sort key is 100 * 0.5 = 50 < 81, so it stays selected.
-	std::vector<PointLightData>	  lights = {MakeLight(10.0f, 0.0f, 0.0f), MakeLight(1.0f, 0.0f, 0.0f), MakeLight(9.0f, 0.0f, 0.0f)};
+	std::vector<LightData>	  lights = {MakeLight(10.0f, 0.0f, 0.0f), MakeLight(1.0f, 0.0f, 0.0f), MakeLight(9.0f, 0.0f, 0.0f)};
 	std::vector<uint32_t>		  ids = {0u, 1u, 2u};
 	std::unordered_set<uint32_t> prev = {0u, 1u};
 
@@ -59,7 +59,7 @@ TEST(LightSelectionTest, HysteresisDoesNotKeepFarLightsIndefinitely)
 {
 	// Previously selected light 0 is now at distance 100; the new lights at
 	// distances 1 and 2 win even with the bonus (key 10000 * 0.5 = 5000).
-	std::vector<PointLightData>	  lights = {MakeLight(100.0f, 0.0f, 0.0f), MakeLight(1.0f, 0.0f, 0.0f), MakeLight(2.0f, 0.0f, 0.0f)};
+	std::vector<LightData>	  lights = {MakeLight(100.0f, 0.0f, 0.0f), MakeLight(1.0f, 0.0f, 0.0f), MakeLight(2.0f, 0.0f, 0.0f)};
 	std::vector<uint32_t>		  ids = {0u, 1u, 2u};
 	std::unordered_set<uint32_t> prev = {0u};
 

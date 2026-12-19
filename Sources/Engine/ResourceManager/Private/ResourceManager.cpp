@@ -419,12 +419,19 @@ namespace BetterThanNothing
 			{
 				const auto&	  importedLight = importedNode.light.value();
 				ModelLightResource light{};
-				light.type = importedLight.type == EImportedLightType::Directional ? EModelLightType::Directional : EModelLightType::Point;
+				switch (importedLight.type)
+				{
+					case EImportedLightType::Directional:	light.type = EModelLightType::Directional;	break;
+					case EImportedLightType::Spot:			light.type = EModelLightType::Spot;			break;
+					default:								light.type = EModelLightType::Point;			break;
+				}
 				light.color = importedLight.color;
 				light.luminousPowerLm = importedLight.luminousPowerLm;
 				light.illuminanceLux = importedLight.illuminanceLux;
 				light.radius = importedLight.radius;
 				light.direction = importedLight.direction;
+				light.innerConeAngle = importedLight.innerConeAngle;
+				light.outerConeAngle = importedLight.outerConeAngle;
 				node.light = std::move(light);
 			}
 

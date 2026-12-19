@@ -302,6 +302,17 @@ namespace BetterThanNothing
 					light.color = lightRes.color;
 					light.illuminanceLux = lightRes.illuminanceLux;
 				}
+				else if (lightRes.type == EModelLightType::Spot)
+				{
+					// The spot position and emission direction come from this node's
+					// world transform (position + -Z axis), evaluated at upload time.
+					auto& light = nodeObj.AddComponent<SpotLightComponent>();
+					light.color = lightRes.color;
+					light.luminousPowerLm = lightRes.luminousPowerLm;
+					light.radius = lightRes.radius;
+					light.innerConeAngle = lightRes.innerConeAngle;
+					light.outerConeAngle = lightRes.outerConeAngle;
+				}
 				else
 				{
 					// The point light position comes from this node's world transform.
@@ -361,7 +372,7 @@ namespace BetterThanNothing
 		return obj;
 	}
 
-	SceneObject Scene::AddPointLight(const PointLightData& data, const std::string_view name)
+	SceneObject Scene::AddPointLight(const LightData& data, const std::string_view name)
 	{
 		const std::string lightName = (name == "Point Light") ? ("Point Light " + std::to_string(++m_pointLightCounter)) : std::string(name);
 		SceneObject		  obj = CreateObject(lightName);
