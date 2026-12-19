@@ -27,6 +27,14 @@
 
 namespace BetterThanNothing
 {
+	// NOTE: this header is currently NOT used by the renderer. The GPU traversal
+	// paths built on it (per-pixel, then per-tile in the cull pass) were both
+	// measured SLOWER than the tiled stride cull in the BTN_STRESS_LIGHTS
+	// benchmark and were removed — see the PR #32 benchmark notes. It is kept as
+	// a pure, unit-tested builder for FUTURE per-point light queries (GI bounce
+	// points, light shadow rays — issue #33), where screen-space tiling does not
+	// apply. Delete it if that use case never materializes.
+
 	// Bound on the traversal stack depth: a median-split BVH over N lights has
 	// depth <= ceil(log2(N)) + 1, so 64 is a >2x margin up to 2^32 lights.
 	// The GLSL traversals use the same bound.

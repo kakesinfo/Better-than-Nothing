@@ -58,10 +58,8 @@ namespace BetterThanNothing
 		const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.deferredLightingDescriptorSet};
 
 		// Light tiling: clear the per-tile counts, cull the lights into per-tile
-		// lists (stride loop, or BVH traversal when the light BVH path is enabled),
-		// then make the lists visible to the lighting dispatch. Runs when either
-		// path is enabled — both consume the per-tile lists.
-		if ((ctx.lightTilingEnabled || ctx.lightBvhEnabled) && ctx.tileLightCountBuffer.IsValid() && ctx.lightTileCountX > 0 && ctx.lightTileCountY > 0)
+		// lists, then make the lists visible to the lighting dispatch.
+		if (ctx.lightTilingEnabled && ctx.tileLightCountBuffer.IsValid() && ctx.lightTileCountX > 0 && ctx.lightTileCountY > 0)
 		{
 			const PipelineResourceCache* cullPipeline = ctx.resourceManager->GetPipelineData("Deferred::LightCull");
 			if (cullPipeline)

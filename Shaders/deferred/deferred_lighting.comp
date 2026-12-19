@@ -411,10 +411,9 @@ void main()
     vec3 sunRadiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * combinedShadow * cloudTransmittance;
     vec3 Lo = EvaluatePBR(albedo, N, V, sunL, metallic, roughness, energyCompensation) * sunRadiance;
 
-    // Point Lights: per-tile culled lists when light tiling or the light BVH
-    // cull is enabled (flags bit 8 / bit 11 — both build the tile lists), or the
-    // full brute-force loop when both are disabled.
-    if (((globalUniforms.flags & (1u << 8)) != 0u) || ((globalUniforms.flags & (1u << 11)) != 0u))
+    // Point Lights: either the per-tile culled lists (light tiling) or the full
+    // brute-force loop (A/B fallback when tiling is disabled).
+    if ((globalUniforms.flags & (1u << 8)) != 0u)
     {
         const uvec2 tile = uvec2(pixelCoord) / max(globalUniforms.tileSizePx, 1u);
         const uint tileIndex = tile.y * globalUniforms.tileCountX + tile.x;

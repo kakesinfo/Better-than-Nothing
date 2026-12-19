@@ -73,11 +73,6 @@ namespace BetterThanNothing
 		bool enableScreenSpaceShadows = true;
 		bool enableClouds = true;
 		bool enableLightTiling = true;
-		// Light BVH cull (MegaLights-style hierarchy): the cull pass traverses a
-		// binary BVH over ALL frustum-passing lights instead of striding every
-		// light per tile (~log N gathering instead of O(N)). Uploads every light
-		// (no nearest-N cap). Opt-in for live A/B against the stride cull.
-		bool enableLightBvh = false;
 		// Max point lights uploaded per frame (nearest-to-camera selection).
 		// GPU buffers are allocated up to 8192; raise this to trade FPS for light count.
 		int   maxPointLights = 1000;

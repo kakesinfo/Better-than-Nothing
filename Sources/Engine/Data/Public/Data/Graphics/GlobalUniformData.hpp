@@ -37,7 +37,6 @@ namespace BetterThanNothing
 		inline constexpr uint32_t SunMoved = 1u << 7;
 		inline constexpr uint32_t LightTilingEnabled = 1u << 8;
 		inline constexpr uint32_t BloomEnabled = 1u << 9;
-		inline constexpr uint32_t LightBvhEnabled = 1u << 11;
 	}
 
 	struct GlobalUniformData
@@ -103,8 +102,7 @@ namespace BetterThanNothing
 		float emissiveIntensity = 1.0f;
 		// Bloom additive intensity (applied in the tonemap shader)
 		float bloomIntensity = 0.1f;
-		// Number of nodes in the light BVH (0 when the BVH path is disabled).
-		uint32_t lightBvhNodeCount = 0u;
+		float _pad0 = 0.0f;
 		float _pad1 = 0.0f;
 	};
 

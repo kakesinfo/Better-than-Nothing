@@ -288,11 +288,10 @@ void main() {
     vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(camR, sunDir.y), 0.0).rgb * sunHorizonFade;
     LoNits += EvaluatePBR(N, V, sunDir, globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans, albedo, metallic, roughness, F0, energyCompensation);
 
-    // Point lights: per-tile culled lists when light tiling or the light BVH
-    // cull is enabled (flags bit 8 / bit 11 — both build the tile lists, same
+    // Point lights: per-tile culled lists when light tiling is enabled (same
     // overflow fallback as the deferred pass: full list, no dropped lights),
     // otherwise the full brute-force loop.
-    if ((((globalUniforms.flags & (1u << 8)) != 0u) || ((globalUniforms.flags & (1u << 11)) != 0u)) && globalUniforms.tileCountX > 0u)
+    if ((globalUniforms.flags & (1u << 8)) != 0u && globalUniforms.tileCountX > 0u)
     {
         const uvec2 tile = uvec2(gl_FragCoord.xy) / max(globalUniforms.tileSizePx, 1u);
         const uint tileIndex = tile.y * globalUniforms.tileCountX + tile.x;
