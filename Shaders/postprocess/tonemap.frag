@@ -33,12 +33,38 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float atmosphereMultiScatteringFactor;
 
     float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
     float _pad0;
     float _pad1;
-    float _pad2;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D resolvedHdrTex;
+layout(set = 1, binding = 1) uniform sampler2D bloomTex;
 
 layout(location = 0) in vec2 inUV;
 layout(location = 0) out vec4 outColor;
@@ -130,6 +156,10 @@ void main() {
     }
 
     // HDR buffer is already physically pre-exposed by cameraExposure (1 / (1.2 * 2^EV100))
+    // Add the blurred bloom (half-res, bilinear upsampled) before tonemapping.
+    if ((globalUniforms.flags & (1u << 9)) != 0u)
+        hdr += texture(bloomTex, inUV).rgb * globalUniforms.bloomIntensity;
+
     vec3 mapped;
     if (globalUniforms.toneMapMode == 0u)
         mapped = ToneMapAgX(hdr);

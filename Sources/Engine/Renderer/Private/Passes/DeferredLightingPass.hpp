@@ -19,6 +19,7 @@
 #pragma once
 
 #include "Renderer/RenderPass.hpp"
+#include <vector>
 
 namespace BetterThanNothing
 {
@@ -27,5 +28,8 @@ namespace BetterThanNothing
 	public:
 		[[nodiscard]] std::string_view GetName() const override { return "DeferredLighting"; }
 		void						   Execute(RenderPassContext& ctx) override;
+
+	private:
+		std::vector<uint32_t> m_zeroedTileCounts;
 	};
 }

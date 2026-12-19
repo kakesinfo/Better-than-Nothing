@@ -32,6 +32,9 @@
 #include <Math/Vector3.hpp>
 #include <Terrain/TerrainSystem.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <memory>
 
 namespace BetterThanNothing
@@ -50,19 +53,19 @@ namespace BetterThanNothing
 
 		scene->SetDirectionalLight(directionalLight);
 
-		PointLightData redLight{};
+		LightData redLight{};
 		redLight.color = Vector3(1.0f, 0.15f, 0.1f);
 		redLight.position = Vector3(15.0f, 1.5f, 5.0f);
 		redLight.luminousPowerLm = 150000.0f;
 		redLight.radius = 25.0f;
 
-		PointLightData greenLight{};
+		LightData greenLight{};
 		greenLight.color = Vector3(0.15f, 1.0f, 0.2f);
 		greenLight.position = Vector3(0.0f, 1.5f, -5.0f);
 		greenLight.luminousPowerLm = 150000.0f;
 		greenLight.radius = 25.0f;
 
-		PointLightData blueLight{};
+		LightData blueLight{};
 		blueLight.color = Vector3(0.15f, 0.3f, 1.0f);
 		blueLight.position = Vector3(-10.0f, 1.5f, 5.0f);
 		blueLight.luminousPowerLm = 150000.0f;
@@ -72,13 +75,19 @@ namespace BetterThanNothing
 		scene->AddPointLight(greenLight);
 		scene->AddPointLight(blueLight);
 
-		// TerrainSystem terrainSystem;
-		// terrainSystem.BuildTerrainAndWater(scene);
-		// terrainSystem.ScatterTrees(scene);
+		TerrainSystem terrainSystem;
+		terrainSystem.BuildTerrainAndWater(scene);
+		terrainSystem.ScatterTrees(scene);
 
 		scene->LoadModel(".assets/main_sponza/NewSponza_Main_glTF_003.gltf", true);
 		scene->LoadModel(".assets/main_sponza/NewSponza_Curtains_glTF.gltf", true);
 		scene->LoadModel(".assets/main_sponza/NewSponza_IvyGrowth_glTF.gltf", true);
+
+		// The candle asset authors each flame at 1 candela (~12.6 lm), which is invisible at
+		// this scene's daylight-calibrated exposure (EV100 ~13.9). Scale intensities at import
+		// so the flames cast a subtle warm pool; the emissive material + bloom carry the glow.
+		// Tune this factor to taste (1.0 = asset-authored values).
+		// scene->LoadModel(".assets/pkg_d_10k_candles/NewSponza_4_Combined_glTF.gltf", true, 5000.0f);
 
 		auto robot = scene->LoadModel(".assets/robot/robot.obj", true);
 		robot.GetTransform().SetPosition(0.0f, 1.0f, 0.0f);
@@ -88,6 +97,45 @@ namespace BetterThanNothing
 
 			obj.GetTransform().Rotate(20.0f * deltaTime, Vector3::Up);
 		};
+
+		// --- Light stress test (benchmarking only) -------------------------------
+		// Spawns N point lights in a dense grid inside the atrium (NO geometry), to
+		// A/B the tiled path vs the light BVH path at high light counts without the
+		// mesh cost polluting the measurement. Enable with an environment variable:
+		//   BTN_STRESS_LIGHTS=5000 ./Runtime
+		// Optional: BTN_STRESS_LIGHT_CD sets the per-light candela (default is
+		// adaptive, ~30000/N clamped to [20, 3000], so the image stays readable).
+		// The grid spans ~40x40 m at y=3 m, centered on the atrium, so most lights
+		// stay inside the initial camera view. Clamped to the GPU buffer capacity.
+		const char* stressEnv = std::getenv("BTN_STRESS_LIGHTS");
+		const int   stressCount = stressEnv ? std::atoi(stressEnv) : 0;
+		if (stressCount > 0)
+		{
+			constexpr int kMaxStressLights = 16384; // GPU light buffer capacity
+			const int     clamped = std::min(stressCount, kMaxStressLights);
+			const int     side = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(clamped))));
+			const float   spacing = 40.0f / static_cast<float>(side);
+			const char*   cdEnv = std::getenv("BTN_STRESS_LIGHT_CD");
+			const float   candela = cdEnv ? static_cast<float>(std::atof(cdEnv))
+			                               : std::clamp(30000.0f / static_cast<float>(clamped), 20.0f, 3000.0f);
+
+			int spawned = 0;
+			for (int iz = 0; iz < side && spawned < clamped; ++iz)
+			{
+				for (int ix = 0; ix < side && spawned < clamped; ++ix)
+				{
+					LightData light{};
+					light.position = Vector3((ix - (side - 1) * 0.5f) * spacing, 3.0f, (iz - (side - 1) * 0.5f) * spacing);
+					light.color = Vector3(1.0f, 0.62f, 0.32f);
+					light.luminousPowerLm = candela * 12.566370614359172f; // candela -> lumens (x4PI)
+					light.radius = 10.0f;
+					scene->AddPointLight(light, "StressLight");
+					++spawned;
+				}
+			}
+			Logger::Log<WARNING>("Light stress test: spawned {} point lights (BTN_STRESS_LIGHTS={}{})",
+				spawned, stressCount, stressCount > kMaxStressLights ? " clamped to 16384" : "");
+		}
 	}
 
 	void Runtime::OnUpdate(Scene* scene, const float deltaTime)

@@ -18,6 +18,7 @@
 
 #include "Renderer/Renderer.hpp"
 #include "Renderer/RenderSettings.hpp"
+#include "Renderer/LightSelection.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
 #include "Passes/FfxShadowDenoiser.hpp"
@@ -56,7 +57,18 @@
 
 namespace BetterThanNothing
 {
-	constexpr uint32_t MAX_LIGHT_COUNT = 1000;
+	// GPU buffer capacity ceiling; the actual uploaded count is the live
+	// RenderSettings::maxPointLights value (nearest-to-camera selection) on the
+	// tiled path, or every frustum-passing light on the light BVH path.
+	constexpr uint32_t MAX_LIGHT_CAPACITY = 16384;
+	constexpr uint32_t LIGHT_TILE_SIZE_PX = 16;
+	// Tiles that exceed this fall back to the full light list (overflow flag in
+	// light_cull.comp) instead of dropping lights.
+	constexpr uint32_t MAX_LIGHTS_PER_TILE = 256;
+	// Nearest-N selection hysteresis: a light selected by the previous upload has
+	// its distance sort key scaled by this factor, so lights hovering around the
+	// cap boundary do not pop in and out between frames.
+	constexpr float LIGHT_SELECTION_HYSTERESIS_KEEP = 0.5f;
 
 	Renderer::Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
 		: m_renderingDevice(renderingDevice), m_resourceManager(resourceManager), m_editor(editor)
@@ -83,8 +95,15 @@ namespace BetterThanNothing
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Material", materialBindings);
 
-		// Set 2: Point lights SSBO
-		m_renderingDevice->CreateDescriptorSetLayout("PointLights", DescriptorType::StorageBuffer, ShaderStageFlags::Fragment);
+		// Set 2: light SSBO (binding 0) + the per-tile light lists built by the
+		// cull compute pass (bindings 1/2), so forward passes can use the same
+		// culled lists as the deferred lighting pass.
+		const std::array<DescriptorBindingDesc, 3> pointLightBindings = {{
+			{.binding = 0, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 2, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("PointLights", pointLightBindings);
 
 		// Set 3: atmosphere and split-sum IBL for forward PBR materials
 		const std::array<DescriptorBindingDesc, 4> forwardIblBindings = {{
@@ -139,6 +158,22 @@ namespace BetterThanNothing
 				->SetAlphaToCoverage(false);
 		});
 
+		// Double-sided variant of the forward transparent pipeline (glTF doubleSided).
+		m_resourceManager->CreatePipeline("Forward::TransparentDoubleSided", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(vertShader)
+				->AddShader(fragShader)
+				->SetPipelineLayout("Forward::PBR")
+				->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(false)
+				->SetBlendEnable(true)
+				->SetAlphaToCoverage(false)
+				->SetCullMode(CullMode::None);
+		});
+
 		const auto gbufferVert = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer.vert");
 		const auto gbufferFrag = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer.frag");
 		const std::vector<TextureFormat> gbufferFormats = {
@@ -146,6 +181,7 @@ namespace BetterThanNothing
 			TextureFormat::R16G16_SFLOAT,
 			TextureFormat::R8G8B8A8_UNORM,
 			TextureFormat::R16G16_SFLOAT,
+			TextureFormat::R16G16B16A16_SFLOAT,
 		};
 
 		m_resourceManager->CreatePipeline("GBuffer::Opaque", [&](PipelineBlueprint* blueprint) {
@@ -161,6 +197,23 @@ namespace BetterThanNothing
 				->SetDepthTest(true)
 				->SetDepthWrite(true)
 				->SetCullMode(CullMode::Back);
+		});
+
+		// Double-sided variant of the opaque gbuffer pipeline (glTF doubleSided materials,
+		// e.g. the candle flames): same shaders and formats, but no back-face culling.
+		m_resourceManager->CreatePipeline("GBuffer::OpaqueDoubleSided", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(gbufferVert)
+				->AddShader(gbufferFrag)
+				->SetPipelineLayout("Forward")
+				->SetColorFormats(gbufferFormats)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetBlendEnable(false)
+				->SetAlphaToCoverage(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(true)
+				->SetCullMode(CullMode::None);
 		});
 
 		m_resourceManager->CreatePipeline("GBuffer::Masked", [&](PipelineBlueprint* blueprint) {
@@ -224,7 +277,7 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 14> deferredBindings = {{
+		const std::array<DescriptorBindingDesc, 17> deferredBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -239,6 +292,9 @@ namespace BetterThanNothing
 			{.binding = 11, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 12, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 13, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 14, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 15, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 16, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("DeferredLighting", deferredBindings);
 
@@ -249,6 +305,9 @@ namespace BetterThanNothing
 
 		const auto deferredComp = m_resourceManager->LoadShader("Shaders/deferred/deferred_lighting.comp");
 		m_resourceManager->CreateComputePipeline("Deferred::Lighting", deferredComp, "DeferredLighting");
+
+		const auto lightCullComp = m_resourceManager->LoadShader("Shaders/deferred/light_cull.comp");
+		m_resourceManager->CreateComputePipeline("Deferred::LightCull", lightCullComp, "DeferredLighting");
 
 		SamplerDescription computeSamplerDesc{};
 		computeSamplerDesc.magFilter = SamplerFilter::Nearest;
@@ -296,6 +355,27 @@ namespace BetterThanNothing
 			"PostProcess::RCAS",
 			m_resourceManager->LoadShader("Shaders/postprocess/rcas.comp"),
 			"PostProcess::RCAS"
+		);
+
+		// Bloom: half-res prefilter + separable blur, added in the tonemap shader.
+		const std::array<DescriptorBindingDesc, 2> bloomBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("PostProcess::Bloom", bloomBindings);
+		m_renderingDevice->CreatePipelineLayout("PostProcess::Bloom", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("PostProcess::Bloom");
+			blueprint->AddPushConstant<BloomPushConstants>(EShaderType::Compute);
+		});
+		m_resourceManager->CreateComputePipeline(
+			"PostProcess::BloomPrefilter",
+			m_resourceManager->LoadShader("Shaders/postprocess/bloom_prefilter.comp"),
+			"PostProcess::Bloom"
+		);
+		m_resourceManager->CreateComputePipeline(
+			"PostProcess::BloomBlur",
+			m_resourceManager->LoadShader("Shaders/postprocess/bloom_blur.comp"),
+			"PostProcess::Bloom"
 		);
 
 		// RT Shadow Trace
@@ -547,7 +627,11 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		m_renderingDevice->CreateDescriptorSetLayout("PostProcess::ToneMap", DescriptorType::CombinedImageSampler, ShaderStageFlags::Fragment);
+		const std::array<DescriptorBindingDesc, 2> tonemapBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("PostProcess::ToneMap", tonemapBindings);
 		m_renderingDevice->CreatePipelineLayout("PostProcess::ToneMap", [&](PipelineLayoutBlueprint* blueprint) {
 			blueprint->AddDescriptorSetLayout("GlobalUniforms");
 			blueprint->AddDescriptorSetLayout("PostProcess::ToneMap");
@@ -651,6 +735,21 @@ namespace BetterThanNothing
 				m_renderingDevice->DestroyBuffer(handle);
 		}
 		for (const Handle& handle : m_deferredDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_bloomPrefilterDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_bloomBlurHDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_bloomBlurVDescriptorSets)
 		{
 			if (handle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(handle);
@@ -922,6 +1021,7 @@ namespace BetterThanNothing
 		m_gbufferNormal = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
 		m_gbufferMaterial = createTarget(TextureFormat::R8G8B8A8_UNORM, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
 		m_gbufferMotion = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+		m_gbufferEmissive = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
 		m_prevDepthTarget = createTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_prevNormalTarget = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_hdrColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
@@ -970,6 +1070,17 @@ namespace BetterThanNothing
 		m_resetShadowHistory = true;
 
 		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
+
+		// Light tiling: per-tile light lists, rebuilt every frame by the cull pass.
+		m_lightTileCountX = (width + LIGHT_TILE_SIZE_PX - 1) / LIGHT_TILE_SIZE_PX;
+		m_lightTileCountY = (height + LIGHT_TILE_SIZE_PX - 1) / LIGHT_TILE_SIZE_PX;
+		CreateLightTileBuffers();
+		CreateBloomTargets(width, height);
+
+		const size_t lightTileCount = static_cast<size_t>(m_lightTileCountX) * m_lightTileCountY;
+		const size_t tileCountBufferSize = lightTileCount * sizeof(uint32_t);
+		const size_t tileIndexBufferSize = lightTileCount * MAX_LIGHTS_PER_TILE * sizeof(uint32_t);
+
 		if (m_deferredDescriptorSets.size() != frameCount)
 		{
 			m_deferredDescriptorSets.resize(frameCount);
@@ -984,7 +1095,10 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_gbufferMaterial, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, m_gbufferMotion, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_depthTarget, m_computeNearestSampler);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_COUNT * sizeof(PointLightData));
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_CAPACITY * sizeof(LightData));
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, m_gbufferEmissive, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 6, m_hdrColor);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 7, m_rtShadowDenoiser.output, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 8, m_sssOutput, m_computeNearestSampler);
@@ -993,6 +1107,15 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_irradianceLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
+		}
+
+		// Forward passes consume the same per-tile light lists through the PointLights
+		// set (bindings 1/2); write them whenever the tile buffers are (re)created.
+		for (uint32_t i = 0; i < frameCount && i < m_pointLightDescriptorSets.size(); ++i)
+		{
+			const Handle set = m_pointLightDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 1, m_tileLightCountBuffers[i], tileCountBufferSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 2, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 		}
 
 		for (uint32_t p = 0; p < 2; ++p)
@@ -1021,6 +1144,8 @@ namespace BetterThanNothing
 				m_renderingDevice->UpdateDescriptorStorageImage(taaSet, 4, m_taaHistory[writeIdx]);
 
 				m_renderingDevice->UpdateDescriptorCombinedImage(m_tonemapDescriptorSets[p][i], 0, m_taaHistory[writeIdx], m_linearClampSampler);
+				if (m_bloomTargetsA.size() > i)
+					m_renderingDevice->UpdateDescriptorCombinedImage(m_tonemapDescriptorSets[p][i], 1, m_bloomTargetsA[i], m_linearClampSampler);
 
 				const Handle rcasSet = m_rcasDescriptorSets[p][i];
 				m_renderingDevice->UpdateDescriptorCombinedImage(rcasSet, 0, m_taaHistory[writeIdx], m_linearClampSampler);
@@ -1250,6 +1375,7 @@ namespace BetterThanNothing
 		destroyIfValid(m_gbufferNormal);
 		destroyIfValid(m_gbufferMaterial);
 		destroyIfValid(m_gbufferMotion);
+		destroyIfValid(m_gbufferEmissive);
 		destroyIfValid(m_prevDepthTarget);
 		destroyIfValid(m_prevNormalTarget);
 		destroyIfValid(m_hdrColor);
@@ -1288,6 +1414,9 @@ namespace BetterThanNothing
 		m_aoDenoiser = {};
 		m_aoRaw = {};
 		m_aoDenoised = {};
+
+		DestroyLightTileBuffers();
+		DestroyBloomTargets();
 	}
 
 	void Renderer::RenderFrame(Scene* scene)
@@ -1326,6 +1455,7 @@ namespace BetterThanNothing
 		ctx.gbufferNormal = m_gbufferNormal;
 		ctx.gbufferMaterial = m_gbufferMaterial;
 		ctx.gbufferMotion = m_gbufferMotion;
+		ctx.gbufferEmissive = m_gbufferEmissive;
 		ctx.prevDepthTarget = m_prevDepthTarget;
 		const uint32_t readIdx = m_temporalReadIndex;
 		const uint32_t writeIdx = 1u - readIdx;
@@ -1349,6 +1479,15 @@ namespace BetterThanNothing
 		ctx.brdfLUT = m_brdfLUT;
 		ctx.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
 		ctx.deferredLightingDescriptorSet = m_deferredDescriptorSets[frameIndex];
+		ctx.lightTilingEnabled = RenderSettings::Get().enableLightTiling;
+		ctx.tileLightCountBuffer = m_tileLightCountBuffers.size() > frameIndex ? m_tileLightCountBuffers[frameIndex] : Handle{};
+		ctx.lightTileCountX = m_lightTileCountX;
+		ctx.lightTileCountY = m_lightTileCountY;
+		ctx.bloomTargetA = m_bloomTargetsA.size() > frameIndex ? m_bloomTargetsA[frameIndex] : Handle{};
+		ctx.bloomTargetB = m_bloomTargetsB.size() > frameIndex ? m_bloomTargetsB[frameIndex] : Handle{};
+		ctx.bloomPrefilterDescriptorSet = m_bloomPrefilterDescriptorSets.size() > frameIndex ? m_bloomPrefilterDescriptorSets[frameIndex] : Handle{};
+		ctx.bloomBlurHDescriptorSet = m_bloomBlurHDescriptorSets.size() > frameIndex ? m_bloomBlurHDescriptorSets[frameIndex] : Handle{};
+		ctx.bloomBlurVDescriptorSet = m_bloomBlurVDescriptorSets.size() > frameIndex ? m_bloomBlurVDescriptorSets[frameIndex] : Handle{};
 		ctx.taaDescriptorSet = m_taaDescriptorSets[readIdx][frameIndex];
 		ctx.tonemapDescriptorSet = m_tonemapDescriptorSets[readIdx][frameIndex];
 		ctx.rcasResolved = m_rcasResolved;
@@ -1439,6 +1578,12 @@ namespace BetterThanNothing
 			if (!meshData || !meshData->vertexBuffer.IsValid() || !meshData->indexBuffer.IsValid() || meshData->indexCount == 0)
 				continue;
 
+			// Skip very heavy meshes (e.g. the 19.5M-triangle merged candle mesh): building
+			// and storing their BLAS dominates the RT cost without visible benefit.
+			if (settings.excludeHeavyMeshesFromRT &&
+				meshData->indexCount / 3u > static_cast<uint32_t>(std::max(settings.rtHeavyMeshTriangleThreshold, 0)))
+				continue;
+
 			Handle blasHandle{};
 			if (const auto it = m_blasCache.find(meshComp.meshId); it != m_blasCache.end())
 			{
@@ -1508,14 +1653,19 @@ namespace BetterThanNothing
 			dirLightIntensity = dirLight.illuminanceLux;
 		}
 
-		const uint32_t pointLightCount = UploadPointLights(scene, frameIndex);
-
 		const auto&	   settings = RenderSettings::Get();
 		const auto [swapW, swapH] = m_renderingDevice->GetSwapChainExtent();
 
 		const Matrix4& viewMatrix = camera->GetViewMatrix();
 		const Matrix4  projMatrix = camera->GetProjectionMatrix(aspectRatio);
 		const Matrix4  unjitteredViewProj = projMatrix * viewMatrix;
+
+		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
+		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
+		const Frustum  lightCullFrustum = Frustum::FromViewProjection(unjitteredViewProj);
+		const uint32_t pointLightCount = UploadLights(scene, frameIndex, lightCullFrustum, camera->GetPosition());
+		Metrics::SetPointLightCount(pointLightCount);
+
 		m_denoiserPreviousView = m_denoiserCurrentView;
 		m_denoiserCurrentView = viewMatrix;
 		m_denoiserProjection = projMatrix;
@@ -1547,6 +1697,12 @@ namespace BetterThanNothing
 		globalUniform->cameraPosition = camera->GetPosition();
 		globalUniform->cameraExposure = camera->GetExposure();
 		globalUniform->pointLightCount = pointLightCount;
+		globalUniform->tileCountX = m_lightTileCountX;
+		globalUniform->tileCountY = m_lightTileCountY;
+		globalUniform->maxLightsPerTile = MAX_LIGHTS_PER_TILE;
+		globalUniform->tileSizePx = LIGHT_TILE_SIZE_PX;
+		globalUniform->emissiveIntensity = settings.emissiveIntensity;
+		globalUniform->bloomIntensity = settings.bloomIntensity;
 		globalUniform->frameIndex = m_frameIndex;
 		globalUniform->screenWidth = swapW;
 		globalUniform->screenHeight = swapH;
@@ -1579,6 +1735,12 @@ namespace BetterThanNothing
 			flags |= GlobalRenderFlags::VolumetricCloudsEnabled;
 		if (sunMoved)
 			flags |= GlobalRenderFlags::SunMoved;
+		// Only enable tiling when this frame's tile buffers are alive (they are
+		// destroyed while the window is minimized).
+		if (settings.enableLightTiling && m_tileLightCountBuffers.size() > frameIndex && m_tileLightCountBuffers[frameIndex].IsValid())
+			flags |= GlobalRenderFlags::LightTilingEnabled;
+		if (settings.enableBloom && m_bloomTargetsA.size() > frameIndex && m_bloomTargetsA[frameIndex].IsValid())
+			flags |= GlobalRenderFlags::BloomEnabled;
 
 		globalUniform->flags = flags;
 		globalUniform->taaBlendFactor = settings.taaBlendFactor;
@@ -1724,36 +1886,123 @@ namespace BetterThanNothing
 		}
 	}
 
-	uint32_t Renderer::UploadPointLights(const Scene* scene, const uint32_t frameIndex) const
+	// Uploads the frame's punctual lights (points AND spots share the LightData
+	// buffer) and returns the uploaded count. Frustum-culls against the unjittered
+	// frustum, then caps the upload to the nearest maxPointLights lights (with
+	// hysteresis against popping). The cull compute pass builds the per-tile lists
+	// consumed by the deferred and forward shaders from this buffer.
+	uint32_t Renderer::UploadLights(const Scene* scene, const uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const
 	{
 		m_pointLightsScratch.clear();
+		m_pointLightEntitiesScratch.clear();
+
+		// Conservative margin: a light slightly outside the frustum can still illuminate
+		// visible pixels near the screen edges; culling it would cause popping.
+		constexpr float kCullRadiusMargin = 1.5f;
 
 		const auto lightView = scene->GetView<TransformComponent, PointLightComponent>();
 		for (auto [entity, transform, light] : lightView.each())
 		{
-			if (m_pointLightsScratch.size() >= MAX_LIGHT_COUNT)
+			const Vector3 position = transform.GetWorldPosition();
+
+			if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
 			{
-				if (!m_warnedLightLimit)
-				{
-					Logger::Log<WARNING>("Point light count exceeds MAX_LIGHT_COUNT ({}); extra lights will be ignored", MAX_LIGHT_COUNT);
-					m_warnedLightLimit = true;
-				}
-				break;
+				Metrics::AddCulledLight();
+				continue;
 			}
 
-			PointLightData data{};
-			data.position = transform.GetWorldPosition();
+			LightData data{};
+			data.position = position;
 			data.radius = light.radius;
 			data.color = light.color;
 			data.luminousPowerLm = light.luminousPowerLm;
+			data.type = ELightType::Point;
 			m_pointLightsScratch.push_back(data);
+			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
 		}
 
-		const auto count = static_cast<uint32_t>(m_pointLightsScratch.size());
+		// Spot lights share the same upload buffer as point lights: LightData carries
+		// the cone parameters and the shaders branch on LightData::type. The cull is
+		// the same conservative sphere test (the cone only shapes the beam at shading).
+		const auto spotView = scene->GetView<TransformComponent, SpotLightComponent>();
+		for (auto [entity, transform, light] : spotView.each())
+		{
+			const Vector3 position = transform.GetWorldPosition();
+
+			if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
+			{
+				Metrics::AddCulledLight();
+				continue;
+			}
+
+			// Emission direction = the node's world -Z axis (glTF convention), so
+			// rotating the node rotates the beam.
+			const glm::mat4& worldMat = transform.worldMatrix.Value();
+			const glm::vec3  dirGlm = glm::vec3(worldMat * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
+			const float	  dirLen = glm::length(dirGlm);
+
+			LightData data{};
+			data.position = position;
+			data.radius = light.radius;
+			data.color = light.color;
+			data.luminousPowerLm = light.luminousPowerLm;
+			data.direction = dirLen > 1e-6f ? Vector3(dirGlm / dirLen) : Vector3(0.0f, -1.0f, 0.0f);
+			data.cosInnerCone = std::cos(light.innerConeAngle);
+			data.cosOuterCone = std::cos(light.outerConeAngle);
+			data.type = ELightType::Spot;
+			m_pointLightsScratch.push_back(data);
+			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
+		}
+
+		// Cap the upload to the lights NEAREST the camera: with thousands of candles,
+		// keeping the first N in entity order would light an arbitrary region of the
+		// scene while the visible area stays dark. The cap is a live render setting.
+		const uint32_t maxLights = std::clamp(static_cast<uint32_t>(std::max(RenderSettings::Get().maxPointLights, 1)), 1u, MAX_LIGHT_CAPACITY);
+		const uint32_t collectedCount = static_cast<uint32_t>(m_pointLightsScratch.size());
+
+		const std::vector<LightData>* selectedLights = &m_pointLightsScratch;
+		const LightData*			  uploadData = m_pointLightsScratch.data();
+		uint32_t					  count = collectedCount;
+
+		if (collectedCount > maxLights)
+		{
+			// Hysteresis: lights selected by the previous upload get a distance bonus,
+			// so a light hovering around the cap boundary stays in the set instead of
+			// flickering (see LightSelection.hpp).
+			m_pointLightSelectionScratch = SelectNearestLightIndices(
+				m_pointLightsScratch,
+				m_pointLightEntitiesScratch,
+				cameraPosition,
+				maxLights,
+				LIGHT_SELECTION_HYSTERESIS_KEEP,
+				m_prevSelectedLightEntities);
+
+			m_pointLightsSelectedScratch.clear();
+			m_pointLightsSelectedScratch.reserve(maxLights);
+			for (const uint32_t index : m_pointLightSelectionScratch)
+				m_pointLightsSelectedScratch.push_back(m_pointLightsScratch[index]);
+			uploadData = m_pointLightsSelectedScratch.data();
+			selectedLights = &m_pointLightsSelectedScratch;
+			count = maxLights;
+
+			if (!m_warnedLightLimit)
+			{
+				Logger::Log<WARNING>("Point light count exceeds the upload cap ({}); only the nearest lights are uploaded", maxLights);
+				m_warnedLightLimit = true;
+			}
+		}
+		else
+		{
+			// Everything fits: refresh the hysteresis set with the full selection.
+			m_prevSelectedLightEntities.clear();
+			for (const uint32_t entityId : m_pointLightEntitiesScratch)
+				m_prevSelectedLightEntities.insert(entityId);
+		}
+
 		if (count > 0)
 		{
 			const auto handle = m_pointLightBuffer.at(frameIndex);
-			m_renderingDevice->CopyDataToBuffer(handle, m_pointLightsScratch.data(), count * sizeof(PointLightData));
+			m_renderingDevice->CopyDataToBuffer(handle, uploadData, count * sizeof(LightData));
 		}
 
 		return count;
@@ -1790,10 +2039,118 @@ namespace BetterThanNothing
 		return static_cast<GlobalUniformData*>(m_renderingDevice->GetBufferData(handle));
 	}
 
+	void Renderer::CreateBloomTargets(const uint32_t width, const uint32_t height)
+	{
+		DestroyBloomTargets();
+
+		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
+		const uint32_t halfW = std::max(1u, width / 2u);
+		const uint32_t halfH = std::max(1u, height / 2u);
+
+		auto createBloomTarget = [&]() -> Handle {
+			TextureCreateInfo desc{};
+			desc.width = halfW;
+			desc.height = halfH;
+			desc.format = TextureFormat::R16G16B16A16_SFLOAT;
+			desc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
+			desc.useMsaa = false;
+			desc.dedicated = true;
+			desc.mipLevels = 1;
+			return m_renderingDevice->CreateTexture(desc);
+		};
+
+		m_bloomTargetsA.resize(frameCount);
+		m_bloomTargetsB.resize(frameCount);
+		for (uint32_t i = 0; i < frameCount; ++i)
+		{
+			m_bloomTargetsA[i] = createBloomTarget();
+			m_bloomTargetsB[i] = createBloomTarget();
+		}
+
+		// One descriptor set per blur step; fixed bindings point at this frame's
+		// targets (the prefilter's source is updated per frame in PostProcessPass).
+		if (m_bloomPrefilterDescriptorSets.size() != frameCount)
+		{
+			m_bloomPrefilterDescriptorSets.resize(frameCount);
+			m_bloomBlurHDescriptorSets.resize(frameCount);
+			m_bloomBlurVDescriptorSets.resize(frameCount);
+			for (uint32_t i = 0; i < frameCount; ++i)
+			{
+				m_bloomPrefilterDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("PostProcess::Bloom");
+				m_bloomBlurHDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("PostProcess::Bloom");
+				m_bloomBlurVDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("PostProcess::Bloom");
+			}
+		}
+		for (uint32_t i = 0; i < frameCount; ++i)
+		{
+			m_renderingDevice->UpdateDescriptorStorageImage(m_bloomPrefilterDescriptorSets[i], 1, m_bloomTargetsA[i]);
+
+			m_renderingDevice->UpdateDescriptorCombinedImage(m_bloomBlurHDescriptorSets[i], 0, m_bloomTargetsA[i], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(m_bloomBlurHDescriptorSets[i], 1, m_bloomTargetsB[i]);
+
+			m_renderingDevice->UpdateDescriptorCombinedImage(m_bloomBlurVDescriptorSets[i], 0, m_bloomTargetsB[i], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(m_bloomBlurVDescriptorSets[i], 1, m_bloomTargetsA[i]);
+		}
+	}
+
+	void Renderer::DestroyBloomTargets()
+	{
+		for (Handle& handle : m_bloomTargetsA)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyTexture(handle);
+			handle = {};
+		}
+		m_bloomTargetsA.clear();
+		for (Handle& handle : m_bloomTargetsB)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyTexture(handle);
+			handle = {};
+		}
+		m_bloomTargetsB.clear();
+	}
+
+	void Renderer::CreateLightTileBuffers()
+	{
+		DestroyLightTileBuffers();
+
+		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
+		const size_t   tileCount = static_cast<size_t>(m_lightTileCountX) * m_lightTileCountY;
+		const size_t   countBufferSize = tileCount * sizeof(uint32_t);
+		const size_t   indexBufferSize = tileCount * MAX_LIGHTS_PER_TILE * sizeof(uint32_t);
+
+		m_tileLightCountBuffers.resize(frameCount);
+		m_tileLightIndexBuffers.resize(frameCount);
+		for (uint32_t i = 0; i < frameCount; ++i)
+		{
+			m_tileLightCountBuffers[i] = m_renderingDevice->CreateStorageBuffer(countBufferSize);
+			m_tileLightIndexBuffers[i] = m_renderingDevice->CreateStorageBuffer(indexBufferSize);
+		}
+	}
+
+	void Renderer::DestroyLightTileBuffers()
+	{
+		for (Handle& handle : m_tileLightCountBuffers)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyBuffer(handle);
+			handle = {};
+		}
+		m_tileLightCountBuffers.clear();
+		for (Handle& handle : m_tileLightIndexBuffers)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyBuffer(handle);
+			handle = {};
+		}
+		m_tileLightIndexBuffers.clear();
+	}
+
 	void Renderer::CreatePointLightBuffers()
 	{
 		const uint32_t	   count = m_renderingDevice->GetMaxFramesInFlight();
-		constexpr uint32_t bufferSize = MAX_LIGHT_COUNT * sizeof(PointLightData);
+		constexpr uint32_t bufferSize = MAX_LIGHT_CAPACITY * sizeof(LightData);
 
 		m_pointLightBuffer.resize(count);
 		for (uint32_t i = 0; i < count; i++)
@@ -1810,9 +2167,12 @@ namespace BetterThanNothing
 		for (size_t i = 0; i < frameCount; i++)
 		{
 			const auto	   handle = m_pointLightBuffer.at(i);
-			constexpr auto size = MAX_LIGHT_COUNT * sizeof(PointLightData);
+			constexpr auto size = MAX_LIGHT_CAPACITY * sizeof(LightData);
 
-			m_pointLightDescriptorSets[i] = m_renderingDevice->CreateStorageBufferDescriptorSet(handle, size, "PointLights");
+			m_pointLightDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("PointLights");
+			// Bindings 1/2 (per-tile light lists) are written in EnsureRenderTargets
+			// once the tile buffers exist.
+			m_renderingDevice->UpdateDescriptorStorageBuffer(m_pointLightDescriptorSets[i], 0, handle, size);
 		}
 
 		Logger::Log<SUCCESS>("Point light descriptor sets: ok (count: {})", m_pointLightDescriptorSets.size());

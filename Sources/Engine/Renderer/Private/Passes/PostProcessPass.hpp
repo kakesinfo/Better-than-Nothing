@@ -30,6 +30,19 @@ namespace BetterThanNothing
 
 	static_assert(sizeof(RcasPushConstants) == 16);
 
+	// Matches the BloomPush block in bloom_prefilter.comp / bloom_blur.comp (std430).
+	struct BloomPushConstants
+	{
+		float texelSizeX = 0.0f;
+		float texelSizeY = 0.0f;
+		float directionX = 0.0f;
+		float directionY = 0.0f;
+		float threshold = 1.0f;
+		float knee = 0.5f;
+	};
+
+	static_assert(sizeof(BloomPushConstants) == 24);
+
 	class PostProcessPass final : public IRenderPass
 	{
 	public:

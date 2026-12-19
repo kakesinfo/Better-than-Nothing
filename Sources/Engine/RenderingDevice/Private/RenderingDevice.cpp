@@ -714,6 +714,11 @@ namespace BetterThanNothing
 		m_self->commandBuffers[m_currentFrameIndex]->ComputeBarrier();
 	}
 
+	void RenderingDevice::ComputeToFragmentBarrier()
+	{
+		m_self->commandBuffers[m_currentFrameIndex]->ComputeToFragmentBarrier();
+	}
+
 	void RenderingDevice::PushComputeConstants(const std::string_view layoutName, const void* data, const uint32_t size)
 	{
 		const VkPipelineLayout layout = GetPipelineLayout(std::string(layoutName))->Handle();

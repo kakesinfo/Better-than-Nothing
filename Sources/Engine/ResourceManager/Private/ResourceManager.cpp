@@ -194,17 +194,29 @@ namespace BetterThanNothing
 		const ResourceId  diffuseId = info.diffuseTextureId != InvalidResourceId ? info.diffuseTextureId : GetDefaultTexture();
 		const ResourceId  normalId = info.normalTextureId != InvalidResourceId ? info.normalTextureId : GetDefaultNormalTexture();
 		const ResourceId  mrId = info.metallicRoughnessTextureId != InvalidResourceId ? info.metallicRoughnessTextureId : GetDefaultMetallicRoughnessTexture();
-		const std::string pipelineName = !info.pipelineName.empty()
+		std::string pipelineName = !info.pipelineName.empty()
 											 ? info.pipelineName
 											 : (info.alphaMode == EAlphaMode::Blend
 													? "Forward::Transparent"
 													: (info.alphaMode == EAlphaMode::Mask ? "GBuffer::Masked" : "GBuffer::Opaque"));
+		// glTF doubleSided materials must not be back-face culled. GBuffer::Masked,
+		// GBuffer::Grass and the terrain pipelines already use CullMode::None, so only
+		// the opaque gbuffer and forward transparent pipelines need a double-sided variant.
+		if (info.doubleSided && info.pipelineName.empty())
+		{
+			if (pipelineName == "GBuffer::Opaque")
+				pipelineName = "GBuffer::OpaqueDoubleSided";
+			else if (pipelineName == "Forward::Transparent")
+				pipelineName = "Forward::TransparentDoubleSided";
+		}
 
 		const std::string cacheKey = std::to_string(diffuseId) + "|" + std::to_string(normalId) + "|" + std::to_string(mrId) + "|" +
 									 std::to_string(static_cast<uint8_t>(info.alphaMode)) + "|" + pipelineName + "|" +
 									 std::to_string(info.baseColorFactor.GetX()) + "," + std::to_string(info.baseColorFactor.GetY()) + "," +
 									 std::to_string(info.baseColorFactor.GetZ()) + "," + std::to_string(info.baseColorFactor.GetW()) + "|" +
-									 std::to_string(info.metallicFactor) + "|" + std::to_string(info.roughnessFactor) + "|" + std::to_string(info.alphaCutoff);
+									 std::to_string(info.metallicFactor) + "|" + std::to_string(info.roughnessFactor) + "|" + std::to_string(info.alphaCutoff) + "|" +
+									 std::to_string(info.emissiveFactor.GetX()) + "," + std::to_string(info.emissiveFactor.GetY()) + "," + std::to_string(info.emissiveFactor.GetZ()) + "|" +
+									 (info.doubleSided ? "ds" : "ss");
 		if (const auto it = m_materialsLUT.find(cacheKey); it != m_materialsLUT.end())
 			return it->second;
 
@@ -217,6 +229,7 @@ namespace BetterThanNothing
 		uboData.metallicFactor = info.metallicFactor;
 		uboData.roughnessFactor = info.roughnessFactor;
 		uboData.alphaCutoff = (info.alphaMode == EAlphaMode::Mask) ? info.alphaCutoff : 0.0f;
+		uboData.emissiveFactor = info.emissiveFactor;
 
 		const Handle uboHandle = m_renderingDevice->CreateUniformBuffer(sizeof(MaterialUniformData));
 		m_renderingDevice->CopyDataToBuffer(uboHandle, &uboData, sizeof(MaterialUniformData));
@@ -308,14 +321,14 @@ namespace BetterThanNothing
 		return meshId;
 	}
 
-	ResourceId ResourceManager::LoadModel(const std::string& path, bool preTransform)
+	ResourceId ResourceManager::LoadModel(const std::string& path, bool preTransform, const float lightIntensityScale)
 	{
 		const std::string resolvedPath = AssetPath::Resolve(path);
-		const std::string cacheKey = resolvedPath + (preTransform ? "|pre" : "|raw");
+		const std::string cacheKey = resolvedPath + (preTransform ? "|pre" : "|raw") + "|lights=" + std::to_string(lightIntensityScale);
 		if (const auto it = m_modelsLUT.find(cacheKey); it != m_modelsLUT.end())
 			return it->second;
 
-		const ImportedModel importedModel = m_importer->ImportModel(resolvedPath, preTransform);
+		const ImportedModel importedModel = m_importer->ImportModel(resolvedPath, preTransform, lightIntensityScale);
 
 		// Batch all vertex/index/texture GPU uploads for this model into minimal command buffer submissions
 		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
@@ -365,6 +378,8 @@ namespace BetterThanNothing
 				matInfo.baseColorFactor = importedMat.baseColorFactor;
 				matInfo.metallicFactor = importedMat.metallicFactor;
 				matInfo.roughnessFactor = importedMat.roughnessFactor;
+				matInfo.emissiveFactor = importedMat.emissiveFactor;
+			matInfo.doubleSided = importedMat.doubleSided;
 
 				if (importedMat.diffuseTexturePath.has_value())
 					matInfo.diffuseTextureId = LoadTexture(importedMat.diffuseTexturePath.value());
@@ -399,6 +414,27 @@ namespace BetterThanNothing
 			node.localTransform = importedNode.transform;
 			node.meshIndices = importedNode.meshes;
 			node.children = importedNode.children;
+
+			if (importedNode.light.has_value())
+			{
+				const auto&	  importedLight = importedNode.light.value();
+				ModelLightResource light{};
+				switch (importedLight.type)
+				{
+					case EImportedLightType::Directional:	light.type = EModelLightType::Directional;	break;
+					case EImportedLightType::Spot:			light.type = EModelLightType::Spot;			break;
+					default:								light.type = EModelLightType::Point;			break;
+				}
+				light.color = importedLight.color;
+				light.luminousPowerLm = importedLight.luminousPowerLm;
+				light.illuminanceLux = importedLight.illuminanceLux;
+				light.radius = importedLight.radius;
+				light.direction = importedLight.direction;
+				light.innerConeAngle = importedLight.innerConeAngle;
+				light.outerConeAngle = importedLight.outerConeAngle;
+				node.light = std::move(light);
+			}
+
 			model.nodes.push_back(std::move(node));
 		}
 		model.rootNodes = importedModel.rootNodes;

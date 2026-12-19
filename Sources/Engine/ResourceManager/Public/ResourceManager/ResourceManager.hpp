@@ -24,6 +24,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -54,9 +55,11 @@ namespace BetterThanNothing
 		Vector4		baseColorFactor = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
 		float		metallicFactor = 0.0f;
 		float		roughnessFactor = 1.0f;
+		Vector3		emissiveFactor = Vector3::Zero;
 		EAlphaMode	alphaMode{};
 		float		alphaCutoff = 0.5f;
 		std::string pipelineName;
+		bool		doubleSided = false;
 	};
 
 	struct TerrainMaterialCreateInfo
@@ -67,12 +70,35 @@ namespace BetterThanNothing
 		std::array<ResourceId, 8> roughnessTextures{};
 	};
 
+	enum class EModelLightType : uint8_t
+	{
+		Point,
+		Directional,
+		Spot
+	};
+
+	// Runtime punctual light attached to a model node, already in engine photometric
+	// units (see ImportedLight in the ResourceImporter module for the conversion).
+	struct ModelLightResource
+	{
+		EModelLightType type = EModelLightType::Point;
+		Vector3			color = Vector3::One;
+		float			luminousPowerLm = 0.0f;
+		float			illuminanceLux = 0.0f;
+		float			radius = 25.0f;
+		Vector3			direction = Vector3(0.0f, -1.0f, 0.0f);
+		// Spot only: cone angles in radians (inner < outer).
+		float			innerConeAngle = 0.0f;
+		float			outerConeAngle = 0.7853981634f;
+	};
+
 	struct ModelNodeResource
 	{
 		std::string			  name;
 		Matrix4				  localTransform = Matrix4::Identity;
 		std::vector<uint32_t> meshIndices;
 		std::vector<uint32_t> children;
+		std::optional<ModelLightResource> light;
 	};
 
 	struct ModelResource
@@ -105,7 +131,7 @@ namespace BetterThanNothing
 		ResourceId GenerateUniqueResourceId();
 
 	public:
-		ResourceId LoadModel(const std::string& path, bool preTransform = true);
+		ResourceId LoadModel(const std::string& path, bool preTransform = true, float lightIntensityScale = 1.0f);
 		ResourceId LoadTexture(const std::string& path, uint32_t maxDimension = 2048);
 		void	   PreloadTexturesParallel(const std::vector<std::string>& paths, uint32_t maxDimension = 2048);
 		ResourceId GetDefaultTexture();

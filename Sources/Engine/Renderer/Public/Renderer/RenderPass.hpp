@@ -78,6 +78,7 @@ namespace BetterThanNothing
 		Handle gbufferNormal{};
 		Handle gbufferMaterial{};
 		Handle gbufferMotion{};
+		Handle gbufferEmissive{};
 		Handle prevDepthTarget{};
 		Handle prevNormalTarget{};
 		Handle hdrColor{};
@@ -99,6 +100,17 @@ namespace BetterThanNothing
 		Handle brdfLUT{};
 		Handle globalDescriptorSet{};
 		Handle deferredLightingDescriptorSet{};
+		Handle tileLightCountBuffer{};
+		bool   lightTilingEnabled = false;
+		uint32_t lightTileCountX = 0;
+		uint32_t lightTileCountY = 0;
+
+		// Bloom (half-res ping-pong targets + one descriptor set per blur step)
+		Handle bloomTargetA{};
+		Handle bloomTargetB{};
+		Handle bloomPrefilterDescriptorSet{};
+		Handle bloomBlurHDescriptorSet{};
+		Handle bloomBlurVDescriptorSet{};
 		Handle taaDescriptorSet{};
 		Handle tonemapDescriptorSet{};
 		Handle rcasResolved{};

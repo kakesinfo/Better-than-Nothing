@@ -43,6 +43,11 @@ namespace BetterThanNothing
 	{
 		std::string path;
 		bool		preTransform = true;
+		// Multiplies imported KHR_lights_punctual intensities (candela/lux). 1.0 keeps
+		// the asset's authored values; raise it for assets authored at real-world
+		// photometric scales (e.g. 1 cd candles) when the scene exposure is calibrated
+		// for much brighter light sources.
+		float		lightIntensityScale = 1.0f;
 	};
 
 	struct TextureImportInfo

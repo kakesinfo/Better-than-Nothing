@@ -16,6 +16,7 @@ layout(location = 0) out vec4 outAlbedo;
 layout(location = 1) out vec2 outNormal;
 layout(location = 2) out vec4 outMaterial;
 layout(location = 3) out vec2 outMotion;
+layout(location = 4) out vec4 outEmissive;
 
 vec2 OctWrap(vec2 v) {
     vec2 w = 1.0 - abs(v.yx);
@@ -92,4 +93,5 @@ void main() {
     // Grass keeps its analytical root AO but bypasses screen-space/ray-traced AO.
     outMaterial = vec4(0.0, roughness, bladeAO, 0.0);
     outMotion = currUV - prevUV;
+    outEmissive = vec4(0.0);
 }

@@ -19,7 +19,7 @@
 #pragma once
 
 #include <Data/Graphics/DirectionalLightData.hpp>
-#include <Data/Graphics/PointLightData.hpp>
+#include <Data/Graphics/LightData.hpp>
 #include <entt/entt.hpp>
 #include <memory>
 #include <string>
@@ -59,10 +59,10 @@ namespace BetterThanNothing
 		void			   RemoveParent(entt::entity child);
 		[[nodiscard]] bool IsDescendantOf(entt::entity entity, entt::entity potentialAncestor) const;
 
-		SceneObject LoadModel(const std::string& path, bool preTransform = false);
+		SceneObject LoadModel(const std::string& path, bool preTransform = false, float lightIntensityScale = 1.0f);
 
 		SceneObject SetDirectionalLight(const DirectionalLightData& data, std::string_view name = "Directional Light");
-		SceneObject AddPointLight(const PointLightData& data, std::string_view name = "Point Light");
+		SceneObject AddPointLight(const LightData& data, std::string_view name = "Point Light");
 
 		void Update(float deltaTime);
 		void UpdateTransforms();

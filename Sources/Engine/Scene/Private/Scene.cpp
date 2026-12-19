@@ -238,10 +238,10 @@ namespace BetterThanNothing
 			transform->MarkDirty();
 	}
 
-	SceneObject Scene::LoadModel(const std::string& path, const bool preTransform)
+	SceneObject Scene::LoadModel(const std::string& path, const bool preTransform, const float lightIntensityScale)
 	{
 		const std::string	 filename = std::filesystem::path(path).filename().string();
-		const ResourceId	 modelId = m_resourceManager->LoadModel(path, preTransform);
+		const ResourceId	 modelId = m_resourceManager->LoadModel(path, preTransform, lightIntensityScale);
 		const ModelResource* model = m_resourceManager->GetModelData(modelId);
 
 		SceneObject root = CreateObject(filename);
@@ -289,6 +289,37 @@ namespace BetterThanNothing
 					meshComp.meshId = meshRes.id;
 					meshComp.materialId = meshRes.materialId;
 					meshComp.textureId = meshRes.textureId;
+				}
+			}
+
+			if (nodeRes.light.has_value())
+			{
+				const auto& lightRes = nodeRes.light.value();
+				if (lightRes.type == EModelLightType::Directional)
+				{
+					auto& light = nodeObj.AddComponent<DirectionalLightComponent>();
+					light.direction = lightRes.direction;
+					light.color = lightRes.color;
+					light.illuminanceLux = lightRes.illuminanceLux;
+				}
+				else if (lightRes.type == EModelLightType::Spot)
+				{
+					// The spot position and emission direction come from this node's
+					// world transform (position + -Z axis), evaluated at upload time.
+					auto& light = nodeObj.AddComponent<SpotLightComponent>();
+					light.color = lightRes.color;
+					light.luminousPowerLm = lightRes.luminousPowerLm;
+					light.radius = lightRes.radius;
+					light.innerConeAngle = lightRes.innerConeAngle;
+					light.outerConeAngle = lightRes.outerConeAngle;
+				}
+				else
+				{
+					// The point light position comes from this node's world transform.
+					auto& light = nodeObj.AddComponent<PointLightComponent>();
+					light.color = lightRes.color;
+					light.luminousPowerLm = lightRes.luminousPowerLm;
+					light.radius = lightRes.radius;
 				}
 			}
 
@@ -341,7 +372,7 @@ namespace BetterThanNothing
 		return obj;
 	}
 
-	SceneObject Scene::AddPointLight(const PointLightData& data, const std::string_view name)
+	SceneObject Scene::AddPointLight(const LightData& data, const std::string_view name)
 	{
 		const std::string lightName = (name == "Point Light") ? ("Point Light " + std::to_string(++m_pointLightCounter)) : std::string(name);
 		SceneObject		  obj = CreateObject(lightName);

@@ -24,3 +24,16 @@ TEST(PostProcessShadersTest, TonemapVertexAndFragmentCompileToSpirv)
 	EXPECT_EQ(frag.type, EShaderType::Fragment);
 	EXPECT_FALSE(frag.spirv.empty());
 }
+
+TEST(PostProcessShadersTest, BloomShadersCompileToSpirv)
+{
+	ResourceImporter importer;
+
+	const ImportedShader prefilter = importer.ImportShader(AssetPath::Resolve("Shaders/postprocess/bloom_prefilter.comp"));
+	EXPECT_EQ(prefilter.type, EShaderType::Compute);
+	EXPECT_FALSE(prefilter.spirv.empty());
+
+	const ImportedShader blur = importer.ImportShader(AssetPath::Resolve("Shaders/postprocess/bloom_blur.comp"));
+	EXPECT_EQ(blur.type, EShaderType::Compute);
+	EXPECT_FALSE(blur.spirv.empty());
+}

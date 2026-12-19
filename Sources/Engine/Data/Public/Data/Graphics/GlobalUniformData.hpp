@@ -35,6 +35,8 @@ namespace BetterThanNothing
 		inline constexpr uint32_t BendSSSEnabled = 1u << 5;
 		inline constexpr uint32_t VolumetricCloudsEnabled = 1u << 6;
 		inline constexpr uint32_t SunMoved = 1u << 7;
+		inline constexpr uint32_t LightTilingEnabled = 1u << 8;
+		inline constexpr uint32_t BloomEnabled = 1u << 9;
 	}
 
 	struct GlobalUniformData
@@ -89,6 +91,19 @@ namespace BetterThanNothing
 		float cloudDensity = 1.0f;
 		float cloudSpeed = 1.0f;
 		float cloudShadowStrength = 0.65f;
+
+		// Light tiling (clustered cull) grid parameters
+		uint32_t tileCountX = 0;
+		uint32_t tileCountY = 0;
+		uint32_t maxLightsPerTile = 0;
+		uint32_t tileSizePx = 16;
+
+		// Material emissive multiplier (compensates the scene's exposure calibration)
+		float emissiveIntensity = 1.0f;
+		// Bloom additive intensity (applied in the tonemap shader)
+		float bloomIntensity = 0.1f;
+		float _pad0 = 0.0f;
+		float _pad1 = 0.0f;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -131,5 +146,11 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, cloudDensity) == 532);
 	static_assert(offsetof(GlobalUniformData, cloudSpeed) == 536);
 	static_assert(offsetof(GlobalUniformData, cloudShadowStrength) == 540);
-	static_assert(sizeof(GlobalUniformData) == 544);
+	static_assert(offsetof(GlobalUniformData, tileCountX) == 544);
+	static_assert(offsetof(GlobalUniformData, tileCountY) == 548);
+	static_assert(offsetof(GlobalUniformData, maxLightsPerTile) == 552);
+	static_assert(offsetof(GlobalUniformData, tileSizePx) == 556);
+	static_assert(offsetof(GlobalUniformData, emissiveIntensity) == 560);
+	static_assert(offsetof(GlobalUniformData, bloomIntensity) == 564);
+	static_assert(sizeof(GlobalUniformData) == 576);
 }

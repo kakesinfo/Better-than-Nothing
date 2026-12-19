@@ -21,13 +21,14 @@
 #include "RenderPass.hpp"
 #include "RenderingDevice/Handle.hpp"
 #include <Common/ResourceId.hpp>
-#include <Data/Graphics/PointLightData.hpp>
+#include <Data/Graphics/LightData.hpp>
 #include <Math/Matrix4.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
 #include <RenderingDevice/Types.hpp>
 #include <chrono>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace BetterThanNothing
@@ -37,6 +38,7 @@ namespace BetterThanNothing
 	class Scene;
 	class Editor;
 	class DrawStream;
+	class Frustum;
 	struct GlobalUniformData;
 	struct TlasInstanceDesc;
 
@@ -83,6 +85,10 @@ namespace BetterThanNothing
 
 		void CreatePointLightBuffers();
 		void CreatePointLightDescriptorSets();
+		void CreateLightTileBuffers();
+		void DestroyLightTileBuffers();
+		void CreateBloomTargets(uint32_t width, uint32_t height);
+		void DestroyBloomTargets();
 
 		void EnsureRenderTargets();
 		void DestroyRenderTargets();
@@ -91,7 +97,7 @@ namespace BetterThanNothing
 
 		void	 BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
 		bool	 BuildAccelerationStructures(Scene* scene, uint32_t frameIndex);
-		uint32_t UploadPointLights(const Scene* scene, uint32_t frameIndex) const;
+		uint32_t UploadLights(const Scene* scene, uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const;
 
 		RenderingDevice*			m_renderingDevice = nullptr;
 		ResourceManager*			m_resourceManager = nullptr;
@@ -108,6 +114,7 @@ namespace BetterThanNothing
 		Handle	 m_gbufferNormal{};
 		Handle	 m_gbufferMaterial{};
 		Handle	 m_gbufferMotion{};
+		Handle	 m_gbufferEmissive{};
 		Handle	 m_prevDepthTarget{};
 		Handle	 m_prevNormalTarget{};
 		Handle	 m_hdrColor{};
@@ -143,6 +150,15 @@ namespace BetterThanNothing
 		std::vector<Handle>					m_pointLightBuffer;
 		std::vector<Handle>					m_pointLightDescriptorSets;
 		std::vector<Handle>					m_deferredDescriptorSets;
+		std::vector<Handle>					m_tileLightCountBuffers;
+		std::vector<Handle>					m_tileLightIndexBuffers;
+		uint32_t							m_lightTileCountX = 0;
+		uint32_t							m_lightTileCountY = 0;
+		std::vector<Handle>					m_bloomTargetsA;
+		std::vector<Handle>					m_bloomTargetsB;
+		std::vector<Handle>					m_bloomPrefilterDescriptorSets;
+		std::vector<Handle>					m_bloomBlurHDescriptorSets;
+		std::vector<Handle>					m_bloomBlurVDescriptorSets;
 		std::vector<Handle>					m_taaDescriptorSets[2];
 		std::vector<Handle>					m_tonemapDescriptorSets[2];
 		std::vector<Handle>					m_rcasDescriptorSets[2];
@@ -177,7 +193,14 @@ namespace BetterThanNothing
 		Handle								m_linearClampSampler{};
 		Handle								m_pointBorderWhiteSampler{};
 		Handle								m_skyViewSampler{};
-		mutable std::vector<PointLightData> m_pointLightsScratch;
+		mutable std::vector<LightData> m_pointLightsScratch;
+		// Nearest-N upload selection with hysteresis (anti-popping): entity ids
+		// parallel to the scratch list, selection indices, contiguous staging for
+		// the chosen lights and the previous upload's selected set.
+		mutable std::vector<uint32_t>		 m_pointLightEntitiesScratch;
+		mutable std::vector<uint32_t>		 m_pointLightSelectionScratch;
+		mutable std::vector<LightData> m_pointLightsSelectedScratch;
+		mutable std::unordered_set<uint32_t> m_prevSelectedLightEntities;
 		mutable bool						m_warnedLightLimit = false;
 
 		bool								  m_rtSupported = false;

@@ -49,11 +49,13 @@ namespace BetterThanNothing
 		auto& settings = RenderSettings::Get();
 
 		// Always-visible compact header: FPS + Debug View quick selector
-		ImGui::Text("FPS: %d (%.2f ms) | Draws: %u (Culled: %u)",
+		ImGui::Text("FPS: %d (%.2f ms) | Draws: %u (Culled: %u) | Lights: %u (Culled: %u)",
 					m_cachedMetrics.fps,
 					m_cachedMetrics.frameTime,
 					m_cachedMetrics.drawCalls,
-					m_cachedMetrics.culledDrawCalls);
+					m_cachedMetrics.culledDrawCalls,
+					m_cachedMetrics.pointLights,
+					m_cachedMetrics.culledLights);
 
 		static constexpr const char* kDebugViewNames[] = {
 			"Final",
@@ -68,6 +70,7 @@ namespace BetterThanNothing
 			"Depth",
 			"Screen Space Shadows (Bend)",
 			"Cloud Transmittance",
+			"Light Tile Heatmap",
 		};
 		int debugViewIdx = static_cast<int>(settings.debugView);
 		if (ImGui::Combo("Debug View", &debugViewIdx, kDebugViewNames, IM_ARRAYSIZE(kDebugViewNames)))
@@ -109,6 +112,21 @@ namespace BetterThanNothing
 				ImGui::Checkbox("Enable TAA", &settings.enableTAA);
 				if (settings.enableTAA)
 					ImGui::SliderFloat("TAA Blend", &settings.taaBlendFactor, 0.02f, 0.5f, "%.2f");
+
+				ImGui::Checkbox("Light Tiling (clustered cull)", &settings.enableLightTiling);
+				ImGui::SliderInt("Max Point Lights", &settings.maxPointLights, 64, 16384, "%d", ImGuiSliderFlags_Logarithmic);
+				ImGui::Checkbox("Exclude Heavy Meshes from RT", &settings.excludeHeavyMeshesFromRT);
+				if (settings.excludeHeavyMeshesFromRT)
+					ImGui::SliderInt("RT Heavy Mesh Threshold (tris)", &settings.rtHeavyMeshTriangleThreshold, 100000, 20000000, "%d", ImGuiSliderFlags_Logarithmic);
+
+				ImGui::SeparatorText("Emissive & Bloom");
+				ImGui::Checkbox("Enable Bloom", &settings.enableBloom);
+				if (settings.enableBloom)
+				{
+					ImGui::SliderFloat("Bloom Threshold", &settings.bloomThreshold, 0.0f, 10.0f, "%.2f");
+					ImGui::SliderFloat("Bloom Intensity", &settings.bloomIntensity, 0.0f, 2.0f, "%.3f");
+				}
+				ImGui::SliderFloat("Emissive Intensity", &settings.emissiveIntensity, 0.0f, 50000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
 
 				ImGui::SeparatorText("Native RCAS Sharpening");
 				ImGui::Checkbox("Enable Sharpening", &settings.fsrEnableSharpening);

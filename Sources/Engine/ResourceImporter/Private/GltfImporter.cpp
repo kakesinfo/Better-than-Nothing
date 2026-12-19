@@ -48,6 +48,73 @@ namespace BetterThanNothing
 		throw std::runtime_error("Unknown Alpha Mode value: " + value);
 	}
 
+	namespace
+	{
+		// glTF range 0 means infinite; the engine needs a finite cutoff radius.
+		// 3 m suits small local lights (candles, lamps): tight warm pools, and few
+		// lights per screen tile so the clustered cull stays effective.
+		constexpr float kDefaultImportedLightRadius = 3.0f;
+		constexpr float kFourPi = 12.566370614359172f;
+
+		// Converts a glTF KHR_lights_punctual light definition to the engine's photometric
+		// units. Returns nullopt for lights the engine cannot represent: zero-intensity
+		// lights (they would contribute nothing).
+		std::optional<ImportedLight> Internal_ConvertLightDefinition(const tinygltf::Light& gltfLight, const float intensityScale)
+		{
+			if (gltfLight.intensity <= 0.0)
+				return std::nullopt;
+
+			ImportedLight light{};
+			if (gltfLight.color.size() >= 3)
+			{
+				light.color = Vector3(
+					static_cast<float>(gltfLight.color[0]),
+					static_cast<float>(gltfLight.color[1]),
+					static_cast<float>(gltfLight.color[2])
+				);
+			}
+
+			const float intensity = static_cast<float>(gltfLight.intensity) * intensityScale;
+			if (gltfLight.type == "directional")
+			{
+				light.type = EImportedLightType::Directional;
+				// glTF directional intensity is already expressed in lux.
+				light.illuminanceLux = intensity;
+			}
+			else if (gltfLight.type == "point" || gltfLight.type == "spot")
+			{
+				light.type = gltfLight.type == "spot" ? EImportedLightType::Spot : EImportedLightType::Point;
+				// glTF point/spot intensity is in candela; the engine stores the total
+				// luminous flux in lumens (the deferred shader divides by 4PI). For spots
+				// the cone attenuation shapes the beam on top of this flux.
+				light.luminousPowerLm = intensity * kFourPi;
+				// glTF range 0 means infinite; the engine needs a finite cutoff radius.
+				light.radius = gltfLight.range > 0.0 ? static_cast<float>(gltfLight.range) : kDefaultImportedLightRadius;
+				if (light.type == EImportedLightType::Spot)
+				{
+					// glTF stores the cone angles in radians (inner < outer).
+					light.innerConeAngle = static_cast<float>(gltfLight.spot.innerConeAngle);
+					light.outerConeAngle = static_cast<float>(gltfLight.spot.outerConeAngle);
+				}
+			}
+			else
+			{
+				return std::nullopt;
+			}
+
+			return light;
+		}
+
+		// glTF punctual lights emit along the node's local -Z axis.
+		Vector3 Internal_LightDirectionFromWorldMatrix(const Matrix4& worldMatrix)
+		{
+			const Vector4 dir = worldMatrix * Vector4(0.0f, 0.0f, -1.0f, 0.0f);
+			const Vector3 direction(dir.GetX(), dir.GetY(), dir.GetZ());
+			const float	  len = direction.Magnitude();
+			return len > 1e-6f ? direction / len : Vector3(0.0f, -1.0f, 0.0f);
+		}
+	}
+
 	ImportedModel GltfImporter::Import(const ModelImportInfo& input)
 	{
 		ImportedModel importedModel;
@@ -75,6 +142,21 @@ namespace BetterThanNothing
 		if (!ret)
 			throw std::runtime_error("Failed to parse glTF file: " + input.path);
 
+		// KHR_lights_punctual: convert light definitions once; nodes reference them by index.
+		std::vector<std::optional<ImportedLight>> convertedLights(gltfModel.lights.size());
+		for (size_t lightIdx = 0; lightIdx < gltfModel.lights.size(); ++lightIdx)
+		{
+			const auto& gltfLight = gltfModel.lights[lightIdx];
+			convertedLights[lightIdx] = Internal_ConvertLightDefinition(gltfLight, input.lightIntensityScale);
+			if (convertedLights[lightIdx].has_value())
+				continue;
+
+			if (gltfLight.intensity <= 0.0)
+				Logger::Log<WARNING>("glTF light '{}' has zero intensity and will be skipped", gltfLight.name);
+			else
+				Logger::Log<WARNING>("glTF light '{}' (type '{}') is not supported yet and will be skipped", gltfLight.name, gltfLight.type);
+		}
+
 		importedModel.materials.reserve(gltfModel.materials.size());
 		for (size_t matIdx = 0; matIdx < gltfModel.materials.size(); ++matIdx)
 		{
@@ -83,6 +165,7 @@ namespace BetterThanNothing
 			mat.id = static_cast<uint32_t>(matIdx);
 			mat.alphaMode = Internal_RetrieveAlphaMode(gltfMat.alphaMode);
 			mat.alphaCutoff = static_cast<float>(gltfMat.alphaCutoff);
+			mat.doubleSided = gltfMat.doubleSided;
 
 			if (gltfMat.pbrMetallicRoughness.baseColorFactor.size() == 4)
 			{
@@ -95,6 +178,31 @@ namespace BetterThanNothing
 			}
 			mat.metallicFactor = static_cast<float>(gltfMat.pbrMetallicRoughness.metallicFactor);
 			mat.roughnessFactor = static_cast<float>(gltfMat.pbrMetallicRoughness.roughnessFactor);
+
+			if (gltfMat.emissiveFactor.size() == 3)
+			{
+				mat.emissiveFactor = Vector3(
+					static_cast<float>(gltfMat.emissiveFactor[0]),
+					static_cast<float>(gltfMat.emissiveFactor[1]),
+					static_cast<float>(gltfMat.emissiveFactor[2])
+				);
+			}
+
+			// KHR_materials_emissive_strength: tinygltf does not parse this extension
+			// natively, so read it from the raw extensions map and fold the strength into
+			// emissiveFactor. Components may exceed 1.0 afterwards, which is fine: the
+			// emissive gbuffer target is RGBA16F.
+			if (const auto extIt = gltfMat.extensions.find("KHR_materials_emissive_strength");
+				extIt != gltfMat.extensions.end())
+			{
+				const tinygltf::Value& ext = extIt->second;
+				if (ext.IsObject() && ext.Has("emissiveStrength"))
+				{
+					const tinygltf::Value& strengthValue = ext.Get("emissiveStrength");
+					if (strengthValue.IsNumber())
+						mat.emissiveFactor = mat.emissiveFactor * static_cast<float>(strengthValue.GetNumberAsDouble());
+				}
+			}
 
 			std::string lowerName = gltfMat.name;
 			std::ranges::transform(lowerName, lowerName.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -328,6 +436,7 @@ namespace BetterThanNothing
 			}
 
 			std::map<int64_t, ImportedMesh> mergedByMaterial;
+		std::vector<ImportedNode>	   lightNodes;
 
 			std::function<void(int, const Matrix4&)> traverseNode = [&](const int nodeIdx, const Matrix4& parentMat) {
 				if (nodeIdx < 0 || static_cast<size_t>(nodeIdx) >= gltfModel.nodes.size())
@@ -338,6 +447,23 @@ namespace BetterThanNothing
 				const glm::mat4 worldGlm = worldMat.Value();
 				const glm::mat3 normalMat = glm::transpose(glm::inverse(glm::mat3(worldGlm)));
 				const bool		flipWinding = glm::determinant(glm::mat3(worldGlm)) < 0.0f;
+
+				if (gltfNode.light >= 0 && static_cast<size_t>(gltfNode.light) < convertedLights.size())
+				{
+					const auto& converted = convertedLights[static_cast<size_t>(gltfNode.light)];
+					if (converted.has_value())
+					{
+						ImportedLight light = converted.value();
+						if (light.type == EImportedLightType::Directional || light.type == EImportedLightType::Spot)
+							light.direction = Internal_LightDirectionFromWorldMatrix(worldMat);
+
+						ImportedNode lightNode{};
+						lightNode.name = gltfNode.name.empty() ? ("light_" + std::to_string(nodeIdx)) : gltfNode.name;
+						lightNode.transform = worldMat;
+						lightNode.light = std::move(light);
+						lightNodes.push_back(std::move(lightNode));
+					}
+				}
 
 				if (gltfNode.mesh >= 0 && static_cast<size_t>(gltfNode.mesh) < gltfModel.meshes.size())
 				{
@@ -411,6 +537,15 @@ namespace BetterThanNothing
 			}
 
 			importedModel.nodes.push_back(std::move(rootNode));
+
+			// Light nodes carry an already world-space transform; parent them to the
+			// identity root so Scene::LoadModel spawns them at the correct placement.
+			for (auto& lightNode : lightNodes)
+			{
+				importedModel.nodes[0].children.push_back(static_cast<ImportedId>(importedModel.nodes.size()));
+				importedModel.nodes.push_back(std::move(lightNode));
+			}
+
 			importedModel.rootNodes.push_back(0);
 			return importedModel;
 		}
@@ -442,9 +577,45 @@ namespace BetterThanNothing
 			}
 		}
 
-		importedModel.nodes.reserve(gltfModel.nodes.size());
-		for (const auto& gltfNode : gltfModel.nodes)
+		// World transforms are only needed to resolve directional light directions
+		// (point lights inherit their node transform at runtime).
+		std::vector<Matrix4> nodeWorldTransforms;
+		if (!convertedLights.empty())
 		{
+			nodeWorldTransforms.resize(gltfModel.nodes.size());
+			std::vector<Matrix4> nodeLocalTransforms;
+			nodeLocalTransforms.reserve(gltfModel.nodes.size());
+			for (const auto& gltfNode : gltfModel.nodes)
+				nodeLocalTransforms.push_back(computeNodeLocalTransform(gltfNode));
+
+			std::vector<bool> visited(gltfModel.nodes.size(), false);
+			std::function<void(int, const Matrix4&)> computeWorld = [&](const int nodeIdx, const Matrix4& parentMat) {
+				if (nodeIdx < 0 || static_cast<size_t>(nodeIdx) >= gltfModel.nodes.size() || visited[nodeIdx])
+					return;
+				visited[nodeIdx] = true;
+				const Matrix4 worldMat = parentMat * nodeLocalTransforms[nodeIdx];
+				nodeWorldTransforms[nodeIdx] = worldMat;
+				for (const int childIdx : gltfModel.nodes[nodeIdx].children)
+					computeWorld(childIdx, worldMat);
+			};
+
+			if (!gltfModel.scenes.empty())
+			{
+				const int sceneIdx = gltfModel.defaultScene >= 0 ? gltfModel.defaultScene : 0;
+				for (const int rootIdx : gltfModel.scenes[sceneIdx].nodes)
+					computeWorld(rootIdx, Matrix4::Identity);
+			}
+			else
+			{
+				for (size_t i = 0; i < gltfModel.nodes.size(); ++i)
+					computeWorld(static_cast<int>(i), Matrix4::Identity);
+			}
+		}
+
+		importedModel.nodes.reserve(gltfModel.nodes.size());
+		for (size_t nodeIdx = 0; nodeIdx < gltfModel.nodes.size(); ++nodeIdx)
+		{
+			const auto& gltfNode = gltfModel.nodes[nodeIdx];
 			ImportedNode node{};
 			node.name = gltfNode.name;
 			node.transform = computeNodeLocalTransform(gltfNode);
@@ -457,6 +628,18 @@ namespace BetterThanNothing
 			{
 				if (childIdx >= 0)
 					node.children.push_back(static_cast<ImportedId>(childIdx));
+			}
+
+			if (gltfNode.light >= 0 && static_cast<size_t>(gltfNode.light) < convertedLights.size())
+			{
+				const auto& converted = convertedLights[static_cast<size_t>(gltfNode.light)];
+				if (converted.has_value())
+				{
+					ImportedLight light = converted.value();
+					if (light.type == EImportedLightType::Directional && nodeIdx < nodeWorldTransforms.size())
+						light.direction = Internal_LightDirectionFromWorldMatrix(nodeWorldTransforms[nodeIdx]);
+					node.light = std::move(light);
+				}
 			}
 
 			importedModel.nodes.push_back(std::move(node));

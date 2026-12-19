@@ -149,6 +149,18 @@ namespace BetterThanNothing
 		float	radius = 25.0f;
 	};
 
+	// Spot light: like a point light plus a cone. The emission direction is the
+	// owning node's world -Z axis (glTF convention), evaluated at upload time so
+	// rotating the node rotates the beam. Cone angles are in radians (inner < outer).
+	struct SpotLightComponent : Component
+	{
+		Vector3 color = Vector3::One;
+		float	luminousPowerLm = 150000.0f;
+		float	radius = 25.0f;
+		float	innerConeAngle = 0.0f;
+		float	outerConeAngle = 0.7853981634f; // PI/4, glTF default
+	};
+
 	struct UpdateComponent : Component
 	{
 		std::function<void(SceneObject&, float)> onUpdate;
