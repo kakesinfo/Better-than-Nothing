@@ -80,6 +80,9 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     uint tileCountY;
     uint maxLightsPerTile;
     uint tileSizePx;
+    float emissiveIntensity;
+    float bloomIntensity;
+    uint lightBvhNodeCount;   // nodes in the light BVH (0 = BVH cull disabled)
 } globalUniforms;
 
 layout(set = 1, binding = 4) uniform sampler2D depthTex;
@@ -95,6 +98,22 @@ layout(std430, set = 1, binding = 14) buffer TileLightCountBuffer {
 layout(std430, set = 1, binding = 15) buffer TileLightIndexBuffer {
     uint indices[];
 } tileLightIndices;
+
+// Binary BVH node over light spheres (matches LightBvhNode in LightData.hpp —
+// natural std430 offsets: bmin @0, bmax @16, maxRadius @28, leftOrStart @32,
+// rightOrCount @36, flags @40, stride 48). Nodes are WORLD-space.
+struct LightBvhNode {
+    vec3 bmin;
+    vec3 bmax;
+    float maxRadius;
+    uint leftOrStart;   // internal: left child / leaf: first light index
+    uint rightOrCount;  // internal: right child / leaf: light count
+    uint flags;         // bit 0: leaf
+};
+
+layout(std430, set = 1, binding = 17) readonly buffer LightBvhBuffer {
+    LightBvhNode nodes[];
+} lightBvh;
 
 shared float sDepthMin[256];
 shared float sDepthMax[256];
@@ -197,19 +216,79 @@ void main()
     boundsMin -= boundsMargin;
     boundsMax += boundsMargin;
 
-    // 3) Stride over the lights: keep the ones whose sphere overlaps the tile AABB.
-    // (Spots are culled with the same conservative sphere test; the cone only
-    // shapes the beam at shading time.)
+    // 3) Keep the lights whose sphere overlaps the tile AABB. Two paths:
+    // the light BVH (flag bit 11) traverses the tree per thread and tests only
+    // the leaves that overlap the tile, the default path strides over every light.
     const mat4 view = globalUniforms.view;
-    for (uint i = lid; i < globalUniforms.pointLightCount; i += 256u)
+    if ((globalUniforms.flags & (1u << 11)) != 0u && globalUniforms.lightBvhNodeCount > 0u)
     {
-        const LightData light = pointLights.lights[i];
-        const vec3 center = (view * vec4(light.position, 1.0)).xyz;
-        const vec3 closest = clamp(center, boundsMin, boundsMax);
-        const vec3 delta = center - closest;
-        if (dot(delta, delta) > light.radius * light.radius)
-            continue;
+        // Node AABBs are world-space: bring the tile bounds to world space.
+        // Conservative — the AABB of the transformed corners contains the true
+        // oriented box, so no overlapping node is ever pruned.
+        const mat4 invView = inverse(view);
+        vec3 worldMin = vec3(1e30);
+        vec3 worldMax = vec3(-1e30);
+        for (uint corner = 0u; corner < 8u; ++corner)
+        {
+            const vec3 c = vec3(
+                (corner & 1u) == 0u ? boundsMin.x : boundsMax.x,
+                (corner & 2u) == 0u ? boundsMin.y : boundsMax.y,
+                (corner & 4u) == 0u ? boundsMin.z : boundsMax.z);
+            const vec3 w = (invView * vec4(c, 1.0)).xyz;
+            worldMin = min(worldMin, w);
+            worldMax = max(worldMax, w);
+        }
 
-        AppendLightToTile(tileIndex, i);
+        // Per-thread stack traversal (identical prune decisions across threads,
+        // so every thread reaches the same leaves). Leaf lights are strided
+        // across the 256 threads: each light is exact-tested exactly once, with
+        // the same tight view-space sphere test as the stride path below — the
+        // resulting tile lists are equivalent, only the gathering is ~log N.
+        // Stack bound: median-split depth <= ceil(log2(N)) + 1, 64 is >2x margin.
+        uint stack[64];
+        uint stackSize = 0u;
+        stack[stackSize++] = 0u; // root
+        while (stackSize > 0u)
+        {
+            const LightBvhNode node = lightBvh.nodes[stack[--stackSize]];
+            if (any(greaterThan(node.bmin, worldMax)) || any(lessThan(node.bmax, worldMin)))
+                continue;
+
+            if ((node.flags & 1u) != 0u)
+            {
+                for (uint i = node.leftOrStart + lid; i < node.leftOrStart + node.rightOrCount; i += 256u)
+                {
+                    const LightData light = pointLights.lights[i];
+                    const vec3 center = (view * vec4(light.position, 1.0)).xyz;
+                    const vec3 closest = clamp(center, boundsMin, boundsMax);
+                    const vec3 delta = center - closest;
+                    if (dot(delta, delta) > light.radius * light.radius)
+                        continue;
+
+                    AppendLightToTile(tileIndex, i);
+                }
+            }
+            else
+            {
+                stack[stackSize++] = node.leftOrStart;
+                stack[stackSize++] = node.rightOrCount;
+            }
+        }
+    }
+    else
+    {
+        // Stride over every light (spots included: same conservative sphere
+        // test; the cone only shapes the beam at shading time).
+        for (uint i = lid; i < globalUniforms.pointLightCount; i += 256u)
+        {
+            const LightData light = pointLights.lights[i];
+            const vec3 center = (view * vec4(light.position, 1.0)).xyz;
+            const vec3 closest = clamp(center, boundsMin, boundsMax);
+            const vec3 delta = center - closest;
+            if (dot(delta, delta) > light.radius * light.radius)
+                continue;
+
+            AppendLightToTile(tileIndex, i);
+        }
     }
 }

@@ -101,13 +101,12 @@ namespace BetterThanNothing
 		m_renderingDevice->CreateDescriptorSetLayout("Material", materialBindings);
 
 		// Set 2: light SSBO (binding 0) + the per-tile light lists built by the
-		// cull compute pass (bindings 1/2) + the light BVH nodes (binding 3), so
-		// forward passes can use the same culled lists or traverse the BVH.
-		const std::array<DescriptorBindingDesc, 4> pointLightBindings = {{
+		// cull compute pass (bindings 1/2), so forward passes can use the same
+		// culled lists as the deferred lighting pass.
+		const std::array<DescriptorBindingDesc, 3> pointLightBindings = {{
 			{.binding = 0, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
-			{.binding = 3, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("PointLights", pointLightBindings);
 
@@ -1118,14 +1117,12 @@ namespace BetterThanNothing
 		}
 
 		// Forward passes consume the same per-tile light lists through the PointLights
-		// set (bindings 1/2) and the light BVH nodes (binding 3); write them whenever
-		// the tile buffers are (re)created.
+		// set (bindings 1/2); write them whenever the tile buffers are (re)created.
 		for (uint32_t i = 0; i < frameCount && i < m_pointLightDescriptorSets.size(); ++i)
 		{
 			const Handle set = m_pointLightDescriptorSets[i];
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 1, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 2, m_tileLightIndexBuffers[i], tileIndexBufferSize);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 3, m_lightBvhNodeBuffers[i], LIGHT_BVH_MAX_NODES * sizeof(LightBvhNode));
 		}
 
 		for (uint32_t p = 0; p < 2; ++p)
