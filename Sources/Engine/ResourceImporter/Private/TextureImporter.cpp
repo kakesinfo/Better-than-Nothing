@@ -179,8 +179,9 @@ namespace BetterThanNothing
 				params.compressionLevel = 2; // Default ETC1S compression level
 				params.qualityLevel = 128;  // Default quality (1-255)
 				params.uastc = KTX_TRUE;
-				params.uastcFlags = 0; // Default UASTC flags
-				params.uastcRdoQualityScalar = 1.0f;
+				params.uastcFlags = KTX_PACK_UASTC_LEVEL_DEFAULT;
+				params.uastcRDO = KTX_TRUE;
+				params.uastcRDOQualityScalar = 1.0f;
 
 				result = ktxTexture2_CompressBasisEx(ktxTex, &params);
 			}
