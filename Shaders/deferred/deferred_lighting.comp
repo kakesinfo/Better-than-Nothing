@@ -72,7 +72,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 
     float emissiveIntensity;
     float bloomIntensity;
-    float _pad0;
+    uint lightBvhNodeCount;   // nodes in the light BVH (0 = BVH path disabled)
     float _pad1;
 } globalUniforms;
 
@@ -93,6 +93,23 @@ layout(std430, set = 1, binding = 14) readonly buffer TileLightCountBuffer {
 layout(std430, set = 1, binding = 15) readonly buffer TileLightIndexBuffer {
     uint indices[];
 } tileLightIndices;
+
+// Binary BVH node over light spheres (MegaLights-style light hierarchy).
+// Matches LightBvhNode in LightData.hpp — natural std430 offsets:
+// bmin @0, bmax @16, maxRadius @28, leftOrStart @32, rightOrCount @36,
+// flags @40, stride 48.
+struct LightBvhNode {
+    vec3 bmin;
+    vec3 bmax;
+    float maxRadius;
+    uint leftOrStart;   // internal: left child / leaf: first light index
+    uint rightOrCount;  // internal: right child / leaf: light count
+    uint flags;         // bit 0: leaf
+};
+
+layout(std430, set = 1, binding = 17) readonly buffer LightBvhBuffer {
+    LightBvhNode nodes[];
+} lightBvh;
 
 layout(set = 1, binding = 16) uniform sampler2D gbufferEmissiveTex;
 
@@ -202,6 +219,41 @@ vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 albedo,
     vec3 radiance = light.color * (light.luminousPowerLm / (4.0 * PI)) * attenuation * coneAttenuation;
 
     return EvaluatePBR(albedo, N, V, L, metallic, roughness, energyCompensation) * radiance;
+}
+
+// Per-pixel traversal of the light BVH (MegaLights-style): stack-based walk from
+// the root, pruning nodes whose AABB is farther than the subtree max radius from
+// the shading point (conservative — no contributing light is ever pruned), then
+// exact per-light evaluation at the leaves. Mirrors CollectLightsReachingPoint
+// (Renderer/LightBvh.hpp), which the unit tests verify against brute force.
+// Stack bound: a median-split BVH has depth <= ceil(log2(N)) + 1, so 64 entries
+// are a >2x margin for any light count.
+vec3 TraverseLightBvh(vec3 worldPos, vec3 albedo, vec3 N, vec3 V, float metallic, float roughness, vec3 energyCompensation)
+{
+    vec3 Lo = vec3(0.0);
+    uint stack[64];
+    uint stackSize = 0u;
+    stack[stackSize++] = 0u; // root
+    while (stackSize > 0u)
+    {
+        const LightBvhNode node = lightBvh.nodes[stack[--stackSize]];
+        const vec3 closest = clamp(worldPos, node.bmin, node.bmax);
+        const vec3 delta = worldPos - closest;
+        if (dot(delta, delta) > node.maxRadius * node.maxRadius)
+            continue;
+
+        if ((node.flags & 1u) != 0u)
+        {
+            for (uint k = 0u; k < node.rightOrCount; ++k)
+                Lo += EvaluatePointLightContribution(node.leftOrStart + k, worldPos, albedo, N, V, metallic, roughness, energyCompensation);
+        }
+        else
+        {
+            stack[stackSize++] = node.leftOrStart;
+            stack[stackSize++] = node.rightOrCount;
+        }
+    }
+    return Lo;
 }
 
 vec3 MultiBounceAO(float ao, vec3 albedo)
@@ -411,9 +463,16 @@ void main()
     vec3 sunRadiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * combinedShadow * cloudTransmittance;
     vec3 Lo = EvaluatePBR(albedo, N, V, sunL, metallic, roughness, energyCompensation) * sunRadiance;
 
-    // Point Lights: either the per-tile culled lists (light tiling) or the full
-    // brute-force loop (A/B fallback when tiling is disabled).
-    if ((globalUniforms.flags & (1u << 8)) != 0u)
+    // Point Lights: three paths —
+    // 1. light BVH (flag bit 11): per-pixel stack traversal over every uploaded
+    //    light (no upload cap, no per-tile cap);
+    // 2. per-tile culled lists (flag bit 8, light tiling);
+    // 3. full brute-force loop (fallback when both are disabled).
+    if ((globalUniforms.flags & (1u << 11)) != 0u && globalUniforms.lightBvhNodeCount > 0u)
+    {
+        Lo += TraverseLightBvh(worldPos, albedo, N, V, metallic, roughness, energyCompensation);
+    }
+    else if ((globalUniforms.flags & (1u << 8)) != 0u)
     {
         const uvec2 tile = uvec2(pixelCoord) / max(globalUniforms.tileSizePx, 1u);
         const uint tileIndex = tile.y * globalUniforms.tileCountX + tile.x;

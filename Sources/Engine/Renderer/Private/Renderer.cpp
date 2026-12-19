@@ -19,6 +19,7 @@
 #include "Renderer/Renderer.hpp"
 #include "Renderer/RenderSettings.hpp"
 #include "Renderer/LightSelection.hpp"
+#include "Renderer/LightBvh.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
 #include "Passes/FfxShadowDenoiser.hpp"
@@ -58,8 +59,9 @@
 namespace BetterThanNothing
 {
 	// GPU buffer capacity ceiling; the actual uploaded count is the live
-	// RenderSettings::maxPointLights value (nearest-to-camera selection).
-	constexpr uint32_t MAX_LIGHT_CAPACITY = 8192;
+	// RenderSettings::maxPointLights value (nearest-to-camera selection) on the
+	// tiled path, or every frustum-passing light on the light BVH path.
+	constexpr uint32_t MAX_LIGHT_CAPACITY = 16384;
 	constexpr uint32_t LIGHT_TILE_SIZE_PX = 16;
 	// Tiles that exceed this fall back to the full light list (overflow flag in
 	// light_cull.comp) instead of dropping lights.
@@ -68,6 +70,10 @@ namespace BetterThanNothing
 	// its distance sort key scaled by this factor, so lights hovering around the
 	// cap boundary do not pop in and out between frames.
 	constexpr float LIGHT_SELECTION_HYSTERESIS_KEEP = 0.5f;
+	// Light BVH path: leaves hold at most this many lights; a binary tree over
+	// N lights has at most 2N-1 nodes.
+	constexpr uint32_t LIGHT_BVH_LEAF_SIZE = 8u;
+	constexpr uint32_t LIGHT_BVH_MAX_NODES = 2u * MAX_LIGHT_CAPACITY;
 
 	Renderer::Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
 		: m_renderingDevice(renderingDevice), m_resourceManager(resourceManager), m_editor(editor)
@@ -94,13 +100,14 @@ namespace BetterThanNothing
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Material", materialBindings);
 
-		// Set 2: Point lights SSBO (binding 0) + the per-tile light lists built by the
-		// cull compute pass (bindings 1/2), so forward passes can use the same culled
-		// lists as the deferred lighting pass.
-		const std::array<DescriptorBindingDesc, 3> pointLightBindings = {{
+		// Set 2: light SSBO (binding 0) + the per-tile light lists built by the
+		// cull compute pass (bindings 1/2) + the light BVH nodes (binding 3), so
+		// forward passes can use the same culled lists or traverse the BVH.
+		const std::array<DescriptorBindingDesc, 4> pointLightBindings = {{
 			{.binding = 0, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 3, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("PointLights", pointLightBindings);
 
@@ -276,7 +283,7 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 17> deferredBindings = {{
+		const std::array<DescriptorBindingDesc, 18> deferredBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -294,6 +301,7 @@ namespace BetterThanNothing
 			{.binding = 14, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 15, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 16, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 17, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("DeferredLighting", deferredBindings);
 
@@ -1097,6 +1105,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_CAPACITY * sizeof(LightData));
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 17, m_lightBvhNodeBuffers[i], LIGHT_BVH_MAX_NODES * sizeof(LightBvhNode));
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, m_gbufferEmissive, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 6, m_hdrColor);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 7, m_rtShadowDenoiser.output, m_computeNearestSampler);
@@ -1109,12 +1118,14 @@ namespace BetterThanNothing
 		}
 
 		// Forward passes consume the same per-tile light lists through the PointLights
-		// set (bindings 1/2); write them whenever the tile buffers are (re)created.
+		// set (bindings 1/2) and the light BVH nodes (binding 3); write them whenever
+		// the tile buffers are (re)created.
 		for (uint32_t i = 0; i < frameCount && i < m_pointLightDescriptorSets.size(); ++i)
 		{
 			const Handle set = m_pointLightDescriptorSets[i];
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 1, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 2, m_tileLightIndexBuffers[i], tileIndexBufferSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 3, m_lightBvhNodeBuffers[i], LIGHT_BVH_MAX_NODES * sizeof(LightBvhNode));
 		}
 
 		for (uint32_t p = 0; p < 2; ++p)
@@ -1479,6 +1490,7 @@ namespace BetterThanNothing
 		ctx.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
 		ctx.deferredLightingDescriptorSet = m_deferredDescriptorSets[frameIndex];
 		ctx.lightTilingEnabled = RenderSettings::Get().enableLightTiling;
+		ctx.lightBvhEnabled = RenderSettings::Get().enableLightBvh;
 		ctx.tileLightCountBuffer = m_tileLightCountBuffers.size() > frameIndex ? m_tileLightCountBuffers[frameIndex] : Handle{};
 		ctx.lightTileCountX = m_lightTileCountX;
 		ctx.lightTileCountY = m_lightTileCountY;
@@ -1702,6 +1714,7 @@ namespace BetterThanNothing
 		globalUniform->tileSizePx = LIGHT_TILE_SIZE_PX;
 		globalUniform->emissiveIntensity = settings.emissiveIntensity;
 		globalUniform->bloomIntensity = settings.bloomIntensity;
+		globalUniform->lightBvhNodeCount = m_lightBvhNodeCount;
 		globalUniform->frameIndex = m_frameIndex;
 		globalUniform->screenWidth = swapW;
 		globalUniform->screenHeight = swapH;
@@ -1740,6 +1753,8 @@ namespace BetterThanNothing
 			flags |= GlobalRenderFlags::LightTilingEnabled;
 		if (settings.enableBloom && m_bloomTargetsA.size() > frameIndex && m_bloomTargetsA[frameIndex].IsValid())
 			flags |= GlobalRenderFlags::BloomEnabled;
+		if (settings.enableLightBvh && m_lightBvhNodeBuffers.size() > frameIndex && m_lightBvhNodeBuffers[frameIndex].IsValid())
+			flags |= GlobalRenderFlags::LightBvhEnabled;
 
 		globalUniform->flags = flags;
 		globalUniform->taaBlendFactor = settings.taaBlendFactor;
@@ -1954,43 +1969,93 @@ namespace BetterThanNothing
 		const uint32_t maxLights = std::clamp(static_cast<uint32_t>(std::max(RenderSettings::Get().maxPointLights, 1)), 1u, MAX_LIGHT_CAPACITY);
 		const uint32_t collectedCount = static_cast<uint32_t>(m_pointLightsScratch.size());
 
+		const auto& settings = RenderSettings::Get();
+		const bool  bvhEnabled = settings.enableLightBvh && m_lightBvhNodeBuffers.size() > frameIndex && m_lightBvhNodeBuffers[frameIndex].IsValid();
+
 		const std::vector<LightData>* selectedLights = &m_pointLightsScratch;
 		const LightData*			  uploadData = m_pointLightsScratch.data();
-		uint32_t						  count = collectedCount;
+		uint32_t					  count = collectedCount;
 
-		if (collectedCount > maxLights)
+		if (bvhEnabled)
 		{
-			// Hysteresis: lights selected by the previous upload get a distance bonus,
-			// so a light hovering around the cap boundary stays in the set instead of
-			// flickering (see LightSelection.hpp).
-			m_pointLightSelectionScratch = SelectNearestLightIndices(
-				m_pointLightsScratch,
-				m_pointLightEntitiesScratch,
-				cameraPosition,
-				maxLights,
-				LIGHT_SELECTION_HYSTERESIS_KEEP,
-				m_prevSelectedLightEntities);
-
-			m_pointLightsSelectedScratch.clear();
-			m_pointLightsSelectedScratch.reserve(maxLights);
-			for (const uint32_t index : m_pointLightSelectionScratch)
-				m_pointLightsSelectedScratch.push_back(m_pointLightsScratch[index]);
-			uploadData = m_pointLightsSelectedScratch.data();
-			selectedLights = &m_pointLightsSelectedScratch;
-			count = maxLights;
-
-			if (!m_warnedLightLimit)
+			// Light BVH path: upload EVERY frustum-passing light (up to the buffer
+			// capacity) — no nearest-N cap, so no selection popping. Only when the
+			// scene exceeds the hard capacity do we fall back to the nearest lights.
+			if (collectedCount > MAX_LIGHT_CAPACITY)
 			{
-				Logger::Log<WARNING>("Point light count exceeds the upload cap ({}); only the nearest lights are uploaded", maxLights);
-				m_warnedLightLimit = true;
+				m_pointLightSelectionScratch = SelectNearestLightIndices(
+					m_pointLightsScratch,
+					m_pointLightEntitiesScratch,
+					cameraPosition,
+					MAX_LIGHT_CAPACITY,
+					LIGHT_SELECTION_HYSTERESIS_KEEP,
+					m_prevSelectedLightEntities);
+				m_pointLightsSelectedScratch.clear();
+				m_pointLightsSelectedScratch.reserve(MAX_LIGHT_CAPACITY);
+				for (const uint32_t index : m_pointLightSelectionScratch)
+					m_pointLightsSelectedScratch.push_back(m_pointLightsScratch[index]);
+				selectedLights = &m_pointLightsSelectedScratch;
+				count = MAX_LIGHT_CAPACITY;
 			}
+			else
+			{
+				m_prevSelectedLightEntities.clear();
+				for (const uint32_t entityId : m_pointLightEntitiesScratch)
+					m_prevSelectedLightEntities.insert(entityId);
+			}
+
+			// Build the BVH over the selected lights and upload the nodes plus the
+			// BVH-reordered lights (each leaf owns a contiguous range of this buffer).
+			BuildLightBvh(*selectedLights, LIGHT_BVH_LEAF_SIZE, m_lightBvhNodesScratch, m_lightBvhReorderScratch);
+			m_pointLightsBvhScratch.clear();
+			m_pointLightsBvhScratch.reserve(count);
+			for (uint32_t k = 0; k < count; ++k)
+				m_pointLightsBvhScratch.push_back((*selectedLights)[m_lightBvhReorderScratch[k]]);
+			uploadData = m_pointLightsBvhScratch.data();
+
+			m_lightBvhNodeCount = static_cast<uint32_t>(m_lightBvhNodesScratch.size());
+			if (m_lightBvhNodeCount > 0u)
+				m_renderingDevice->CopyDataToBuffer(
+					m_lightBvhNodeBuffers[frameIndex], m_lightBvhNodesScratch.data(), m_lightBvhNodeCount * sizeof(LightBvhNode));
 		}
 		else
 		{
-			// Everything fits: refresh the hysteresis set with the full selection.
-			m_prevSelectedLightEntities.clear();
-			for (const uint32_t entityId : m_pointLightEntitiesScratch)
-				m_prevSelectedLightEntities.insert(entityId);
+			m_lightBvhNodeCount = 0u;
+
+			if (collectedCount > maxLights)
+			{
+				// Hysteresis: lights selected by the previous upload get a distance bonus,
+				// so a light hovering around the cap boundary stays in the set instead of
+				// flickering (see LightSelection.hpp).
+				m_pointLightSelectionScratch = SelectNearestLightIndices(
+					m_pointLightsScratch,
+					m_pointLightEntitiesScratch,
+					cameraPosition,
+					maxLights,
+					LIGHT_SELECTION_HYSTERESIS_KEEP,
+					m_prevSelectedLightEntities);
+
+				m_pointLightsSelectedScratch.clear();
+				m_pointLightsSelectedScratch.reserve(maxLights);
+				for (const uint32_t index : m_pointLightSelectionScratch)
+					m_pointLightsSelectedScratch.push_back(m_pointLightsScratch[index]);
+				uploadData = m_pointLightsSelectedScratch.data();
+				selectedLights = &m_pointLightsSelectedScratch;
+				count = maxLights;
+
+				if (!m_warnedLightLimit)
+				{
+					Logger::Log<WARNING>("Point light count exceeds the upload cap ({}); only the nearest lights are uploaded", maxLights);
+					m_warnedLightLimit = true;
+				}
+			}
+			else
+			{
+				// Everything fits: refresh the hysteresis set with the full selection.
+				m_prevSelectedLightEntities.clear();
+				for (const uint32_t entityId : m_pointLightEntitiesScratch)
+					m_prevSelectedLightEntities.insert(entityId);
+			}
 		}
 
 		if (count > 0)
@@ -2116,10 +2181,12 @@ namespace BetterThanNothing
 
 		m_tileLightCountBuffers.resize(frameCount);
 		m_tileLightIndexBuffers.resize(frameCount);
+		m_lightBvhNodeBuffers.resize(frameCount);
 		for (uint32_t i = 0; i < frameCount; ++i)
 		{
 			m_tileLightCountBuffers[i] = m_renderingDevice->CreateStorageBuffer(countBufferSize);
 			m_tileLightIndexBuffers[i] = m_renderingDevice->CreateStorageBuffer(indexBufferSize);
+			m_lightBvhNodeBuffers[i] = m_renderingDevice->CreateStorageBuffer(LIGHT_BVH_MAX_NODES * sizeof(LightBvhNode));
 		}
 	}
 
@@ -2139,6 +2206,13 @@ namespace BetterThanNothing
 			handle = {};
 		}
 		m_tileLightIndexBuffers.clear();
+		for (Handle& handle : m_lightBvhNodeBuffers)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyBuffer(handle);
+			handle = {};
+		}
+		m_lightBvhNodeBuffers.clear();
 	}
 
 	void Renderer::CreatePointLightBuffers()

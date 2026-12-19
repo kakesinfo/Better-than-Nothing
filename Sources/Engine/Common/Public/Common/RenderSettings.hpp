@@ -73,6 +73,11 @@ namespace BetterThanNothing
 		bool enableScreenSpaceShadows = true;
 		bool enableClouds = true;
 		bool enableLightTiling = true;
+		// Per-pixel light BVH traversal (MegaLights-style): the deferred and forward
+		// shaders walk a binary BVH over ALL frustum-passing lights instead of
+		// consuming the per-tile lists, removing the upload cap and the nearest-N
+		// selection. Opt-in for live A/B against the tiled path.
+		bool enableLightBvh = false;
 		// Max point lights uploaded per frame (nearest-to-camera selection).
 		// GPU buffers are allocated up to 8192; raise this to trade FPS for light count.
 		int   maxPointLights = 1000;

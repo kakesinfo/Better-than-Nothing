@@ -102,6 +102,7 @@ namespace BetterThanNothing
 		Handle deferredLightingDescriptorSet{};
 		Handle tileLightCountBuffer{};
 		bool   lightTilingEnabled = false;
+		bool   lightBvhEnabled = false;
 		uint32_t lightTileCountX = 0;
 		uint32_t lightTileCountY = 0;
 

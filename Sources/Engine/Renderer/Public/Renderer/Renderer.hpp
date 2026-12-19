@@ -201,6 +201,14 @@ namespace BetterThanNothing
 		mutable std::vector<uint32_t>		 m_pointLightSelectionScratch;
 		mutable std::vector<LightData> m_pointLightsSelectedScratch;
 		mutable std::unordered_set<uint32_t> m_prevSelectedLightEntities;
+		// Light BVH path (opt-in): node descriptors, counting-sort scratch,
+		// BVH-reordered upload staging, per-frame node SSBOs and the node count
+		// uploaded to the global uniform.
+		mutable std::vector<LightBvhNode>	 m_lightBvhNodesScratch;
+		mutable std::vector<uint32_t>		 m_lightBvhReorderScratch;
+		mutable std::vector<LightData>		 m_pointLightsBvhScratch;
+		std::vector<Handle>					 m_lightBvhNodeBuffers;
+		mutable uint32_t					 m_lightBvhNodeCount = 0u;
 		mutable bool						m_warnedLightLimit = false;
 
 		bool								  m_rtSupported = false;

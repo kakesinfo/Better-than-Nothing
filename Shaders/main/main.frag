@@ -71,6 +71,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     uint tileSizePx;
 
     float emissiveIntensity;
+    float bloomIntensity;
+    uint lightBvhNodeCount;   // nodes in the light BVH (0 = BVH path disabled)
 } globalUniforms;
 
 layout(location = 0) in vec3 fragPosition;
@@ -106,6 +108,21 @@ layout(std430, set = 2, binding = 1) readonly buffer TileLightCountBuffer {
 layout(std430, set = 2, binding = 2) readonly buffer TileLightIndexBuffer {
     uint indices[];
 } tileLightIndices;
+
+// Binary BVH node over light spheres (matches LightBvhNode in LightData.hpp —
+// natural std430 offsets, stride 48; see deferred_lighting.comp).
+struct LightBvhNode {
+    vec3 bmin;
+    vec3 bmax;
+    float maxRadius;
+    uint leftOrStart;
+    uint rightOrCount;
+    uint flags;         // bit 0: leaf
+};
+
+layout(std430, set = 2, binding = 3) readonly buffer LightBvhBuffer {
+    LightBvhNode nodes[];
+} lightBvh;
 
 layout(set = 3, binding = 0) uniform sampler2D transmittanceLUT;
 layout(set = 3, binding = 1) uniform sampler2D irradianceLUT;
@@ -259,6 +276,35 @@ vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3
     return EvaluatePBR(N, V, L, light.color * illuminanceLux, albedo, metallic, roughness, F0, energyCompensation);
 }
 
+// Per-pixel traversal of the light BVH (same algorithm as the deferred pass;
+// see TraverseLightBvh in deferred_lighting.comp and LightBvh.hpp).
+vec3 TraverseLightBvh(vec3 worldPos, vec3 N, vec3 V, vec3 albedo, float metallic, float roughness, vec3 F0, vec3 energyCompensation) {
+    vec3 Lo = vec3(0.0);
+    uint stack[64];
+    uint stackSize = 0u;
+    stack[stackSize++] = 0u; // root
+    while (stackSize > 0u)
+    {
+        const LightBvhNode node = lightBvh.nodes[stack[--stackSize]];
+        const vec3 closest = clamp(worldPos, node.bmin, node.bmax);
+        const vec3 delta = worldPos - closest;
+        if (dot(delta, delta) > node.maxRadius * node.maxRadius)
+            continue;
+
+        if ((node.flags & 1u) != 0u)
+        {
+            for (uint k = 0u; k < node.rightOrCount; ++k)
+                Lo += EvaluatePointLightContribution(node.leftOrStart + k, worldPos, N, V, albedo, metallic, roughness, F0, energyCompensation);
+        }
+        else
+        {
+            stack[stackSize++] = node.leftOrStart;
+            stack[stackSize++] = node.rightOrCount;
+        }
+    }
+    return Lo;
+}
+
 void main() {
     vec4 textureColor = texture(texSampler, fragTexCoord);
     vec3 albedo = pow(textureColor.rgb, vec3(2.2)) * material.baseColorFactor.rgb * fragColor;
@@ -288,10 +334,15 @@ void main() {
     vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(camR, sunDir.y), 0.0).rgb * sunHorizonFade;
     LoNits += EvaluatePBR(N, V, sunDir, globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans, albedo, metallic, roughness, F0, energyCompensation);
 
-    // Point lights: per-tile culled lists when light tiling is enabled (same
-    // overflow fallback as the deferred pass: full list, no dropped lights),
-    // otherwise the full brute-force loop.
-    if ((globalUniforms.flags & (1u << 8)) != 0u && globalUniforms.tileCountX > 0u)
+    // Point lights: light BVH per-pixel traversal (flag bit 11), per-tile culled
+    // lists when light tiling is enabled (flag bit 8, same overflow fallback as
+    // the deferred pass: full list, no dropped lights), otherwise the full
+    // brute-force loop.
+    if ((globalUniforms.flags & (1u << 11)) != 0u && globalUniforms.lightBvhNodeCount > 0u)
+    {
+        LoNits += TraverseLightBvh(fragPosition, N, V, albedo, metallic, roughness, F0, energyCompensation);
+    }
+    else if ((globalUniforms.flags & (1u << 8)) != 0u && globalUniforms.tileCountX > 0u)
     {
         const uvec2 tile = uvec2(gl_FragCoord.xy) / max(globalUniforms.tileSizePx, 1u);
         const uint tileIndex = tile.y * globalUniforms.tileCountX + tile.x;
