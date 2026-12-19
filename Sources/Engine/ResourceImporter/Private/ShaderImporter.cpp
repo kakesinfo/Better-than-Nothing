@@ -21,6 +21,7 @@
 #include <Common/Logger.hpp>
 #include <ResourceImporter/Importer.hpp>
 #include <ResourceImporter/ResourceImporter_Types.hpp>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <glslang/Include/glslang_c_interface.h>
