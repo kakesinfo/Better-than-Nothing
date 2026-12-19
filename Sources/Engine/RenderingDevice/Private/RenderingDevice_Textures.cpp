@@ -336,7 +336,13 @@ namespace BetterThanNothing
 			throw std::runtime_error("Invalid texture data description");
 
 		const VkFormat	   format = Internal_ToVkFormat(desc.format, m_self.get());
-		const bool		   canGenerateMipmaps = desc.generateMipmaps && m_self->device->IsSupportedFormatFeature(format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
+
+		// Check if this is a block-compressed format (BC7, etc.)
+		// Compressed formats cannot use blit-based mipmap generation
+		const bool isCompressedFormat = (format == VK_FORMAT_BC7_UNORM_BLOCK || format == VK_FORMAT_BC7_SRGB_BLOCK);
+
+		const bool		   canGenerateMipmaps = desc.generateMipmaps && !isCompressedFormat &&
+											   m_self->device->IsSupportedFormatFeature(format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
 		const std::uint8_t mipLevels = canGenerateMipmaps ? Internal_CalculateMipLevels(desc.width, desc.height) : 1;
 
 		const Handle handle = m_self->textures.Allocate();

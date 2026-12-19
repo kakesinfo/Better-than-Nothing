@@ -473,6 +473,18 @@ namespace BetterThanNothing
 		desc.height = importedTexture.height;
 		desc.channels = importedTexture.channels;
 
+		// Set format based on compression
+		if (importedTexture.isCompressed && importedTexture.format == EImportedTextureFormat::BC7)
+		{
+			desc.format = TextureFormat::BC7_SRGB;
+			desc.generateMipmaps = false; // Cannot generate mipmaps for compressed formats via blit
+		}
+		else
+		{
+			desc.format = TextureFormat::R8G8B8A8_SRGB;
+			desc.generateMipmaps = true;
+		}
+
 		gpuData->textureHandle = m_renderingDevice->CreateTextureFromData(desc);
 		gpuData->samplerHandle = m_renderingDevice->GetOrCreateTextureSampler(SamplerDescription{});
 
@@ -562,6 +574,18 @@ namespace BetterThanNothing
 			desc.width = item.texture.width;
 			desc.height = item.texture.height;
 			desc.channels = item.texture.channels;
+
+			// Set format based on compression
+			if (item.texture.isCompressed && item.texture.format == EImportedTextureFormat::BC7)
+			{
+				desc.format = TextureFormat::BC7_SRGB;
+				desc.generateMipmaps = false;
+			}
+			else
+			{
+				desc.format = TextureFormat::R8G8B8A8_SRGB;
+				desc.generateMipmaps = true;
+			}
 
 			gpuData->textureHandle = m_renderingDevice->CreateTextureFromData(desc);
 			gpuData->samplerHandle = m_renderingDevice->GetOrCreateTextureSampler(SamplerDescription{});
