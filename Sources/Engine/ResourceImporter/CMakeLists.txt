@@ -34,6 +34,7 @@ target_link_libraries(${PROJECT_NAME}
         glslang
         glslang-default-resource-limits
         SPIRV
+        ktx
 )
 
 set_target_properties(${PROJECT_NAME} PROPERTIES

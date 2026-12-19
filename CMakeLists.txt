@@ -27,6 +27,23 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(googletest)
 
 # ==================================================================================================
+# KTX-Software (libktx for KTX2 reading/writing + Basis Universal transcoding)
+# ==================================================================================================
+set(KTX_FEATURE_TOOLS OFF CACHE BOOL "Disable KTX CLI tools" FORCE)
+set(KTX_FEATURE_TESTS OFF CACHE BOOL "Disable KTX tests" FORCE)
+set(KTX_FEATURE_DOC OFF CACHE BOOL "Disable KTX documentation" FORCE)
+set(KTX_FEATURE_STATIC_LIBRARY ON CACHE BOOL "Build libktx as static library" FORCE)
+set(BASISU_SUPPORT_SSE OFF CACHE BOOL "Disable SSE in basisu for portability" FORCE)
+FetchContent_Declare(
+    ktx-software
+    GIT_REPOSITORY https://github.com/KhronosGroup/KTX-Software.git
+    GIT_TAG v4.3.2
+    GIT_SHALLOW TRUE
+    GIT_SUBMODULES_RECURSE FALSE
+)
+FetchContent_MakeAvailable(ktx-software)
+
+# ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
 add_subdirectory("ThirdParty/sdl")
