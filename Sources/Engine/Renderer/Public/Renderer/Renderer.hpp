@@ -97,7 +97,7 @@ namespace BetterThanNothing
 
 		void	 BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
 		bool	 BuildAccelerationStructures(Scene* scene, uint32_t frameIndex);
-		uint32_t UploadPointLights(const Scene* scene, uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const;
+		uint32_t UploadLights(const Scene* scene, uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const;
 
 		RenderingDevice*			m_renderingDevice = nullptr;
 		ResourceManager*			m_resourceManager = nullptr;

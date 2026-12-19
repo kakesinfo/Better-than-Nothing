@@ -1674,7 +1674,7 @@ namespace BetterThanNothing
 		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
 		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
 		const Frustum  lightCullFrustum = Frustum::FromViewProjection(unjitteredViewProj);
-		const uint32_t pointLightCount = UploadPointLights(scene, frameIndex, lightCullFrustum, camera->GetPosition());
+		const uint32_t pointLightCount = UploadLights(scene, frameIndex, lightCullFrustum, camera->GetPosition());
 		Metrics::SetPointLightCount(pointLightCount);
 
 		m_denoiserPreviousView = m_denoiserCurrentView;
@@ -1900,7 +1900,20 @@ namespace BetterThanNothing
 		}
 	}
 
-	uint32_t Renderer::UploadPointLights(const Scene* scene, const uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const
+	// Uploads the frame's punctual lights (points AND spots share the LightData
+	// buffer) and returns the uploaded count. Two mutually exclusive paths,
+	// selected by RenderSettings::enableLightBvh:
+	//  - Tiled path (default): frustum-cull, cap to the nearest maxPointLights
+	//    (with hysteresis against popping), upload in selection order. The cull
+	//    compute pass then builds the per-tile lists consumed by the deferred
+	//    and forward shaders.
+	//  - Light BVH path (opt-in): upload EVERY frustum-passing light reordered
+	//    by a binary BVH over light spheres (BuildLightBvh); the deferred and
+	//    forward shaders traverse it per pixel, so there is no upload cap and
+	//    no per-tile cap. The cull dispatch is skipped on this path.
+	// In both paths the light order in the buffer only matters within the frame:
+	// tile lists and BVH leaves store indices into this same buffer.
+	uint32_t Renderer::UploadLights(const Scene* scene, const uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const
 	{
 		m_pointLightsScratch.clear();
 		m_pointLightEntitiesScratch.clear();
