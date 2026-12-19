@@ -60,23 +60,4 @@ namespace BetterThanNothing
 	static_assert(offsetof(LightData, cosOuterCone) == 48);
 	static_assert(offsetof(LightData, type) == 52);
 	static_assert(sizeof(LightData) == 64);
-
-	// Spatial group of point lights (2-level light hierarchy v1): a world-space
-	// AABB plus the contiguous range of lights it contains in the upload buffer.
-	// Matches the NATURAL std430 layout of LightGroupData in light_cull.comp:
-	// after a vec3 (12 bytes) the next member sits at its natural offset, so
-	// startIndex lands at 28 (not 32) — same convention as LightData above.
-	struct LightGroupData
-	{
-		alignas(16) Vector3 bmin;		// @0, ends at 12
-		alignas(16) Vector3 bmax;		// @16 (align 16), ends at 28
-		uint32_t	 startIndex = 0;	// @28
-		uint32_t	 count = 0;			// @32
-	};
-
-	static_assert(offsetof(LightGroupData, bmin) == 0);
-	static_assert(offsetof(LightGroupData, bmax) == 16);
-	static_assert(offsetof(LightGroupData, startIndex) == 28);
-	static_assert(offsetof(LightGroupData, count) == 32);
-	static_assert(sizeof(LightGroupData) == 48);
 }

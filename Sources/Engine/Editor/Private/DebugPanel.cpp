@@ -114,7 +114,6 @@ namespace BetterThanNothing
 					ImGui::SliderFloat("TAA Blend", &settings.taaBlendFactor, 0.02f, 0.5f, "%.2f");
 
 				ImGui::Checkbox("Light Tiling (clustered cull)", &settings.enableLightTiling);
-				ImGui::Checkbox("Light Groups (2-level cull)", &settings.enableLightGroups);
 				ImGui::SliderInt("Max Point Lights", &settings.maxPointLights, 64, 8192, "%d", ImGuiSliderFlags_Logarithmic);
 				ImGui::Checkbox("Exclude Heavy Meshes from RT", &settings.excludeHeavyMeshesFromRT);
 				if (settings.excludeHeavyMeshesFromRT)

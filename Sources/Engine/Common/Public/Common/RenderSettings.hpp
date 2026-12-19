@@ -73,10 +73,6 @@ namespace BetterThanNothing
 		bool enableScreenSpaceShadows = true;
 		bool enableClouds = true;
 		bool enableLightTiling = true;
-		// 2-level light hierarchy (spatial groups tested before individual lights in
-		// the cull pass). Opt-in: disable if a scene's light distribution makes the
-		// group tests cost more than they save.
-		bool enableLightGroups = false;
 		// Max point lights uploaded per frame (nearest-to-camera selection).
 		// GPU buffers are allocated up to 8192; raise this to trade FPS for light count.
 		int   maxPointLights = 1000;

@@ -19,7 +19,6 @@
 #include "Renderer/Renderer.hpp"
 #include "Renderer/RenderSettings.hpp"
 #include "Renderer/LightSelection.hpp"
-#include "Renderer/LightGroups.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
 #include "Passes/FfxShadowDenoiser.hpp"
@@ -69,10 +68,6 @@ namespace BetterThanNothing
 	// its distance sort key scaled by this factor, so lights hovering around the
 	// cap boundary do not pop in and out between frames.
 	constexpr float LIGHT_SELECTION_HYSTERESIS_KEEP = 0.5f;
-	// 2-level light hierarchy v1: lights are grouped into a 4x4x4 spatial grid
-	// (64 groups); the cull shader tests group AABBs before individual lights.
-	constexpr uint32_t LIGHT_GROUP_GRID_DIM = 4;
-	constexpr uint32_t LIGHT_GROUP_COUNT = LIGHT_GROUP_GRID_DIM * LIGHT_GROUP_GRID_DIM * LIGHT_GROUP_GRID_DIM;
 
 	Renderer::Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
 		: m_renderingDevice(renderingDevice), m_resourceManager(resourceManager), m_editor(editor)
@@ -281,7 +276,7 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 18> deferredBindings = {{
+		const std::array<DescriptorBindingDesc, 17> deferredBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -299,7 +294,6 @@ namespace BetterThanNothing
 			{.binding = 14, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 15, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 16, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 17, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("DeferredLighting", deferredBindings);
 
@@ -1103,7 +1097,6 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_CAPACITY * sizeof(LightData));
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 17, m_lightGroupBuffers[i], LIGHT_GROUP_COUNT * sizeof(LightGroupData));
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, m_gbufferEmissive, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 6, m_hdrColor);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 7, m_rtShadowDenoiser.output, m_computeNearestSampler);
@@ -1747,8 +1740,6 @@ namespace BetterThanNothing
 			flags |= GlobalRenderFlags::LightTilingEnabled;
 		if (settings.enableBloom && m_bloomTargetsA.size() > frameIndex && m_bloomTargetsA[frameIndex].IsValid())
 			flags |= GlobalRenderFlags::BloomEnabled;
-		if (settings.enableLightGroups && m_lightGroupBuffers.size() > frameIndex && m_lightGroupBuffers[frameIndex].IsValid())
-			flags |= GlobalRenderFlags::LightGroupsEnabled;
 
 		globalUniform->flags = flags;
 		globalUniform->taaBlendFactor = settings.taaBlendFactor;
@@ -2002,25 +1993,6 @@ namespace BetterThanNothing
 				m_prevSelectedLightEntities.insert(entityId);
 		}
 
-		// 2-level light hierarchy v1: group the selected lights into a spatial grid
-		// and upload the group descriptors plus the group-reordered lights, so the
-		// cull shader can reject whole groups before testing individual lights.
-		const auto& settings = RenderSettings::Get();
-		if (settings.enableLightGroups && m_lightGroupBuffers.size() > frameIndex && m_lightGroupBuffers[frameIndex].IsValid())
-		{
-			BuildLightGroups(*selectedLights, LIGHT_GROUP_GRID_DIM, m_lightGroupsScratch, m_lightGroupReorderScratch);
-			if (count > 0)
-			{
-				m_pointLightsGroupedScratch.clear();
-				m_pointLightsGroupedScratch.reserve(count);
-				for (uint32_t k = 0; k < count; ++k)
-					m_pointLightsGroupedScratch.push_back((*selectedLights)[m_lightGroupReorderScratch[k]]);
-				uploadData = m_pointLightsGroupedScratch.data();
-			}
-			m_renderingDevice->CopyDataToBuffer(
-				m_lightGroupBuffers[frameIndex], m_lightGroupsScratch.data(), LIGHT_GROUP_COUNT * sizeof(LightGroupData));
-		}
-
 		if (count > 0)
 		{
 			const auto handle = m_pointLightBuffer.at(frameIndex);
@@ -2144,12 +2116,10 @@ namespace BetterThanNothing
 
 		m_tileLightCountBuffers.resize(frameCount);
 		m_tileLightIndexBuffers.resize(frameCount);
-		m_lightGroupBuffers.resize(frameCount);
 		for (uint32_t i = 0; i < frameCount; ++i)
 		{
 			m_tileLightCountBuffers[i] = m_renderingDevice->CreateStorageBuffer(countBufferSize);
 			m_tileLightIndexBuffers[i] = m_renderingDevice->CreateStorageBuffer(indexBufferSize);
-			m_lightGroupBuffers[i] = m_renderingDevice->CreateStorageBuffer(LIGHT_GROUP_COUNT * sizeof(LightGroupData));
 		}
 	}
 
@@ -2169,13 +2139,6 @@ namespace BetterThanNothing
 			handle = {};
 		}
 		m_tileLightIndexBuffers.clear();
-		for (Handle& handle : m_lightGroupBuffers)
-		{
-			if (handle.IsValid())
-				m_renderingDevice->DestroyBuffer(handle);
-			handle = {};
-		}
-		m_lightGroupBuffers.clear();
 	}
 
 	void Renderer::CreatePointLightBuffers()

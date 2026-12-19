@@ -201,12 +201,6 @@ namespace BetterThanNothing
 		mutable std::vector<uint32_t>		 m_pointLightSelectionScratch;
 		mutable std::vector<LightData> m_pointLightsSelectedScratch;
 		mutable std::unordered_set<uint32_t> m_prevSelectedLightEntities;
-		// 2-level light hierarchy v1: group-reordered upload staging, group
-		// descriptors, counting-sort scratch and the per-frame group SSBOs.
-		mutable std::vector<LightData> m_pointLightsGroupedScratch;
-		mutable std::vector<LightGroupData> m_lightGroupsScratch;
-		mutable std::vector<uint32_t>		 m_lightGroupReorderScratch;
-		std::vector<Handle>					 m_lightGroupBuffers;
 		mutable bool						m_warnedLightLimit = false;
 
 		bool								  m_rtSupported = false;

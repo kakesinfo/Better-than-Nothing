@@ -96,29 +96,8 @@ layout(std430, set = 1, binding = 15) buffer TileLightIndexBuffer {
     uint indices[];
 } tileLightIndices;
 
-// 2-level light hierarchy v1: spatial groups built on the CPU (4x4x4 grid over
-// the uploaded lights). Group AABBs are world-space and each group owns a
-// contiguous range of the light buffer. Must match LIGHT_GROUP_COUNT on the C++
-// side and the std430 layout of LightGroupData (LightData.hpp):
-// bmin @0, bmax @16, startIndex @28, count @32, stride 48 — natural std430
-// offsets (a member after a vec3 sits at its natural offset, cf. LightData).
-struct LightGroupData {
-    vec3 bmin;
-    vec3 bmax;
-    uint startIndex;
-    uint count;
-};
-
-layout(std430, set = 1, binding = 17) readonly buffer LightGroupBuffer {
-    LightGroupData groups[];
-} lightGroups;
-
-const uint LIGHT_GROUP_COUNT = 64u;
-
 shared float sDepthMin[256];
 shared float sDepthMax[256];
-shared uint sHitGroups[LIGHT_GROUP_COUNT];
-shared uint sHitGroupCount;
 
 // High bit of a tile's count word: the tile saw more lights than maxLightsPerTile.
 const uint OVERFLOW_FLAG = 0x80000000u;
@@ -218,72 +197,19 @@ void main()
     boundsMin -= boundsMargin;
     boundsMax += boundsMargin;
 
-    // 3) Keep the lights whose sphere overlaps the tile AABB. Two paths:
-    // the 2-level hierarchy (flag bit 10) rejects whole spatial groups first,
-    // the default path strides over every uploaded light.
-    if ((globalUniforms.flags & (1u << 10)) != 0u)
+    // 3) Stride over the lights: keep the ones whose sphere overlaps the tile AABB.
+    // (Spots are culled with the same conservative sphere test; the cone only
+    // shapes the beam at shading time.)
+    const mat4 view = globalUniforms.view;
+    for (uint i = lid; i < globalUniforms.pointLightCount; i += 256u)
     {
-        // Group AABBs are world-space: bring the tile bounds to world space.
-        // Conservative — the AABB of the transformed corners contains the true
-        // oriented box, so no light is ever dropped.
-        const mat4 invView = inverse(globalUniforms.view);
-        vec3 worldMin = vec3(1e30);
-        vec3 worldMax = vec3(-1e30);
-        for (uint corner = 0u; corner < 8u; ++corner)
-        {
-            const vec3 c = vec3(
-                (corner & 1u) == 0u ? boundsMin.x : boundsMax.x,
-                (corner & 2u) == 0u ? boundsMin.y : boundsMax.y,
-                (corner & 4u) == 0u ? boundsMin.z : boundsMax.z);
-            const vec3 w = (invView * vec4(c, 1.0)).xyz;
-            worldMin = min(worldMin, w);
-            worldMax = max(worldMax, w);
-        }
+        const LightData light = pointLights.lights[i];
+        const vec3 center = (view * vec4(light.position, 1.0)).xyz;
+        const vec3 closest = clamp(center, boundsMin, boundsMax);
+        const vec3 delta = center - closest;
+        if (dot(delta, delta) > light.radius * light.radius)
+            continue;
 
-        // Phase 1: collect the groups whose AABB overlaps the tile bounds.
-        if (lid == 0u)
-            sHitGroupCount = 0u;
-        barrier();
-        for (uint g = lid; g < LIGHT_GROUP_COUNT; g += 256u)
-        {
-            const LightGroupData group = lightGroups.groups[g];
-            if (all(lessThanEqual(group.bmin, worldMax)) && all(greaterThanEqual(group.bmax, worldMin)))
-            {
-                const uint slot = atomicAdd(sHitGroupCount, 1u);
-                sHitGroups[slot] = g;
-            }
-        }
-        barrier();
-
-        // Phase 2: test only the lights of the retained groups (world-space
-        // sphere vs tile AABB), strided across the whole workgroup.
-        for (uint h = 0u; h < sHitGroupCount; ++h)
-        {
-            const LightGroupData group = lightGroups.groups[sHitGroups[h]];
-            for (uint i = group.startIndex + lid; i < group.startIndex + group.count; i += 256u)
-            {
-                const LightData light = pointLights.lights[i];
-                const vec3 closest = clamp(light.position, worldMin, worldMax);
-                const vec3 delta = light.position - closest;
-                if (dot(delta, delta) > light.radius * light.radius)
-                    continue;
-                AppendLightToTile(tileIndex, i);
-            }
-        }
-    }
-    else
-    {
-        const mat4 view = globalUniforms.view;
-        for (uint i = lid; i < globalUniforms.pointLightCount; i += 256u)
-        {
-            const LightData light = pointLights.lights[i];
-            const vec3 center = (view * vec4(light.position, 1.0)).xyz;
-            const vec3 closest = clamp(center, boundsMin, boundsMax);
-            const vec3 delta = center - closest;
-            if (dot(delta, delta) > light.radius * light.radius)
-                continue;
-
-            AppendLightToTile(tileIndex, i);
-        }
+        AppendLightToTile(tileIndex, i);
     }
 }
