@@ -382,14 +382,14 @@ namespace BetterThanNothing
 			matInfo.doubleSided = importedMat.doubleSided;
 
 				if (importedMat.diffuseTexturePath.has_value())
-					matInfo.diffuseTextureId = LoadTexture(importedMat.diffuseTexturePath.value());
+					matInfo.diffuseTextureId = LoadTexture(importedMat.diffuseTexturePath.value(), 2048, true); // sRGB
 
 				if (importedMat.normalTexturePath.has_value())
 				{
 					std::error_code ec;
 					const std::string resolvedNorm = AssetPath::Resolve(importedMat.normalTexturePath.value());
 					if (std::filesystem::exists(resolvedNorm, ec))
-						matInfo.normalTextureId = LoadTexture(resolvedNorm);
+						matInfo.normalTextureId = LoadTexture(resolvedNorm, 2048, false); // Linear (data)
 				}
 
 				if (importedMat.metallicRoughnessTexturePath.has_value())
@@ -397,7 +397,7 @@ namespace BetterThanNothing
 					std::error_code ec;
 					const std::string resolvedMr = AssetPath::Resolve(importedMat.metallicRoughnessTexturePath.value());
 					if (std::filesystem::exists(resolvedMr, ec))
-						matInfo.metallicRoughnessTextureId = LoadTexture(resolvedMr);
+						matInfo.metallicRoughnessTextureId = LoadTexture(resolvedMr, 2048, false); // Linear (data)
 				}
 			}
 
@@ -448,17 +448,20 @@ namespace BetterThanNothing
 		return modelId;
 	}
 
-	ResourceId ResourceManager::LoadTexture(const std::string& path, const uint32_t maxDimension)
+	ResourceId ResourceManager::LoadTexture(const std::string& path, const uint32_t maxDimension, const bool isSRGB)
 	{
 		if (path.empty())
 			return GetDefaultTexture();
 
 		const std::string texturePath = AssetPath::Resolve(path);
 
-		if (const auto it = m_texturesLUT.find(texturePath); it != m_texturesLUT.end())
+		// Include colorSpace in LUT key to avoid collisions between sRGB and linear versions
+		const std::string lutKey = texturePath + (isSRGB ? "|srgb" : "|linear");
+		if (const auto it = m_texturesLUT.find(lutKey); it != m_texturesLUT.end())
 			return it->second;
 
-		ImportedTexture importedTexture = m_importer->ImportTexture(texturePath, maxDimension);
+		ImportedTexture importedTexture = m_importer->ImportTexture(texturePath, maxDimension,
+			isSRGB ? ETextureColorSpace::SRGB : ETextureColorSpace::Linear);
 
 		auto gpuData = std::make_unique<TextureResourceCache>();
 		gpuData->channels = static_cast<int32_t>(importedTexture.channels);
@@ -473,15 +476,15 @@ namespace BetterThanNothing
 		desc.height = importedTexture.height;
 		desc.channels = importedTexture.channels;
 
-		// Set format based on compression
+		// Set format based on compression and color space
 		if (importedTexture.isCompressed && importedTexture.format == EImportedTextureFormat::BC7)
 		{
-			desc.format = TextureFormat::BC7_SRGB;
+			desc.format = importedTexture.isSRGB ? TextureFormat::BC7_SRGB : TextureFormat::BC7_UNORM;
 			desc.generateMipmaps = false; // Cannot generate mipmaps for compressed formats via blit
 		}
 		else
 		{
-			desc.format = TextureFormat::R8G8B8A8_SRGB;
+			desc.format = importedTexture.isSRGB ? TextureFormat::R8G8B8A8_SRGB : TextureFormat::R8G8B8A8_UNORM;
 			desc.generateMipmaps = true;
 		}
 
@@ -490,7 +493,7 @@ namespace BetterThanNothing
 
 		const auto textureId = GenerateUniqueResourceId();
 		m_textures[textureId] = std::move(gpuData);
-		m_texturesLUT[texturePath] = textureId;
+		m_texturesLUT[lutKey] = textureId;
 
 		Logger::Log<INFO>("TextureResourceCache created and cached for Texture: {}", texturePath);
 
@@ -575,15 +578,15 @@ namespace BetterThanNothing
 			desc.height = item.texture.height;
 			desc.channels = item.texture.channels;
 
-			// Set format based on compression
+			// Set format based on compression and color space
 			if (item.texture.isCompressed && item.texture.format == EImportedTextureFormat::BC7)
 			{
-				desc.format = TextureFormat::BC7_SRGB;
+				desc.format = item.texture.isSRGB ? TextureFormat::BC7_SRGB : TextureFormat::BC7_UNORM;
 				desc.generateMipmaps = false;
 			}
 			else
 			{
-				desc.format = TextureFormat::R8G8B8A8_SRGB;
+				desc.format = item.texture.isSRGB ? TextureFormat::R8G8B8A8_SRGB : TextureFormat::R8G8B8A8_UNORM;
 				desc.generateMipmaps = true;
 			}
 

@@ -50,11 +50,18 @@ namespace BetterThanNothing
 		float		lightIntensityScale = 1.0f;
 	};
 
-	struct TextureImportInfo
-	{
-		std::string path;
-		uint32_t	maxDimension = 2048;
-	};
+		enum class ETextureColorSpace : uint8_t
+		{
+			SRGB =		0,	// Color textures (albedo, emissive) - gamma-corrected
+			Linear =	1,	// Data textures (normal, roughness, metallic, AO) - raw values
+		};
+
+		struct TextureImportInfo
+		{
+			std::string			path;
+			uint32_t			maxDimension = 2048;
+			ETextureColorSpace	colorSpace = ETextureColorSpace::SRGB;
+		};
 
 	void DownsampleHalfRGBA(const uint8_t* src, uint32_t srcW, uint32_t srcH, std::vector<uint8_t>& dst, uint32_t& dstW, uint32_t& dstH);
 

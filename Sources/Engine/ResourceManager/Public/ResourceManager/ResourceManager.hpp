@@ -132,7 +132,7 @@ namespace BetterThanNothing
 
 	public:
 		ResourceId LoadModel(const std::string& path, bool preTransform = true, float lightIntensityScale = 1.0f);
-		ResourceId LoadTexture(const std::string& path, uint32_t maxDimension = 2048);
+		ResourceId LoadTexture(const std::string& path, uint32_t maxDimension = 2048, bool isSRGB = true);
 		void	   PreloadTexturesParallel(const std::vector<std::string>& paths, uint32_t maxDimension = 2048);
 		ResourceId GetDefaultTexture();
 		ResourceId GetDefaultNormalTexture();

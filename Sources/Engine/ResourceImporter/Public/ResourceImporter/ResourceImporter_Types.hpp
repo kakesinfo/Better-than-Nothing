@@ -65,6 +65,7 @@ namespace BetterThanNothing
 		// Compressed format info (BC7)
 		EImportedTextureFormat	   format = EImportedTextureFormat::RGBA8;
 		bool					   isCompressed = false;
+		bool					   isSRGB = true;	// true=color data (sRGB), false=data (linear)
 	};
 
 	struct ImportedMaterial

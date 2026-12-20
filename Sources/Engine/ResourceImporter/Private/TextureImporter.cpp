@@ -41,7 +41,7 @@ namespace BetterThanNothing
 {
 	namespace
 	{
-		constexpr uint32_t TEXTURE_CACHE_VERSION = 3; // Bumped: now stores BC7 instead of Basis
+		constexpr uint32_t TEXTURE_CACHE_VERSION = 4; // Bumped: added colorSpace to cache key
 		constexpr uint32_t BC7_BLOCK_SIZE = 16;		  // 16 bytes per 4x4 block
 		constexpr uint32_t BC7_BLOCK_DIM = 4;		  // 4x4 pixels per block
 
@@ -54,13 +54,14 @@ namespace BetterThanNothing
 		}
 
 		// Computes the cache key for a texture based on source content and import parameters
-		std::string ComputeTextureCacheKey(const std::string& resolvedPath, const uint32_t maxDimension)
+		std::string ComputeTextureCacheKey(const std::string& resolvedPath, const uint32_t maxDimension, const ETextureColorSpace colorSpace)
 		{
 			const uint64_t sourceHash = CacheManager::HashFile(resolvedPath);
 			const uint64_t paramHash  = CacheManager::CombineHashes({
 				CacheManager::HashString(std::to_string(maxDimension)),
 				CacheManager::HashString(std::to_string(TEXTURE_CACHE_VERSION)),
-				CacheManager::HashString("bc7-srgb")
+				CacheManager::HashString(std::to_string(static_cast<uint8_t>(colorSpace))),
+				CacheManager::HashString(colorSpace == ETextureColorSpace::SRGB ? "bc7-srgb" : "bc7-unorm")
 			});
 			const uint64_t combined = CacheManager::CombineHashes({sourceHash, paramHash});
 			return CacheManager::FormatHash(combined);
@@ -87,8 +88,8 @@ namespace BetterThanNothing
 
 			bc7enc_compress_block_params params;
 			bc7enc_compress_block_params_init(&params);
-			params.m_uber_level = 2;	// Good quality/speed tradeoff (0-4)
-			params.m_max_partitions_mode = 32;
+			params.m_uber_level = 1;	// Fast encoding (0-4, higher = slower/better quality)
+			params.m_max_partitions_mode = 16;
 
 			// Process each 4x4 block
 			for (uint32_t by = 0; by < blocksY; ++by)
@@ -125,10 +126,10 @@ namespace BetterThanNothing
 		// === KTX2 Container for BC7 ===
 
 		// Creates a KTX2 file containing BC7 compressed data.
-		bool CreateKtx2FromBC7(const std::vector<uint8_t>& bc7Data, const uint32_t width, const uint32_t height, std::vector<uint8_t>& outBuffer)
+		bool CreateKtx2FromBC7(const std::vector<uint8_t>& bc7Data, const uint32_t width, const uint32_t height, const ETextureColorSpace colorSpace, std::vector<uint8_t>& outBuffer)
 		{
 			ktxTextureCreateInfo createInfo{};
-			createInfo.vkFormat = VK_FORMAT_BC7_SRGB_BLOCK;
+			createInfo.vkFormat = (colorSpace == ETextureColorSpace::SRGB) ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
 			createInfo.baseWidth = width;
 			createInfo.baseHeight = height;
 			createInfo.baseDepth = 1;
@@ -198,6 +199,7 @@ namespace BetterThanNothing
 			outTexture.channels = 4;
 			outTexture.format = EImportedTextureFormat::BC7;
 			outTexture.isCompressed = true;
+			outTexture.isSRGB = (ktxTex->vkFormat == VK_FORMAT_BC7_SRGB_BLOCK);
 
 			const ktx_size_t imageSize = ktxTexture_GetImageSize(baseTex, 0);
 			outTexture.size = static_cast<uint32_t>(imageSize);
@@ -243,6 +245,7 @@ namespace BetterThanNothing
 				outTexture.channels = 4;
 				outTexture.format = EImportedTextureFormat::BC7;
 				outTexture.isCompressed = true;
+				outTexture.isSRGB = (ktxTex->vkFormat == VK_FORMAT_BC7_SRGB_BLOCK);
 
 				const ktx_size_t imageSize = ktxTexture_GetImageSize(baseTex, 0);
 				outTexture.size = static_cast<uint32_t>(imageSize);
@@ -327,7 +330,7 @@ namespace BetterThanNothing
 		ImportedTexture texture;
 
 		// === Cache lookup ===
-		const std::string cacheKey = ComputeTextureCacheKey(resolvedPath, input.maxDimension);
+		const std::string cacheKey = ComputeTextureCacheKey(resolvedPath, input.maxDimension, input.colorSpace);
 		std::mutex&		  keyMutex = CacheManager::GetKeyMutex("Textures", cacheKey);
 		std::lock_guard<std::mutex> keyLock(keyMutex);
 
@@ -412,12 +415,13 @@ namespace BetterThanNothing
 		texture.data = std::move(bc7Data);
 		texture.format = EImportedTextureFormat::BC7;
 		texture.isCompressed = true;
+		texture.isSRGB = (input.colorSpace == ETextureColorSpace::SRGB);
 
 		// === Store in cache as KTX2/BC7 ===
 		if (CacheManager::IsEnabled() && !texture.data.empty())
 		{
 			std::vector<uint8_t> ktx2Data;
-			if (CreateKtx2FromBC7(texture.data, width, height, ktx2Data))
+			if (CreateKtx2FromBC7(texture.data, width, height, input.colorSpace, ktx2Data))
 			{
 				if (CacheManager::TryWrite("Textures", cacheKey, "ktx2", ktx2Data.data(), ktx2Data.size()))
 				{
