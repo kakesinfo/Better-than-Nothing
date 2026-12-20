@@ -173,9 +173,13 @@ namespace BetterThanNothing
 	{
 		RenderingApi::Texture* texture = m_self->textures.Get(desc.destination);
 
-		Internal_EnsureUploadBuffer(desc.dataSize, 4);
+		// Compressed formats (BC7, etc.) require buffer offset alignment to the texel block size (16 bytes)
+		const bool isCompressed = (desc.format == VK_FORMAT_BC7_UNORM_BLOCK || desc.format == VK_FORMAT_BC7_SRGB_BLOCK);
+		const uint64_t alignment = isCompressed ? 16 : 4;
 
-		const uint64_t				 offset = m_self->stagingBuffer->Stage(desc.data, desc.dataSize, 4);
+		Internal_EnsureUploadBuffer(desc.dataSize, alignment);
+
+		const uint64_t				 offset = m_self->stagingBuffer->Stage(desc.data, desc.dataSize, alignment);
 		RenderingApi::CommandBuffer* commandBuffer = m_self->uploadCommandBuffer.get();
 
 		commandBuffer->TransitionImageLayout2(texture->value, texture->aspectMask, texture->mipLevels, desc.oldLayout, desc.newLayout);
