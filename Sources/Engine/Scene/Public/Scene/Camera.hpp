@@ -66,7 +66,11 @@ namespace BetterThanNothing
 		float m_aperture = 11.0f;
 		float m_shutterSpeed = 1.0f / 125.0f;
 		float m_iso = 100.0f;
-		float m_evCompensation = 0.0f;
+		// EV compensation adjusted for correct sRGB texture decoding (BC7_SRGB).
+		// Previously textures were sampled as UNORM (no sRGB decode), making midtones
+		// ~2.3x brighter in linear space. +1.3 EV compensates for the now-correct
+		// sRGB→linear conversion. Tune to taste.
+		float m_evCompensation = 1.3f;
 
 		Vector3	   m_position;
 		Quaternion m_orientation;
