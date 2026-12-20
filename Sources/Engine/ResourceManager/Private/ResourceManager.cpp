@@ -139,7 +139,7 @@ namespace BetterThanNothing
 		m_freeIds.clear();
 	}
 
-	ResourceId ResourceManager::CreateSolidColorTexture(const std::string& cacheKey, const uint8_t r, const uint8_t g, const uint8_t b, const uint8_t a)
+	ResourceId ResourceManager::CreateSolidColorTexture(const std::string& cacheKey, const uint8_t r, const uint8_t g, const uint8_t b, const uint8_t a, const bool isSRGB)
 	{
 		if (const auto it = m_texturesLUT.find(cacheKey); it != m_texturesLUT.end())
 			return it->second;
@@ -158,6 +158,7 @@ namespace BetterThanNothing
 		desc.width = 1;
 		desc.height = 1;
 		desc.channels = 4;
+		desc.format = isSRGB ? TextureFormat::R8G8B8A8_SRGB : TextureFormat::R8G8B8A8_UNORM;
 		desc.generateMipmaps = false;
 
 		gpuData->textureHandle = m_renderingDevice->CreateTextureFromData(desc);
@@ -174,19 +175,19 @@ namespace BetterThanNothing
 		const std::string resolvedDefault = AssetPath::Resolve(".assets/default_texture.png");
 		std::error_code	  ec;
 		if (std::filesystem::exists(resolvedDefault, ec))
-			return LoadTexture(resolvedDefault);
+			return LoadTexture(resolvedDefault, 2048, true); // sRGB color
 
-		return CreateSolidColorTexture("__builtin_white__", 255, 255, 255, 255);
+		return CreateSolidColorTexture("__builtin_white__", 255, 255, 255, 255, true); // sRGB
 	}
 
 	ResourceId ResourceManager::GetDefaultNormalTexture()
 	{
-		return CreateSolidColorTexture("__builtin_flat_normal__", 128, 128, 255, 255);
+		return CreateSolidColorTexture("__builtin_flat_normal__", 128, 128, 255, 255, false); // Linear data
 	}
 
 	ResourceId ResourceManager::GetDefaultMetallicRoughnessTexture()
 	{
-		return CreateSolidColorTexture("__builtin_default_mr__", 255, 255, 255, 255);
+		return CreateSolidColorTexture("__builtin_default_mr__", 255, 255, 255, 255, false); // Linear data
 	}
 
 	ResourceId ResourceManager::CreateMaterial(const MaterialCreateInfo& info)
@@ -500,10 +501,11 @@ namespace BetterThanNothing
 		return textureId;
 	}
 
-	void ResourceManager::PreloadTexturesParallel(const std::vector<std::string>& paths, const uint32_t maxDimension)
+	void ResourceManager::PreloadTexturesParallel(const std::vector<std::string>& paths, const uint32_t maxDimension, const bool isSRGB)
 	{
 		std::vector<std::string>		toLoad;
 		std::unordered_set<std::string> seen;
+		const std::string				lutSuffix = isSRGB ? "|srgb" : "|linear";
 
 		for (const auto& path : paths)
 		{
@@ -511,7 +513,8 @@ namespace BetterThanNothing
 				continue;
 
 			const std::string resolved = AssetPath::Resolve(path);
-			if (m_texturesLUT.contains(resolved) || !seen.insert(resolved).second)
+			const std::string lutKey = resolved + lutSuffix;
+			if (m_texturesLUT.contains(lutKey) || !seen.insert(lutKey).second)
 				continue;
 
 			toLoad.push_back(resolved);
@@ -531,12 +534,13 @@ namespace BetterThanNothing
 		futures.reserve(toLoad.size());
 		for (const auto& resolvedPath : toLoad)
 		{
-			futures.push_back(std::async(std::launch::async, [this, resolvedPath, maxDimension]() {
+			futures.push_back(std::async(std::launch::async, [this, resolvedPath, maxDimension, isSRGB]() {
 				DecodedResult res{};
 				res.path = resolvedPath;
 				try
 				{
-					res.texture = m_importer->ImportTexture(resolvedPath, maxDimension);
+					res.texture = m_importer->ImportTexture(resolvedPath, maxDimension,
+						isSRGB ? ETextureColorSpace::SRGB : ETextureColorSpace::Linear);
 					res.ok = true;
 				}
 				catch (const std::exception& e)
@@ -562,7 +566,8 @@ namespace BetterThanNothing
 		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
 		for (const auto& item : decoded)
 		{
-			if (m_texturesLUT.contains(item.path))
+			const std::string lutKey = item.path + lutSuffix;
+			if (m_texturesLUT.contains(lutKey))
 				continue;
 
 			auto gpuData = std::make_unique<TextureResourceCache>();
@@ -595,7 +600,7 @@ namespace BetterThanNothing
 
 			const auto textureId = GenerateUniqueResourceId();
 			m_textures[textureId] = std::move(gpuData);
-			m_texturesLUT[item.path] = textureId;
+			m_texturesLUT[lutKey] = textureId;
 		}
 	}
 
