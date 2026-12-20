@@ -57,6 +57,10 @@ namespace BetterThanNothing
 				return VK_FORMAT_D24_UNORM_S8_UINT;
 			case TextureFormat::D32_SFLOAT_S8_UINT:
 				return VK_FORMAT_D32_SFLOAT_S8_UINT;
+			case TextureFormat::BC7_UNORM:
+				return VK_FORMAT_BC7_UNORM_BLOCK;
+			case TextureFormat::BC7_SRGB:
+				return VK_FORMAT_BC7_SRGB_BLOCK;
 			case TextureFormat::Undefined:
 			default:
 				return fallback;
@@ -169,9 +173,13 @@ namespace BetterThanNothing
 	{
 		RenderingApi::Texture* texture = m_self->textures.Get(desc.destination);
 
-		Internal_EnsureUploadBuffer(desc.dataSize, 4);
+		// Compressed formats (BC7, etc.) require buffer offset alignment to the texel block size (16 bytes)
+		const bool isCompressed = (desc.format == VK_FORMAT_BC7_UNORM_BLOCK || desc.format == VK_FORMAT_BC7_SRGB_BLOCK);
+		const uint64_t alignment = isCompressed ? 16 : 4;
 
-		const uint64_t				 offset = m_self->stagingBuffer->Stage(desc.data, desc.dataSize, 4);
+		Internal_EnsureUploadBuffer(desc.dataSize, alignment);
+
+		const uint64_t				 offset = m_self->stagingBuffer->Stage(desc.data, desc.dataSize, alignment);
 		RenderingApi::CommandBuffer* commandBuffer = m_self->uploadCommandBuffer.get();
 
 		commandBuffer->TransitionImageLayout2(texture->value, texture->aspectMask, texture->mipLevels, desc.oldLayout, desc.newLayout);
@@ -332,7 +340,13 @@ namespace BetterThanNothing
 			throw std::runtime_error("Invalid texture data description");
 
 		const VkFormat	   format = Internal_ToVkFormat(desc.format, m_self.get());
-		const bool		   canGenerateMipmaps = desc.generateMipmaps && m_self->device->IsSupportedFormatFeature(format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
+
+		// Check if this is a block-compressed format (BC7, etc.)
+		// Compressed formats cannot use blit-based mipmap generation
+		const bool isCompressedFormat = (format == VK_FORMAT_BC7_UNORM_BLOCK || format == VK_FORMAT_BC7_SRGB_BLOCK);
+
+		const bool		   canGenerateMipmaps = desc.generateMipmaps && !isCompressedFormat &&
+											   m_self->device->IsSupportedFormatFeature(format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
 		const std::uint8_t mipLevels = canGenerateMipmaps ? Internal_CalculateMipLevels(desc.width, desc.height) : 1;
 
 		const Handle handle = m_self->textures.Allocate();

@@ -132,8 +132,8 @@ namespace BetterThanNothing
 
 	public:
 		ResourceId LoadModel(const std::string& path, bool preTransform = true, float lightIntensityScale = 1.0f);
-		ResourceId LoadTexture(const std::string& path, uint32_t maxDimension = 2048);
-		void	   PreloadTexturesParallel(const std::vector<std::string>& paths, uint32_t maxDimension = 2048);
+		ResourceId LoadTexture(const std::string& path, uint32_t maxDimension = 2048, bool isSRGB = true);
+		void	   PreloadTexturesParallel(const std::vector<std::string>& paths, uint32_t maxDimension = 2048, bool isSRGB = true);
 		ResourceId GetDefaultTexture();
 		ResourceId GetDefaultNormalTexture();
 		ResourceId GetDefaultMetallicRoughnessTexture();
@@ -154,7 +154,7 @@ namespace BetterThanNothing
 		[[nodiscard]] PipelineResourceCache* GetPipelineData(const std::string& name) const;
 
 	private:
-		ResourceId CreateSolidColorTexture(const std::string& cacheKey, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+		ResourceId CreateSolidColorTexture(const std::string& cacheKey, uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool isSRGB = true);
 
 		RenderingDevice*														m_renderingDevice;
 		std::unique_ptr<ResourceImporter>										m_importer;

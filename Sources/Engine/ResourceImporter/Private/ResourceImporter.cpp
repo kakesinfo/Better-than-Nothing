@@ -40,9 +40,9 @@ namespace BetterThanNothing
 		glslang_finalize_process();
 	}
 
-	ImportedTexture ResourceImporter::ImportTexture(const std::string& input, const uint32_t maxDimension) const
+	ImportedTexture ResourceImporter::ImportTexture(const std::string& input, const uint32_t maxDimension, const ETextureColorSpace colorSpace) const
 	{
-		return m_textureImporter->Import({input, maxDimension});
+		return m_textureImporter->Import({input, maxDimension, colorSpace});
 	}
 
 	ImportedModel ResourceImporter::ImportModel(const std::string& path, bool preTransform, const float lightIntensityScale) const

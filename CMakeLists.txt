@@ -27,6 +27,32 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(googletest)
 
 # ==================================================================================================
+# KTX-Software (libktx for KTX2 reading/writing + Basis Universal transcoding)
+# ==================================================================================================
+set(KTX_FEATURE_TOOLS OFF CACHE BOOL "Disable KTX CLI tools" FORCE)
+set(KTX_FEATURE_TESTS OFF CACHE BOOL "Disable KTX tests" FORCE)
+set(KTX_FEATURE_DOC OFF CACHE BOOL "Disable KTX documentation" FORCE)
+set(KTX_FEATURE_STATIC_LIBRARY ON CACHE BOOL "Build libktx as static library" FORCE)
+set(BASISU_SUPPORT_SSE OFF CACHE BOOL "Disable SSE in basisu for portability" FORCE)
+
+# Suppress clang warning about overriding -ffp-model with -ffp-contract in astc-encoder
+# This is a known issue with KTX-Software's bundled astc-encoder when building with clang
+set(CMAKE_CXX_FLAGS_SAVE "${CMAKE_CXX_FLAGS}")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-overriding-option")
+
+FetchContent_Declare(
+    ktx-software
+    GIT_REPOSITORY https://github.com/KhronosGroup/KTX-Software.git
+    GIT_TAG v4.3.2
+    GIT_SHALLOW TRUE
+    GIT_SUBMODULES_RECURSE FALSE
+)
+FetchContent_MakeAvailable(ktx-software)
+
+# Restore original flags
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
+
+# ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
 add_subdirectory("ThirdParty/sdl")
@@ -40,6 +66,7 @@ add_subdirectory("ThirdParty/imgui")
 add_subdirectory("ThirdParty/entt")
 add_subdirectory("ThirdParty/meshoptimizer")
 add_subdirectory("ThirdParty/tinygltf")
+add_subdirectory("ThirdParty/bc7enc")
 
 # ==================================================================================================
 # Engine Modules

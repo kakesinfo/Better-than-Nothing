@@ -104,6 +104,8 @@ namespace BetterThanNothing
 		D32_SFLOAT = 126,
 		D24_UNORM_S8_UINT = 129,
 		D32_SFLOAT_S8_UINT = 130,
+		BC7_UNORM = 145,	// VK_FORMAT_BC7_UNORM_BLOCK
+		BC7_SRGB = 146,		// VK_FORMAT_BC7_SRGB_BLOCK
 	};
 
 	enum class TextureUsageFlags : uint32_t

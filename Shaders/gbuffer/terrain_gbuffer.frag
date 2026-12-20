@@ -131,11 +131,12 @@ float ValueNoise(vec2 p) {
 }
 
 // Sharp near detail; only blends rotated far UV at distance to eliminate tiling without blurring grass blades
+// BC7_SRGB: hardware already decodes sRGB→linear, no manual pow() needed
 vec3 SampleTerrainAlbedo(sampler2D tex, vec2 uv, vec2 farUV, float farBlend) {
-    vec3 cNear = pow(texture(tex, uv).rgb, vec3(2.2));
+    vec3 cNear = texture(tex, uv).rgb;
     if (farBlend <= 0.005)
         return cNear;
-    vec3 cFar = pow(texture(tex, farUV).rgb, vec3(2.2));
+    vec3 cFar = texture(tex, farUV).rgb;
     return mix(cNear, cFar, farBlend);
 }
 

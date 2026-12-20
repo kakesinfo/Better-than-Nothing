@@ -104,23 +104,29 @@ namespace BetterThanNothing
 
 		ResourceManager* rm = scene->GetResourceManager();
 
-		std::vector<std::string> pathsToPreload;
-		pathsToPreload.reserve(m_config.layers.size() * 3u);
+		std::vector<std::string> pathsToPreloadSRGB;
+		std::vector<std::string> pathsToPreloadLinear;
+		pathsToPreloadSRGB.reserve(m_config.layers.size());
+		pathsToPreloadLinear.reserve(m_config.layers.size() * 2u);
 		for (size_t i = 0; i < m_config.layers.size(); ++i)
 		{
 			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
-			for (const std::string& p : {albedoPath, m_config.layers[i].normalPath, m_config.layers[i].roughnessPath})
+			if (!albedoPath.empty() && std::filesystem::exists(AssetPath::Resolve(albedoPath)))
+				pathsToPreloadSRGB.push_back(albedoPath);
+			for (const std::string& p : {m_config.layers[i].normalPath, m_config.layers[i].roughnessPath})
 			{
 				if (!p.empty() && std::filesystem::exists(AssetPath::Resolve(p)))
-					pathsToPreload.push_back(p);
+					pathsToPreloadLinear.push_back(p);
 			}
 		}
-		if (!pathsToPreload.empty())
-			rm->PreloadTexturesParallel(pathsToPreload, 1024);
+		if (!pathsToPreloadSRGB.empty())
+			rm->PreloadTexturesParallel(pathsToPreloadSRGB, 1024, true);  // sRGB color
+		if (!pathsToPreloadLinear.empty())
+			rm->PreloadTexturesParallel(pathsToPreloadLinear, 1024, false); // Linear data
 
-		auto loadOrDefault = [&](const std::string& path, const ResourceId fallback) -> ResourceId {
+		auto loadOrDefault = [&](const std::string& path, const ResourceId fallback, const bool isSRGB = true) -> ResourceId {
 			if (!path.empty() && std::filesystem::exists(AssetPath::Resolve(path)))
-				return rm->LoadTexture(path, 1024);
+				return rm->LoadTexture(path, 1024, isSRGB);
 			return fallback;
 		};
 
@@ -129,9 +135,9 @@ namespace BetterThanNothing
 		for (size_t i = 0; i < m_config.layers.size(); ++i)
 		{
 			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
-			matInfo.albedoTextures[i] = loadOrDefault(albedoPath, rm->GetDefaultTexture());
-			matInfo.normalTextures[i] = loadOrDefault(m_config.layers[i].normalPath, rm->GetDefaultNormalTexture());
-			matInfo.roughnessTextures[i] = loadOrDefault(m_config.layers[i].roughnessPath, rm->GetDefaultMetallicRoughnessTexture());
+			matInfo.albedoTextures[i] = loadOrDefault(albedoPath, rm->GetDefaultTexture(), true);	// sRGB
+			matInfo.normalTextures[i] = loadOrDefault(m_config.layers[i].normalPath, rm->GetDefaultNormalTexture(), false);	// Linear
+			matInfo.roughnessTextures[i] = loadOrDefault(m_config.layers[i].roughnessPath, rm->GetDefaultMetallicRoughnessTexture(), false);	// Linear
 		}
 
 		const ResourceId terrainMatId = rm->CreateTerrainMaterial(matInfo);

@@ -39,6 +39,7 @@ cmake-build-release/
 .build/
 .idea/
 .cache/
+Cache/
 .vscode/
 .assets/
 

@@ -18,6 +18,13 @@
 
 #pragma once
 
+// Undefine DEBUG macro that may be defined by external libraries (e.g. KTX-Software
+// exports -DDEBUG as a public compile definition). Our DEBUG constant below would
+// otherwise be expanded by the preprocessor and cause a syntax error.
+#ifdef DEBUG
+#undef DEBUG
+#endif
+
 #include <cstdint>
 #include <format>
 #include <mutex>
