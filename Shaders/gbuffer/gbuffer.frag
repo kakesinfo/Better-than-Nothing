@@ -78,8 +78,8 @@ void main() {
     if (material.alphaCutoff > 0.0 && alpha < material.alphaCutoff)
         discard;
 
-    // Convert sRGB diffuse texture to linear space
-    vec3 linearAlbedo = pow(texSample.rgb, vec3(2.2)) * material.baseColorFactor.rgb * inColor;
+    // BC7_SRGB: hardware already decodes sRGB→linear, no manual pow() needed
+    vec3 linearAlbedo = texSample.rgb * material.baseColorFactor.rgb * inColor;
 
     vec3 geomN = normalize(inWorldNormal);
     if (!gl_FrontFacing)

@@ -261,7 +261,8 @@ vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3
 
 void main() {
     vec4 textureColor = texture(texSampler, fragTexCoord);
-    vec3 albedo = pow(textureColor.rgb, vec3(2.2)) * material.baseColorFactor.rgb * fragColor;
+    // BC7_SRGB: hardware already decodes sRGB→linear, no manual pow() needed
+    vec3 albedo = textureColor.rgb * material.baseColorFactor.rgb * fragColor;
     float alpha = textureColor.a * material.baseColorFactor.a;
 
     vec4 mrSample = texture(metallicRoughnessSampler, fragTexCoord);
