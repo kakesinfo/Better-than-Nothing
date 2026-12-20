@@ -53,6 +53,12 @@ namespace BetterThanNothing
 		BC7 =		1,	// BC7 compressed (4x4 pixel blocks, 16 bytes per block)
 	};
 
+	enum class ETextureColorSpace : uint8_t
+	{
+		SRGB =		0,	// Color textures (albedo, emissive) - gamma-corrected
+		Linear =	1,	// Data textures (normal, roughness, metallic, AO) - raw values
+	};
+
 	struct ImportedTexture
 	{
 		std::string				   name;

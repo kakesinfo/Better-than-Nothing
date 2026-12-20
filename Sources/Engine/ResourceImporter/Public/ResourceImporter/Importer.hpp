@@ -50,12 +50,6 @@ namespace BetterThanNothing
 		float		lightIntensityScale = 1.0f;
 	};
 
-		enum class ETextureColorSpace : uint8_t
-		{
-			SRGB =		0,	// Color textures (albedo, emissive) - gamma-corrected
-			Linear =	1,	// Data textures (normal, roughness, metallic, AO) - raw values
-		};
-
 		struct TextureImportInfo
 		{
 			std::string			path;
