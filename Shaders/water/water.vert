@@ -6,6 +6,10 @@
 // - Shoreline attenuation from vertex-color depth hint
 // - Flow map direction from vertex color.yz (baked from terrain slope)
 // - Wave crest factor output
+//
+// FFT ocean spectra are intentionally out of scope at the current lake scale:
+// 256 m terrain, four 16-28 m basins, fixed 2.6-11.5 m wave trains, and no
+// ocean-scale grid/LOD or spectrum resources. Revisit only if those are added.
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
