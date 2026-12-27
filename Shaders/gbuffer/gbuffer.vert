@@ -38,6 +38,12 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float _pad2;
 } globalUniforms;
 
+layout(set = 0, binding = 1) uniform WaterClipBuffer {
+    vec4 plane;
+    vec4 params;
+} waterClip;
+out float gl_ClipDistance[1];
+
 layout(push_constant) uniform PushConstants {
     mat4 model;
     mat4 prevModel;
@@ -60,6 +66,7 @@ void main() {
     vec4 prevWorldPos = push.prevModel * vec4(inPosition, 1.0);
 
     gl_Position = globalUniforms.viewProj * worldPos;
+    gl_ClipDistance[0] = waterClip.params.x > 0.5 ? dot(waterClip.plane, worldPos) : 1.0;
 
     outWorldPos = worldPos.xyz;
     outColor = inColor;

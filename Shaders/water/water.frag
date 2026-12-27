@@ -91,6 +91,11 @@ layout(set = 1, binding = 2) uniform sampler2D transmittanceLUT;
 layout(set = 1, binding = 3) uniform sampler2D irradianceLUT;
 layout(set = 1, binding = 4) uniform sampler2D prefilteredEnvLUT;
 layout(set = 1, binding = 5) uniform sampler2D brdfLUT;
+layout(set = 1, binding = 6) uniform sampler2D planarReflectionTex;
+layout(set = 1, binding = 7) uniform WaterViewBuffer {
+    mat4 reflectionViewProj;
+    vec4 params; // x = reflection strength, y = refraction strength, zw = target size
+} waterView;
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 1) in vec3 inWaveNormal;
@@ -347,6 +352,41 @@ vec4 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
     return vec4(0.0);
 }
 
+// Projective planar reflection from the mirrored half-res target. Returns
+// vec4(color, blendMask); a zero mask preserves the environment/SSR fallback.
+vec4 SamplePlanarReflection(vec3 worldPos, vec3 N, float roughness) {
+    float strength = clamp(waterView.params.x, 0.0, 1.0);
+    if (strength <= 0.001)
+        return vec4(0.0);
+
+    vec4 clipPos = waterView.reflectionViewProj * vec4(worldPos, 1.0);
+    if (clipPos.w <= 0.0)
+        return vec4(0.0);
+
+    vec2 uv = clipPos.xy / clipPos.w * 0.5 + 0.5;
+    vec2 edge = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv);
+    float edgeFade = edge.x * edge.y;
+    if (edgeFade <= 0.001)
+        return vec4(0.0);
+
+    // Normal-driven distortion is strongest nearby and settles with distance,
+    // avoiding a swimming mirror image at the horizon.
+    uv += N.xz * (0.028 / max(1.0, clipPos.w * 0.08));
+    uv = clamp(uv, vec2(0.001), vec2(0.999));
+
+    vec2 texel = 1.0 / max(waterView.params.zw, vec2(1.0));
+    float radius = 0.5 + roughness * 5.0;
+    vec2 dx = vec2(texel.x * radius, 0.0);
+    vec2 dy = vec2(0.0, texel.y * radius);
+    vec3 color = textureLod(planarReflectionTex, uv, 0.0).rgb * 0.40;
+    color += textureLod(planarReflectionTex, uv + dx, 0.0).rgb * 0.15;
+    color += textureLod(planarReflectionTex, uv - dx, 0.0).rgb * 0.15;
+    color += textureLod(planarReflectionTex, uv + dy, 0.0).rgb * 0.15;
+    color += textureLod(planarReflectionTex, uv - dy, 0.0).rgb * 0.15;
+    color *= 1.0 / max(globalUniforms.cameraExposure, 1e-8);
+    return vec4(max(color, vec3(0.0)), edgeFade * strength);
+}
+
 // ---------------------------------------------------------------------------
 // BRDF functions
 // ---------------------------------------------------------------------------
@@ -568,6 +608,11 @@ void main() {
     // shaded by the dedicated full-screen pass).
     R.y = max(R.y, 0.02); // Keep reflection above horizon
     vec3 envReflectionNits = SamplePrefilteredEnv(R, waterRoughness) * globalUniforms.irradianceIntensity;
+
+    // Planar reflection is the primary still-water reflection. SSR remains a
+    // fallback for off-screen geometry and for pixels outside the mirrored view.
+    vec4 planarReflection = SamplePlanarReflection(inWorldPos, N, waterRoughness);
+    envReflectionNits = mix(envReflectionNits, planarReflection.rgb, clamp(planarReflection.a, 0.0, 1.0));
 
     // Screen-space reflections
     if (globalUniforms.waterSSRStrength > 0.001) {

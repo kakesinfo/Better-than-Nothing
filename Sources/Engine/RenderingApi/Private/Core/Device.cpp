@@ -144,6 +144,7 @@ namespace BetterThanNothing::RenderingApi
 		deviceFeatures.samplerAnisotropy = VK_TRUE;
 		deviceFeatures.sampleRateShading = VK_TRUE; // Enable sample shading for better quality MSAA
 		deviceFeatures.shaderStorageImageExtendedFormats = VK_TRUE;
+		deviceFeatures.shaderClipDistance = VK_TRUE; // Offscreen water reflection/refraction clip planes
 
 		VkPhysicalDeviceShaderFloat16Int8Features float16Features{};
 		float16Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
@@ -458,7 +459,8 @@ namespace BetterThanNothing::RenderingApi
 
 		return queueFamiliesSupported && extensionsSupported && swapchainSupported &&
 			supportedFeatures2.features.samplerAnisotropy && supportedFeatures2.features.sampleRateShading &&
-			supportedFeatures2.features.shaderStorageImageExtendedFormats && float16Features.shaderFloat16 &&
+			supportedFeatures2.features.shaderStorageImageExtendedFormats && supportedFeatures2.features.shaderClipDistance &&
+			float16Features.shaderFloat16 &&
 			dynamicRenderingFeatures.dynamicRendering && sync2Features.synchronization2 && subgroupsSupported;
 	}
 

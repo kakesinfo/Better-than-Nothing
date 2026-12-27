@@ -54,6 +54,12 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float deltaTime;
 } globalUniforms;
 
+layout(set = 0, binding = 1) uniform WaterClipBuffer {
+    vec4 plane;
+    vec4 params;
+} waterClip;
+out float gl_ClipDistance[1];
+
 layout(push_constant) uniform PushConstants {
     mat4 model;
     mat4 prevModel;
@@ -118,6 +124,7 @@ void main() {
     vec3 windTiltedNormal = normalize(baseNormal + vec3(currWind.x * 0.85, 0.0, currWind.z * 0.85));
 
     gl_Position = globalUniforms.viewProj * vec4(currWorldPos, 1.0);
+    gl_ClipDistance[0] = waterClip.params.x > 0.5 ? dot(waterClip.plane, vec4(currWorldPos, 1.0)) : 1.0;
 
     outWorldPos = currWorldPos;
     outColor = inColor;

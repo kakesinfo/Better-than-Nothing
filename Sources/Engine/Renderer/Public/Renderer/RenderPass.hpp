@@ -58,6 +58,28 @@ namespace BetterThanNothing
 		Handle filterDescriptorSets[3]{}; // One set per A-Trous step (1, 2, 4)
 	};
 
+	// Independent G-Buffer/HDR set used by planar reflection and, later, the
+	// refraction target. Offscreen passes must not overwrite the main targets:
+	// the main deferred pass still has to run after the reflection pass.
+	struct WaterOffscreenTargets
+	{
+		Handle color{};
+		Handle depth{};
+		Handle gbufferAlbedo{};
+		Handle gbufferNormal{};
+		Handle gbufferMaterial{};
+		Handle gbufferMotion{};
+		Handle gbufferEmissive{};
+		uint32_t width = 0;
+		uint32_t height = 0;
+
+		[[nodiscard]] bool IsValid() const noexcept
+		{
+			return color.IsValid() && depth.IsValid() && gbufferAlbedo.IsValid() && gbufferNormal.IsValid() &&
+				gbufferMaterial.IsValid() && gbufferMotion.IsValid() && gbufferEmissive.IsValid() && width > 0 && height > 0;
+		}
+	};
+
 	struct RenderPassContext
 	{
 		RenderingDevice* renderingDevice = nullptr;
@@ -84,6 +106,17 @@ namespace BetterThanNothing
 		Handle hdrColor{};
 		Handle waterSceneColorCopy{};
 		Handle waterDepthCopy{};
+		WaterOffscreenTargets waterReflectionTargets{};
+		Handle waterReflectionGlobalDescriptorSet{};
+		Handle waterReflectionDeferredDescriptorSet{};
+		Handle waterReflectionSkyDescriptorSet{};
+		Matrix4 waterReflectionViewProj = Matrix4::Identity;
+		Matrix4 waterReflectionProjection = Matrix4::Identity;
+		Matrix4 waterReflectionInverseProjection = Matrix4::Identity;
+		Matrix4 waterReflectionInverseViewProj = Matrix4::Identity;
+		Vector3 waterReflectionCameraPosition{};
+		DrawStream* waterReflectionStream = nullptr;
+		bool waterReflectionEnabled = false;
 		Handle taaHistoryRead{};
 		Handle taaResolved{};
 		FfxShadowDenoiserResources rtShadowDenoiser{};
@@ -137,6 +170,9 @@ namespace BetterThanNothing
 		Vector3 cameraPosition{};
 		Vector3 lightDirection{0.0f, -1.0f, 0.0f};
 		bool	resetShadowHistory = false;
+		// Offscreen water views reuse the already-built atmosphere LUTs. Only
+		// the main camera may dirty/rebuild those shared resources.
+		bool	skipAtmosphereLutUpdates = false;
 
 		DrawStream* opaqueStream = nullptr;
 		DrawStream* transparentStream = nullptr;

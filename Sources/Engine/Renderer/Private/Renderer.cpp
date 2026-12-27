@@ -32,6 +32,7 @@
 #include "Passes/ScreenSpaceShadowPass.hpp"
 #include "Passes/SkyAtmospherePass.hpp"
 #include "Passes/WaterPass.hpp"
+#include "Passes/WaterReflectionPass.hpp"
 
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
@@ -83,8 +84,14 @@ namespace BetterThanNothing
 		m_tlasScratchBuffers.resize(maxFrames);
 		m_tlasInstanceBuffers.resize(maxFrames);
 
-		// Set 0: Global per-frame uniforms (camera + directional light + counts)
-		m_renderingDevice->CreateDescriptorSetLayout("GlobalUniforms", DescriptorType::UniformBuffer, ShaderStageFlags::Vertex | ShaderStageFlags::Fragment | ShaderStageFlags::Compute);
+		// Set 0: Global per-frame uniforms (camera + directional light + counts).
+		// Binding 1 is a tiny per-view clip plane for offscreen water targets;
+		// keeping it separate preserves the established GlobalUniformData layout.
+		const std::array<DescriptorBindingDesc, 2> globalBindings = {{
+			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment | ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Vertex},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("GlobalUniforms", globalBindings);
 
 		// Set 1: Material textures + UBO (0 = albedo, 1 = normal, 2 = metallicRoughness,
 		// 3 = occlusion/AO, 4 = MaterialUniformData)
@@ -597,14 +604,18 @@ namespace BetterThanNothing
 		});
 		m_resourceManager->CreateComputePipeline("Sky::Render", m_resourceManager->LoadShader("Shaders/sky/sky_render.comp"), "Sky::Render");
 
-		// Animated Water Surface (matching test/full-pass: 0=depth, 1=sceneColor, 2=transmittance, 3=irradiance, 4=prefilteredEnv, 5=brdf)
-		const std::array<DescriptorBindingDesc, 6> waterBindings = {{
+		// Animated Water Surface: 0=depth, 1=sceneColor, 2=transmittance,
+		// 3=irradiance, 4=prefilteredEnv, 5=brdf, 6=planar reflection,
+		// 7=per-frame water view data (reflection matrix + strengths).
+		const std::array<DescriptorBindingDesc, 8> waterBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 4, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 5, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 6, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 7, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Water::Surface", waterBindings);
 		m_renderingDevice->CreatePipelineLayout("Water::Surface", [&](PipelineLayoutBlueprint* blueprint) {
@@ -685,6 +696,7 @@ namespace BetterThanNothing
 		m_opaqueDrawStream = std::make_unique<DrawStream>();
 		m_transparentDrawStream = std::make_unique<DrawStream>();
 		m_waterDrawStream = std::make_unique<DrawStream>();
+		m_waterReflectionDrawStream = std::make_unique<DrawStream>();
 
 		CreateGlobalUniformBuffers();
 		CreateGlobalUniformDescriptorSets();
@@ -698,6 +710,7 @@ namespace BetterThanNothing
 		AddPass(std::make_unique<ScreenSpaceShadowPass>());
 		AddPass(std::make_unique<AOPass>());
 		AddPass(std::make_unique<SkyAtmospherePass>());
+		AddPass(std::make_unique<WaterReflectionPass>());
 		AddPass(std::make_unique<DeferredLightingPass>());
 		AddPass(std::make_unique<WaterPass>());
 		AddPass(std::make_unique<ForwardTransparentPass>());
@@ -753,6 +766,29 @@ namespace BetterThanNothing
 			if (handle.IsValid())
 				m_renderingDevice->DestroyBuffer(handle);
 		}
+		for (const Handle& handle : m_waterReflectionGlobalDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_waterReflectionUniformBuffers)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyBuffer(handle);
+		}
+		for (const auto& clipBuffers : m_waterClipBuffers)
+		{
+			for (const Handle& handle : clipBuffers)
+			{
+				if (handle.IsValid())
+					m_renderingDevice->DestroyBuffer(handle);
+			}
+		}
+		for (const Handle& handle : m_waterViewBuffers)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyBuffer(handle);
+		}
 		for (const Handle& handle : m_pointLightDescriptorSets)
 		{
 			if (handle.IsValid())
@@ -764,6 +800,16 @@ namespace BetterThanNothing
 				m_renderingDevice->DestroyBuffer(handle);
 		}
 		for (const Handle& handle : m_deferredDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_waterReflectionDeferredDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_waterReflectionSkyDescriptorSets)
 		{
 			if (handle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(handle);
@@ -1020,7 +1066,7 @@ namespace BetterThanNothing
 	void Renderer::EnsureRenderTargets()
 	{
 		const uint64_t currentGen = m_renderingDevice->GetSwapChainGeneration();
-		if (currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid())
+		if (currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid() && m_waterReflectionTargets.IsValid())
 			return;
 
 		DestroyRenderTargets();
@@ -1056,6 +1102,33 @@ namespace BetterThanNothing
 		m_hdrColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
 		m_waterSceneColorCopy = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_waterDepthCopy = createTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
+
+		// Planar reflection uses an independent half-resolution G-Buffer/HDR set.
+		// The main targets remain untouched while the mirrored view is rendered.
+		const uint32_t waterWidth = std::max(1u, width / 2u);
+		const uint32_t waterHeight = std::max(1u, height / 2u);
+		auto createWaterTarget = [&](const TextureFormat format, const TextureUsageFlags usage) -> Handle {
+			TextureCreateInfo desc{};
+			desc.width = waterWidth;
+			desc.height = waterHeight;
+			desc.format = format;
+			desc.usage = usage;
+			desc.useMsaa = false;
+			desc.dedicated = true;
+			desc.mipLevels = 1;
+			return m_renderingDevice->CreateTexture(desc);
+		};
+		auto& reflectionTargets = m_waterReflectionTargets;
+		reflectionTargets.width = waterWidth;
+		reflectionTargets.height = waterHeight;
+		reflectionTargets.depth = createWaterTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::DepthStencilAttachment | TextureUsageFlags::Sampled);
+		reflectionTargets.gbufferAlbedo = createWaterTarget(TextureFormat::R8G8B8A8_UNORM, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
+		reflectionTargets.gbufferNormal = createWaterTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
+		reflectionTargets.gbufferMaterial = createWaterTarget(TextureFormat::R8G8B8A8_UNORM, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
+		reflectionTargets.gbufferMotion = createWaterTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+		reflectionTargets.gbufferEmissive = createWaterTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
+		reflectionTargets.color = createWaterTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
+
 		m_taaHistory[0] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_taaHistory[1] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_rcasResolved = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
@@ -1136,6 +1209,45 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_irradianceLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
+		}
+
+		if (m_waterReflectionDeferredDescriptorSets.size() != frameCount)
+		{
+			m_waterReflectionDeferredDescriptorSets.resize(frameCount);
+			m_waterReflectionSkyDescriptorSets.resize(frameCount);
+			for (uint32_t i = 0; i < frameCount; ++i)
+			{
+				m_waterReflectionDeferredDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("DeferredLighting");
+				m_waterReflectionSkyDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Sky::Render");
+			}
+		}
+		for (uint32_t i = 0; i < frameCount; ++i)
+		{
+			const Handle set = m_waterReflectionDeferredDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, reflectionTargets.gbufferAlbedo, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, reflectionTargets.gbufferNormal, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, reflectionTargets.gbufferMaterial, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, reflectionTargets.gbufferMotion, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, reflectionTargets.depth, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 5, m_pointLightBuffer[i], MAX_LIGHT_CAPACITY * sizeof(LightData));
+			m_renderingDevice->UpdateDescriptorStorageImage(set, 6, reflectionTargets.color);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 7, m_rtShadowDenoiser.output, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 8, m_sssOutput, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 9, m_aoDenoised, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 10, m_transmittanceLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_irradianceLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, reflectionTargets.gbufferEmissive, m_computeNearestSampler);
+
+			const Handle skySet = m_waterReflectionSkyDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 0, reflectionTargets.depth, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 1, m_skyViewLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 2, m_transmittanceLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(skySet, 3, reflectionTargets.color);
+			m_renderingDevice->UpdateDescriptorStorageImage(skySet, 4, reflectionTargets.gbufferMotion);
 		}
 
 		// Forward passes consume the same per-tile light lists through the PointLights
@@ -1385,6 +1497,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, m_irradianceLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 5, m_brdfLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 6, reflectionTargets.color, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorUniformBuffer(set, 7, m_waterViewBuffers[i], sizeof(WaterViewData));
 		}
 
 		m_lastSwapChainGeneration = currentGen;
@@ -1415,6 +1529,18 @@ namespace BetterThanNothing
 		destroyIfValid(m_taaHistory[0]);
 		destroyIfValid(m_taaHistory[1]);
 		destroyIfValid(m_rcasResolved);
+
+		auto destroyWaterTargets = [&](WaterOffscreenTargets& targets) {
+			destroyIfValid(targets.color);
+			destroyIfValid(targets.depth);
+			destroyIfValid(targets.gbufferAlbedo);
+			destroyIfValid(targets.gbufferNormal);
+			destroyIfValid(targets.gbufferMaterial);
+			destroyIfValid(targets.gbufferMotion);
+			destroyIfValid(targets.gbufferEmissive);
+			targets = {};
+		};
+		destroyWaterTargets(m_waterReflectionTargets);
 
 		auto destroyBufferIfValid = [&](Handle& handle) {
 			if (handle.IsValid())
@@ -1495,6 +1621,17 @@ namespace BetterThanNothing
 		ctx.hdrColor = m_hdrColor;
 		ctx.waterSceneColorCopy = m_waterSceneColorCopy;
 		ctx.waterDepthCopy = m_waterDepthCopy;
+		ctx.waterReflectionTargets = m_waterReflectionTargets;
+		ctx.waterReflectionGlobalDescriptorSet = m_waterReflectionGlobalDescriptorSets.size() > frameIndex ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
+		ctx.waterReflectionDeferredDescriptorSet = m_waterReflectionDeferredDescriptorSets.size() > frameIndex ? m_waterReflectionDeferredDescriptorSets[frameIndex] : Handle{};
+		ctx.waterReflectionSkyDescriptorSet = m_waterReflectionSkyDescriptorSets.size() > frameIndex ? m_waterReflectionSkyDescriptorSets[frameIndex] : Handle{};
+		ctx.waterReflectionViewProj = m_waterReflectionViewProj;
+		ctx.waterReflectionProjection = m_waterReflectionProjection;
+		ctx.waterReflectionInverseProjection = m_waterReflectionInverseProjection;
+		ctx.waterReflectionInverseViewProj = m_waterReflectionInverseViewProj;
+		ctx.waterReflectionCameraPosition = m_waterReflectionCameraPosition;
+		ctx.waterReflectionStream = m_waterReflectionDrawStream.get();
+		ctx.waterReflectionEnabled = m_waterReflectionEnabled;
 		ctx.taaHistoryRead = m_taaHistory[readIdx];
 		ctx.taaResolved = m_taaHistory[writeIdx];
 		ctx.rtShadowDenoiser = m_rtShadowDenoiser;
@@ -1805,6 +1942,65 @@ namespace BetterThanNothing
 		globalUniform->cloudSpeed = settings.cloudSpeed;
 		globalUniform->cloudShadowStrength = settings.cloudShadowStrength;
 
+		// Main view never clips geometry. Offscreen water views use independent
+		// clip UBOs because all passes are recorded before the frame is submitted.
+		*GetWaterClipBuffer(0, frameIndex) = WaterClipData{};
+		*GetWaterClipBuffer(1, frameIndex) = WaterClipData{};
+
+		m_waterReflectionEnabled = settings.enableWaterPlanarReflection && camera->GetPosition().GetY() > settings.waterLevel &&
+			m_waterReflectionTargets.IsValid() && m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
+		Frustum waterReflectionFrustum = Frustum::FromViewProjection(unjitteredViewProj);
+		WaterViewData waterView{};
+		if (m_waterReflectionEnabled)
+		{
+			// Reflect the world across y=waterLevel, then mirror the camera view.
+			// The mirrored view reverses winding; flipping clip X restores it.
+			// Water sampling uses this exact same matrix, so the flip only changes
+			// the target parametrization and not the reflected result.
+			const Matrix4 reflectWorld = WaterReflectionPass::ReflectWorld(settings.waterLevel);
+			const Matrix4 reflectedView = WaterReflectionPass::MakeReflectedView(viewMatrix, settings.waterLevel);
+			m_waterReflectionProjection = WaterReflectionPass::MakeReflectionProjection(projMatrix);
+			m_waterReflectionViewProj = m_waterReflectionProjection * reflectedView;
+			m_waterReflectionInverseProjection = m_waterReflectionProjection.Inverted();
+			m_waterReflectionInverseViewProj = m_waterReflectionViewProj.Inverted();
+			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera->GetPosition(), settings.waterLevel);
+			waterReflectionFrustum = Frustum::FromViewProjection(projMatrix * reflectedView);
+
+			const auto reflectionUniform = GetWaterReflectionUniformBuffer(frameIndex);
+			*reflectionUniform = *globalUniform;
+			reflectionUniform->view = reflectedView;
+			reflectionUniform->projection = m_waterReflectionProjection;
+			reflectionUniform->viewProj = m_waterReflectionViewProj;
+			reflectionUniform->invViewProj = m_waterReflectionInverseViewProj;
+			reflectionUniform->unjitteredViewProj = m_waterReflectionViewProj;
+			reflectionUniform->prevUnjitteredViewProj = m_waterReflectionViewProj;
+			reflectionUniform->cameraPosition = m_waterReflectionCameraPosition;
+			reflectionUniform->screenWidth = m_waterReflectionTargets.width;
+			reflectionUniform->screenHeight = m_waterReflectionTargets.height;
+			reflectionUniform->tileCountX = (m_waterReflectionTargets.width + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
+			reflectionUniform->tileCountY = (m_waterReflectionTargets.height + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
+			reflectionUniform->debugView = static_cast<uint32_t>(EDebugViewMode::Final);
+			reflectionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled |
+				GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled |
+				GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved |
+				GlobalRenderFlags::BloomEnabled);
+
+			*GetWaterClipBuffer(1, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, true);
+
+			waterView.reflectionViewProj = m_waterReflectionViewProj;
+			waterView.params = Vector4(settings.waterPlanarReflectionStrength, 0.0f,
+				static_cast<float>(m_waterReflectionTargets.width), static_cast<float>(m_waterReflectionTargets.height));
+		}
+		else
+		{
+			m_waterReflectionViewProj = Matrix4::Identity;
+			m_waterReflectionProjection = Matrix4::Identity;
+			m_waterReflectionInverseProjection = Matrix4::Identity;
+			m_waterReflectionInverseViewProj = Matrix4::Identity;
+			m_waterReflectionCameraPosition = camera->GetPosition();
+		}
+		*GetWaterViewBuffer(frameIndex) = waterView;
+
 		m_lightDirection = dirLightDirection;
 		m_prevUnjitteredViewProj = unjitteredViewProj;
 		++m_frameIndex;
@@ -1816,8 +2012,10 @@ namespace BetterThanNothing
 		m_opaqueDrawStream->Reset(estimatedCount);
 		m_transparentDrawStream->Reset(estimatedCount / 4);
 		m_waterDrawStream->Reset(estimatedCount / 8);
+		m_waterReflectionDrawStream->Reset(estimatedCount);
 
 		const Handle  globalSetHandle = m_globalDescriptorSets[frameIndex];
+		const Handle  reflectionGlobalSetHandle = m_waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
 		const Handle  pointLightSetHandle = m_pointLightDescriptorSets[frameIndex];
 		const Vector3 cameraPos = camera->GetPosition();
 
@@ -1830,8 +2028,12 @@ namespace BetterThanNothing
 			if (!meshData)
 				continue;
 
-			// Frustum culling against mesh world-space AABB
-			if (!frustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix))
+			// Cull the main and mirrored views independently: geometry behind the
+			// main camera can still be visible in a lake reflection.
+			const bool inMainView = frustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
+			const bool inReflectionView = m_waterReflectionEnabled &&
+				waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
+			if (!inMainView && !inReflectionView)
 			{
 				Metrics::AddCulledDrawCall();
 				continue;
@@ -1851,7 +2053,8 @@ namespace BetterThanNothing
 				packet.descriptorSetCount = 2;
 				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
-				m_waterDrawStream->Draw(packet);
+				if (inMainView)
+					m_waterDrawStream->Draw(packet);
 				continue;
 			}
 
@@ -1870,7 +2073,15 @@ namespace BetterThanNothing
 				packet.descriptorSetCount = 1;
 				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
-				m_opaqueDrawStream->Draw(packet);
+				if (inMainView)
+					m_opaqueDrawStream->Draw(packet);
+				if (inReflectionView)
+				{
+					DrawPacket reflectionPacket = packet;
+					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
+					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
+					m_waterReflectionDrawStream->Draw(reflectionPacket);
+				}
 				continue;
 			}
 
@@ -1918,11 +2129,26 @@ namespace BetterThanNothing
 			packet.sortBackToFront = isTransparent;
 
 			if (isTransparent)
-				m_transparentDrawStream->Draw(packet);
+			{
+				if (inMainView)
+					m_transparentDrawStream->Draw(packet);
+			}
 			else
-				m_opaqueDrawStream->Draw(packet);
+			{
+				if (inMainView)
+					m_opaqueDrawStream->Draw(packet);
+				if (inReflectionView)
+				{
+					DrawPacket reflectionPacket = packet;
+					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
+					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
+					reflectionPacket.sortBackToFront = false;
+					m_waterReflectionDrawStream->Draw(reflectionPacket);
+				}
+			}
 
-			Metrics::AddDrawCall(meshData->vertexCount);
+			if (inMainView)
+				Metrics::AddDrawCall(meshData->vertexCount);
 		}
 	}
 
@@ -2053,8 +2279,24 @@ namespace BetterThanNothing
 		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
 
 		m_globalUniformBuffer.resize(frameCount);
+		m_waterReflectionUniformBuffers.resize(frameCount);
+		m_waterViewBuffers.resize(frameCount);
+		for (auto& clipBuffers : m_waterClipBuffers)
+			clipBuffers.resize(frameCount);
+
 		for (uint32_t i = 0; i < frameCount; i++)
+		{
 			m_globalUniformBuffer[i] = m_renderingDevice->CreateUniformBuffer(sizeof(GlobalUniformData));
+			m_waterReflectionUniformBuffers[i] = m_renderingDevice->CreateUniformBuffer(sizeof(GlobalUniformData));
+			m_waterViewBuffers[i] = m_renderingDevice->CreateUniformBuffer(sizeof(WaterViewData));
+			*GetWaterViewBuffer(i) = WaterViewData{};
+
+			for (uint32_t view = 0; view < static_cast<uint32_t>(m_waterClipBuffers.size()); ++view)
+			{
+				m_waterClipBuffers[view][i] = m_renderingDevice->CreateUniformBuffer(sizeof(WaterClipData));
+				*GetWaterClipBuffer(view, i) = WaterClipData{};
+			}
+		}
 	}
 
 	void Renderer::CreateGlobalUniformDescriptorSets()
@@ -2062,12 +2304,16 @@ namespace BetterThanNothing
 		const auto frameCount = m_renderingDevice->GetMaxFramesInFlight();
 
 		m_globalDescriptorSets.resize(frameCount);
+		m_waterReflectionGlobalDescriptorSets.resize(frameCount);
 		for (size_t i = 0; i < frameCount; i++)
 		{
-			const auto	   handle = m_globalUniformBuffer.at(i);
 			constexpr auto size = sizeof(GlobalUniformData);
+			m_globalDescriptorSets[i] = m_renderingDevice->CreateUniformBufferDescriptorSet(m_globalUniformBuffer.at(i), size, "GlobalUniforms");
+			m_renderingDevice->UpdateDescriptorUniformBuffer(m_globalDescriptorSets[i], 1, m_waterClipBuffers[0][i], sizeof(WaterClipData));
 
-			m_globalDescriptorSets[i] = m_renderingDevice->CreateUniformBufferDescriptorSet(handle, size, "GlobalUniforms");
+			m_waterReflectionGlobalDescriptorSets[i] =
+				m_renderingDevice->CreateUniformBufferDescriptorSet(m_waterReflectionUniformBuffers.at(i), size, "GlobalUniforms");
+			m_renderingDevice->UpdateDescriptorUniformBuffer(m_waterReflectionGlobalDescriptorSets[i], 1, m_waterClipBuffers[1][i], sizeof(WaterClipData));
 		}
 
 		Logger::Log<SUCCESS>("Vulkan global descriptor sets: ok (count: {})", m_globalDescriptorSets.size());
@@ -2077,6 +2323,21 @@ namespace BetterThanNothing
 	{
 		const auto handle = m_globalUniformBuffer.at(frameIndex);
 		return static_cast<GlobalUniformData*>(m_renderingDevice->GetBufferData(handle));
+	}
+
+	auto Renderer::GetWaterReflectionUniformBuffer(const uint32_t frameIndex) const -> GlobalUniformData*
+	{
+		return static_cast<GlobalUniformData*>(m_renderingDevice->GetBufferData(m_waterReflectionUniformBuffers.at(frameIndex)));
+	}
+
+	auto Renderer::GetWaterClipBuffer(const uint32_t viewIndex, const uint32_t frameIndex) const -> WaterClipData*
+	{
+		return static_cast<WaterClipData*>(m_renderingDevice->GetBufferData(m_waterClipBuffers.at(viewIndex).at(frameIndex)));
+	}
+
+	auto Renderer::GetWaterViewBuffer(const uint32_t frameIndex) const -> WaterViewData*
+	{
+		return static_cast<WaterViewData*>(m_renderingDevice->GetBufferData(m_waterViewBuffers.at(frameIndex)));
 	}
 
 	void Renderer::CreateBloomTargets(const uint32_t width, const uint32_t height)

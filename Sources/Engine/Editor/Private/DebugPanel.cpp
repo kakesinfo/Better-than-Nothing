@@ -296,6 +296,9 @@ namespace BetterThanNothing
 				ImGui::SliderFloat("Specular AA", &settings.waterSpecularAAStrength, 0.0f, 3.0f, "%.2f");
 				ImGui::SliderFloat("Murkiness", &settings.waterMurkiness, 0.0f, 1.0f, "%.2f");
 				ImGui::SliderFloat("Wind Speed", &settings.waterWindSpeed, 0.0f, 15.0f, "%.1f m/s");
+				ImGui::Checkbox("Planar Reflection", &settings.enableWaterPlanarReflection);
+				if (settings.enableWaterPlanarReflection)
+					ImGui::SliderFloat("Planar Reflection Strength", &settings.waterPlanarReflectionStrength, 0.0f, 1.0f, "%.2f");
 
 				ImGui::EndTabItem();
 			}

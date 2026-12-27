@@ -123,6 +123,8 @@ namespace BetterThanNothing
 		float waterSpecularAAStrength = 1.0f;
 		float waterMurkiness = 0.0f;
 		float waterWindSpeed = 0.5f;
+		bool  enableWaterPlanarReflection = true;
+		float waterPlanarReflectionStrength = 1.0f;
 
 		int targetFps = 0;
 		int sssDebugMode = 0;

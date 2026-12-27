@@ -68,17 +68,20 @@ namespace BetterThanNothing
 		const auto&		 settings = RenderSettings::Get();
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
 
-		EvaluateDirtyFlags(
-			m_dirtyState,
-			ctx.lightDirection,
-			settings.skyLuminanceNits,
-			settings.atmosphereAltitudeKm,
-			settings.atmosphereMieAnisotropy,
-			settings.atmosphereMultiScatteringFactor,
-			settings.atmosphereDensityScale
-		);
+		if (!ctx.skipAtmosphereLutUpdates)
+		{
+			EvaluateDirtyFlags(
+				m_dirtyState,
+				ctx.lightDirection,
+				settings.skyLuminanceNits,
+				settings.atmosphereAltitudeKm,
+				settings.atmosphereMieAnisotropy,
+				settings.atmosphereMultiScatteringFactor,
+				settings.atmosphereDensityScale
+			);
+		}
 
-		if (m_dirtyState.brdfLutDirty && ctx.brdfLUT.IsValid())
+		if (!ctx.skipAtmosphereLutUpdates && m_dirtyState.brdfLutDirty && ctx.brdfLUT.IsValid())
 		{
 			renderingDevice->TransitionTexture(ctx.brdfLUT, ImageLayout::General);
 			const PipelineResourceCache* pipeline = ctx.resourceManager->GetPipelineData("Sky::BrdfLUT");
@@ -91,7 +94,7 @@ namespace BetterThanNothing
 			m_dirtyState.brdfLutDirty = false;
 		}
 
-		if (m_dirtyState.atmosphereStaticLutsDirty && ctx.transmittanceLUT.IsValid() && ctx.multiScatteringLUT.IsValid())
+		if (!ctx.skipAtmosphereLutUpdates && m_dirtyState.atmosphereStaticLutsDirty && ctx.transmittanceLUT.IsValid() && ctx.multiScatteringLUT.IsValid())
 		{
 			renderingDevice->TransitionTexture(ctx.transmittanceLUT, ImageLayout::General);
 			const PipelineResourceCache* transPipe = ctx.resourceManager->GetPipelineData("Sky::TransmittanceLUT");
@@ -114,7 +117,7 @@ namespace BetterThanNothing
 			m_dirtyState.atmosphereStaticLutsDirty = false;
 		}
 
-		if (m_dirtyState.skyIblLutsDirty && ctx.skyViewLUT.IsValid() && ctx.irradianceLUT.IsValid() && ctx.prefilteredEnvLUT.IsValid())
+		if (!ctx.skipAtmosphereLutUpdates && m_dirtyState.skyIblLutsDirty && ctx.skyViewLUT.IsValid() && ctx.irradianceLUT.IsValid() && ctx.prefilteredEnvLUT.IsValid())
 		{
 			renderingDevice->TransitionTexture(ctx.skyViewLUT, ImageLayout::General);
 			const PipelineResourceCache* skyViewPipe = ctx.resourceManager->GetPipelineData("Sky::SkyViewLUT");
