@@ -110,11 +110,13 @@ namespace BetterThanNothing
 
 		// Set 2: light SSBO (binding 0) + the per-tile light lists built by the
 		// cull compute pass (bindings 1/2), so forward passes can use the same
-		// culled lists as the deferred lighting pass.
-		const std::array<DescriptorBindingDesc, 3> pointLightBindings = {{
+		// culled lists as the deferred lighting pass. Binding 3 is the TLAS for
+		// opt-in per-light ray-traced shadow rays (RT Light Shadows setting).
+		const std::array<DescriptorBindingDesc, 4> pointLightBindings = {{
 			{.binding = 0, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 3, .type = DescriptorType::AccelerationStructure, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("PointLights", pointLightBindings);
 
@@ -290,7 +292,7 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 17> deferredBindings = {{
+		const std::array<DescriptorBindingDesc, 18> deferredBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -308,6 +310,7 @@ namespace BetterThanNothing
 			{.binding = 14, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 15, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 16, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 17, .type = DescriptorType::AccelerationStructure, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("DeferredLighting", deferredBindings);
 
@@ -1919,7 +1922,7 @@ namespace BetterThanNothing
 	bool Renderer::BuildAccelerationStructures(Scene* scene, const uint32_t frameIndex)
 	{
 		const auto& settings = RenderSettings::Get();
-		const bool	needTlas = m_rtSupported && (settings.enableRTShadows || settings.aoMode == EAOMode::RTAO);
+		const bool	needTlas = m_rtSupported && (settings.enableRTShadows || settings.aoMode == EAOMode::RTAO || settings.enableRTLightShadows);
 		if (!needTlas)
 			return false;
 
@@ -2124,6 +2127,8 @@ namespace BetterThanNothing
 			flags |= GlobalRenderFlags::BloomEnabled;
 		if (m_waterFoamHistoryValid)
 			flags |= GlobalRenderFlags::WaterFoamHistoryValid;
+		if (m_rtSupported && settings.enableRTLightShadows && tlasValid)
+			flags |= GlobalRenderFlags::RTLightShadowsEnabled;
 
 		globalUniform->flags = flags;
 		globalUniform->taaBlendFactor = settings.taaBlendFactor;
@@ -2203,7 +2208,7 @@ namespace BetterThanNothing
 			reflectionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled |
 				GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled |
 				GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved |
-				GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled);
+				GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled | GlobalRenderFlags::RTLightShadowsEnabled);
 
 			*GetWaterClipBuffer(1, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, true);
 
@@ -2235,7 +2240,7 @@ namespace BetterThanNothing
 			refractionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled |
 				GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled |
 				GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved |
-				GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled);
+				GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled | GlobalRenderFlags::RTLightShadowsEnabled);
 			*GetWaterClipBuffer(2, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, false);
 			waterView.params.SetY(settings.waterRefractionTargetStrength);
 		}
@@ -2289,6 +2294,16 @@ namespace BetterThanNothing
 		const Handle  refractionGlobalSetHandle = m_waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
 		const Handle  pointLightSetHandle = m_pointLightDescriptorSets[frameIndex];
 		const Vector3 cameraPos = camera->GetPosition();
+
+		// Bind the TLAS to the forward PointLights set for opt-in per-light RT
+		// shadow rays. Only written when the feature is active and the TLAS is
+		// valid; the shader gates tracing behind the RTLightShadowsEnabled flag,
+		// so a stale or unwritten binding is never dereferenced when off.
+		if (pointLightSetHandle.IsValid() && m_renderingDevice->IsRayQuerySupported() &&
+			tlasValid && settings.enableRTLightShadows)
+		{
+			m_renderingDevice->UpdateDescriptorAccelerationStructure(pointLightSetHandle, 3, m_tlasHandles[frameIndex]);
+		}
 
 		for (auto [entity, transform, meshComp] : meshView.each())
 		{

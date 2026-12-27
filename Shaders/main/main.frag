@@ -1,5 +1,6 @@
-#version 450
+#version 460
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
 
 // Forward Transparent PBR Pass with Irradiance Lighting (Split-Sum IBL) & Fixed Vulkan Jacobian Normal Mapping
 
@@ -122,6 +123,8 @@ layout(std430, set = 2, binding = 1) readonly buffer TileLightCountBuffer {
 layout(std430, set = 2, binding = 2) readonly buffer TileLightIndexBuffer {
     uint indices[];
 } tileLightIndices;
+
+layout(set = 2, binding = 3) uniform accelerationStructureEXT topLevelAS;
 
 layout(set = 3, binding = 0) uniform sampler2D transmittanceLUT;
 layout(set = 3, binding = 1) uniform sampler2D irradianceLUT;
@@ -252,6 +255,43 @@ float ComputeSmoothDistanceAttenuation(float distSq, float radius) {
     return invDistSq * smoothFactor * smoothFactor;
 }
 
+// Per-light ray-traced shadow visibility (opt-in, flag bit 11).
+// Casts a single shadow ray from the shading point toward the light position
+// against the scene TLAS. tMax is the distance to the light: any occluder
+// between the surface and the light zeroes the contribution. Returns 1.0
+// (fully visible) when the feature is disabled or the ray reaches the light.
+float TraceLightVisibility(vec3 worldPos, vec3 N, vec3 lightPos, float dist) {
+    if ((globalUniforms.flags & (1u << 11)) == 0u)
+        return 1.0;
+
+    vec3 L = (lightPos - worldPos) / dist;
+    float NdotL = dot(N, L);
+    if (NdotL <= 0.0)
+        return 0.0;
+
+    // Normal-offset bias against self-intersection (same heuristic as the
+    // sun RT shadow pass, scaled by the light distance).
+    float camDist = length(worldPos - globalUniforms.cameraPosition);
+    float bias = max(0.005, camDist * 0.0008) * (1.0 + (1.0 - NdotL) * 2.0);
+    vec3 rayOrigin = worldPos + N * bias;
+
+    rayQueryEXT rayQuery;
+    rayQueryInitializeEXT(
+        rayQuery,
+        topLevelAS,
+        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
+        0xFFu,
+        rayOrigin,
+        0.001,
+        L,
+        dist
+    );
+
+    while (rayQueryProceedEXT(rayQuery)) {}
+
+    return (rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT) ? 1.0 : 0.0;
+}
+
 vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3 V, vec3 albedo, float metallic, float roughness, vec3 F0, vec3 energyCompensation) {
     LightData light = pointLights.lights[lightIndex];
     vec3 toLight = light.position - worldPos;
@@ -272,6 +312,7 @@ vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3
     }
     float luminousIntensityCd = light.luminousPowerLm / (4.0 * PI);
     float illuminanceLux = luminousIntensityCd * ComputeSmoothDistanceAttenuation(distSq, light.radius) * coneAttenuation;
+    illuminanceLux *= TraceLightVisibility(worldPos, N, light.position, dist);
     return EvaluatePBR(N, V, L, light.color * illuminanceLux, albedo, metallic, roughness, F0, energyCompensation);
 }
 
