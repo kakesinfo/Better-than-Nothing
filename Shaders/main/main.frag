@@ -83,7 +83,8 @@ layout(location = 0) out vec4 outColor;
 layout(set = 1, binding = 0) uniform sampler2D texSampler;
 layout(set = 1, binding = 1) uniform sampler2D normalSampler;
 layout(set = 1, binding = 2) uniform sampler2D metallicRoughnessSampler;
-layout(set = 1, binding = 3) uniform MaterialUniformBuffer {
+layout(set = 1, binding = 3) uniform sampler2D aoSampler;
+layout(set = 1, binding = 4) uniform MaterialUniformBuffer {
     vec4 baseColorFactor;
     float metallicFactor;
     float roughnessFactor;
@@ -269,6 +270,9 @@ void main() {
     float metallic = clamp(mrSample.b * material.metallicFactor, 0.0, 1.0);
     float roughness = clamp(mrSample.g * material.roughnessFactor, 0.04, 1.0);
 
+    // glTF occlusionTexture: R channel = AO (linear data, white fallback = 1.0)
+    float ao = texture(aoSampler, fragTexCoord).r;
+
     vec3 geomNorm = normalize(fragNormal);
     if (!gl_FrontFacing)
         geomNorm = -geomNorm;
@@ -322,10 +326,10 @@ void main() {
     vec3 F_ibl = FresnelSchlickRoughness(NdotV, F0, roughness);
     vec3 kD_ibl = (1.0 - F_ibl) * (1.0 - metallic);
     vec3 irradianceLux = textureLod(irradianceLUT, DirectionToEquirectUV(N), 0.0).rgb * globalUniforms.irradianceIntensity;
-    vec3 diffuseIndirect = kD_ibl * (albedo / PI) * irradianceLux;
+    vec3 diffuseIndirect = kD_ibl * (albedo / PI) * irradianceLux * ao;
     vec3 prefilteredNits = SamplePrefilteredEnv(reflect(-V, N), roughness) * globalUniforms.irradianceIntensity;
     float roughGrazingAtten = mix(1.0 - roughness * roughness, 1.0, metallic);
-    vec3 specularIndirect = prefilteredNits * (F0 * envBRDF.x + envBRDF.y * roughGrazingAtten) * energyCompensation;
+    vec3 specularIndirect = prefilteredNits * (F0 * envBRDF.x + envBRDF.y * roughGrazingAtten) * energyCompensation * ao;
 
     vec3 emissiveNits = material.emissiveFactor * globalUniforms.emissiveIntensity;
     vec3 preExposedHdr = clamp((diffuseIndirect + specularIndirect + LoNits + emissiveNits) * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));

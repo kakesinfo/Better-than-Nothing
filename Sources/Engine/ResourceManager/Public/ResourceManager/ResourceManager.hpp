@@ -52,6 +52,7 @@ namespace BetterThanNothing
 		ResourceId	diffuseTextureId = InvalidResourceId;
 		ResourceId	normalTextureId = InvalidResourceId;
 		ResourceId	metallicRoughnessTextureId = InvalidResourceId;
+		ResourceId	aoTextureId = InvalidResourceId;
 		Vector4		baseColorFactor = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
 		float		metallicFactor = 0.0f;
 		float		roughnessFactor = 1.0f;
@@ -137,6 +138,7 @@ namespace BetterThanNothing
 		ResourceId GetDefaultTexture();
 		ResourceId GetDefaultNormalTexture();
 		ResourceId GetDefaultMetallicRoughnessTexture();
+		ResourceId GetDefaultAOTexture();
 		ResourceId CreateMaterial(const MaterialCreateInfo& info);
 		ResourceId CreateTerrainMaterial(const TerrainMaterialCreateInfo& info);
 		ResourceId LoadShader(const std::string& path);

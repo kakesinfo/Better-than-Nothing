@@ -11,6 +11,7 @@ TEST(MaterialCreateInfoTest, DefaultsAndCacheFieldsAreValid)
 	EXPECT_EQ(info.diffuseTextureId, InvalidResourceId);
 	EXPECT_EQ(info.normalTextureId, InvalidResourceId);
 	EXPECT_EQ(info.metallicRoughnessTextureId, InvalidResourceId);
+	EXPECT_EQ(info.aoTextureId, InvalidResourceId);
 	EXPECT_FLOAT_EQ(info.baseColorFactor.GetX(), 1.0f);
 	EXPECT_FLOAT_EQ(info.baseColorFactor.GetY(), 1.0f);
 	EXPECT_FLOAT_EQ(info.baseColorFactor.GetZ(), 1.0f);
@@ -21,7 +22,9 @@ TEST(MaterialCreateInfoTest, DefaultsAndCacheFieldsAreValid)
 
 	const MaterialResourceCache cache{};
 	EXPECT_EQ(cache.metallicRoughnessTextureId, InvalidResourceId);
+	EXPECT_EQ(cache.aoTextureId, InvalidResourceId);
 	EXPECT_FALSE(cache.uniformBufferHandle.IsValid());
 
 	static_assert(std::is_same_v<decltype(&ResourceManager::GetDefaultMetallicRoughnessTexture), ResourceId (ResourceManager::*)()>);
+	static_assert(std::is_same_v<decltype(&ResourceManager::GetDefaultAOTexture), ResourceId (ResourceManager::*)()>);
 }

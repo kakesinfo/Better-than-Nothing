@@ -74,3 +74,56 @@ TEST(GltfImporterTest, EmissiveStrengthAndDoubleSidedAreImported)
 
 	std::filesystem::remove_all(dir);
 }
+
+TEST(GltfImporterTest, OcclusionTexturePathIsImported)
+{
+	const std::filesystem::path dir = std::filesystem::temp_directory_path() / "btn_gltf_occlusion_test";
+	std::filesystem::create_directories(dir);
+	const std::filesystem::path filePath = dir / "occlusion.gltf";
+
+	{
+		std::ofstream out(filePath);
+		out << R"({
+			"asset": { "version": "2.0" },
+			"scene": 0,
+			"scenes": [ { "nodes": [] } ],
+			"images": [
+				{ "uri": "ao_map.png" },
+				{ "uri": "mr_map.png" }
+			],
+			"textures": [
+				{ "source": 0 },
+				{ "source": 1 }
+			],
+			"materials": [
+				{
+					"name": "AoMat",
+					"occlusionTexture": { "index": 0 },
+					"pbrMetallicRoughness": {
+						"metallicRoughnessTexture": { "index": 1 }
+					}
+				},
+				{
+					"name": "NoAoMat",
+					"pbrMetallicRoughness": {}
+				}
+			]
+		})";
+	}
+
+	GltfImporter	  importer;
+	const ImportedModel model = importer.Import({filePath.string(), true});
+
+	ASSERT_EQ(model.materials.size(), 2u);
+
+	// Material with an occlusionTexture gets its path resolved next to the MR path.
+	ASSERT_TRUE(model.materials[0].occlusionTexturePath.has_value());
+	EXPECT_EQ(model.materials[0].occlusionTexturePath.value(), (dir / "ao_map.png").string());
+	ASSERT_TRUE(model.materials[0].metallicRoughnessTexturePath.has_value());
+	EXPECT_EQ(model.materials[0].metallicRoughnessTexturePath.value(), (dir / "mr_map.png").string());
+
+	// Material without occlusionTexture keeps the field empty (AO=1 fallback at runtime).
+	EXPECT_FALSE(model.materials[1].occlusionTexturePath.has_value());
+
+	std::filesystem::remove_all(dir);
+}

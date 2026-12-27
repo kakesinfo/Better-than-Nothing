@@ -190,11 +190,19 @@ namespace BetterThanNothing
 		return CreateSolidColorTexture("__builtin_default_mr__", 255, 255, 255, 255, false); // Linear data
 	}
 
+	ResourceId ResourceManager::GetDefaultAOTexture()
+	{
+		// Solid white = AO 1.0 (no occlusion), linear data. Neutral fallback so
+		// materials without an occlusion map render exactly as before.
+		return CreateSolidColorTexture("__builtin_default_ao__", 255, 255, 255, 255, false); // Linear data
+	}
+
 	ResourceId ResourceManager::CreateMaterial(const MaterialCreateInfo& info)
 	{
 		const ResourceId  diffuseId = info.diffuseTextureId != InvalidResourceId ? info.diffuseTextureId : GetDefaultTexture();
 		const ResourceId  normalId = info.normalTextureId != InvalidResourceId ? info.normalTextureId : GetDefaultNormalTexture();
 		const ResourceId  mrId = info.metallicRoughnessTextureId != InvalidResourceId ? info.metallicRoughnessTextureId : GetDefaultMetallicRoughnessTexture();
+		const ResourceId  aoId = info.aoTextureId != InvalidResourceId ? info.aoTextureId : GetDefaultAOTexture();
 		std::string pipelineName = !info.pipelineName.empty()
 											 ? info.pipelineName
 											 : (info.alphaMode == EAlphaMode::Blend
@@ -211,7 +219,7 @@ namespace BetterThanNothing
 				pipelineName = "Forward::TransparentDoubleSided";
 		}
 
-		const std::string cacheKey = std::to_string(diffuseId) + "|" + std::to_string(normalId) + "|" + std::to_string(mrId) + "|" +
+		const std::string cacheKey = std::to_string(diffuseId) + "|" + std::to_string(normalId) + "|" + std::to_string(mrId) + "|" + std::to_string(aoId) + "|" +
 									 std::to_string(static_cast<uint8_t>(info.alphaMode)) + "|" + pipelineName + "|" +
 									 std::to_string(info.baseColorFactor.GetX()) + "," + std::to_string(info.baseColorFactor.GetY()) + "," +
 									 std::to_string(info.baseColorFactor.GetZ()) + "," + std::to_string(info.baseColorFactor.GetW()) + "|" +
@@ -224,6 +232,7 @@ namespace BetterThanNothing
 		const TextureResourceCache* diffuseTex = GetTextureData(diffuseId);
 		const TextureResourceCache* normalTex = GetTextureData(normalId);
 		const TextureResourceCache* mrTex = GetTextureData(mrId);
+		const TextureResourceCache* aoTex = GetTextureData(aoId);
 
 		MaterialUniformData uboData{};
 		uboData.baseColorFactor = info.baseColorFactor;
@@ -235,10 +244,13 @@ namespace BetterThanNothing
 		const Handle uboHandle = m_renderingDevice->CreateUniformBuffer(sizeof(MaterialUniformData));
 		m_renderingDevice->CopyDataToBuffer(uboHandle, &uboData, sizeof(MaterialUniformData));
 
-		const std::array<TextureBindingUpdate, 3> bindings = {{
+		// Set 1 "Material" layout: 0 = albedo, 1 = normal, 2 = metallicRoughness,
+		// 3 = occlusion (AO), 4 = MaterialUniformData UBO.
+		const std::array<TextureBindingUpdate, 4> bindings = {{
 			{.binding = 0, .textureHandle = diffuseTex->textureHandle, .samplerHandle = diffuseTex->samplerHandle},
 			{.binding = 1, .textureHandle = normalTex->textureHandle, .samplerHandle = normalTex->samplerHandle},
 			{.binding = 2, .textureHandle = mrTex->textureHandle, .samplerHandle = mrTex->samplerHandle},
+			{.binding = 3, .textureHandle = aoTex->textureHandle, .samplerHandle = aoTex->samplerHandle},
 		}};
 
 		auto material = std::make_unique<MaterialResourceCache>();
@@ -248,9 +260,10 @@ namespace BetterThanNothing
 		material->diffuseTextureId = diffuseId;
 		material->normalTextureId = normalId;
 		material->metallicRoughnessTextureId = mrId;
+		material->aoTextureId = aoId;
 		material->pipelineName = pipelineName;
 		material->uniformBufferHandle = uboHandle;
-		material->descriptorSetHandle = m_renderingDevice->CreateMaterialDescriptorSet(bindings, 3, uboHandle, sizeof(MaterialUniformData), "Material");
+		material->descriptorSetHandle = m_renderingDevice->CreateMaterialDescriptorSet(bindings, 4, uboHandle, sizeof(MaterialUniformData), "Material");
 
 		const ResourceId materialId = GenerateUniqueResourceId();
 		m_materials[materialId] = std::move(material);
@@ -341,6 +354,7 @@ namespace BetterThanNothing
 		const ResourceId defaultTexId = GetDefaultTexture();
 		const ResourceId defaultNormalId = GetDefaultNormalTexture();
 		const ResourceId defaultMrId = GetDefaultMetallicRoughnessTexture();
+		const ResourceId defaultAoId = GetDefaultAOTexture();
 
 		for (const auto& mesh : importedModel.meshes)
 		{
@@ -369,6 +383,7 @@ namespace BetterThanNothing
 			matInfo.diffuseTextureId = defaultTexId;
 			matInfo.normalTextureId = defaultNormalId;
 			matInfo.metallicRoughnessTextureId = defaultMrId;
+			matInfo.aoTextureId = defaultAoId;
 			matInfo.alphaMode = EAlphaMode::Opaque;
 
 			if (mesh.materialId.has_value() && mesh.materialId.value() < importedModel.materials.size())
@@ -399,6 +414,14 @@ namespace BetterThanNothing
 					const std::string resolvedMr = AssetPath::Resolve(importedMat.metallicRoughnessTexturePath.value());
 					if (std::filesystem::exists(resolvedMr, ec))
 						matInfo.metallicRoughnessTextureId = LoadTexture(resolvedMr, 2048, false); // Linear (data)
+				}
+
+				if (importedMat.occlusionTexturePath.has_value())
+				{
+					std::error_code ec;
+					const std::string resolvedAo = AssetPath::Resolve(importedMat.occlusionTexturePath.value());
+					if (std::filesystem::exists(resolvedAo, ec))
+						matInfo.aoTextureId = LoadTexture(resolvedAo, 2048, false); // Linear (data), R channel = AO
 				}
 			}
 

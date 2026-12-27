@@ -3,7 +3,8 @@
 layout(set = 1, binding = 0) uniform sampler2D albedoSampler;
 layout(set = 1, binding = 1) uniform sampler2D normalSampler;
 layout(set = 1, binding = 2) uniform sampler2D metallicRoughnessSampler;
-layout(set = 1, binding = 3) uniform MaterialUniformBuffer {
+layout(set = 1, binding = 3) uniform sampler2D aoSampler;
+layout(set = 1, binding = 4) uniform MaterialUniformBuffer {
     vec4 baseColorFactor;
     float metallicFactor;
     float roughnessFactor;
@@ -91,6 +92,9 @@ void main() {
     float metallic = clamp(mrSample.b * material.metallicFactor, 0.0, 1.0);
     float roughness = clamp(mrSample.g * material.roughnessFactor, 0.04, 1.0);
 
+    // glTF occlusionTexture: R channel = AO (linear data, white fallback = 1.0)
+    float ao = texture(aoSampler, inTexCoord).r;
+
     vec2 currNDC = inCurrClipPos.xy / inCurrClipPos.w;
     vec2 prevNDC = inPrevClipPos.xy / inPrevClipPos.w;
     vec2 currUV = currNDC * 0.5 + 0.5;
@@ -98,7 +102,7 @@ void main() {
 
     outAlbedo = vec4(clamp(linearAlbedo, 0.0, 1.0), 1.0);
     outNormal = EncodeOctahedral(N);
-    outMaterial = vec4(metallic, roughness, 1.0, 1.0);
+    outMaterial = vec4(metallic, roughness, ao, 1.0);
     outMotion = currUV - prevUV;
     outEmissive = vec4(material.emissiveFactor, 1.0);
 }

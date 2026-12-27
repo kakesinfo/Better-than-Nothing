@@ -237,6 +237,16 @@ namespace BetterThanNothing
 					mat.metallicRoughnessTexturePath = (filePath.parent_path() / gltfModel.images[sourceIndex].uri).string();
 			}
 
+			// glTF occlusionTexture: R channel holds the AO value per spec. Kept as a
+			// separate texture (Option A architecture: glTF MR + separate AO, no packed MRAO).
+			if (gltfMat.occlusionTexture.index >= 0)
+			{
+				const int texIndex = gltfMat.occlusionTexture.index;
+				const int sourceIndex = gltfModel.textures[texIndex].source;
+				if (sourceIndex >= 0 && static_cast<size_t>(sourceIndex) < gltfModel.images.size() && !gltfModel.images[sourceIndex].uri.empty())
+					mat.occlusionTexturePath = (filePath.parent_path() / gltfModel.images[sourceIndex].uri).string();
+			}
+
 			importedModel.materials.push_back(std::move(mat));
 		}
 
