@@ -98,6 +98,15 @@ namespace BetterThanNothing
 			obj.GetTransform().Rotate(20.0f * deltaTime, Vector3::Up);
 		};
 
+		// Showcase for glTF occlusionTexture support (issue #29): this asset packs its AO map
+		// in the R channel of the same PNG as metallicRoughness (ORM layout: R=AO, G=roughness,
+		// B=metallic). Switch to the AmbientOcclusion debug view to see the texture AO combined
+		// with the screen-space/RT AO (min of both) on the backpack straps and guitar body.
+		auto guitarBackpack = scene->LoadModel(".assets/survival_guitar_backpack/scene.gltf", true);
+		guitarBackpack.GetTransform().SetPosition(5.0f, 1.8f, 2.0f);
+		guitarBackpack.GetTransform().SetScale(0.5f);
+		guitarBackpack.GetTransform().Rotate(30.0f, Vector3::Up);
+
 		// --- Light stress test (benchmarking only) -------------------------------
 		// Spawns N point lights in a dense grid inside the atrium (NO geometry), to
 		// A/B the tiled path vs the light BVH path at high light counts without the
