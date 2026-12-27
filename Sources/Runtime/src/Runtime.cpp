@@ -102,9 +102,12 @@ namespace BetterThanNothing
 		// in the R channel of the same PNG as metallicRoughness (ORM layout: R=AO, G=roughness,
 		// B=metallic). Switch to the AmbientOcclusion debug view to see the texture AO combined
 		// with the screen-space/RT AO (min of both) on the backpack straps and guitar body.
+		// The asset is authored in centimeters (baked node scales): it is ~519 units tall at
+		// scale 1 with its bottom at Y=-248.5, hence the tiny scale to make it ~2 m tall and
+		// the Y offset so it rests on the ground next to the robot.
 		auto guitarBackpack = scene->LoadModel(".assets/survival_guitar_backpack/scene.gltf", true);
-		guitarBackpack.GetTransform().SetPosition(5.0f, 1.8f, 2.0f);
-		guitarBackpack.GetTransform().SetScale(0.5f);
+		guitarBackpack.GetTransform().SetPosition(5.0f, 0.96f, 2.0f);
+		guitarBackpack.GetTransform().SetScale(0.0039f);
 		guitarBackpack.GetTransform().Rotate(30.0f, Vector3::Up);
 
 		// --- Light stress test (benchmarking only) -------------------------------
