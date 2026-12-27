@@ -63,6 +63,7 @@ namespace BetterThanNothing
 		ResourceId	diffuseTextureId = InvalidResourceId;
 		ResourceId	normalTextureId = InvalidResourceId;
 		ResourceId	metallicRoughnessTextureId = InvalidResourceId;
+		ResourceId	aoTextureId = InvalidResourceId;
 		std::string pipelineName = "Forward::Opaque";
 		Handle		descriptorSetHandle;
 		Handle		uniformBufferHandle;

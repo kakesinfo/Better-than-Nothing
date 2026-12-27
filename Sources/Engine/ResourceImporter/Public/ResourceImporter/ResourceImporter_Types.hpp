@@ -82,6 +82,8 @@ namespace BetterThanNothing
 		std::optional<std::string> diffuseTexturePath;
 		std::optional<std::string> normalTexturePath;
 		std::optional<std::string> metallicRoughnessTexturePath;
+		// glTF occlusionTexture (R channel per spec), sampled as a separate AO map.
+		std::optional<std::string> occlusionTexturePath;
 		Vector4					   baseColorFactor = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
 		float					   metallicFactor = 0.0f;
 		float					   roughnessFactor = 1.0f;
