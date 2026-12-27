@@ -133,6 +133,8 @@ namespace BetterThanNothing
 		WaterOffscreenTargets m_waterRefractionTargets{};
 		Handle	 m_waterFoamCurrent{};
 		Handle	 m_waterFoamHistory{};
+		ResourceId m_waterFoamTextureId = InvalidResourceId;
+		Handle	 m_waterFoamTexture{};
 		Handle	 m_taaHistory[2]{};
 		Handle	 m_rcasResolved{};
 		FfxShadowDenoiserResources m_rtShadowDenoiser{};
@@ -223,6 +225,7 @@ namespace BetterThanNothing
 		Vector3								m_lightDirection{0.0f, -1.0f, 0.0f};
 		Handle								m_computeNearestSampler{};
 		Handle								m_linearClampSampler{};
+		Handle								m_waterFoamSampler{};
 		Handle								m_pointBorderWhiteSampler{};
 		Handle								m_skyViewSampler{};
 		mutable std::vector<LightData> m_pointLightsScratch;

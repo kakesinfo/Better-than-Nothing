@@ -335,6 +335,15 @@ namespace BetterThanNothing
 		linearClampDesc.addressModeW = SamplerAddressMode::ClampToEdge;
 		m_linearClampSampler = m_renderingDevice->GetOrCreateTextureSampler(linearClampDesc);
 
+		SamplerDescription foamSamplerDesc{};
+		foamSamplerDesc.magFilter = SamplerFilter::Linear;
+		foamSamplerDesc.minFilter = SamplerFilter::Linear;
+		foamSamplerDesc.mipmapMode = SamplerMipmapMode::Linear;
+		foamSamplerDesc.addressModeU = SamplerAddressMode::Repeat;
+		foamSamplerDesc.addressModeV = SamplerAddressMode::Repeat;
+		foamSamplerDesc.addressModeW = SamplerAddressMode::Repeat;
+		m_waterFoamSampler = m_renderingDevice->GetOrCreateTextureSampler(foamSamplerDesc);
+
 		m_pointBorderWhiteSampler = m_renderingDevice->GetOrCreateTextureSampler(MakePointBorderWhiteSamplerDesc());
 
 		const std::array<DescriptorBindingDesc, 5> taaBindings = {{
@@ -608,8 +617,9 @@ namespace BetterThanNothing
 		// Animated Water Surface: 0=depth, 1=sceneColor, 2=transmittance,
 		// 3=irradiance, 4=prefilteredEnv, 5=brdf, 6=planar reflection,
 		// 7=per-frame water view data, 8=refraction color, 9=refraction depth,
-		// 10=foam history, 11=current persistent foam state.
-		const std::array<DescriptorBindingDesc, 12> waterBindings = {{
+		// 10=foam history, 11=current persistent foam state,
+		// 12=photographic foam detail texture.
+		const std::array<DescriptorBindingDesc, 13> waterBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
@@ -622,6 +632,7 @@ namespace BetterThanNothing
 			{.binding = 9, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 10, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 11, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 12, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Water::Surface", waterBindings);
 		m_renderingDevice->CreatePipelineLayout("Water::Surface", [&](PipelineLayoutBlueprint* blueprint) {
@@ -724,6 +735,16 @@ namespace BetterThanNothing
 		m_waterReflectionDrawStream = std::make_unique<DrawStream>();
 		m_waterRefractionDrawStream = std::make_unique<DrawStream>();
 		m_waterFoamDrawStream = std::make_unique<DrawStream>();
+
+		m_waterFoamTextureId = m_resourceManager->LoadTexture("Assets/Textures/Water/foam_photo.png", 1024, false);
+		if (const TextureResourceCache* foamTexture = m_resourceManager->GetTextureData(m_waterFoamTextureId))
+			m_waterFoamTexture = foamTexture->textureHandle;
+		if (!m_waterFoamTexture.IsValid())
+		{
+			const ResourceId fallbackId = m_resourceManager->GetDefaultTexture();
+			if (const TextureResourceCache* fallback = m_resourceManager->GetTextureData(fallbackId))
+				m_waterFoamTexture = fallback->textureHandle;
+		}
 
 		CreateGlobalUniformBuffers();
 		CreateGlobalUniformDescriptorSets();
@@ -876,6 +897,8 @@ namespace BetterThanNothing
 			m_renderingDevice->DestroyTextureSampler(m_computeNearestSampler);
 		if (m_linearClampSampler.IsValid())
 			m_renderingDevice->DestroyTextureSampler(m_linearClampSampler);
+		if (m_waterFoamSampler.IsValid())
+			m_renderingDevice->DestroyTextureSampler(m_waterFoamSampler);
 		if (m_pointBorderWhiteSampler.IsValid())
 			m_renderingDevice->DestroyTextureSampler(m_pointBorderWhiteSampler);
 		if (m_skyViewSampler.IsValid())
@@ -1592,6 +1615,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 9, refractionTargets.depth, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 10, m_waterFoamHistory, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_waterFoamCurrent, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_waterFoamTexture, m_waterFoamSampler);
 		}
 
 		m_lastSwapChainGeneration = currentGen;

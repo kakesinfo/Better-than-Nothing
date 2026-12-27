@@ -1,0 +1,15 @@
+Foam photographic detail texture
+================================
+
+Source image: "Acercamiento al mar.jpg" by Kasoang
+Source page: https://commons.wikimedia.org/wiki/File:Acercamiento_al_mar.jpg
+Original: https://upload.wikimedia.org/wikipedia/commons/3/35/Acercamiento_al_mar.jpg
+License: CC0 1.0 Universal / Public Domain Dedication
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Modifications for Better-than-Nothing (2026-12-28):
+- Cropped a dense bubble region from the right side of the photograph.
+- Converted to luminance and applied a 1% auto-contrast cutoff.
+- Resized into a 512x512 RGB PNG with a 64-pixel cross-fade between opposite edges for tiling.
+
+The source photograph and this derived texture are redistributable under CC0.

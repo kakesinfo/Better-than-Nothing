@@ -12,7 +12,8 @@
 // - GGX sun specular + variance-based specular anti-aliasing (LEAN-style)
 // - Backlit wave-crest subsurface scattering
 // - Underwater camera support (total internal reflection, inverted refraction, fog)
-// - Animated shoreline + crest foam with flow advection and obstacle detection
+// - Persistent shoreline/obstacle/rapids foam with photographic detail
+//   (crest/wave foam intentionally removed)
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -99,6 +100,7 @@ layout(set = 1, binding = 7) uniform WaterViewBuffer {
 layout(set = 1, binding = 8) uniform sampler2D refractionColorTex;
 layout(set = 1, binding = 9) uniform sampler2D refractionDepthTex;
 layout(set = 1, binding = 11) uniform sampler2D foamCurrentTex;
+layout(set = 1, binding = 12) uniform sampler2D photographicFoamTex;
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 1) in vec3 inWaveNormal;
@@ -195,6 +197,19 @@ float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
     float across = dot(worldXZ, crossDir);
     float streakNoise = ValueNoise(vec2(along * 0.18 - t * windSpeed * 0.35, across * 1.8));
     return smoothstep(0.58, 0.82, streakNoise) * smoothstep(1.5, 6.0, windSpeed) * 0.35;
+}
+
+float SamplePhotographicFoam(vec2 worldXZ, vec2 flowDir, float t, float viewDist) {
+    float detailFade = 1.0 - smoothstep(12.0, 45.0, viewDist);
+    if (detailFade <= 0.001)
+        return 1.0;
+    vec2 uv0 = worldXZ * 0.55 + flowDir * t * 0.15 + vec2(t * 0.015, -t * 0.011);
+    vec2 uv1 = worldXZ * 1.37 - flowDir * t * 0.09 + vec2(0.37, 0.61);
+    float a = textureLod(photographicFoamTex, uv0, 0.0).r;
+    float b = textureLod(photographicFoamTex, uv1, 0.0).r;
+    float photo = mix(a, b, 0.35);
+    // Center the multiplier around 1 so detail does not simply erase coverage.
+    return mix(1.0, 0.55 + 0.90 * photo, 0.65 * detailFade);
 }
 
 // ---------------------------------------------------------------------------
@@ -729,6 +744,7 @@ void main() {
     float foamTex = ValueNoise(inWorldXZ * 2.3 + vec2(t * 0.35, -t * 0.22) + flowDir * t * 1.2) * 0.55
                   + ValueNoise(inWorldXZ * 5.1 - vec2(t * 0.50,  t * 0.40) + flowDir * t * 1.8) * 0.30
                   + ValueNoise(inWorldXZ * 11.0 + vec2(t * 0.80,  t * 0.60)) * 0.15;
+    foamTex *= SamplePhotographicFoam(inWorldXZ, flowDir, t, viewDist);
 
     // Shoreline mask with an animated lapping edge (advances/retreats over time).
     // Kept narrow: a wide band reads as a solid white ring around the shore.
