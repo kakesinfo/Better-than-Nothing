@@ -262,13 +262,14 @@ vec3 GetShortWaveNormal(vec2 xz, float t, float ampScale) {
 // Screen-space reflections (water-scoped raymarch)
 // ---------------------------------------------------------------------------
 
-vec3 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
+// Returns vec4(reflectionColor, hitMask). hitMask=0 means no SSR hit (miss).
+vec4 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
     if (globalUniforms.waterSSRStrength < 0.001)
-        return vec3(0.0);
+        return vec4(0.0);
 
     vec3 R = reflect(-V, N);
     if (R.y < 0.01)
-        return vec3(0.0);
+        return vec4(0.0);
 
     // Raymarch in screen space against the depth buffer
     vec3 rayPos = worldPos + N * 0.05;
@@ -317,10 +318,11 @@ vec3 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
             blurred *= 0.25 * invExposure;
 
             vec3 result = mix(hitColor, blurred, clamp(roughness * 3.0, 0.0, 1.0));
-            return result * distFade * edgeFade * globalUniforms.waterSSRStrength;
+            float hitMask = distFade * edgeFade;
+            return vec4(max(result, vec3(0.0)), hitMask);
         }
     }
-    return vec3(0.0);
+    return vec4(0.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -420,10 +422,12 @@ void main() {
         rippleN = normalize(vec3((hC - hX) / eps * strength, 1.0, (hC - hZ) / eps * strength));
     }
 
-    // Combine all normal layers
+    // Combine all normal layers: sum the XZ slope perturbations from each
+    // layer and keep the large-wave Y. (Multiplying the Y components would
+    // collapse the normal toward horizontal and produce shading noise.)
     vec3 N = normalize(vec3(
         inWaveNormal.x + shortWaveN.x + detailN1.x + detailN2.x + rippleN.x,
-        max(inWaveNormal.y * shortWaveN.y * detailN1.y * detailN2.y * rippleN.y, 0.25),
+        max(inWaveNormal.y, 0.35),
         inWaveNormal.z + shortWaveN.z + detailN1.z + detailN2.z + rippleN.z
     ));
 
@@ -477,19 +481,16 @@ void main() {
         vec3 absorptionCoeff = vec3(0.58, 0.22, 0.14);
         waterTransmittance = exp(-opticalDepth * absorptionCoeff);
     } else {
-        // Underwater: look up through the surface (Snell's window)
-        // Refract the view ray through the surface
-        vec3 I = -V;
-        vec3 refractedRay = refract(I, N, WATER_IOR);
-        if (length(refractedRay) < 0.001) {
-            // Total internal reflection: mirror the underwater scene
-            refractedRay = reflect(I, N);
+        // Underwater: Snell's window. Refract the view ray out through the
+        // surface and sample the sky environment along the refracted
+        // direction. Past the critical angle refract() returns 0 (total
+        // internal reflection) — that case is handled by the reflection
+        // term below, so the refracted contribution stays black here.
+        vec3 I = -V; // camera -> surface
+        vec3 refrDir = refract(I, N, WATER_IOR); // N points down (flipped), against I
+        if (dot(refrDir, refrDir) > 0.001) {
+            refractedNits = SamplePrefilteredEnv(refrDir, 0.08) * globalUniforms.irradianceIntensity;
         }
-        vec3 refractedWorldPos = inWorldPos + refractedRay * 50.0;
-        vec2 refractUV = clamp(WorldPosToScreenUV(refractedWorldPos), vec2(0.002), vec2(0.998));
-        vec3 refractedPreExposed = textureLod(sceneColorTex, refractUV, 0.0).rgb;
-        float invExposure = 1.0 / max(globalUniforms.cameraExposure, 1e-8);
-        refractedNits = refractedPreExposed * invExposure;
 
         // Underwater absorption over the path from surface to camera
         float underwaterDist = length(globalUniforms.cameraPosition - inWorldPos);
@@ -515,32 +516,38 @@ void main() {
     // ------------------------------------------------------------------
 
     vec3 R = reflect(-V, N);
-    R.y = cameraUnderwater ? min(R.y, -0.02) : max(R.y, 0.02);
 
-    // Variance-based specular anti-aliasing (LEAN mapping style)
-    // Derive additional roughness from the normal variance at distance
-    float normalVariance = 0.0;
-    {
-        // Estimate variance from the difference between the geometric normal
-        // and the fully-detailed shading normal
-        vec3 geoN = normalize(inWaveNormal);
-        float normalDiff = length(N - geoN);
-        normalVariance = normalDiff * normalDiff;
-    }
+    // Variance-based specular anti-aliasing: estimate the normal variance over
+    // the pixel footprint from screen-space derivatives and convert it to
+    // additional roughness (Toksvig/Curran style, LEAN-mapping inspired).
+    // This keeps sun glitter stable at distance instead of aliasing.
+    vec3 dNdx = dFdx(N);
+    vec3 dNdy = dFdy(N);
+    float normalVariance = dot(dNdx, dNdx) + dot(dNdy, dNdy);
     float distanceRoughness = mix(0.045, 0.14, smoothstep(20.0, 140.0, viewDist));
-    float varianceRoughness = normalVariance * 2.5 * globalUniforms.waterSpecularAAStrength;
+    float varianceRoughness = normalVariance * 0.25 * globalUniforms.waterSpecularAAStrength;
     float waterRoughness = clamp(distanceRoughness + varianceRoughness, 0.035, 0.35);
 
-    // Environment reflection
-    vec3 envReflectionNits = SamplePrefilteredEnv(R, waterRoughness) * globalUniforms.irradianceIntensity;
+    // Environment reflection. Underwater (total internal reflection) the
+    // surface mirrors the murky depths below, not the sky environment's
+    // lower hemisphere, so use the water body scatter color instead.
+    vec3 envReflectionNits;
+    if (cameraUnderwater) {
+        envReflectionNits = waterBodyNits * 1.5;
+    } else {
+        R.y = max(R.y, 0.02); // Keep reflection above horizon
+        envReflectionNits = SamplePrefilteredEnv(R, waterRoughness) * globalUniforms.irradianceIntensity;
+    }
 
     // Screen-space reflections (above water only)
-    vec3 ssrNits = vec3(0.0);
     if (!cameraUnderwater && globalUniforms.waterSSRStrength > 0.001) {
-        ssrNits = SampleSSR(inWorldPos, N, V, waterRoughness, viewDist);
-        // Blend SSR with env reflection based on Fresnel and roughness
-        float ssrBlend = (1.0 - waterRoughness * 2.0) * globalUniforms.waterSSRStrength;
-        envReflectionNits = mix(envReflectionNits, ssrNits + envReflectionNits * (1.0 - length(ssrNits)), clamp(ssrBlend, 0.0, 0.85));
+        vec4 ssr = SampleSSR(inWorldPos, N, V, waterRoughness, viewDist);
+        // Blend SSR over env reflection using the hit mask (standard SSR blend).
+        // ssrBlend attenuates by roughness: sharp water gets strong SSR,
+        // rough water falls back to env reflection.
+        float ssrBlend = clamp((1.0 - waterRoughness * 2.0) * globalUniforms.waterSSRStrength, 0.0, 0.85);
+        float blendFactor = ssr.a * ssrBlend;
+        envReflectionNits = mix(envReflectionNits, ssr.rgb, blendFactor);
     }
 
     // Direct GGX sun specular glints
@@ -572,7 +579,9 @@ void main() {
     // Crest foam (wave-height based)
     float crestFoam = smoothstep(0.62, 0.95, inWaveCrest * (0.75 + 0.5 * foamPattern)) * 0.45;
 
-    // Obstacle foam: detect depth discontinuities (rocks, pillars) via depth curvature
+    // Obstacle foam: detect depth discontinuities (rocks, pillars) via the
+    // world-space Laplacian of reconstructed positions. Works in meters, so
+    // the non-linear depth buffer distribution doesn't cause false positives.
     float obstacleFoam = 0.0;
     if (sceneDepth < 0.99999 && waterDepth > 0.05) {
         vec2 texelSize = 1.0 / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
@@ -582,17 +591,25 @@ void main() {
         float depthD = textureLod(depthTex, screenUV - vec2(0.0, texelSize.y * 2.0), 0.0).r;
         float depthU = textureLod(depthTex, screenUV + vec2(0.0, texelSize.y * 2.0), 0.0).r;
 
-        // Laplacian of depth = curvature detector
-        float laplacian = abs(depthL + depthR + depthD + depthU - 4.0 * depthC);
-        float curvature = smoothstep(0.0001, 0.001, laplacian);
+        // Sky/far-plane neighbors would reconstruct to extreme positions:
+        // fall back to the center depth so silhouettes don't trigger foam.
+        depthL = depthL >= 0.99999 ? depthC : depthL;
+        depthR = depthR >= 0.99999 ? depthC : depthR;
+        depthD = depthD >= 0.99999 ? depthC : depthD;
+        depthU = depthU >= 0.99999 ? depthC : depthU;
 
-        // Also detect shallow water around obstacles (depth gradient)
-        vec3 scenePosC = ReconstructWorldPos(screenUV, depthC);
-        vec3 scenePosL = ReconstructWorldPos(screenUV - vec2(texelSize.x * 2.0, 0.0), depthL);
-        float worldDepthGradient = abs((inWorldPos.y - scenePosC.y) - (inWorldPos.y - scenePosL.y));
-        float shallowAroundObstacle = smoothstep(0.3, 0.05, waterDepth) * smoothstep(0.01, 0.1, worldDepthGradient);
+        vec3 posC = ReconstructWorldPos(screenUV, depthC);
+        vec3 posL = ReconstructWorldPos(screenUV - vec2(texelSize.x * 2.0, 0.0), depthL);
+        vec3 posR = ReconstructWorldPos(screenUV + vec2(texelSize.x * 2.0, 0.0), depthR);
+        vec3 posD = ReconstructWorldPos(screenUV - vec2(0.0, texelSize.y * 2.0), depthD);
+        vec3 posU = ReconstructWorldPos(screenUV + vec2(0.0, texelSize.y * 2.0), depthU);
 
-        obstacleFoam = clamp(curvature * 1.5 + shallowAroundObstacle * 0.8, 0.0, 1.0);
+        // World-space Laplacian magnitude: small on smooth terrain,
+        // large at rocks/shoreline discontinuities.
+        float laplacian = length(posL + posR + posD + posU - 4.0 * posC);
+        float curvature = smoothstep(0.05, 0.5, laplacian);
+
+        obstacleFoam = curvature * 1.2;
         obstacleFoam *= smoothstep(0.3, 0.7, foamPattern + 0.3);
     }
 

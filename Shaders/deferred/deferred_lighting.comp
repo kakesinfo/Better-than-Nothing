@@ -527,6 +527,24 @@ void main()
         }
     }
 
+    // Underwater fog: when the camera is submerged, attenuate submerged
+    // geometry by the water volume between the camera and the fragment so the
+    // underwater world reads as being inside the water body. When the camera
+    // is above the surface this is skipped on purpose: the water surface
+    // shader already applies Beer-Lambert absorption to the refracted color,
+    // and fogging here too would double-attenuate.
+    if (globalUniforms.waterUnderwaterFogDensity > 0.001
+        && globalUniforms.cameraPosition.y < globalUniforms.waterLevel
+        && worldPos.y < globalUniforms.waterLevel)
+    {
+        const float viewLen = length(worldPos - globalUniforms.cameraPosition);
+        const vec3 fogCoeff = vec3(0.58, 0.22, 0.14) * globalUniforms.waterUnderwaterFogDensity;
+        const vec3 fogTrans = exp(-viewLen * fogCoeff);
+        // Murky scatter tint, consistent with the water body color in water.frag.
+        const vec3 fogColor = vec3(0.03, 0.12, 0.13) * diffuseIrradiance * 0.12;
+        hdrLuminance = hdrLuminance * fogTrans + fogColor * (1.0 - fogTrans);
+    }
+
     vec3 preExposedHdr = clamp(hdrLuminance * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
 
     imageStore(outHdrColor, pixelCoord, vec4(preExposedHdr, 1.0));
