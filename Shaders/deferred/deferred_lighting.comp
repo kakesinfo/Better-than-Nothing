@@ -338,7 +338,11 @@ float VoronoiEdgeDist(vec2 p, float time)
         {
             vec2 g = vec2(float(x), float(y));
             vec2 o = Hash22(ip + g);
-            o = 0.5 + 0.42 * vec2(sin(time + 6.2831 * o.x), cos(time + 6.2831 * o.y));
+            // Small animated drift around the hashed position keeps the cells
+            // irregular. Confining the points to a central circle would make
+            // every cell the same rounded shape — visible as a regular grid.
+            o += 0.18 * vec2(sin(time + 6.2831 * o.x), cos(time + 6.2831 * o.y));
+            o = clamp(o, vec2(0.02), vec2(0.98));
             vec2 r = g + o - fp;
             float d = dot(r, r);
             if (d < d1) { d2 = d1; d1 = d; }
@@ -354,7 +358,7 @@ float SampleCausticPattern(vec2 p, float time)
     float e2 = VoronoiEdgeDist(p * 1.9 - vec2(time * 0.09, time * 0.05) + vec2(17.3, 9.1), time * 0.7 + 4.0);
     float c1 = pow(clamp(1.0 - e1 * 2.2, 0.0, 1.0), 3.0);
     float c2 = pow(clamp(1.0 - e2 * 2.6, 0.0, 1.0), 3.0);
-    return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.8;
+    return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.6;
 }
 
 void main()

@@ -262,9 +262,27 @@ vec3 GetShortWaveNormal(vec2 xz, float t, float ampScale) {
     return normalize(n);
 }
 
-// ---------------------------------------------------------------------------
-// Screen-space reflections (water-scoped raymarch)
-// ---------------------------------------------------------------------------
+// Per-pixel Gerstner wave height (all 4 wave trains). Used for the crest
+// factor instead of the vertex-interpolated value: interpolating a thresholded
+// crest signal across the 1 quad/m mesh facets makes the foam follow the
+// triangle diagonals — visible as a checkerboard/diamond pattern.
+float GerstnerHeight(vec2 xz, float t, float ampScale) {
+    float h = 0.0;
+    vec4 waves[4] = vec4[4](
+        vec4( 0.85,  0.52, 0.085, 11.5),
+        vec4(-0.40,  0.91, 0.065,  7.2),
+        vec4( 0.25, -0.96, 0.048,  4.3),
+        vec4(-0.92, -0.38, 0.032,  2.6));
+    for (int i = 0; i < 4; ++i) {
+        vec2 dir = normalize(waves[i].xy);
+        float steepness = waves[i].z * ampScale;
+        float k = 2.0 * PI / waves[i].w;
+        float c = sqrt(9.81 / k);
+        float f = k * (dot(dir, xz) - c * t);
+        h += (steepness / k) * sin(f);
+    }
+    return h;
+}
 
 // Returns vec4(reflectionColor, hitMask). hitMask=0 means no SSR hit (miss).
 vec4 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
@@ -407,6 +425,10 @@ void main() {
     vec2 flowDir = inFlowDir;
     float t = globalUniforms.time;
 
+    // Per-pixel crest factor from the analytic wave height (smooth, no mesh
+    // faceting) — used for crest foam and backlit SSS.
+    float crestFactor = clamp(GerstnerHeight(inWorldXZ, t, shoreAtten) * 4.5, 0.0, 1.0);
+
     // Scale 1: large detail (0.15m features), slow scroll
     vec3 detailN1 = SampleFlowAdvectedNormal(inWorldXZ * 1.8 + vec2(t * 0.08, t * 0.05), flowDir * 0.6, t, detailStrength);
     // Scale 2: small detail (0.04m features), faster scroll, different direction
@@ -484,7 +506,7 @@ void main() {
     vec3 waterBodyNits = (waterBodyAlbedo / PI) * (skyIrradianceLux + sunIlluminanceLux * max(sunDir.y, 0.0) * 0.35);
 
     // Backlit subsurface scattering glow through wave crests
-    float sssFactor = pow(clamp(dot(V, -sunDir + N * 0.45), 0.0, 1.0), 4.0) * (0.35 + 0.65 * inWaveCrest);
+    float sssFactor = pow(clamp(dot(V, -sunDir + N * 0.45), 0.0, 1.0), 4.0) * (0.35 + 0.65 * crestFactor);
     vec3 sssNits = vec3(0.03, 0.22, 0.18) * (sunIlluminanceLux / PI) * sssFactor * 0.45;
 
     vec3 underwaterNits = refractedNits * waterTransmittance + waterBodyNits * (1.0 - waterTransmittance) + sssNits;
@@ -545,12 +567,13 @@ void main() {
                   + ValueNoise(inWorldXZ * 5.1 - vec2(t * 0.50,  t * 0.40) + flowDir * t * 1.8) * 0.30
                   + ValueNoise(inWorldXZ * 11.0 + vec2(t * 0.80,  t * 0.60)) * 0.15;
 
-    // Shoreline mask with an animated lapping edge (advances/retreats over time)
+    // Shoreline mask with an animated lapping edge (advances/retreats over time).
+    // Kept narrow: a wide band reads as a solid white ring around the shore.
     float shoreLap = sin(waterDepth * 14.0 - t * 2.8 + foamTex * 6.0) * 0.5 + 0.5;
-    float shoreMask = 1.0 - smoothstep(0.04, 0.45 + shoreLap * 0.30, waterDepth);
+    float shoreMask = 1.0 - smoothstep(0.02, 0.28 + shoreLap * 0.22, waterDepth);
 
-    // Crest mask (wave-height based)
-    float crestMask = smoothstep(0.55, 0.95, inWaveCrest) * 0.55;
+    // Crest mask (per-pixel wave height, see GerstnerHeight)
+    float crestMask = smoothstep(0.55, 0.95, crestFactor) * 0.5;
 
     // Obstacle mask: depth discontinuities (rocks, pillars) via the
     // world-space Laplacian of reconstructed positions. Works in meters, so
@@ -578,9 +601,12 @@ void main() {
         vec3 posU = ReconstructWorldPos(screenUV + vec2(0.0, texelSize.y * 2.0), depthU);
 
         // World-space Laplacian magnitude: small on smooth terrain,
-        // large at rocks/shoreline discontinuities.
+        // large at rocks/shoreline discontinuities. Faded with distance:
+        // depth reconstruction loses precision far away and would otherwise
+        // spawn spurious foam arcs on the horizon. Kept subtle so obstacle
+        // outlines (walls, rocks) break up instead of forming solid rings.
         float laplacian = length(posL + posR + posD + posU - 4.0 * posC);
-        obstacleMask = smoothstep(0.05, 0.5, laplacian);
+        obstacleMask = smoothstep(0.05, 0.5, laplacian) * 0.6 * (1.0 - smoothstep(15.0, 40.0, viewDist));
     }
 
     // Rapids mask: foam where the flow speed is high
@@ -588,9 +614,11 @@ void main() {
     float rapidsMask = smoothstep(0.4, 0.9, flowSpeed) * 0.7;
 
     // Combine sources into a coverage mask, then erode with the foam texture:
-    // high mask + high noise -> solid foam, edges break up softly.
-    float foamMask = clamp(shoreMask * 0.9 + crestMask + obstacleMask + rapidsMask, 0.0, 1.0);
-    float foam = clamp(foamMask * 1.7 - (1.0 - foamTex) * 1.15, 0.0, 1.0);
+    // high mask + high noise -> solid foam, edges break up softly. The erosion
+    // is deliberately strong so no source forms a solid white outline.
+    float foamMask = clamp(shoreMask * 0.85 + crestMask + obstacleMask + rapidsMask, 0.0, 1.0);
+    float foamErode = smoothstep(0.20, 0.80, foamTex);
+    float foam = clamp(foamMask * 1.4 - (1.0 - foamErode) * 1.5, 0.0, 1.0);
     foam = clamp(foam * globalUniforms.waterFoamIntensity, 0.0, 1.0);
 
     vec3 foamAlbedo = vec3(0.90, 0.94, 0.96);
