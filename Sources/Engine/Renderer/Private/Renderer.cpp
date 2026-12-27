@@ -2296,13 +2296,13 @@ namespace BetterThanNothing
 		const Vector3 cameraPos = camera->GetPosition();
 
 		// Bind the TLAS to the forward PointLights set for opt-in per-light RT
-		// shadow rays. Only written when the feature is active and the TLAS is
-		// valid; the shader gates tracing behind the RTLightShadowsEnabled flag,
-		// so a stale or unwritten binding is never dereferenced when off.
-		if (pointLightSetHandle.IsValid() && m_renderingDevice->IsRayQuerySupported() &&
-			tlasValid && settings.enableRTLightShadows)
+		// shadow rays. Always written: VK_NULL_HANDLE when the feature is off
+		// or the TLAS is invalid, so validation layers see a written descriptor.
+		// The shader gates tracing behind the RTLightShadowsEnabled flag.
+		if (pointLightSetHandle.IsValid() && m_renderingDevice->IsRayQuerySupported())
 		{
-			m_renderingDevice->UpdateDescriptorAccelerationStructure(pointLightSetHandle, 3, m_tlasHandles[frameIndex]);
+			const Handle tlasHandle = (tlasValid && settings.enableRTLightShadows) ? m_tlasHandles[frameIndex] : Handle{};
+			m_renderingDevice->UpdateDescriptorAccelerationStructure(pointLightSetHandle, 3, tlasHandle);
 		}
 
 		for (auto [entity, transform, meshComp] : meshView.each())

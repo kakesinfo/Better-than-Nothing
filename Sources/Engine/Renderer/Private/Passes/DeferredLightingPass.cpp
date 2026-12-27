@@ -34,15 +34,15 @@ namespace BetterThanNothing
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
 
 		// Bind the TLAS for opt-in per-light RT shadow rays (binding 17).
-		// Same pattern as RTShadowPass: updated every frame since the TLAS is
-		// rebuilt per frame. Only written when the feature is active and the
-		// TLAS is valid; the shader gates tracing behind the RTLightShadowsEnabled
-		// flag, so a stale or unwritten binding is never dereferenced when off.
+		// Always written: VK_NULL_HANDLE when the feature is off or the TLAS is
+		// invalid, so validation layers see a written descriptor. The shader
+		// gates tracing behind the RTLightShadowsEnabled flag and never
+		// dereferences the null binding.
 		if (renderingDevice->IsRayQuerySupported())
 		{
 			const auto& settings = RenderSettings::Get();
-			if (settings.enableRTLightShadows && ctx.topLevelAS.IsValid())
-				renderingDevice->UpdateDescriptorAccelerationStructure(ctx.deferredLightingDescriptorSet, 17, ctx.topLevelAS);
+			const Handle tlasHandle = (settings.enableRTLightShadows && ctx.topLevelAS.IsValid()) ? ctx.topLevelAS : Handle{};
+			renderingDevice->UpdateDescriptorAccelerationStructure(ctx.deferredLightingDescriptorSet, 17, tlasHandle);
 		}
 
 		renderingDevice->TransitionTexture(ctx.gbufferAlbedo, ImageLayout::ShaderReadOnly);
