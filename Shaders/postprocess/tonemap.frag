@@ -65,8 +65,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterSSRStrength;
     float waterUnderwaterFogDensity;
     float waterSpecularAAStrength;
-    float _pad0;
-    float _pad1;
+    float waterMurkiness;
+    float waterWindSpeed;
     float _pad2;
     float _pad3;
 } globalUniforms;

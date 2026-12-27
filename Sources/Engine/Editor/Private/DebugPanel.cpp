@@ -294,6 +294,8 @@ namespace BetterThanNothing
 				ImGui::SliderFloat("SSR", &settings.waterSSRStrength, 0.0f, 2.0f, "%.2f");
 				ImGui::SliderFloat("Underwater Fog", &settings.waterUnderwaterFogDensity, 0.0f, 0.5f, "%.3f");
 				ImGui::SliderFloat("Specular AA", &settings.waterSpecularAAStrength, 0.0f, 3.0f, "%.2f");
+				ImGui::SliderFloat("Murkiness", &settings.waterMurkiness, 0.0f, 1.0f, "%.2f");
+				ImGui::SliderFloat("Wind Speed", &settings.waterWindSpeed, 0.0f, 15.0f, "%.1f m/s");
 
 				ImGui::EndTabItem();
 			}

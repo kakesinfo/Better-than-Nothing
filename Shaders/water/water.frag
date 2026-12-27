@@ -79,8 +79,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterSSRStrength;
     float waterUnderwaterFogDensity;
     float waterSpecularAAStrength;
-    float _pad0;
-    float _pad1;
+    float waterMurkiness;
+    float waterWindSpeed;
     float _pad2;
     float _pad3;
 } globalUniforms;
@@ -351,6 +351,33 @@ vec4 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
 // BRDF functions
 // ---------------------------------------------------------------------------
 
+// Exact unpolarized dielectric Fresnel reflectance (average of the s and p
+// polarizations). Schlick's approximation reads ~22% low at 53 deg and ~14%
+// high at 80 deg for water (IOR 1.333), which over-mirrors the mid-distance;
+// the exact curve is cheap enough to evaluate directly. Returns 1 on TIR.
+// n1 = incident medium IOR, n2 = transmitted medium IOR.
+float FresnelDielectric(float cosI, float n1, float n2) {
+    cosI = clamp(cosI, 0.0, 1.0);
+    float eta = n1 / n2;
+    float sinT2 = eta * eta * max(1.0 - cosI * cosI, 0.0);
+    if (sinT2 >= 1.0)
+        return 1.0; // total internal reflection
+    float cosT = sqrt(max(1.0 - sinT2, 0.0));
+    float rs = (n1 * cosI - n2 * cosT) / max(n1 * cosI + n2 * cosT, 1e-6);
+    float rp = (n1 * cosT - n2 * cosI) / max(n1 * cosT + n2 * cosI, 1e-6);
+    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+}
+
+// Spectral absorption coefficients, blended between measured lake presets
+// (csarko.sh survey). Clear water attenuates red fastest (blue water); humic
+// or brown water turns the channel order over — blue attenuates fastest and
+// the water reads amber. waterMurkiness 0 = clear, 1 = humic forest lake.
+vec3 WaterAbsorptionCoeff() {
+    const vec3 clearWater = vec3(0.58, 0.22, 0.14);
+    const vec3 humicWater = vec3(0.30, 0.75, 1.60);
+    return mix(clearWater, humicWater, clamp(globalUniforms.waterMurkiness, 0.0, 1.0));
+}
+
 float DistributionGGX(vec3 N, vec3 H, float roughness) {
     float a = roughness * roughness;
     float a2 = a * a;
@@ -463,8 +490,8 @@ void main() {
 
     float NdotV = max(dot(N, V), 0.001);
 
-    // Physical water Fresnel (IOR = 1.333 => F0 = 0.02)
-    float fresnel = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - NdotV, 5.0);
+    // Exact dielectric Fresnel, air -> water (IOR 1.333)
+    float fresnel = FresnelDielectric(NdotV, 1.0, WATER_IOR);
 
     // Atmospheric sun illuminance at camera altitude
     float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(globalUniforms.cameraPosition.y * 0.001, 0.0), 0.005);
@@ -493,15 +520,18 @@ void main() {
         float invExposure = 1.0 / max(globalUniforms.cameraExposure, 1e-8);
         refractedNits = refractedPreExposed * invExposure;
 
-        // Beer-Lambert spectral water absorption
-        vec3 absorptionCoeff = vec3(0.58, 0.22, 0.14);
+        // Beer-Lambert spectral water absorption (measured presets, murk-blended)
+        vec3 absorptionCoeff = WaterAbsorptionCoeff();
         waterTransmittance = exp(-opticalDepth * absorptionCoeff);
     }
 
     // Volumetric scatter color inside the water body
     vec3 skyIrradianceLux = textureLod(irradianceLUT, DirectionToEquirectUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb * globalUniforms.irradianceIntensity;
-    vec3 deepScatterAlbedo = vec3(0.012, 0.068, 0.088);
-    vec3 shallowScatterAlbedo = vec3(0.04, 0.18, 0.17);
+    // Scatter color follows the murk: teal for clear water, amber-brown for
+    // humic water (where the transmitted channel order turns over).
+    float murk = clamp(globalUniforms.waterMurkiness, 0.0, 1.0);
+    vec3 deepScatterAlbedo = mix(vec3(0.012, 0.068, 0.088), vec3(0.050, 0.040, 0.018), murk);
+    vec3 shallowScatterAlbedo = mix(vec3(0.04, 0.18, 0.17), vec3(0.10, 0.08, 0.04), murk);
     vec3 waterBodyAlbedo = mix(shallowScatterAlbedo, deepScatterAlbedo, smoothstep(0.0, 3.2, waterDepth));
     vec3 waterBodyNits = (waterBodyAlbedo / PI) * (skyIrradianceLux + sunIlluminanceLux * max(sunDir.y, 0.0) * 0.35);
 
@@ -524,7 +554,13 @@ void main() {
     vec3 dNdx = dFdx(N);
     vec3 dNdy = dFdy(N);
     float normalVariance = dot(dNdx, dNdx) + dot(dNdy, dNdy);
-    float distanceRoughness = mix(0.045, 0.14, smoothstep(20.0, 140.0, viewDist));
+    // Base roughness from wind-driven capillary slopes (Cox & Munk: mean
+    // square slope = 0.003 + 0.00512 * U, U in m/s). Capillary slopes are
+    // sub-pixel and must be carried as roughness, not geometry. The distance
+    // ramp on top keeps specular anti-aliasing at range.
+    float meanSquareSlope = 0.003 + 0.00512 * max(globalUniforms.waterWindSpeed, 0.0);
+    float windRoughness = clamp(sqrt(meanSquareSlope) * 0.8, 0.03, 0.4);
+    float distanceRoughness = mix(windRoughness, 0.14, smoothstep(20.0, 140.0, viewDist));
     float varianceRoughness = normalVariance * 0.25 * globalUniforms.waterSpecularAAStrength;
     float waterRoughness = clamp(distanceRoughness + varianceRoughness, 0.035, 0.35);
 
@@ -551,7 +587,7 @@ void main() {
         vec3 H = normalize(V + sunDir);
         float NDF = DistributionGGX(N, H, max(waterRoughness, 0.035));
         float G = GeometrySmith(N, V, sunDir, max(waterRoughness, 0.035));
-        float F_sun = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+        float F_sun = FresnelDielectric(max(dot(H, V), 0.0), 1.0, WATER_IOR);
         sunSpecNits = ((NDF * G * F_sun) / max(4.0 * NdotV * NdotL, 1e-5)) * sunIlluminanceLux * NdotL;
     }
 
@@ -618,7 +654,9 @@ void main() {
     float foam = clamp(foamMask * 1.4 - (1.0 - foamErode) * 1.5, 0.0, 1.0);
     foam = clamp(foam * globalUniforms.waterFoamIntensity, 0.0, 1.0);
 
-    vec3 foamAlbedo = vec3(0.90, 0.94, 0.96);
+    // Measured foam reflectance: fresh whitecaps ~40%, up to ~55% breaking,
+    // ~18% aged (csarko.sh survey) — not a pure white albedo.
+    vec3 foamAlbedo = vec3(0.50, 0.52, 0.54);
     vec3 foamNits = (foamAlbedo / PI) * (skyIrradianceLux + sunIlluminanceLux * max(dot(N, sunDir), 0.0));
 
     vec3 finalNits = mix(waterSurfaceNits, foamNits, foam);

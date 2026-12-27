@@ -78,8 +78,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterSSRStrength;
     float waterUnderwaterFogDensity;
     float waterSpecularAAStrength;
-    float _pad0;
-    float _pad1;
+    float waterMurkiness;
+    float waterWindSpeed;
     float _pad2;
     float _pad3;
 } globalUniforms;
@@ -246,6 +246,28 @@ vec3 SampleDetailNormal(vec2 uv, float strength) {
     return normalize(vec3((hC - hX) / eps * strength, 1.0, (hC - hZ) / eps * strength));
 }
 
+// Exact unpolarized dielectric Fresnel (see water.frag). From below,
+// n1 = water, n2 = air; returns 1.0 past the critical angle (TIR), so the
+// window -> mirror transition needs no manual smoothstep.
+float FresnelDielectric(float cosI, float n1, float n2) {
+    cosI = clamp(cosI, 0.0, 1.0);
+    float eta = n1 / n2;
+    float sinT2 = eta * eta * max(1.0 - cosI * cosI, 0.0);
+    if (sinT2 >= 1.0)
+        return 1.0;
+    float cosT = sqrt(max(1.0 - sinT2, 0.0));
+    float rs = (n1 * cosI - n2 * cosT) / max(n1 * cosI + n2 * cosT, 1e-6);
+    float rp = (n1 * cosT - n2 * cosI) / max(n1 * cosT + n2 * cosI, 1e-6);
+    return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+}
+
+// Murk-blended spectral absorption (measured lake presets, see water.frag).
+vec3 WaterAbsorptionCoeff() {
+    const vec3 clearWater = vec3(0.58, 0.22, 0.14);
+    const vec3 humicWater = vec3(0.30, 0.75, 1.60);
+    return mix(clearWater, humicWater, clamp(globalUniforms.waterMurkiness, 0.0, 1.0));
+}
+
 void main() {
     // Safety: this pass is only meaningful when the camera is submerged.
     if (globalUniforms.cameraPosition.y >= globalUniforms.waterLevel)
@@ -293,11 +315,12 @@ void main() {
     vec3 detailN = SampleDetailNormal(hitPos.xz * 2.5 + vec2(t * 0.09, t * 0.06), 0.10 * detailFade * globalUniforms.waterDetailNormalStrength);
     N = normalize(vec3(N.x + detailN.x, max(N.y, 0.35), N.z + detailN.z));
 
-    // Angle of incidence from below and Snell's law (water -> air).
+    // Angle of incidence from below and exact Fresnel (water -> air). The
+    // exact curve reaches 1 at the critical angle and stays there (TIR), so
+    // it drives the window -> mirror blend directly.
     float cosI = clamp(dot(rayDir, N), 0.0, 1.0);
     float sinT2 = max(1.0 - cosI * cosI, 0.0) * WATER_IOR * WATER_IOR;
-    // Soft transition around the critical angle (sinT2 == 1).
-    float tirFactor = smoothstep(0.90, 1.0, sinT2);
+    float fresnel = FresnelDielectric(cosI, WATER_IOR, 1.0);
 
     // Atmospheric sun transmittance (for the murk/scatter tint)
     float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(camPos.y * 0.001, 0.0), 0.005);
@@ -309,12 +332,12 @@ void main() {
     vec3 skyIrradianceLux = textureLod(irradianceLUT, DirectionToEquirectUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb * globalUniforms.irradianceIntensity;
 
     // Water murk color, consistent with the deferred underwater fog.
-    vec3 murkColor = vec3(0.03, 0.12, 0.13) * skyIrradianceLux * 0.12
+    vec3 murkColor = mix(vec3(0.03, 0.12, 0.13), vec3(0.10, 0.07, 0.03), clamp(globalUniforms.waterMurkiness, 0.0, 1.0)) * skyIrradianceLux * 0.12
                    + vec3(0.010, 0.045, 0.055) * sunIlluminanceLux * max(sunDir.y, 0.0) * 0.05;
 
     // Beer-Lambert absorption over the underwater path (camera -> surface),
     // same coefficients and density scale as the deferred underwater fog.
-    vec3 absorptionCoeff = vec3(0.58, 0.22, 0.14) * globalUniforms.waterUnderwaterFogDensity;
+    vec3 absorptionCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity;
     vec3 pathTransmittance = exp(-dist * absorptionCoeff);
 
     float invExposure = 1.0 / max(globalUniforms.cameraExposure, 1e-8);
@@ -347,12 +370,12 @@ void main() {
     // Modulate the murk with the wave normal so TIR never looks like a flat fill.
     tirColor *= 0.85 + 0.30 * clamp(dot(N, normalize(vec3(sunDir.x, 0.6, sunDir.z))), 0.0, 1.0);
 
-    vec3 colorNits = mix(windowColor, tirColor, tirFactor);
+    vec3 colorNits = mix(windowColor, tirColor, fresnel);
 
     // Sun glint on the underside of the surface (visible through the window).
     vec3 H = normalize(rayDir + sunDir);
     float NdotH = max(dot(N, H), 0.0);
-    float glint = pow(NdotH, 400.0) * (1.0 - tirFactor);
+    float glint = pow(NdotH, 400.0) * (1.0 - fresnel);
     colorNits += sunIlluminanceLux * glint * 0.02;
 
     vec3 preExposedHdr = clamp(colorNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));

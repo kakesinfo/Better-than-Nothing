@@ -1791,6 +1791,8 @@ namespace BetterThanNothing
 		globalUniform->waterSSRStrength = settings.waterSSRStrength;
 		globalUniform->waterUnderwaterFogDensity = settings.waterUnderwaterFogDensity;
 		globalUniform->waterSpecularAAStrength = settings.waterSpecularAAStrength;
+		globalUniform->waterMurkiness = settings.waterMurkiness;
+		globalUniform->waterWindSpeed = settings.waterWindSpeed;
 		globalUniform->grassWindStrength = settings.grassWindStrength;
 		globalUniform->grassWindSpeed = settings.grassWindSpeed;
 		globalUniform->grassFadeDistance = settings.grassFadeDistance;

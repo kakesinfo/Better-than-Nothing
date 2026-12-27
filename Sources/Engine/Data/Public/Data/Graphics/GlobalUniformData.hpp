@@ -110,8 +110,13 @@ namespace BetterThanNothing
 		float waterSSRStrength = 1.0f;
 		float waterUnderwaterFogDensity = 0.12f;
 		float waterSpecularAAStrength = 1.0f;
-		float _pad0 = 0.0f;
-		float _pad1 = 0.0f;
+		// Water murkiness 0..1: blends measured absorption presets from clear
+		// (red attenuates fastest, blue water) to humic/brown (channel order
+		// turns over, blue fastest, amber water) — csarko.sh lake survey.
+		float waterMurkiness = 0.0f;
+		// Wind speed in m/s driving the base wave roughness (Cox & Munk mean
+		// square slope = 0.003 + 0.00512 * U).
+		float waterWindSpeed = 0.5f;
 		float _pad2 = 0.0f;
 		float _pad3 = 0.0f;
 	};
@@ -168,5 +173,7 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, waterSSRStrength) == 580);
 	static_assert(offsetof(GlobalUniformData, waterUnderwaterFogDensity) == 584);
 	static_assert(offsetof(GlobalUniformData, waterSpecularAAStrength) == 588);
+	static_assert(offsetof(GlobalUniformData, waterMurkiness) == 592);
+	static_assert(offsetof(GlobalUniformData, waterWindSpeed) == 596);
 	static_assert(sizeof(GlobalUniformData) == 608);
 }

@@ -121,6 +121,8 @@ namespace BetterThanNothing
 		float waterSSRStrength = 1.0f;
 		float waterUnderwaterFogDensity = 0.12f;
 		float waterSpecularAAStrength = 1.0f;
+		float waterMurkiness = 0.0f;
+		float waterWindSpeed = 0.5f;
 
 		int targetFps = 0;
 		int sssDebugMode = 0;

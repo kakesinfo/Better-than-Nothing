@@ -78,8 +78,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterSSRStrength;
     float waterUnderwaterFogDensity;
     float waterSpecularAAStrength;
-    float _pad0;
-    float _pad1;
+    float waterMurkiness;
+    float waterWindSpeed;
     float _pad2;
     float _pad3;
 } globalUniforms;
@@ -392,6 +392,16 @@ float SampleCausticPattern(vec2 p, float slowPhase, float fastPhase, float time)
     return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.6;
 }
 
+// Murk-blended spectral absorption (measured lake presets, see water.frag):
+// clear water attenuates red fastest, humic/brown water turns the channel
+// order over (blue fastest, amber).
+vec3 WaterAbsorptionCoeff()
+{
+    const vec3 clearWater = vec3(0.58, 0.22, 0.14);
+    const vec3 humicWater = vec3(0.30, 0.75, 1.60);
+    return mix(clearWater, humicWater, clamp(globalUniforms.waterMurkiness, 0.0, 1.0));
+}
+
 void main()
 {
     ivec2 pixelCoord = ivec2(gl_GlobalInvocationID.xy);
@@ -579,7 +589,7 @@ void main()
             causticPattern *= smoothstep(0.0, 0.5, waterDepth) * (1.0 - smoothstep(3.0, 8.0, waterDepth));
 
             // Beer-Lambert absorption over the water column (matches water.frag).
-            const vec3 waterTransmittance = exp(-waterDepth * vec3(0.58, 0.22, 0.14));
+            const vec3 waterTransmittance = exp(-waterDepth * WaterAbsorptionCoeff());
 
             // sunRadiance already carries the atmospheric transmittance from
             // SampleSunTransmittance(viewHeightKm, sunL.y) (same parameters as
@@ -603,10 +613,10 @@ void main()
         && worldPos.y < globalUniforms.waterLevel)
     {
         const float viewLen = length(worldPos - globalUniforms.cameraPosition);
-        const vec3 fogCoeff = vec3(0.58, 0.22, 0.14) * globalUniforms.waterUnderwaterFogDensity;
+        const vec3 fogCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity;
         const vec3 fogTrans = exp(-viewLen * fogCoeff);
         // Murky scatter tint, consistent with the water body color in water.frag.
-        const vec3 fogColor = vec3(0.03, 0.12, 0.13) * diffuseIrradiance * 0.12;
+        const vec3 fogColor = mix(vec3(0.03, 0.12, 0.13), vec3(0.10, 0.07, 0.03), clamp(globalUniforms.waterMurkiness, 0.0, 1.0)) * diffuseIrradiance * 0.12;
         hdrLuminance = hdrLuminance * fogTrans + fogColor * (1.0 - fogTrans);
     }
 
