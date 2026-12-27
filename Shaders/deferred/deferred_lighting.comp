@@ -389,7 +389,7 @@ float SampleCausticPattern(vec2 p, float slowPhase, float fastPhase, float time)
     float e2 = VoronoiEdgeDist(p * 1.9 - vec2(time * 0.04, time * 0.02) + vec2(17.3, 9.1), fastPhase * 0.5);
     float c1 = pow(clamp(1.0 - e1 * 2.2, 0.0, 1.0), 3.0);
     float c2 = pow(clamp(1.0 - e2 * 2.6, 0.0, 1.0), 3.0);
-    return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.6;
+    return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.9;
 }
 
 // Murk-blended spectral absorption (measured lake presets, see water.frag):
@@ -586,7 +586,7 @@ void main()
             float causticPattern = SampleCausticPattern(causticPos, slowPhase, fastPhase, globalUniforms.time);
 
             // Fade in just below the surface and out again in deep water.
-            causticPattern *= smoothstep(0.0, 0.5, waterDepth) * (1.0 - smoothstep(3.0, 8.0, waterDepth));
+            causticPattern *= smoothstep(0.0, 0.4, waterDepth) * (1.0 - smoothstep(4.0, 12.0, waterDepth));
 
             // Beer-Lambert absorption over the water column (matches water.frag).
             const vec3 waterTransmittance = exp(-waterDepth * WaterAbsorptionCoeff());

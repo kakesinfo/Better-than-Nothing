@@ -285,28 +285,37 @@ void main() {
     vec3 rayDir = normalize(worldFar.xyz / worldFar.w - camPos);
 
     // Looking down: the submerged scene shows directly (fogged in deferred).
-    if (rayDir.y <= 0.0001)
+    if (rayDir.y <= 0.001)
         discard;
 
     // Intersect the water plane, then refine once with the wave height at the
-    // hit point so the surface boundary moves with the waves.
+    // hit point so the surface boundary moves with the waves. The refinement
+    // fades out at grazing angles: dividing by a near-zero rayDir.y made the
+    // boundary jitter, which showed as flickering at the water/ground junction.
     float ampScale = max(globalUniforms.waterWaveScale, 0.0);
     float dist = (waterY - camPos.y) / rayDir.y;
     vec3 hitPos = camPos + rayDir * dist;
-    float waveH = GerstnerHeight(hitPos.xz, t, ampScale);
+    float waveH = GerstnerHeight(hitPos.xz, t, ampScale) * smoothstep(0.02, 0.20, rayDir.y);
     dist = (waterY + waveH - camPos.y) / rayDir.y;
     if (dist <= 0.0)
         discard;
     hitPos = camPos + rayDir * dist;
 
-    // Manual depth test: submerged geometry closer than the surface occludes it.
+    // Coverage alpha: fade the surface in above the horizon instead of a hard
+    // cutoff, so the water/ground junction is a smooth transition.
+    float alpha = smoothstep(0.001, 0.08, rayDir.y);
+
+    // Manual depth test: submerged geometry closer than the surface occludes
+    // it. Soft transition rather than a hard discard to avoid popping where
+    // the bed rises to meet the surface.
     float sceneDepth = textureLod(depthTex, screenUV, 0.0).r;
     if (sceneDepth < 0.99999) {
         vec3 scenePos = ReconstructWorldPos(screenUV, sceneDepth);
         float sceneDist = dot(scenePos - camPos, rayDir);
-        if (sceneDist < dist - 0.05)
-            discard;
+        alpha *= smoothstep(dist - 0.3, dist + 0.3, sceneDist);
     }
+    if (alpha <= 0.001)
+        discard;
 
     // Surface normal at the hit point: analytic Gerstner (all 4 wave trains)
     // plus scrolling detail normals. Points up (out of the water).
@@ -379,5 +388,5 @@ void main() {
     colorNits += sunIlluminanceLux * glint * 0.02;
 
     vec3 preExposedHdr = clamp(colorNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
-    outColor = vec4(preExposedHdr, 1.0);
+    outColor = vec4(preExposedHdr, alpha);
 }

@@ -104,7 +104,7 @@ namespace BetterThanNothing
 		float bloomIntensity = 0.1f;
 
 		// Water rendering improvements (issue #45)
-		float waterCausticsIntensity = 1.0f;
+		float waterCausticsIntensity = 2.5f;
 		float waterFlowStrength = 1.0f;
 		float waterDetailNormalStrength = 1.0f;
 		float waterSSRStrength = 1.0f;

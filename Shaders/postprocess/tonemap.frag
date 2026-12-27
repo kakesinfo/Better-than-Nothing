@@ -73,6 +73,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 
 layout(set = 1, binding = 0) uniform sampler2D resolvedHdrTex;
 layout(set = 1, binding = 1) uniform sampler2D bloomTex;
+layout(set = 1, binding = 2) uniform sampler2D sceneDepthTex;
 
 layout(location = 0) in vec2 inUV;
 layout(location = 0) out vec4 outColor;
@@ -152,6 +153,21 @@ vec3 LinearToSRGB(vec3 c) {
     return mix(low, high, step(vec3(0.0031308), c));
 }
 
+// 9-tap blur used for the underwater forward-scattering blur.
+vec3 UnderwaterBlur(vec2 uv, float radiusPx) {
+    vec2 texel = radiusPx / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+    vec3 c = texture(resolvedHdrTex, uv).rgb * 0.20;
+    c += texture(resolvedHdrTex, uv + vec2( texel.x, 0.0)).rgb * 0.12;
+    c += texture(resolvedHdrTex, uv + vec2(-texel.x, 0.0)).rgb * 0.12;
+    c += texture(resolvedHdrTex, uv + vec2(0.0,  texel.y)).rgb * 0.12;
+    c += texture(resolvedHdrTex, uv + vec2(0.0, -texel.y)).rgb * 0.12;
+    c += texture(resolvedHdrTex, uv + vec2( texel.x,  texel.y)).rgb * 0.08;
+    c += texture(resolvedHdrTex, uv + vec2(-texel.x,  texel.y)).rgb * 0.08;
+    c += texture(resolvedHdrTex, uv + vec2( texel.x, -texel.y)).rgb * 0.08;
+    c += texture(resolvedHdrTex, uv + vec2(-texel.x, -texel.y)).rgb * 0.08;
+    return c;
+}
+
 void main() {
     vec3 hdr = texture(resolvedHdrTex, inUV).rgb;
 
@@ -167,6 +183,33 @@ void main() {
     // Add the blurred bloom (half-res, bilinear upsampled) before tonemapping.
     if ((globalUniforms.flags & (1u << 9)) != 0u)
         hdr += texture(bloomTex, inUV).rgb * globalUniforms.bloomIntensity;
+
+    // Underwater image formation (Jaffe-McGlamery model, MDPI J. Imaging
+    // 2026 review): forward scattering on the object-to-camera path blurs
+    // scene detail with distance (I_F), and backscatter adds a veiling glare
+    // that lifts blacks and reduces contrast (I_B). Both scale with turbidity
+    // (waterUnderwaterFogDensity) and view distance. Absorption (I_D) is
+    // already applied per-fragment by the deferred fog and the water shaders.
+    if (globalUniforms.cameraPosition.y < globalUniforms.waterLevel && globalUniforms.waterUnderwaterFogDensity > 0.001) {
+        float depth = texture(sceneDepthTex, inUV).r;
+        float viewDist = 60.0;
+        if (depth < 0.99999) {
+            vec4 wp = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, depth, 1.0);
+            viewDist = length(wp.xyz / max(wp.w, 1e-6) - globalUniforms.cameraPosition);
+        }
+        float turbidity = globalUniforms.waterUnderwaterFogDensity;
+        // Forward-scatter blur: radius grows with distance and turbidity.
+        float blurPx = clamp(viewDist * turbidity * 0.6, 0.0, 5.0);
+        if (blurPx > 0.05)
+            hdr = UnderwaterBlur(inUV, blurPx);
+        // Backscatter veiling glare: pulls each pixel toward a teal-tinted
+        // version of its own luminance plus a small lift — reduces contrast
+        // and adds the water's color cast without any exposure math.
+        float veil = clamp(turbidity * 0.8, 0.0, 0.35);
+        float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+        vec3 veilColor = vec3(luma) * vec3(0.55, 0.85, 0.95) + vec3(0.002, 0.010, 0.012);
+        hdr = mix(hdr, veilColor, veil);
+    }
 
     vec3 mapped;
     if (globalUniforms.toneMapMode == 0u)

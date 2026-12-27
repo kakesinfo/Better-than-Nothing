@@ -648,16 +648,17 @@ namespace BetterThanNothing
 				->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
 				->SetDepthFormat(TextureFormat::Undefined)
 				->SetUseMsaa(false)
-				->SetBlendEnable(false)
+				->SetBlendEnable(true)
 				->SetAlphaToCoverage(false)
 				->SetDepthTest(false)
 				->SetDepthWrite(false)
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 2> tonemapBindings = {{
+		const std::array<DescriptorBindingDesc, 3> tonemapBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("PostProcess::ToneMap", tonemapBindings);
 		m_renderingDevice->CreatePipelineLayout("PostProcess::ToneMap", [&](PipelineLayoutBlueprint* blueprint) {
@@ -1174,6 +1175,8 @@ namespace BetterThanNothing
 				m_renderingDevice->UpdateDescriptorCombinedImage(m_tonemapDescriptorSets[p][i], 0, m_taaHistory[writeIdx], m_linearClampSampler);
 				if (m_bloomTargetsA.size() > i)
 					m_renderingDevice->UpdateDescriptorCombinedImage(m_tonemapDescriptorSets[p][i], 1, m_bloomTargetsA[i], m_linearClampSampler);
+				// Scene depth for the underwater forward-scatter blur / veiling glare in tonemap.
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_tonemapDescriptorSets[p][i], 2, m_depthTarget, m_computeNearestSampler);
 
 				const Handle rcasSet = m_rcasDescriptorSets[p][i];
 				m_renderingDevice->UpdateDescriptorCombinedImage(rcasSet, 0, m_taaHistory[writeIdx], m_linearClampSampler);
