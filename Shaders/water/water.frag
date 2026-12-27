@@ -159,10 +159,14 @@ vec2 WorldPosToScreenUV(vec3 worldPos) {
     return ndc.xy * 0.5 + 0.5;
 }
 
+// Robust integer-lattice hash (Hoskins style, no sin). The previous
+// fract(p * vec2(127.1, 311.7)) hash collapsed to fract(0.1*ix)/fract(0.7*iy)
+// on integer lattice points, tiling every 10 cells with only ~50 distinct
+// values — visible as repeating blob/checkerboard patterns in the foam.
 float Hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 34.5);
-    return fract(p.x * p.y);
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 float ValueNoise(vec2 p) {
@@ -357,15 +361,19 @@ void main() {
     if (globalUniforms.debugView != 0u && globalUniforms.debugView != 11u)
         discard;
 
+    // This mesh pass is above-water only. When the camera is submerged, the
+    // surface is rendered by the dedicated full-screen pass
+    // (Shaders/water/water_underwater.frag) which handles Snell's window,
+    // total internal reflection and refraction of the above-water scene.
+    if (globalUniforms.cameraPosition.y < globalUniforms.waterLevel)
+        discard;
+
     vec2 screenUV = gl_FragCoord.xy / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
     float sceneDepth = textureLod(depthTex, screenUV, 0.0).r;
 
     vec3 V_vec = globalUniforms.cameraPosition - inWorldPos;
     float viewDist = length(V_vec);
     vec3 V = V_vec / max(viewDist, 1e-5);
-
-    // Underwater camera detection
-    bool cameraUnderwater = globalUniforms.cameraPosition.y < globalUniforms.waterLevel;
 
     // Compute true vertical & optical water depth from opaque scene depth buffer
     float waterDepth = inDepthHint;
@@ -431,24 +439,10 @@ void main() {
         inWaveNormal.z + shortWaveN.z + detailN1.z + detailN2.z + rippleN.z
     ));
 
-    // Flip normal when viewed from below
-    if (cameraUnderwater)
-        N = -N;
-
     float NdotV = max(dot(N, V), 0.001);
 
     // Physical water Fresnel (IOR = 1.333 => F0 = 0.02)
     float fresnel = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - NdotV, 5.0);
-
-    // Total internal reflection when viewed from below past the critical angle
-    float tirFactor = 0.0;
-    if (cameraUnderwater) {
-        float cosTheta = dot(-V, N);
-        float sinThetaSq = 1.0 - cosTheta * cosTheta;
-        float sinCriticalSq = 1.0 / (WATER_IOR * WATER_IOR);
-        tirFactor = smoothstep(sinCriticalSq - 0.05, sinCriticalSq + 0.05, sinThetaSq);
-        fresnel = mix(fresnel, 1.0, tirFactor);
-    }
 
     // Atmospheric sun illuminance at camera altitude
     float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(globalUniforms.cameraPosition.y * 0.001, 0.0), 0.005);
@@ -465,7 +459,7 @@ void main() {
     vec3 refractedNits = vec3(0.0);
     vec3 waterTransmittance = vec3(1.0);
 
-    if (!cameraUnderwater) {
+    {
         // Above water: screen-space refraction (clamped to underwater pixels)
         vec2 refractOffset = N.xz * (0.024 * min(waterDepth, 1.5)) / max(viewDist * 0.12, 1.0);
         vec2 refractUV = clamp(screenUV + refractOffset, vec2(0.002), vec2(0.998));
@@ -480,22 +474,6 @@ void main() {
         // Beer-Lambert spectral water absorption
         vec3 absorptionCoeff = vec3(0.58, 0.22, 0.14);
         waterTransmittance = exp(-opticalDepth * absorptionCoeff);
-    } else {
-        // Underwater: Snell's window. Refract the view ray out through the
-        // surface and sample the sky environment along the refracted
-        // direction. Past the critical angle refract() returns 0 (total
-        // internal reflection) — that case is handled by the reflection
-        // term below, so the refracted contribution stays black here.
-        vec3 I = -V; // camera -> surface
-        vec3 refrDir = refract(I, N, WATER_IOR); // N points down (flipped), against I
-        if (dot(refrDir, refrDir) > 0.001) {
-            refractedNits = SamplePrefilteredEnv(refrDir, 0.08) * globalUniforms.irradianceIntensity;
-        }
-
-        // Underwater absorption over the path from surface to camera
-        float underwaterDist = length(globalUniforms.cameraPosition - inWorldPos);
-        vec3 absorptionCoeff = vec3(0.58, 0.22, 0.14);
-        waterTransmittance = exp(-underwaterDist * absorptionCoeff * globalUniforms.waterUnderwaterFogDensity * 4.0);
     }
 
     // Volumetric scatter color inside the water body
@@ -528,19 +506,13 @@ void main() {
     float varianceRoughness = normalVariance * 0.25 * globalUniforms.waterSpecularAAStrength;
     float waterRoughness = clamp(distanceRoughness + varianceRoughness, 0.035, 0.35);
 
-    // Environment reflection. Underwater (total internal reflection) the
-    // surface mirrors the murky depths below, not the sky environment's
-    // lower hemisphere, so use the water body scatter color instead.
-    vec3 envReflectionNits;
-    if (cameraUnderwater) {
-        envReflectionNits = waterBodyNits * 1.5;
-    } else {
-        R.y = max(R.y, 0.02); // Keep reflection above horizon
-        envReflectionNits = SamplePrefilteredEnv(R, waterRoughness) * globalUniforms.irradianceIntensity;
-    }
+    // Environment reflection (above water only; the underwater surface is
+    // shaded by the dedicated full-screen pass).
+    R.y = max(R.y, 0.02); // Keep reflection above horizon
+    vec3 envReflectionNits = SamplePrefilteredEnv(R, waterRoughness) * globalUniforms.irradianceIntensity;
 
-    // Screen-space reflections (above water only)
-    if (!cameraUnderwater && globalUniforms.waterSSRStrength > 0.001) {
+    // Screen-space reflections
+    if (globalUniforms.waterSSRStrength > 0.001) {
         vec4 ssr = SampleSSR(inWorldPos, N, V, waterRoughness, viewDist);
         // Blend SSR over env reflection using the hit mask (standard SSR blend).
         // ssrBlend attenuates by roughness: sharp water gets strong SSR,
@@ -564,25 +536,26 @@ void main() {
     vec3 waterSurfaceNits = mix(underwaterNits, envReflectionNits, fresnel) + sunSpecNits;
 
     // ------------------------------------------------------------------
-    // Foam: shoreline + crest + flow-advected + obstacle detection
+    // Foam: coverage mask from all sources, eroded by advected fbm noise so
+    // edges stay soft and natural instead of binary thresholded blobs.
     // ------------------------------------------------------------------
 
-    // Flow-advected foam pattern (two-phase to prevent stretching)
-    float foamNoise1 = ValueNoise(inWorldXZ * 1.4 + vec2(t * 0.4, -t * 0.25) + flowDir * t * 1.5);
-    float foamNoise2 = ValueNoise(inWorldXZ * 3.8 - vec2(t * 0.6, t * 0.5) + flowDir * t * 2.2);
-    float foamPattern = foamNoise1 * 0.6 + foamNoise2 * 0.4;
+    // Fbm foam texture, advected by the flow field (two offset scales).
+    float foamTex = ValueNoise(inWorldXZ * 2.3 + vec2(t * 0.35, -t * 0.22) + flowDir * t * 1.2) * 0.55
+                  + ValueNoise(inWorldXZ * 5.1 - vec2(t * 0.50,  t * 0.40) + flowDir * t * 1.8) * 0.30
+                  + ValueNoise(inWorldXZ * 11.0 + vec2(t * 0.80,  t * 0.60)) * 0.15;
 
-    // Shoreline foam (depth-threshold based)
-    float shoreWave = sin(waterDepth * 14.0 - t * 2.8 + foamNoise1 * 4.0) * 0.5 + 0.5;
-    float shoreFoam = (1.0 - smoothstep(0.04, 0.55, waterDepth)) * smoothstep(0.32, 0.72, foamPattern + shoreWave * 0.28);
+    // Shoreline mask with an animated lapping edge (advances/retreats over time)
+    float shoreLap = sin(waterDepth * 14.0 - t * 2.8 + foamTex * 6.0) * 0.5 + 0.5;
+    float shoreMask = 1.0 - smoothstep(0.04, 0.45 + shoreLap * 0.30, waterDepth);
 
-    // Crest foam (wave-height based)
-    float crestFoam = smoothstep(0.62, 0.95, inWaveCrest * (0.75 + 0.5 * foamPattern)) * 0.45;
+    // Crest mask (wave-height based)
+    float crestMask = smoothstep(0.55, 0.95, inWaveCrest) * 0.55;
 
-    // Obstacle foam: detect depth discontinuities (rocks, pillars) via the
+    // Obstacle mask: depth discontinuities (rocks, pillars) via the
     // world-space Laplacian of reconstructed positions. Works in meters, so
     // the non-linear depth buffer distribution doesn't cause false positives.
-    float obstacleFoam = 0.0;
+    float obstacleMask = 0.0;
     if (sceneDepth < 0.99999 && waterDepth > 0.05) {
         vec2 texelSize = 1.0 / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
         float depthC = textureLod(depthTex, screenUV, 0.0).r;
@@ -607,34 +580,23 @@ void main() {
         // World-space Laplacian magnitude: small on smooth terrain,
         // large at rocks/shoreline discontinuities.
         float laplacian = length(posL + posR + posD + posU - 4.0 * posC);
-        float curvature = smoothstep(0.05, 0.5, laplacian);
-
-        obstacleFoam = curvature * 1.2;
-        obstacleFoam *= smoothstep(0.3, 0.7, foamPattern + 0.3);
+        obstacleMask = smoothstep(0.05, 0.5, laplacian);
     }
 
-    // Flow-based foam: rapids form where flow speed is high
+    // Rapids mask: foam where the flow speed is high
     float flowSpeed = length(flowDir);
-    float rapidsFoam = smoothstep(0.4, 0.9, flowSpeed) * smoothstep(0.4, 0.7, foamPattern) * 0.6;
+    float rapidsMask = smoothstep(0.4, 0.9, flowSpeed) * 0.7;
 
-    float foam = clamp((shoreFoam + crestFoam + obstacleFoam + rapidsFoam) * globalUniforms.waterFoamIntensity, 0.0, 1.0);
+    // Combine sources into a coverage mask, then erode with the foam texture:
+    // high mask + high noise -> solid foam, edges break up softly.
+    float foamMask = clamp(shoreMask * 0.9 + crestMask + obstacleMask + rapidsMask, 0.0, 1.0);
+    float foam = clamp(foamMask * 1.7 - (1.0 - foamTex) * 1.15, 0.0, 1.0);
+    foam = clamp(foam * globalUniforms.waterFoamIntensity, 0.0, 1.0);
 
     vec3 foamAlbedo = vec3(0.90, 0.94, 0.96);
     vec3 foamNits = (foamAlbedo / PI) * (skyIrradianceLux + sunIlluminanceLux * max(dot(N, sunDir), 0.0));
 
     vec3 finalNits = mix(waterSurfaceNits, foamNits, foam);
-
-    // ------------------------------------------------------------------
-    // Underwater fog (when camera is below the surface)
-    // ------------------------------------------------------------------
-
-    if (cameraUnderwater) {
-        float fogDist = length(globalUniforms.cameraPosition - inWorldPos);
-        vec3 fogCoeff = vec3(0.58, 0.22, 0.14) * globalUniforms.waterUnderwaterFogDensity;
-        vec3 fogTransmittance = exp(-fogDist * fogCoeff);
-        vec3 fogColor = waterBodyAlbedo * skyIrradianceLux * 0.15;
-        finalNits = finalNits * fogTransmittance + fogColor * (1.0 - fogTransmittance);
-    }
 
     vec3 preExposedHdr = clamp(finalNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
     outColor = vec4(preExposedHdr, edgeAlpha);

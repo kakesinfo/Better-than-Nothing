@@ -313,28 +313,48 @@ float SampleCloudShadowTransmittance(vec3 worldPos, vec3 sunDir, float time)
     return 1.0 - cloudMask * clamp(globalUniforms.cloudShadowStrength * globalUniforms.cloudDensity, 0.0, 0.92);
 }
 
-// Underwater caustics: layered stacked-sine pattern evaluated on the XZ plane.
-// Each layer is a product of two sines sharpened into thin bright filaments and
-// scrolled along its own flow direction so the pattern animates. Arguments are
-// wrapped to [0, 2PI) per layer, which keeps the sin precise far from the origin
-// and keeps the whole pattern exactly periodic (tileable) in world space.
+// Underwater caustics: bright filaments along the boundaries of animated
+// voronoi cells, which is where refracted sunlight physically focuses through
+// a wavy surface. Two layers at different scales/scroll directions are
+// combined into a natural web pattern (no grid artifacts).
+vec2 Hash22(vec2 p)
+{
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// F2-F1 voronoi edge distance: ~0 on cell boundaries, larger inside cells.
+// Cell points drift on small circles so the cells evolve like a real surface.
+float VoronoiEdgeDist(vec2 p, float time)
+{
+    vec2 ip = floor(p);
+    vec2 fp = fract(p);
+    float d1 = 8.0;
+    float d2 = 8.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            vec2 g = vec2(float(x), float(y));
+            vec2 o = Hash22(ip + g);
+            o = 0.5 + 0.42 * vec2(sin(time + 6.2831 * o.x), cos(time + 6.2831 * o.y));
+            vec2 r = g + o - fp;
+            float d = dot(r, r);
+            if (d < d1) { d2 = d1; d1 = d; }
+            else if (d < d2) { d2 = d; }
+        }
+    }
+    return sqrt(d2) - sqrt(d1);
+}
+
 float SampleCausticPattern(vec2 p, float time)
 {
-    const vec2 flow0 = vec2(0.82, 0.57);
-    const vec2 flow1 = vec2(-0.57, 0.82);
-    const vec2 flow2 = vec2(0.38, -0.92);
-    const float twoPi = 2.0 * PI;
-
-    vec2 p0 = mod(p + flow0 * (time * 0.55), twoPi);
-    float c0 = pow(1.0 - abs(sin(p0.x) * sin(p0.y)), 8.0);
-
-    vec2 p1 = mod(p * 2.0 + flow1 * (time * 0.37) + vec2(19.7, 7.3), twoPi);
-    float c1 = pow(1.0 - abs(sin(p1.x) * sin(p1.y)), 8.0);
-
-    vec2 p2 = mod(p * 3.0 + flow2 * (time * 0.23) + vec2(3.1, 27.9), twoPi);
-    float c2 = pow(1.0 - abs(sin(p2.x) * sin(p2.y)), 8.0);
-
-    return (c0 + c1 * 0.5 + c2 * 0.25) / 1.75;
+    float e1 = VoronoiEdgeDist(p * 0.9 + vec2(time * 0.12, time * 0.08), time * 0.9);
+    float e2 = VoronoiEdgeDist(p * 1.9 - vec2(time * 0.09, time * 0.05) + vec2(17.3, 9.1), time * 0.7 + 4.0);
+    float c1 = pow(clamp(1.0 - e1 * 2.2, 0.0, 1.0), 3.0);
+    float c2 = pow(clamp(1.0 - e2 * 2.6, 0.0, 1.0), 3.0);
+    return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.8;
 }
 
 void main()

@@ -18,8 +18,12 @@
 
 #include "WaterPass.hpp"
 
+#include <Common/RenderSettings.hpp>
 #include <RenderingDevice/RenderPassDescription.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
+#include <ResourceManager/ResourceManager.hpp>
+#include <ResourceManager/ResourceManager_Types.hpp>
+#include <array>
 
 namespace BetterThanNothing
 {
@@ -30,10 +34,47 @@ namespace BetterThanNothing
 
 	void WaterPass::Execute(RenderPassContext& ctx)
 	{
+		RenderingDevice* renderingDevice = ctx.renderingDevice;
+
+		// When the camera is submerged, the surface is shaded by a dedicated
+		// full-screen pass (Snell's window / total internal reflection) instead
+		// of the above-water mesh stream. This path does not depend on the mesh
+		// stream: the water plane covers the whole view from below.
+		const bool cameraUnderwater = ctx.cameraPosition.GetY() < RenderSettings::Get().waterLevel;
+		if (cameraUnderwater)
+		{
+			if (!ctx.hdrColor.IsValid() || !ctx.waterSceneColorCopy.IsValid() || !ctx.waterDepthCopy.IsValid())
+				return;
+
+			const PipelineResourceCache* pipeline = ctx.resourceManager->GetPipelineData("Water::Underwater");
+			if (pipeline == nullptr || !ctx.waterDescriptorSet.IsValid())
+				return;
+
+			renderingDevice->CopyTexture(ctx.hdrColor, ctx.waterSceneColorCopy);
+			renderingDevice->CopyTexture(ctx.depthTarget, ctx.waterDepthCopy);
+			renderingDevice->TransitionTexture(ctx.waterSceneColorCopy, ImageLayout::ShaderReadOnly);
+			renderingDevice->TransitionTexture(ctx.waterDepthCopy, ImageLayout::ShaderReadOnly);
+
+			ColorAttachmentDesc colorAttachment{};
+			colorAttachment.target = ctx.hdrColor;
+			colorAttachment.loadOp = LoadOp::Load;
+			colorAttachment.storeOp = StoreOp::Store;
+
+			RenderPassDescriptor passDesc{};
+			passDesc.colorAttachments = {colorAttachment};
+			passDesc.width = ctx.viewportWidth;
+			passDesc.height = ctx.viewportHeight;
+
+			const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.waterDescriptorSet};
+
+			renderingDevice->BeginRenderPass(passDesc);
+			renderingDevice->DrawFullscreenTriangle(pipeline->pipeline, "Water::Underwater", sets);
+			renderingDevice->EndRenderPass();
+			return;
+		}
+
 		if (!ShouldExecute(ctx.waterStream, ctx.hdrColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy))
 			return;
-
-		RenderingDevice* renderingDevice = ctx.renderingDevice;
 
 		renderingDevice->CopyTexture(ctx.hdrColor, ctx.waterSceneColorCopy);
 		renderingDevice->CopyTexture(ctx.depthTarget, ctx.waterDepthCopy);

@@ -1,0 +1,360 @@
+#version 450
+
+// Underwater water-surface pass (full-screen).
+// Rendered only when the camera is below the water level. Per pixel, the view
+// ray is intersected with the (wave-displaced) water plane and the surface is
+// shaded as seen from below:
+// - Snell's window (within the critical angle): the above-water scene is
+//   refracted through the surface, sampled from the scene color copy (which
+//   already contains the sky and the above-water geometry) and attenuated by
+//   Beer-Lambert absorption over the underwater path.
+// - Total internal reflection (past ~48.6 deg for IOR 1.333): the surface
+//   mirrors the submerged depths, heavily tinted toward the water murk.
+// Pixels looking down at the submerged scene are discarded: that geometry is
+// rendered by the deferred pass, which applies the underwater fog.
+
+layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
+    mat4 proj;
+    mat4 view;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+
+    vec3 lightDirection;
+    float sunAngularRadius;
+
+    vec3 lightColor;
+    float sunIlluminanceLux;
+
+    vec3 cameraPosition;
+    float cameraExposure;
+
+    uint pointLightsCount;
+    uint frameIndex;
+    uint screenWidth;
+    uint screenHeight;
+
+    uint debugView;
+    uint toneMapMode;
+    uint flags;
+    float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+
+    float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float _pad0;
+    float _pad1;
+    float _pad2;
+    float _pad3;
+} globalUniforms;
+
+layout(set = 1, binding = 0) uniform sampler2D depthTex;
+layout(set = 1, binding = 1) uniform sampler2D sceneColorTex;
+layout(set = 1, binding = 2) uniform sampler2D transmittanceLUT;
+layout(set = 1, binding = 3) uniform sampler2D irradianceLUT;
+layout(set = 1, binding = 4) uniform sampler2D prefilteredEnvLUT;
+layout(set = 1, binding = 5) uniform sampler2D brdfLUT;
+
+layout(location = 0) in vec2 inTexCoord;
+layout(location = 0) out vec4 outColor;
+
+const float PI = 3.14159265359;
+const float GROUND_RADIUS_KM = 6360.0;
+const float ATMOSPHERE_RADIUS_KM = 6460.0;
+const float WATER_IOR = 1.333;
+const float WATER_F0 = 0.02;
+
+float SafeSqrt(float x) {
+    return sqrt(max(x, 0.0));
+}
+
+float DistanceToTopAtmosphereBoundary(float r, float mu) {
+    float discriminant = r * r * (mu * mu - 1.0) + ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM;
+    return max(0.0, -r * mu + SafeSqrt(discriminant));
+}
+
+vec2 TransmittanceUV(float r, float mu) {
+    float H = SafeSqrt(ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
+    float rho = SafeSqrt(r * r - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
+    float d = DistanceToTopAtmosphereBoundary(r, mu);
+    float d_min = ATMOSPHERE_RADIUS_KM - r;
+    float d_max = rho + H;
+    return clamp(vec2((d - d_min) / max(d_max - d_min, 1e-6), rho / H), vec2(0.0), vec2(1.0));
+}
+
+vec2 DirectionToEquirectUV(vec3 dir) {
+    float azimuth = atan(dir.z, dir.x);
+    float u = azimuth / (2.0 * PI) + 0.5;
+    float elevation = asin(clamp(dir.y, -1.0, 1.0));
+    float v = elevation / PI + 0.5;
+    return vec2(u, clamp(v, 0.015, 0.985));
+}
+
+vec3 SamplePrefilteredEnv(vec3 dir, float roughness) {
+    const float numBands = 5.0;
+    vec2 baseUV = DirectionToEquirectUV(dir);
+    float scaled = clamp(roughness, 0.0, 1.0) * (numBands - 1.0);
+    float band0 = floor(scaled);
+    float band1 = min(band0 + 1.0, numBands - 1.0);
+    float frac = scaled - band0;
+    float localV = clamp(baseUV.y, 0.02, 0.98);
+    vec3 c0 = textureLod(prefilteredEnvLUT, vec2(baseUV.x, (band0 + localV) / numBands), 0.0).rgb;
+    vec3 c1 = textureLod(prefilteredEnvLUT, vec2(baseUV.x, (band1 + localV) / numBands), 0.0).rgb;
+    return mix(c0, c1, frac);
+}
+
+vec3 ReconstructWorldPos(vec2 uv, float depth) {
+    vec4 clipPos = vec4(uv * 2.0 - 1.0, depth, 1.0);
+    vec4 worldPos = globalUniforms.invViewProj * clipPos;
+    return worldPos.xyz / worldPos.w;
+}
+
+// Projects a world point to screen UV. Returns false when behind the camera.
+bool WorldToScreenUV(vec3 worldPos, out vec2 uv) {
+    vec4 clipPos = globalUniforms.viewProj * vec4(worldPos, 1.0);
+    if (clipPos.w <= 1e-5) {
+        uv = vec2(0.5);
+        return false;
+    }
+    uv = clamp(clipPos.xy / clipPos.w * 0.5 + 0.5, vec2(0.002), vec2(0.998));
+    return true;
+}
+
+// Robust lattice hash (Hoskins style) — see water.frag for why the old one
+// tiled every 10 cells.
+float Hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float ValueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = Hash21(i);
+    float b = Hash21(i + vec2(1.0, 0.0));
+    float c = Hash21(i + vec2(0.0, 1.0));
+    float d = Hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// ---------------------------------------------------------------------------
+// Gerstner waves (same 4 wave trains as the above-water surface)
+// ---------------------------------------------------------------------------
+
+void AccumulateWaveDerivatives(vec4 wave, vec2 xz, float t, float ampScale, inout vec3 tangent, inout vec3 bitangent) {
+    vec2 dir = normalize(wave.xy);
+    float steepness = wave.z * ampScale;
+    float k = 2.0 * PI / wave.w;
+    float c = sqrt(9.81 / k);
+    float f = k * (dot(dir, xz) - c * t);
+    float sinF = sin(f);
+    float cosF = cos(f);
+    tangent += vec3(
+        -dir.x * dir.x * (steepness * sinF),
+        dir.x * (steepness * cosF),
+        -dir.x * dir.y * (steepness * sinF));
+    bitangent += vec3(
+        -dir.x * dir.y * (steepness * sinF),
+        dir.y * (steepness * cosF),
+        -dir.y * dir.y * (steepness * sinF));
+}
+
+float GerstnerHeight(vec2 xz, float t, float ampScale) {
+    float h = 0.0;
+    vec4 waves[4] = vec4[4](
+        vec4( 0.85,  0.52, 0.085, 11.5),
+        vec4(-0.40,  0.91, 0.065,  7.2),
+        vec4( 0.25, -0.96, 0.048,  4.3),
+        vec4(-0.92, -0.38, 0.032,  2.6));
+    for (int i = 0; i < 4; ++i) {
+        vec2 dir = normalize(waves[i].xy);
+        float steepness = waves[i].z * ampScale;
+        float k = 2.0 * PI / waves[i].w;
+        float c = sqrt(9.81 / k);
+        float f = k * (dot(dir, xz) - c * t);
+        h += (steepness / k) * sin(f);
+    }
+    return h;
+}
+
+vec3 GerstnerNormal(vec2 xz, float t, float ampScale) {
+    vec3 tangent = vec3(1.0, 0.0, 0.0);
+    vec3 bitangent = vec3(0.0, 0.0, 1.0);
+    AccumulateWaveDerivatives(vec4( 0.85,  0.52, 0.085, 11.5), xz, t, ampScale, tangent, bitangent);
+    AccumulateWaveDerivatives(vec4(-0.40,  0.91, 0.065,  7.2), xz, t, ampScale, tangent, bitangent);
+    AccumulateWaveDerivatives(vec4( 0.25, -0.96, 0.048,  4.3), xz, t, ampScale, tangent, bitangent);
+    AccumulateWaveDerivatives(vec4(-0.92, -0.38, 0.032,  2.6), xz, t, ampScale, tangent, bitangent);
+    vec3 n = normalize(cross(bitangent, tangent));
+    if (n.y < 0.0)
+        n = -n;
+    return n;
+}
+
+// Detail normal from filtered value-noise gradients (same family as water.frag)
+float DetailHeight(vec2 p) {
+    float h = 0.0;
+    h += ValueNoise(p * 1.00) * 0.50;
+    h += ValueNoise(p * 2.13 + vec2(5.2, 1.3)) * 0.25;
+    h += ValueNoise(p * 4.31 + vec2(9.7, 3.8)) * 0.15;
+    h += ValueNoise(p * 8.77 + vec2(2.1, 11.4)) * 0.10;
+    return h;
+}
+
+vec3 SampleDetailNormal(vec2 uv, float strength) {
+    const float eps = 0.06;
+    float hC = DetailHeight(uv);
+    float hX = DetailHeight(uv + vec2(eps, 0.0));
+    float hZ = DetailHeight(uv + vec2(0.0, eps));
+    return normalize(vec3((hC - hX) / eps * strength, 1.0, (hC - hZ) / eps * strength));
+}
+
+void main() {
+    // Safety: this pass is only meaningful when the camera is submerged.
+    if (globalUniforms.cameraPosition.y >= globalUniforms.waterLevel)
+        discard;
+    if (globalUniforms.debugView != 0u && globalUniforms.debugView != 11u)
+        discard;
+
+    vec2 screenUV = gl_FragCoord.xy / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+    vec3 camPos = globalUniforms.cameraPosition;
+    float waterY = globalUniforms.waterLevel;
+    float t = globalUniforms.time;
+
+    // View ray through this pixel
+    vec4 worldFar = globalUniforms.invViewProj * vec4(screenUV * 2.0 - 1.0, 1.0, 1.0);
+    vec3 rayDir = normalize(worldFar.xyz / worldFar.w - camPos);
+
+    // Looking down: the submerged scene shows directly (fogged in deferred).
+    if (rayDir.y <= 0.0001)
+        discard;
+
+    // Intersect the water plane, then refine once with the wave height at the
+    // hit point so the surface boundary moves with the waves.
+    float ampScale = max(globalUniforms.waterWaveScale, 0.0);
+    float dist = (waterY - camPos.y) / rayDir.y;
+    vec3 hitPos = camPos + rayDir * dist;
+    float waveH = GerstnerHeight(hitPos.xz, t, ampScale);
+    dist = (waterY + waveH - camPos.y) / rayDir.y;
+    if (dist <= 0.0)
+        discard;
+    hitPos = camPos + rayDir * dist;
+
+    // Manual depth test: submerged geometry closer than the surface occludes it.
+    float sceneDepth = textureLod(depthTex, screenUV, 0.0).r;
+    if (sceneDepth < 0.99999) {
+        vec3 scenePos = ReconstructWorldPos(screenUV, sceneDepth);
+        float sceneDist = dot(scenePos - camPos, rayDir);
+        if (sceneDist < dist - 0.05)
+            discard;
+    }
+
+    // Surface normal at the hit point: analytic Gerstner (all 4 wave trains)
+    // plus scrolling detail normals. Points up (out of the water).
+    vec3 N = GerstnerNormal(hitPos.xz, t, ampScale);
+    float detailFade = 1.0 - smoothstep(10.0, 60.0, dist);
+    vec3 detailN = SampleDetailNormal(hitPos.xz * 2.5 + vec2(t * 0.09, t * 0.06), 0.10 * detailFade * globalUniforms.waterDetailNormalStrength);
+    N = normalize(vec3(N.x + detailN.x, max(N.y, 0.35), N.z + detailN.z));
+
+    // Angle of incidence from below and Snell's law (water -> air).
+    float cosI = clamp(dot(rayDir, N), 0.0, 1.0);
+    float sinT2 = max(1.0 - cosI * cosI, 0.0) * WATER_IOR * WATER_IOR;
+    // Soft transition around the critical angle (sinT2 == 1).
+    float tirFactor = smoothstep(0.90, 1.0, sinT2);
+
+    // Atmospheric sun transmittance (for the murk/scatter tint)
+    float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(camPos.y * 0.001, 0.0), 0.005);
+    float camR = min(GROUND_RADIUS_KM + camAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
+    vec3 sunDir = normalize(-globalUniforms.lightDirection);
+    float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
+    vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(camR, sunDir.y), 0.0).rgb * sunHorizonFade;
+    vec3 sunIlluminanceLux = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
+    vec3 skyIrradianceLux = textureLod(irradianceLUT, DirectionToEquirectUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb * globalUniforms.irradianceIntensity;
+
+    // Water murk color, consistent with the deferred underwater fog.
+    vec3 murkColor = vec3(0.03, 0.12, 0.13) * skyIrradianceLux * 0.12
+                   + vec3(0.010, 0.045, 0.055) * sunIlluminanceLux * max(sunDir.y, 0.0) * 0.05;
+
+    // Beer-Lambert absorption over the underwater path (camera -> surface),
+    // same coefficients and density scale as the deferred underwater fog.
+    vec3 absorptionCoeff = vec3(0.58, 0.22, 0.14) * globalUniforms.waterUnderwaterFogDensity;
+    vec3 pathTransmittance = exp(-dist * absorptionCoeff);
+
+    float invExposure = 1.0 / max(globalUniforms.cameraExposure, 1e-8);
+
+    // --- Snell's window: refracted above-water scene -----------------------
+    vec3 windowColor = murkColor;
+    if (sinT2 < 1.0) {
+        vec3 refrDir = refract(rayDir, -N, WATER_IOR);
+        vec2 refrUV;
+        if (WorldToScreenUV(hitPos + refrDir * 40.0, refrUV)) {
+            // The scene color copy already contains the sky and the
+            // above-water geometry (rendered before this pass).
+            windowColor = textureLod(sceneColorTex, refrUV, 0.0).rgb * invExposure;
+        } else {
+            windowColor = SamplePrefilteredEnv(refrDir, 0.06) * globalUniforms.irradianceIntensity;
+        }
+        windowColor = windowColor * pathTransmittance + murkColor * (1.0 - pathTransmittance);
+    }
+
+    // --- Total internal reflection: mirror of the submerged depths ---------
+    vec3 reflDir = reflect(rayDir, N);
+    vec3 tirColor = murkColor;
+    vec2 reflUV;
+    if (WorldToScreenUV(hitPos + reflDir * 10.0, reflUV)) {
+        vec3 depthsColor = textureLod(sceneColorTex, reflUV, 0.0).rgb * invExposure;
+        // The depths are already fogged by the deferred pass; blend toward
+        // the murk so the reflection reads as underwater, not as a clear mirror.
+        tirColor = mix(murkColor, depthsColor, 0.35);
+    }
+    // Modulate the murk with the wave normal so TIR never looks like a flat fill.
+    tirColor *= 0.85 + 0.30 * clamp(dot(N, normalize(vec3(sunDir.x, 0.6, sunDir.z))), 0.0, 1.0);
+
+    vec3 colorNits = mix(windowColor, tirColor, tirFactor);
+
+    // Sun glint on the underside of the surface (visible through the window).
+    vec3 H = normalize(rayDir + sunDir);
+    float NdotH = max(dot(N, H), 0.0);
+    float glint = pow(NdotH, 400.0) * (1.0 - tirFactor);
+    colorNits += sunIlluminanceLux * glint * 0.02;
+
+    vec3 preExposedHdr = clamp(colorNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
+    outColor = vec4(preExposedHdr, 1.0);
+}

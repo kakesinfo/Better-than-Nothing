@@ -100,6 +100,7 @@ namespace BetterThanNothing
 		Handle brdfLUT{};
 		Handle globalDescriptorSet{};
 		Handle deferredLightingDescriptorSet{};
+		Handle waterDescriptorSet{};
 		Handle tileLightCountBuffer{};
 		bool   lightTilingEnabled = false;
 		uint32_t lightTileCountX = 0;

@@ -629,6 +629,32 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
+		// Underwater water-surface pass: full-screen triangle rendered when the
+		// camera is below the water level. Shares the water descriptor set layout
+		// (depth/sceneColor copies + atmosphere LUTs) but needs no vertex input,
+		// no push constants and no depth attachment (depth test is manual in the
+		// shader against the depth copy).
+		m_renderingDevice->CreatePipelineLayout("Water::Underwater", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Water::Surface");
+		});
+		const auto waterUnderwaterVert = m_resourceManager->LoadShader("Shaders/water/water_underwater.vert");
+		const auto waterUnderwaterFrag = m_resourceManager->LoadShader("Shaders/water/water_underwater.frag");
+		m_resourceManager->CreatePipeline("Water::Underwater", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(VertexLayout{})
+				->AddShader(waterUnderwaterVert)
+				->AddShader(waterUnderwaterFrag)
+				->SetPipelineLayout("Water::Underwater")
+				->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
+				->SetDepthFormat(TextureFormat::Undefined)
+				->SetUseMsaa(false)
+				->SetBlendEnable(false)
+				->SetAlphaToCoverage(false)
+				->SetDepthTest(false)
+				->SetDepthWrite(false)
+				->SetCullMode(CullMode::None);
+		});
+
 		const std::array<DescriptorBindingDesc, 2> tonemapBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
@@ -1481,6 +1507,7 @@ namespace BetterThanNothing
 		ctx.brdfLUT = m_brdfLUT;
 		ctx.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
 		ctx.deferredLightingDescriptorSet = m_deferredDescriptorSets[frameIndex];
+		ctx.waterDescriptorSet = m_waterDescriptorSets.size() > frameIndex ? m_waterDescriptorSets[frameIndex] : Handle{};
 		ctx.lightTilingEnabled = RenderSettings::Get().enableLightTiling;
 		ctx.tileLightCountBuffer = m_tileLightCountBuffers.size() > frameIndex ? m_tileLightCountBuffers[frameIndex] : Handle{};
 		ctx.lightTileCountX = m_lightTileCountX;
