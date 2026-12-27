@@ -402,6 +402,15 @@ vec3 WaterAbsorptionCoeff()
     return mix(clearWater, humicWater, clamp(globalUniforms.waterMurkiness, 0.0, 1.0));
 }
 
+// Downwelling irradiance crosses the water column on its way to the submerged
+// surface. The factor 2 accounts for the downwelling path used by the Jaffe-
+// McGlamery image-formation model; view-path absorption remains separate.
+vec3 WaterDownwellingTransmittance(vec3 worldPos)
+{
+    float depth = max(globalUniforms.waterLevel - worldPos.y, 0.0);
+    return exp(-2.0 * depth * WaterAbsorptionCoeff());
+}
+
 void main()
 {
     ivec2 pixelCoord = ivec2(gl_GlobalInvocationID.xy);
@@ -506,7 +515,10 @@ void main()
     float sunHorizonFade = smoothstep(-0.04, 0.02, sunL.y);
     vec3 sunTrans = SampleSunTransmittance(viewHeightKm, sunL.y) * sunHorizonFade;
     vec3 sunRadiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * combinedShadow * cloudTransmittance;
-    vec3 Lo = EvaluatePBR(albedo, N, V, sunL, metallic, roughness, energyCompensation) * sunRadiance;
+    vec3 downwellingTransmittance = WaterDownwellingTransmittance(worldPos);
+    // Only the directional sun is attenuated here. Point lights are added
+    // below without this factor because they may be local submerged sources.
+    vec3 Lo = EvaluatePBR(albedo, N, V, sunL, metallic, roughness, energyCompensation) * sunRadiance * downwellingTransmittance;
 
     // Point Lights: either the per-tile culled lists (light tiling) or the full
     // brute-force loop (A/B fallback when tiling is disabled).
@@ -552,7 +564,7 @@ void main()
     float roughGrazingAtten = mix(1.0 - roughness * roughness, 1.0, metallic);
     vec3 ambientDiffuse = kD * (albedo / PI) * diffuseIrradiance * diffuseAO;
     vec3 ambientSpecular = prefilteredColor * (F0 * brdf.x + brdf.y * roughGrazingAtten) * energyCompensation * specularAO;
-    vec3 ambient = ambientDiffuse + ambientSpecular;
+    vec3 ambient = (ambientDiffuse + ambientSpecular) * downwellingTransmittance;
     // Material emissive (e.g. candle flames), scaled by the global emissiveIntensity
     // setting which compensates the scene's exposure calibration.
     vec3 emissive = textureLod(gbufferEmissiveTex, uv, 0.0).rgb * globalUniforms.emissiveIntensity;
@@ -588,8 +600,10 @@ void main()
             // Fade in just below the surface and out again in deep water.
             causticPattern *= smoothstep(0.0, 0.4, waterDepth) * (1.0 - smoothstep(4.0, 12.0, waterDepth));
 
-            // Beer-Lambert absorption over the water column (matches water.frag).
-            const vec3 waterTransmittance = exp(-waterDepth * WaterAbsorptionCoeff());
+            // Focused sunlight uses the same downwelling attenuation as the
+            // direct sun above; the water surface applies view-path absorption
+            // separately when this color is refracted to the camera.
+            const vec3 waterTransmittance = exp(-2.0 * waterDepth * WaterAbsorptionCoeff());
 
             // sunRadiance already carries the atmospheric transmittance from
             // SampleSunTransmittance(viewHeightKm, sunL.y) (same parameters as
@@ -616,7 +630,7 @@ void main()
         const vec3 fogCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity;
         const vec3 fogTrans = exp(-viewLen * fogCoeff);
         // Murky scatter tint, consistent with the water body color in water.frag.
-        const vec3 fogColor = mix(vec3(0.03, 0.12, 0.13), vec3(0.10, 0.07, 0.03), clamp(globalUniforms.waterMurkiness, 0.0, 1.0)) * diffuseIrradiance * 0.12;
+        const vec3 fogColor = mix(vec3(0.03, 0.12, 0.13), vec3(0.10, 0.07, 0.03), clamp(globalUniforms.waterMurkiness, 0.0, 1.0)) * diffuseIrradiance * downwellingTransmittance * 0.12;
         hdrLuminance = hdrLuminance * fogTrans + fogColor * (1.0 - fogTrans);
     }
 

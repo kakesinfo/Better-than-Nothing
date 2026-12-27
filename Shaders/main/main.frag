@@ -71,6 +71,14 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     uint tileSizePx;
 
     float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
 } globalUniforms;
 
 layout(location = 0) in vec3 fragPosition;
@@ -260,6 +268,17 @@ vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3
     return EvaluatePBR(N, V, L, light.color * illuminanceLux, albedo, metallic, roughness, F0, energyCompensation);
 }
 
+vec3 WaterAbsorptionCoeff() {
+    const vec3 clearWater = vec3(0.58, 0.22, 0.14);
+    const vec3 humicWater = vec3(0.30, 0.75, 1.60);
+    return mix(clearWater, humicWater, clamp(globalUniforms.waterMurkiness, 0.0, 1.0));
+}
+
+vec3 WaterDownwellingTransmittance(vec3 worldPos) {
+    float depth = max(globalUniforms.waterLevel - worldPos.y, 0.0);
+    return exp(-2.0 * depth * WaterAbsorptionCoeff());
+}
+
 void main() {
     vec4 textureColor = texture(texSampler, fragTexCoord);
     // BC7_SRGB: hardware already decodes sRGB→linear, no manual pow() needed
@@ -287,11 +306,12 @@ void main() {
     float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(globalUniforms.cameraPosition.y * 0.001, 0.0), 0.005);
     float camR = min(GROUND_RADIUS_KM + camAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
 
+    vec3 downwellingTransmittance = WaterDownwellingTransmittance(fragPosition);
     vec3 LoNits = vec3(0.0);
     vec3 sunDir = normalize(-globalUniforms.lightDirection);
     float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
     vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(camR, sunDir.y), 0.0).rgb * sunHorizonFade;
-    LoNits += EvaluatePBR(N, V, sunDir, globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans, albedo, metallic, roughness, F0, energyCompensation);
+    LoNits += EvaluatePBR(N, V, sunDir, globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans, albedo, metallic, roughness, F0, energyCompensation) * downwellingTransmittance;
 
     // Point lights: per-tile culled lists when light tiling is enabled (same
     // overflow fallback as the deferred pass: full list, no dropped lights),
@@ -332,6 +352,7 @@ void main() {
     vec3 specularIndirect = prefilteredNits * (F0 * envBRDF.x + envBRDF.y * roughGrazingAtten) * energyCompensation * ao;
 
     vec3 emissiveNits = material.emissiveFactor * globalUniforms.emissiveIntensity;
-    vec3 preExposedHdr = clamp((diffuseIndirect + specularIndirect + LoNits + emissiveNits) * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
+    vec3 indirectNits = (diffuseIndirect + specularIndirect) * downwellingTransmittance;
+    vec3 preExposedHdr = clamp((indirectNits + LoNits + emissiveNits) * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
     outColor = vec4(preExposedHdr, alpha);
 }
