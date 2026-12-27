@@ -326,7 +326,9 @@ vec2 Hash22(vec2 p)
 
 // F2-F1 voronoi edge distance: ~0 on cell boundaries, larger inside cells.
 // Cell points drift on small circles so the cells evolve like a real surface.
-float VoronoiEdgeDist(vec2 p, float time)
+// The drift is driven by the local wave phase (not a global timer) so the
+// caustic web pulses at the same rhythm as the surface waves.
+float VoronoiEdgeDist(vec2 p, float phase)
 {
     vec2 ip = floor(p);
     vec2 fp = fract(p);
@@ -341,7 +343,7 @@ float VoronoiEdgeDist(vec2 p, float time)
             // Small animated drift around the hashed position keeps the cells
             // irregular. Confining the points to a central circle would make
             // every cell the same rounded shape — visible as a regular grid.
-            o += 0.18 * vec2(sin(time + 6.2831 * o.x), cos(time + 6.2831 * o.y));
+            o += 0.18 * vec2(sin(phase + 6.2831 * o.x), cos(phase + 6.2831 * o.y));
             o = clamp(o, vec2(0.02), vec2(0.98));
             vec2 r = g + o - fp;
             float d = dot(r, r);
@@ -352,10 +354,39 @@ float VoronoiEdgeDist(vec2 p, float time)
     return sqrt(d2) - sqrt(d1);
 }
 
-float SampleCausticPattern(vec2 p, float time)
+// Surface wave field shared with water.vert/water.frag: the same 4 Gerstner
+// trains. Returns the horizontal orbital displacement at xz and outputs the
+// accumulated phase of the slow (swell) and fast (chop) trains, so the
+// caustics can be advected and animated by the very waves that focus them.
+vec2 GerstnerOrbital(vec2 xz, float t, float ampScale, out float slowPhase, out float fastPhase)
 {
-    float e1 = VoronoiEdgeDist(p * 0.9 + vec2(time * 0.12, time * 0.08), time * 0.9);
-    float e2 = VoronoiEdgeDist(p * 1.9 - vec2(time * 0.09, time * 0.05) + vec2(17.3, 9.1), time * 0.7 + 4.0);
+    vec2 disp = vec2(0.0);
+    slowPhase = 0.0;
+    fastPhase = 0.0;
+    vec4 waves[4] = vec4[4](
+        vec4( 0.85,  0.52, 0.085, 11.5),
+        vec4(-0.40,  0.91, 0.065,  7.2),
+        vec4( 0.25, -0.96, 0.048,  4.3),
+        vec4(-0.92, -0.38, 0.032,  2.6));
+    for (int i = 0; i < 4; ++i)
+    {
+        vec2 dir = normalize(waves[i].xy);
+        float k = 2.0 * PI / waves[i].w;
+        float c = sqrt(9.81 / k);
+        float f = k * (dot(dir, xz) - c * t);
+        disp += dir * ((waves[i].z * ampScale / k) * cos(f));
+        if (i < 2) slowPhase += f;
+        else fastPhase += f;
+    }
+    return disp;
+}
+
+float SampleCausticPattern(vec2 p, float slowPhase, float fastPhase, float time)
+{
+    // Large cells evolve with the swell phase, small cells with the chop
+    // phase; a slow residual scroll prevents the pattern from locking up.
+    float e1 = VoronoiEdgeDist(p * 0.9 + vec2(time * 0.05, time * 0.03), slowPhase * 0.5);
+    float e2 = VoronoiEdgeDist(p * 1.9 - vec2(time * 0.04, time * 0.02) + vec2(17.3, 9.1), fastPhase * 0.5);
     float c1 = pow(clamp(1.0 - e1 * 2.2, 0.0, 1.0), 3.0);
     float c2 = pow(clamp(1.0 - e2 * 2.6, 0.0, 1.0), 3.0);
     return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.6;
@@ -527,12 +558,22 @@ void main()
         const float waterDepth = globalUniforms.waterLevel - worldPos.y;
         if (waterDepth > 0.01)
         {
-            // Project along the sun direction: the light focused onto this
-            // fragment entered the surface up-sun of it, so the surface pattern
-            // is sampled offset by the horizontal sun direction over the water
-            // column. The 2.0 factor is the pattern scale (~3.1m tiling period).
-            const vec2 causticPos = (worldPos.xz + sunL.xz * waterDepth) * 2.0;
-            float causticPattern = SampleCausticPattern(causticPos, globalUniforms.time);
+            // Entry point of the sun ray at the surface: the light focused
+            // onto this fragment crossed the surface up-sun of it, offset by
+            // the horizontal sun direction over the water column
+            // (depth * tan(sun zenith angle)).
+            vec2 entryXZ = worldPos.xz + sunL.xz * (waterDepth / max(sunL.y, 0.2));
+
+            // The focal pattern rides the surface wave field: the same
+            // Gerstner trains as the visible waves advect it (orbital
+            // motion) and drive its evolution (local wave phase), so the
+            // caustics move at the waves' direction, speed and rhythm
+            // instead of drifting on an independent timer.
+            float slowPhase;
+            float fastPhase;
+            vec2 orbital = GerstnerOrbital(entryXZ, globalUniforms.time, max(globalUniforms.waterWaveScale, 0.0), slowPhase, fastPhase);
+            vec2 causticPos = (entryXZ + orbital * 3.0) * 2.0;
+            float causticPattern = SampleCausticPattern(causticPos, slowPhase, fastPhase, globalUniforms.time);
 
             // Fade in just below the surface and out again in deep water.
             causticPattern *= smoothstep(0.0, 0.5, waterDepth) * (1.0 - smoothstep(3.0, 8.0, waterDepth));
