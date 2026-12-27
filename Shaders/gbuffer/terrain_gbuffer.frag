@@ -273,10 +273,20 @@ void main() {
     float macroVar = ValueNoise(inWorldPos.xz * 0.03);
     albedo *= mix(0.90, 1.12, macroVar);
 
-    // Subtle damp darkening ONLY right at the water edge (keeps sand matte, never glossy plastic)
-    float dampEdge = 1.0 - smoothstep(-0.15, 0.18, inWorldPos.y - globalUniforms.waterLevel);
-    albedo *= mix(1.0, 0.74, dampEdge);
-    roughness = mix(clamp(roughness, 0.78, 0.99), 0.68, dampEdge * 0.5);
+    // Wet-sand states near the waterline: dry (1.0), damp (0.70) and soaked
+    // (0.40) albedo. Restrict the effect to the normalized sand layer so grass,
+    // dirt and rock keep their original appearance. A small noise offset keeps
+    // the capillary boundary from reading as a perfectly straight contour.
+    float heightAboveWater = inWorldPos.y - globalUniforms.waterLevel;
+    heightAboveWater += (ValueNoise(inWorldPos.xz * 1.7) - 0.5) * 0.05;
+    float sandWetMask = smoothstep(0.05, 0.65, wSand);
+    float dampEdge = (1.0 - smoothstep(0.02, 0.32, heightAboveWater)) * sandWetMask;
+    float soakedEdge = (1.0 - smoothstep(-0.18, 0.02, heightAboveWater)) * sandWetMask;
+    vec3 dryAlbedo = albedo;
+    albedo = mix(albedo, dryAlbedo * 0.70, dampEdge);
+    albedo = mix(albedo, dryAlbedo * 0.40, soakedEdge);
+    float wetRoughness = clamp(dampEdge * 0.35 + soakedEdge * 0.55, 0.0, 0.75);
+    roughness = mix(clamp(roughness, 0.78, 0.99), 0.68, wetRoughness);
 
     vec3 N = ApplyTangentNormal(geomN, inWorldPos, uv, normalize(normalTS));
 
