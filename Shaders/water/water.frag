@@ -572,9 +572,6 @@ void main() {
     float shoreLap = sin(waterDepth * 14.0 - t * 2.8 + foamTex * 6.0) * 0.5 + 0.5;
     float shoreMask = 1.0 - smoothstep(0.02, 0.28 + shoreLap * 0.22, waterDepth);
 
-    // Crest mask (per-pixel wave height, see GerstnerHeight)
-    float crestMask = smoothstep(0.55, 0.95, crestFactor) * 0.5;
-
     // Obstacle mask: depth discontinuities (rocks, pillars) via the
     // world-space Laplacian of reconstructed positions. Works in meters, so
     // the non-linear depth buffer distribution doesn't cause false positives.
@@ -616,7 +613,7 @@ void main() {
     // Combine sources into a coverage mask, then erode with the foam texture:
     // high mask + high noise -> solid foam, edges break up softly. The erosion
     // is deliberately strong so no source forms a solid white outline.
-    float foamMask = clamp(shoreMask * 0.85 + crestMask + obstacleMask + rapidsMask, 0.0, 1.0);
+    float foamMask = clamp(shoreMask * 0.85 + obstacleMask + rapidsMask, 0.0, 1.0);
     float foamErode = smoothstep(0.20, 0.80, foamTex);
     float foam = clamp(foamMask * 1.4 - (1.0 - foamErode) * 1.5, 0.0, 1.0);
     foam = clamp(foam * globalUniforms.waterFoamIntensity, 0.0, 1.0);
