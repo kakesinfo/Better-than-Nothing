@@ -168,6 +168,30 @@ vec3 UnderwaterBlur(vec2 uv, float radiusPx) {
     return c;
 }
 
+// Match the scatter tint used by the deferred fog and water shaders. See
+// water.frag for the measured Jerlov preset provenance and slider stops.
+vec3 WaterPresetValue(vec3 v0, vec3 v1, vec3 v2, vec3 v3, vec3 v4, vec3 v5, vec3 v6) {
+    float preset = clamp(globalUniforms.waterMurkiness, 0.0, 1.0) * 6.0;
+    if (preset < 1.0) return mix(v0, v1, preset);
+    if (preset < 2.0) return mix(v1, v2, preset - 1.0);
+    if (preset < 3.0) return mix(v2, v3, preset - 2.0);
+    if (preset < 4.0) return mix(v3, v4, preset - 3.0);
+    if (preset < 5.0) return mix(v4, v5, preset - 4.0);
+    return mix(v5, v6, clamp(preset - 5.0, 0.0, 1.0));
+}
+
+vec3 WaterScatterAlbedo() {
+    return WaterPresetValue(
+        vec3(0.04, 0.18, 0.17),
+        vec3(0.00087495, 0.03031969, 0.25873884),
+        vec3(0.00422925, 0.06050365, 0.29374373),
+        vec3(0.10223881, 0.49189048, 0.80009996),
+        vec3(0.40031016, 0.86737271, 0.96636376),
+        vec3(0.66760350, 0.94486123, 0.97756868),
+        vec3(0.10, 0.08, 0.04)
+    );
+}
+
 void main() {
     vec3 hdr = texture(resolvedHdrTex, inUV).rgb;
 
@@ -202,12 +226,14 @@ void main() {
         float blurPx = clamp(viewDist * turbidity * 0.6, 0.0, 5.0);
         if (blurPx > 0.05)
             hdr = UnderwaterBlur(inUV, blurPx);
-        // Backscatter veiling glare: pulls each pixel toward a teal-tinted
-        // version of its own luminance plus a small lift — reduces contrast
-        // and adds the water's color cast without any exposure math.
+        // Backscatter veiling glare uses the selected water type's scatter
+        // tint instead of a fixed teal cast. Normalizing only the chroma
+        // keeps this post-process veil at its previous exposure scale.
         float veil = clamp(turbidity * 0.8, 0.0, 0.35);
         float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-        vec3 veilColor = vec3(luma) * vec3(0.55, 0.85, 0.95) + vec3(0.002, 0.010, 0.012);
+        vec3 scatterTint = WaterScatterAlbedo();
+        scatterTint /= max(max(scatterTint.r, scatterTint.g), max(scatterTint.b, 1e-4));
+        vec3 veilColor = vec3(luma) * mix(vec3(1.0), scatterTint, 0.65) + scatterTint * 0.008;
         hdr = mix(hdr, veilColor, veil);
     }
 

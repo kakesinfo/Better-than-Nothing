@@ -121,6 +121,7 @@ namespace BetterThanNothing
 		float waterSSRStrength = 1.0f;
 		float waterUnderwaterFogDensity = 0.12f;
 		float waterSpecularAAStrength = 1.0f;
+		// Six intervals: clear lake, Jerlov I/IA/IB/II/III, humic lake.
 		float waterMurkiness = 0.0f;
 		float waterWindSpeed = 0.5f;
 		bool  enableWaterPlanarReflection = true;
