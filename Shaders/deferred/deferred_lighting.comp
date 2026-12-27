@@ -354,11 +354,41 @@ float VoronoiEdgeDist(vec2 p, float phase)
     return sqrt(d2) - sqrt(d1);
 }
 
+// Finite-depth dispersion/shoaling mirrors the visible water evaluators so
+// caustics remain locked to the same wave phases.
+float WavePhaseSpeed(float k, float depth)
+{
+    float h = max(depth, 0.05);
+    return sqrt((9.81 / k) * tanh(k * h));
+}
+
+float WaveShoalingScale(float depth, float waveScale)
+{
+    float h = max(depth, 0.0);
+    float shoreFade = smoothstep(0.03, 0.35, h);
+    float shoal = 1.0 + 0.85 * (1.0 - smoothstep(0.35, 2.2, h));
+    return max(waveScale, 0.0) * shoreFade * shoal;
+}
+
+float WaveBreakingFactor(float depth, float ampScale)
+{
+    float steepness = 0.23 * max(ampScale, 0.0);
+    float iribarren = 0.08 / sqrt(max(steepness, 0.01));
+    float breaking = smoothstep(0.35, 0.70, steepness) * (1.0 - smoothstep(0.60, 2.40, max(depth, 0.0)));
+    float plunging = smoothstep(0.50, 1.50, iribarren);
+    return clamp(breaking * mix(0.65, 1.0, plunging), 0.0, 1.0);
+}
+
+float LimitedWaveSteepness(float baseSteepness, float depth, float ampScale)
+{
+    return baseSteepness * (1.0 - 0.45 * WaveBreakingFactor(depth, ampScale));
+}
+
 // Surface wave field shared with water.vert/water.frag: the same 4 Gerstner
 // trains. Returns the horizontal orbital displacement at xz and outputs the
 // accumulated phase of the slow (swell) and fast (chop) trains, so the
 // caustics can be advected and animated by the very waves that focus them.
-vec2 GerstnerOrbital(vec2 xz, float t, float ampScale, out float slowPhase, out float fastPhase)
+vec2 GerstnerOrbital(vec2 xz, float t, float ampScale, float depth, out float slowPhase, out float fastPhase)
 {
     vec2 disp = vec2(0.0);
     slowPhase = 0.0;
@@ -372,9 +402,10 @@ vec2 GerstnerOrbital(vec2 xz, float t, float ampScale, out float slowPhase, out 
     {
         vec2 dir = normalize(waves[i].xy);
         float k = 2.0 * PI / waves[i].w;
-        float c = sqrt(9.81 / k);
+        float c = WavePhaseSpeed(k, depth);
         float f = k * (dot(dir, xz) - c * t);
-        disp += dir * ((waves[i].z * ampScale / k) * cos(f));
+        float steepness = LimitedWaveSteepness(waves[i].z * ampScale, depth, ampScale);
+        disp += dir * ((steepness / k) * cos(f));
         if (i < 2) slowPhase += f;
         else fastPhase += f;
     }
@@ -593,7 +624,8 @@ void main()
             // instead of drifting on an independent timer.
             float slowPhase;
             float fastPhase;
-            vec2 orbital = GerstnerOrbital(entryXZ, globalUniforms.time, max(globalUniforms.waterWaveScale, 0.0), slowPhase, fastPhase);
+            float waveAmpScale = WaveShoalingScale(waterDepth, globalUniforms.waterWaveScale);
+            vec2 orbital = GerstnerOrbital(entryXZ, globalUniforms.time, waveAmpScale, waterDepth, slowPhase, fastPhase);
             vec2 causticPos = (entryXZ + orbital * 3.0) * 2.0;
             float causticPattern = SampleCausticPattern(causticPos, slowPhase, fastPhase, globalUniforms.time);
 

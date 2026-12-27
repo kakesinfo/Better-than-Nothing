@@ -97,13 +97,38 @@ layout(location = 5) out vec2 outFlowDir;
 
 const float PI = 3.14159265359;
 
+// Finite-depth dispersion and shoaling shared by all water evaluators.
+float WavePhaseSpeed(float k, float depth) {
+    float h = max(depth, 0.05);
+    return sqrt((9.81 / k) * tanh(k * h));
+}
+
+float WaveShoalingScale(float depth, float waveScale) {
+    float h = max(depth, 0.0);
+    float shoreFade = smoothstep(0.03, 0.35, h);
+    float shoal = 1.0 + 0.85 * (1.0 - smoothstep(0.35, 2.2, h));
+    return max(waveScale, 0.0) * shoreFade * shoal;
+}
+
+float WaveBreakingFactor(float depth, float ampScale) {
+    float steepness = 0.23 * max(ampScale, 0.0);
+    float iribarren = 0.08 / sqrt(max(steepness, 0.01));
+    float breaking = smoothstep(0.35, 0.70, steepness) * (1.0 - smoothstep(0.60, 2.40, max(depth, 0.0)));
+    float plunging = smoothstep(0.50, 1.50, iribarren);
+    return clamp(breaking * mix(0.65, 1.0, plunging), 0.0, 1.0);
+}
+
+float LimitedWaveSteepness(float baseSteepness, float depth, float ampScale) {
+    return baseSteepness * (1.0 - 0.45 * WaveBreakingFactor(depth, ampScale));
+}
+
 // Evaluates a single Gerstner wave and accumulates displacement + tangent/bitangent derivatives
-void AddGerstnerWave(vec4 wave, vec2 xz, float t, float ampScale, inout vec3 disp, inout vec3 tangent, inout vec3 bitangent) {
+void AddGerstnerWave(vec4 wave, vec2 xz, float t, float ampScale, float depth, inout vec3 disp, inout vec3 tangent, inout vec3 bitangent) {
     vec2 dir = normalize(wave.xy);
-    float steepness = wave.z * ampScale;
+    float steepness = LimitedWaveSteepness(wave.z * ampScale, depth, ampScale);
     float wavelength = wave.w;
     float k = 2.0 * PI / wavelength;
-    float c = sqrt(9.81 / k);
+    float c = WavePhaseSpeed(k, depth);
     float f = k * (dot(dir, xz) - c * t);
     float a = steepness / k;
 
@@ -127,12 +152,12 @@ void AddGerstnerWave(vec4 wave, vec2 xz, float t, float ampScale, inout vec3 dis
 }
 
 // Computes only the normal perturbation of a Gerstner wave (for per-pixel short waves)
-vec3 GetGerstnerWaveNormal(vec4 wave, vec2 xz, float t, float ampScale) {
+vec3 GetGerstnerWaveNormal(vec4 wave, vec2 xz, float t, float ampScale, float depth) {
     vec2 dir = normalize(wave.xy);
-    float steepness = wave.z * ampScale;
+    float steepness = LimitedWaveSteepness(wave.z * ampScale, depth, ampScale);
     float wavelength = wave.w;
     float k = 2.0 * PI / wavelength;
-    float c = sqrt(9.81 / k);
+    float c = WavePhaseSpeed(k, depth);
     float f = k * (dot(dir, xz) - c * t);
 
     float cosF = cos(f);
@@ -158,8 +183,9 @@ void main() {
     // Flow direction baked from terrain slope (color.yz = flowDir * flowSpeed)
     vec2 flowDir = inColor.yz * globalUniforms.waterFlowStrength;
 
-    // Smoothly attenuate wave height near the shoreline so waves never clip through dry ground
-    float shoreAtten = smoothstep(0.05, 1.35, depthHint) * max(globalUniforms.waterWaveScale, 0.0);
+    // Shoal in shallow water, then fade at the exact shoreline so displaced
+    // vertices never clip through dry ground.
+    float shoreAtten = WaveShoalingScale(depthHint, globalUniforms.waterWaveScale);
     float t = globalUniforms.time;
 
     vec3 disp = vec3(0.0);
@@ -168,8 +194,8 @@ void main() {
 
     // 2 large swells for vertex displacement (short waves are per-pixel in the fragment shader)
     // (dir.x, dir.y, steepness, wavelength in meters)
-    AddGerstnerWave(vec4( 0.85,  0.52, 0.085, 11.5), baseWorld.xz, t, shoreAtten, disp, tangent, bitangent);
-    AddGerstnerWave(vec4(-0.40,  0.91, 0.065,  7.2), baseWorld.xz, t, shoreAtten, disp, tangent, bitangent);
+    AddGerstnerWave(vec4( 0.85,  0.52, 0.085, 11.5), baseWorld.xz, t, shoreAtten, depthHint, disp, tangent, bitangent);
+    AddGerstnerWave(vec4(-0.40,  0.91, 0.065,  7.2), baseWorld.xz, t, shoreAtten, depthHint, disp, tangent, bitangent);
 
     vec3 worldPos = baseWorld.xyz + disp;
     vec3 waveNormal = normalize(cross(bitangent, tangent));

@@ -231,21 +231,48 @@ vec3 SampleFlowAdvectedNormal(vec2 baseUV, vec2 flowDir, float t, float strength
     return normalize(mix(n0, n1, blend));
 }
 
+// Finite-depth dispersion, shoaling and steepness-limited breaking. These
+// mirror water.vert/water_underwater.frag/deferred_lighting.comp so the
+// visible surface and its caustics stay phase-locked.
+float WavePhaseSpeed(float k, float depth) {
+    float h = max(depth, 0.05);
+    return sqrt((9.81 / k) * tanh(k * h));
+}
+
+float WaveShoalingScale(float depth, float waveScale) {
+    float h = max(depth, 0.0);
+    float shoreFade = smoothstep(0.03, 0.35, h);
+    float shoal = 1.0 + 0.85 * (1.0 - smoothstep(0.35, 2.2, h));
+    return max(waveScale, 0.0) * shoreFade * shoal;
+}
+
+float WaveBreakingFactor(float depth, float ampScale) {
+    float steepness = 0.23 * max(ampScale, 0.0);
+    float iribarren = 0.08 / sqrt(max(steepness, 0.01));
+    float breaking = smoothstep(0.35, 0.70, steepness) * (1.0 - smoothstep(0.60, 2.40, max(depth, 0.0)));
+    float plunging = smoothstep(0.50, 1.50, iribarren);
+    return clamp(breaking * mix(0.65, 1.0, plunging), 0.0, 1.0);
+}
+
+float LimitedWaveSteepness(float baseSteepness, float depth, float ampScale) {
+    return baseSteepness * (1.0 - 0.45 * WaveBreakingFactor(depth, ampScale));
+}
+
 // ---------------------------------------------------------------------------
 // Short Gerstner waves evaluated per-pixel (wave detail LOD)
 // The 2 shortest wavelengths are computed here instead of in the vertex
 // shader, eliminating near-camera aliasing from the fixed 1 quad/m mesh.
 // ---------------------------------------------------------------------------
 
-vec3 GetShortWaveNormal(vec2 xz, float t, float ampScale) {
+vec3 GetShortWaveNormal(vec2 xz, float t, float ampScale, float depth) {
     vec3 n = vec3(0.0, 1.0, 0.0);
 
     // Wave 3: wavelength 4.3m
     {
         vec2 dir = normalize(vec2(0.25, -0.96));
-        float steepness = 0.048 * ampScale;
+        float steepness = LimitedWaveSteepness(0.048 * ampScale, depth, ampScale);
         float k = 2.0 * PI / 4.3;
-        float c = sqrt(9.81 / k);
+        float c = WavePhaseSpeed(k, depth);
         float f = k * (dot(dir, xz) - c * t);
         float sinF = sin(f);
         float cosF = cos(f);
@@ -256,9 +283,9 @@ vec3 GetShortWaveNormal(vec2 xz, float t, float ampScale) {
     // Wave 4: wavelength 2.6m
     {
         vec2 dir = normalize(vec2(-0.92, -0.38));
-        float steepness = 0.032 * ampScale;
+        float steepness = LimitedWaveSteepness(0.032 * ampScale, depth, ampScale);
         float k = 2.0 * PI / 2.6;
-        float c = sqrt(9.81 / k);
+        float c = WavePhaseSpeed(k, depth);
         float f = k * (dot(dir, xz) - c * t);
         float sinF = sin(f);
         float cosF = cos(f);
@@ -273,7 +300,7 @@ vec3 GetShortWaveNormal(vec2 xz, float t, float ampScale) {
 // factor instead of the vertex-interpolated value: interpolating a thresholded
 // crest signal across the 1 quad/m mesh facets makes the foam follow the
 // triangle diagonals — visible as a checkerboard/diamond pattern.
-float GerstnerHeight(vec2 xz, float t, float ampScale) {
+float GerstnerHeight(vec2 xz, float t, float ampScale, float depth) {
     float h = 0.0;
     vec4 waves[4] = vec4[4](
         vec4( 0.85,  0.52, 0.085, 11.5),
@@ -282,9 +309,9 @@ float GerstnerHeight(vec2 xz, float t, float ampScale) {
         vec4(-0.92, -0.38, 0.032,  2.6));
     for (int i = 0; i < 4; ++i) {
         vec2 dir = normalize(waves[i].xy);
-        float steepness = waves[i].z * ampScale;
+        float steepness = LimitedWaveSteepness(waves[i].z * ampScale, depth, ampScale);
         float k = 2.0 * PI / waves[i].w;
-        float c = sqrt(9.81 / k);
+        float c = WavePhaseSpeed(k, depth);
         float f = k * (dot(dir, xz) - c * t);
         h += (steepness / k) * sin(f);
     }
@@ -519,11 +546,11 @@ void main() {
     // + dual-scale flow-advected detail normals + micro-ripples
     // ------------------------------------------------------------------
 
-    float shoreAtten = smoothstep(0.05, 1.35, inDepthHint) * max(globalUniforms.waterWaveScale, 0.0);
+    float shoreAtten = WaveShoalingScale(waterDepth, globalUniforms.waterWaveScale);
 
     // Short Gerstner waves per-pixel (replaces vertex-displaced short waves)
     float shortWaveFade = 1.0 - smoothstep(30.0, 120.0, viewDist);
-    vec3 shortWaveN = GetShortWaveNormal(inWorldXZ, globalUniforms.time, shoreAtten * shortWaveFade);
+    vec3 shortWaveN = GetShortWaveNormal(inWorldXZ, globalUniforms.time, shoreAtten * shortWaveFade, waterDepth);
 
     // Dual-scale scrolling detail normals with flow advection
     float detailFade = 1.0 - smoothstep(20.0, 80.0, viewDist);
@@ -534,7 +561,7 @@ void main() {
 
     // Per-pixel crest factor from the analytic wave height (smooth, no mesh
     // faceting) — used for crest foam and backlit SSS.
-    float crestFactor = clamp(GerstnerHeight(inWorldXZ, t, shoreAtten) * 4.5, 0.0, 1.0);
+    float crestFactor = clamp(GerstnerHeight(inWorldXZ, t, shoreAtten, waterDepth) * 4.5, 0.0, 1.0);
 
     // Scale 1: large detail (0.15m features), slow scroll
     vec3 detailN1 = SampleFlowAdvectedNormal(inWorldXZ * 1.8 + vec2(t * 0.08, t * 0.05), flowDir * 0.6, t, detailStrength);
