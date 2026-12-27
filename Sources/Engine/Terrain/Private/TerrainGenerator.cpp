@@ -197,11 +197,25 @@ namespace BetterThanNothing
 				const uint32_t baseIdx = static_cast<uint32_t>(mesh.vertices.size());
 
 				auto pushWaterVert = [&](const float wx, const float wz, const float terrainH) {
+					// Bake a flow map into color.yz: water flows downhill along -gradient,
+					// with speed scaled by the underwater terrain slope.
+					constexpr float eps = 0.5f;
+					const float		hL = SampleHeight(wx - eps, wz);
+					const float		hR = SampleHeight(wx + eps, wz);
+					const float		hD = SampleHeight(wx, wz - eps);
+					const float		hU = SampleHeight(wx, wz + eps);
+					const Vector2	gradient((hR - hL) / (2.0f * eps), (hU - hD) / (2.0f * eps));
+
+					const float		gradLen = gradient.Magnitude();
+					// Flat lake beds keep a gentle drift along the primary Gerstner wave direction.
+					const Vector2	flowDir = gradLen > 1e-5f ? -gradient.Normalized() : Vector2(0.85f, 0.52f).Normalized();
+					const float		flowSpeed = std::clamp(gradLen * 2.0f, 0.15f, 1.0f);
+
 					VertexData v{};
 					v.position = Vector3(wx, waterY, wz);
 					v.normal = Vector3(0.0f, 1.0f, 0.0f);
 					v.uv = Vector2(wx * 0.1f, wz * 0.1f);
-					v.color = Vector3(std::max(0.0f, waterY - terrainH), 0.0f, 0.0f);
+					v.color = Vector3(std::max(0.0f, waterY - terrainH), flowDir.GetX() * flowSpeed, flowDir.GetY() * flowSpeed);
 					mesh.vertices.push_back(v);
 				};
 

@@ -115,6 +115,12 @@ namespace BetterThanNothing
 		float waterLevel = -1.6f;
 		float waterWaveScale = 1.0f;
 		float waterFoamIntensity = 1.0f;
+		float waterCausticsIntensity = 1.0f;
+		float waterFlowStrength = 1.0f;
+		float waterDetailNormalStrength = 1.0f;
+		float waterSSRStrength = 1.0f;
+		float waterUnderwaterFogDensity = 0.12f;
+		float waterSpecularAAStrength = 1.0f;
 
 		int targetFps = 0;
 		int sssDebugMode = 0;

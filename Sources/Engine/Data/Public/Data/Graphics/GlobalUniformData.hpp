@@ -102,8 +102,18 @@ namespace BetterThanNothing
 		float emissiveIntensity = 1.0f;
 		// Bloom additive intensity (applied in the tonemap shader)
 		float bloomIntensity = 0.1f;
+
+		// Water rendering improvements (issue #45)
+		float waterCausticsIntensity = 1.0f;
+		float waterFlowStrength = 1.0f;
+		float waterDetailNormalStrength = 1.0f;
+		float waterSSRStrength = 1.0f;
+		float waterUnderwaterFogDensity = 0.12f;
+		float waterSpecularAAStrength = 1.0f;
 		float _pad0 = 0.0f;
 		float _pad1 = 0.0f;
+		float _pad2 = 0.0f;
+		float _pad3 = 0.0f;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -152,5 +162,11 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, tileSizePx) == 556);
 	static_assert(offsetof(GlobalUniformData, emissiveIntensity) == 560);
 	static_assert(offsetof(GlobalUniformData, bloomIntensity) == 564);
-	static_assert(sizeof(GlobalUniformData) == 576);
+	static_assert(offsetof(GlobalUniformData, waterCausticsIntensity) == 568);
+	static_assert(offsetof(GlobalUniformData, waterFlowStrength) == 572);
+	static_assert(offsetof(GlobalUniformData, waterDetailNormalStrength) == 576);
+	static_assert(offsetof(GlobalUniformData, waterSSRStrength) == 580);
+	static_assert(offsetof(GlobalUniformData, waterUnderwaterFogDensity) == 584);
+	static_assert(offsetof(GlobalUniformData, waterSpecularAAStrength) == 588);
+	static_assert(sizeof(GlobalUniformData) == 608);
 }

@@ -288,6 +288,12 @@ namespace BetterThanNothing
 				ImGui::SeparatorText("Water Surface");
 				ImGui::SliderFloat("Wave Scale", &settings.waterWaveScale, 0.0f, 2.5f, "%.2f");
 				ImGui::SliderFloat("Foam", &settings.waterFoamIntensity, 0.0f, 2.0f, "%.2f");
+				ImGui::SliderFloat("Caustics", &settings.waterCausticsIntensity, 0.0f, 3.0f, "%.2f");
+				ImGui::SliderFloat("Flow Strength", &settings.waterFlowStrength, 0.0f, 3.0f, "%.2f");
+				ImGui::SliderFloat("Detail Normals", &settings.waterDetailNormalStrength, 0.0f, 3.0f, "%.2f");
+				ImGui::SliderFloat("SSR", &settings.waterSSRStrength, 0.0f, 2.0f, "%.2f");
+				ImGui::SliderFloat("Underwater Fog", &settings.waterUnderwaterFogDensity, 0.0f, 0.5f, "%.3f");
+				ImGui::SliderFloat("Specular AA", &settings.waterSpecularAAStrength, 0.0f, 3.0f, "%.2f");
 
 				ImGui::EndTabItem();
 			}

@@ -59,8 +59,16 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 
     float emissiveIntensity;
     float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
     float _pad0;
     float _pad1;
+    float _pad2;
+    float _pad3;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D resolvedHdrTex;
