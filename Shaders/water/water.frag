@@ -94,8 +94,10 @@ layout(set = 1, binding = 5) uniform sampler2D brdfLUT;
 layout(set = 1, binding = 6) uniform sampler2D planarReflectionTex;
 layout(set = 1, binding = 7) uniform WaterViewBuffer {
     mat4 reflectionViewProj;
-    vec4 params; // x = reflection strength, y = refraction strength, zw = target size
+    vec4 params; // x = reflection strength, y = refraction strength, zw = offscreen target size
 } waterView;
+layout(set = 1, binding = 8) uniform sampler2D refractionColorTex;
+layout(set = 1, binding = 9) uniform sampler2D refractionDepthTex;
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 1) in vec3 inWaveNormal;
@@ -387,6 +389,44 @@ vec4 SamplePlanarReflection(vec3 worldPos, vec3 N, float roughness) {
     return vec4(max(color, vec3(0.0)), edgeFade * strength);
 }
 
+// Samples the dedicated submerged-geometry target. Invalid/background taps
+// return a zero mask so the existing screen-space refraction remains fallback.
+vec4 SampleRefractionTarget(vec3 worldPos, vec2 screenUV, vec3 N, float waterDepth, float viewDist, out float opticalDepth) {
+    opticalDepth = 0.0;
+    float strength = clamp(waterView.params.y, 0.0, 1.0);
+    if (strength <= 0.001)
+        return vec4(0.0);
+
+    vec2 offset = N.xz * (0.024 * min(waterDepth, 1.5)) / max(viewDist * 0.12, 1.0);
+    vec2 uv = screenUV + offset;
+    vec2 edge = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv);
+    float edgeFade = edge.x * edge.y;
+    if (edgeFade <= 0.001)
+        return vec4(0.0);
+    uv = clamp(uv, vec2(0.001), vec2(0.999));
+
+    float sceneDepth = textureLod(refractionDepthTex, uv, 0.0).r;
+    if (sceneDepth >= 0.99999 || sceneDepth + 1e-5 < gl_FragCoord.z)
+        return vec4(0.0);
+
+    vec3 scenePos = ReconstructWorldPos(uv, sceneDepth);
+    if (scenePos.y > globalUniforms.waterLevel + 0.05)
+        return vec4(0.0);
+    opticalDepth = distance(scenePos, worldPos);
+
+    vec2 texel = 1.0 / max(waterView.params.zw, vec2(1.0));
+    float radius = 0.75 + min(waterDepth, 2.0);
+    vec2 dx = vec2(texel.x * radius, 0.0);
+    vec2 dy = vec2(0.0, texel.y * radius);
+    vec3 color = textureLod(refractionColorTex, uv, 0.0).rgb * 0.60;
+    color += textureLod(refractionColorTex, uv + dx, 0.0).rgb * 0.10;
+    color += textureLod(refractionColorTex, uv - dx, 0.0).rgb * 0.10;
+    color += textureLod(refractionColorTex, uv + dy, 0.0).rgb * 0.10;
+    color += textureLod(refractionColorTex, uv - dy, 0.0).rgb * 0.10;
+    color *= 1.0 / max(globalUniforms.cameraExposure, 1e-8);
+    return vec4(max(color, vec3(0.0)), edgeFade * strength);
+}
+
 // ---------------------------------------------------------------------------
 // BRDF functions
 // ---------------------------------------------------------------------------
@@ -558,7 +598,12 @@ void main() {
         }
         vec3 refractedPreExposed = textureLod(sceneColorTex, refractUV, 0.0).rgb;
         float invExposure = 1.0 / max(globalUniforms.cameraExposure, 1e-8);
-        refractedNits = refractedPreExposed * invExposure;
+        vec3 screenRefractionNits = refractedPreExposed * invExposure;
+
+        float targetOpticalDepth = opticalDepth;
+        vec4 targetRefraction = SampleRefractionTarget(inWorldPos, screenUV, N, waterDepth, viewDist, targetOpticalDepth);
+        refractedNits = mix(screenRefractionNits, targetRefraction.rgb, clamp(targetRefraction.a, 0.0, 1.0));
+        opticalDepth = mix(opticalDepth, targetOpticalDepth, clamp(targetRefraction.a, 0.0, 1.0));
 
         // Beer-Lambert spectral water absorption (measured presets, murk-blended)
         vec3 absorptionCoeff = WaterAbsorptionCoeff();

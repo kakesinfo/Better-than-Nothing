@@ -76,6 +76,17 @@ namespace BetterThanNothing
 		if (!ShouldExecute(ctx.waterStream, ctx.hdrColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy))
 			return;
 
+		// These bindings remain in the water descriptor set even when the
+		// corresponding feature is disabled. Keep their layouts valid for
+		// sampling; the shader's zero strength preserves the fallback path.
+		if (ctx.waterReflectionTargets.IsValid())
+			renderingDevice->TransitionTexture(ctx.waterReflectionTargets.color, ImageLayout::ShaderReadOnly);
+		if (ctx.waterRefractionTargets.IsValid())
+		{
+			renderingDevice->TransitionTexture(ctx.waterRefractionTargets.color, ImageLayout::ShaderReadOnly);
+			renderingDevice->TransitionTexture(ctx.waterRefractionTargets.depth, ImageLayout::ShaderReadOnly);
+		}
+
 		renderingDevice->CopyTexture(ctx.hdrColor, ctx.waterSceneColorCopy);
 		renderingDevice->CopyTexture(ctx.depthTarget, ctx.waterDepthCopy);
 		renderingDevice->TransitionTexture(ctx.waterSceneColorCopy, ImageLayout::ShaderReadOnly);

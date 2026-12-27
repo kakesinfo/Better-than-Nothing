@@ -117,6 +117,11 @@ namespace BetterThanNothing
 		Vector3 waterReflectionCameraPosition{};
 		DrawStream* waterReflectionStream = nullptr;
 		bool waterReflectionEnabled = false;
+		WaterOffscreenTargets waterRefractionTargets{};
+		Handle waterRefractionGlobalDescriptorSet{};
+		Handle waterRefractionDeferredDescriptorSet{};
+		DrawStream* waterRefractionStream = nullptr;
+		bool waterRefractionEnabled = false;
 		Handle taaHistoryRead{};
 		Handle taaResolved{};
 		FfxShadowDenoiserResources rtShadowDenoiser{};

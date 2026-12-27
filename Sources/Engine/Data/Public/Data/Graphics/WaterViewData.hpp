@@ -40,7 +40,7 @@ namespace BetterThanNothing
 	{
 		alignas(16) Matrix4 reflectionViewProj = Matrix4::Identity;
 		// x = planar reflection strength, y = refraction target strength,
-		// z/w = reflection target dimensions in pixels.
+		// z/w = shared half-res offscreen target dimensions in pixels.
 		alignas(16) Vector4 params{0.0f, 0.0f, 1.0f, 1.0f};
 	};
 

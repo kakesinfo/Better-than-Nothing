@@ -24,6 +24,8 @@ TEST(RenderSettingsTest, ReturnsSameSingletonInstanceWithExpectedDefaults)
 	EXPECT_FLOAT_EQ(a.waterFoamIntensity, 1.0f);
 	EXPECT_TRUE(a.enableWaterPlanarReflection);
 	EXPECT_FLOAT_EQ(a.waterPlanarReflectionStrength, 1.0f);
+	EXPECT_TRUE(a.enableWaterRefractionTarget);
+	EXPECT_FLOAT_EQ(a.waterRefractionTargetStrength, 1.0f);
 	EXPECT_FLOAT_EQ(a.cloudDensity, 1.0f);
 	EXPECT_EQ(a.targetFps, 0);
 }

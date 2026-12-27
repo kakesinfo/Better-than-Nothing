@@ -14,6 +14,10 @@ TEST(RenderTargetsTest, RenderPassContextExposesGBufferHistoryAndHdrHandles)
 	EXPECT_FALSE(ctx.prevNormalTarget.IsValid());
 	EXPECT_FALSE(ctx.hdrColor.IsValid());
 	EXPECT_FALSE(ctx.depthTarget.IsValid());
+	EXPECT_FALSE(ctx.waterReflectionTargets.IsValid());
+	EXPECT_FALSE(ctx.waterRefractionTargets.IsValid());
+	EXPECT_FALSE(ctx.waterReflectionEnabled);
+	EXPECT_FALSE(ctx.waterRefractionEnabled);
 }
 
 TEST(RenderTargetsTest, WaterOffscreenTargetsRequireCompleteHalfResSet)

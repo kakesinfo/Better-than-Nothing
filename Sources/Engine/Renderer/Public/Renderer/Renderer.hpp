@@ -85,6 +85,7 @@ namespace BetterThanNothing
 		void CreateGlobalUniformDescriptorSets();
 		auto GetGlobalUniformBuffer(uint32_t frameIndex) const -> GlobalUniformData*;
 		auto GetWaterReflectionUniformBuffer(uint32_t frameIndex) const -> GlobalUniformData*;
+		auto GetWaterRefractionUniformBuffer(uint32_t frameIndex) const -> GlobalUniformData*;
 		auto GetWaterClipBuffer(uint32_t viewIndex, uint32_t frameIndex) const -> WaterClipData*;
 		auto GetWaterViewBuffer(uint32_t frameIndex) const -> WaterViewData*;
 
@@ -111,6 +112,7 @@ namespace BetterThanNothing
 		std::unique_ptr<DrawStream> m_transparentDrawStream;
 		std::unique_ptr<DrawStream> m_waterDrawStream;
 		std::unique_ptr<DrawStream> m_waterReflectionDrawStream;
+		std::unique_ptr<DrawStream> m_waterRefractionDrawStream;
 
 		std::vector<std::unique_ptr<IRenderPass>> m_passes;
 
@@ -127,6 +129,7 @@ namespace BetterThanNothing
 		Handle	 m_waterSceneColorCopy{};
 		Handle	 m_waterDepthCopy{};
 		WaterOffscreenTargets m_waterReflectionTargets{};
+		WaterOffscreenTargets m_waterRefractionTargets{};
 		Handle	 m_taaHistory[2]{};
 		Handle	 m_rcasResolved{};
 		FfxShadowDenoiserResources m_rtShadowDenoiser{};
@@ -157,11 +160,14 @@ namespace BetterThanNothing
 		Matrix4	 m_waterReflectionInverseViewProj = Matrix4::Identity;
 		Vector3	 m_waterReflectionCameraPosition{};
 		bool	 m_waterReflectionEnabled = false;
+		bool	 m_waterRefractionEnabled = false;
 
 		std::vector<Handle>					m_globalUniformBuffer;
 		std::vector<Handle>					m_globalDescriptorSets;
 		std::vector<Handle>					m_waterReflectionUniformBuffers;
+		std::vector<Handle>					m_waterRefractionUniformBuffers;
 		std::vector<Handle>					m_waterReflectionGlobalDescriptorSets;
+		std::vector<Handle>					m_waterRefractionGlobalDescriptorSets;
 		std::array<std::vector<Handle>, 3>	m_waterClipBuffers; // main, reflection, refraction
 		std::vector<Handle>					m_waterViewBuffers;
 		std::vector<Handle>					m_pointLightBuffer;
@@ -169,6 +175,7 @@ namespace BetterThanNothing
 		std::vector<Handle>					m_deferredDescriptorSets;
 		std::vector<Handle>					m_waterReflectionDeferredDescriptorSets;
 		std::vector<Handle>					m_waterReflectionSkyDescriptorSets;
+		std::vector<Handle>					m_waterRefractionDeferredDescriptorSets;
 		std::vector<Handle>					m_tileLightCountBuffers;
 		std::vector<Handle>					m_tileLightIndexBuffers;
 		uint32_t							m_lightTileCountX = 0;

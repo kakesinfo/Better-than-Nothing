@@ -125,6 +125,8 @@ namespace BetterThanNothing
 		float waterWindSpeed = 0.5f;
 		bool  enableWaterPlanarReflection = true;
 		float waterPlanarReflectionStrength = 1.0f;
+		bool  enableWaterRefractionTarget = true;
+		float waterRefractionTargetStrength = 1.0f;
 
 		int targetFps = 0;
 		int sssDebugMode = 0;

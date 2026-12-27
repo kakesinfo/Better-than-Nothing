@@ -299,6 +299,9 @@ namespace BetterThanNothing
 				ImGui::Checkbox("Planar Reflection", &settings.enableWaterPlanarReflection);
 				if (settings.enableWaterPlanarReflection)
 					ImGui::SliderFloat("Planar Reflection Strength", &settings.waterPlanarReflectionStrength, 0.0f, 1.0f, "%.2f");
+				ImGui::Checkbox("Refraction Target", &settings.enableWaterRefractionTarget);
+				if (settings.enableWaterRefractionTarget)
+					ImGui::SliderFloat("Refraction Target Strength", &settings.waterRefractionTargetStrength, 0.0f, 1.0f, "%.2f");
 
 				ImGui::EndTabItem();
 			}
