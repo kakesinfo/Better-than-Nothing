@@ -607,8 +607,9 @@ namespace BetterThanNothing
 
 		// Animated Water Surface: 0=depth, 1=sceneColor, 2=transmittance,
 		// 3=irradiance, 4=prefilteredEnv, 5=brdf, 6=planar reflection,
-		// 7=per-frame water view data, 8=refraction color, 9=refraction depth.
-		const std::array<DescriptorBindingDesc, 10> waterBindings = {{
+		// 7=per-frame water view data, 8=refraction color, 9=refraction depth,
+		// 10=foam history, 11=current persistent foam state.
+		const std::array<DescriptorBindingDesc, 12> waterBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
@@ -619,6 +620,8 @@ namespace BetterThanNothing
 			{.binding = 7, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 8, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 9, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 10, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 11, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Water::Surface", waterBindings);
 		m_renderingDevice->CreatePipelineLayout("Water::Surface", [&](PipelineLayoutBlueprint* blueprint) {
@@ -637,6 +640,25 @@ namespace BetterThanNothing
 				->SetDepthFormat(TextureFormat::D32_SFLOAT)
 				->SetUseMsaa(false)
 				->SetBlendEnable(true)
+				->SetAlphaToCoverage(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(false)
+				->SetCullMode(CullMode::None);
+		});
+
+		// Persistent foam state pass. It shares the surface vertex layout and
+		// descriptor layout but writes one R16F channel with blending disabled:
+		// the fragment shader explicitly combines new foam and decayed history.
+		const auto waterFoamFrag = m_resourceManager->LoadShader("Shaders/water/water_foam.frag");
+		m_resourceManager->CreatePipeline("Water::Foam", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(waterVert)
+				->AddShader(waterFoamFrag)
+				->SetPipelineLayout("Water::Surface")
+				->SetColorFormat(TextureFormat::R16_SFLOAT)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetBlendEnable(false)
 				->SetAlphaToCoverage(false)
 				->SetDepthTest(true)
 				->SetDepthWrite(false)
@@ -701,6 +723,7 @@ namespace BetterThanNothing
 		m_waterDrawStream = std::make_unique<DrawStream>();
 		m_waterReflectionDrawStream = std::make_unique<DrawStream>();
 		m_waterRefractionDrawStream = std::make_unique<DrawStream>();
+		m_waterFoamDrawStream = std::make_unique<DrawStream>();
 
 		CreateGlobalUniformBuffers();
 		CreateGlobalUniformDescriptorSets();
@@ -1086,7 +1109,8 @@ namespace BetterThanNothing
 	void Renderer::EnsureRenderTargets()
 	{
 		const uint64_t currentGen = m_renderingDevice->GetSwapChainGeneration();
-		if (currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid() && m_waterReflectionTargets.IsValid() && m_waterRefractionTargets.IsValid())
+		if (currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid() && m_waterReflectionTargets.IsValid() && m_waterRefractionTargets.IsValid() &&
+			m_waterFoamCurrent.IsValid() && m_waterFoamHistory.IsValid())
 			return;
 
 		DestroyRenderTargets();
@@ -1159,6 +1183,12 @@ namespace BetterThanNothing
 		refractionTargets.gbufferMotion = createWaterTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
 		refractionTargets.gbufferEmissive = createWaterTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
 		refractionTargets.color = createWaterTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
+
+		const TextureUsageFlags foamUsage = TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc | TextureUsageFlags::TransferDst;
+		m_waterFoamCurrent = createTarget(TextureFormat::R16_SFLOAT, foamUsage);
+		m_waterFoamHistory = createTarget(TextureFormat::R16_SFLOAT, foamUsage);
+		m_waterFoamHistoryValid = false;
+		m_hasPreviousCameraPosition = false;
 
 		m_taaHistory[0] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_taaHistory[1] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
@@ -1560,6 +1590,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorUniformBuffer(set, 7, m_waterViewBuffers[i], sizeof(WaterViewData));
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 8, refractionTargets.color, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 9, refractionTargets.depth, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 10, m_waterFoamHistory, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_waterFoamCurrent, m_linearClampSampler);
 		}
 
 		m_lastSwapChainGeneration = currentGen;
@@ -1603,6 +1635,9 @@ namespace BetterThanNothing
 		};
 		destroyWaterTargets(m_waterReflectionTargets);
 		destroyWaterTargets(m_waterRefractionTargets);
+		destroyIfValid(m_waterFoamCurrent);
+		destroyIfValid(m_waterFoamHistory);
+		m_waterFoamHistoryValid = false;
 
 		auto destroyBufferIfValid = [&](Handle& handle) {
 			if (handle.IsValid())
@@ -1699,6 +1734,9 @@ namespace BetterThanNothing
 		ctx.waterRefractionDeferredDescriptorSet = m_waterRefractionDeferredDescriptorSets.size() > frameIndex ? m_waterRefractionDeferredDescriptorSets[frameIndex] : Handle{};
 		ctx.waterRefractionStream = m_waterRefractionDrawStream.get();
 		ctx.waterRefractionEnabled = m_waterRefractionEnabled;
+		ctx.waterFoamCurrent = m_waterFoamCurrent;
+		ctx.waterFoamHistory = m_waterFoamHistory;
+		ctx.waterFoamStream = m_waterFoamDrawStream.get();
 		ctx.taaHistoryRead = m_taaHistory[readIdx];
 		ctx.taaResolved = m_taaHistory[writeIdx];
 		ctx.rtShadowDenoiser = m_rtShadowDenoiser;
@@ -1771,6 +1809,11 @@ namespace BetterThanNothing
 
 		for (const auto& pass : m_passes)
 			pass->Execute(ctx);
+
+		if (ctx.waterFoamWritten)
+			m_waterFoamHistoryValid = true;
+		m_previousCameraPosition = ctx.cameraPosition;
+		m_hasPreviousCameraPosition = true;
 
 		if (m_depthTarget.IsValid() && m_prevDepthTarget.IsValid())
 			m_renderingDevice->CopyTexture(m_depthTarget, m_prevDepthTarget);
@@ -1954,6 +1997,8 @@ namespace BetterThanNothing
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
 		if (sunMoved)
 			m_resetShadowHistory = true;
+		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, camera->GetPosition()) > 100.0f)
+			m_waterFoamHistoryValid = false; // camera cut/teleport: do not reproject stale foam
 
 		uint32_t flags = 0u;
 		if (m_rtSupported && settings.enableRTShadows && tlasValid)
@@ -1977,6 +2022,8 @@ namespace BetterThanNothing
 			flags |= GlobalRenderFlags::LightTilingEnabled;
 		if (settings.enableBloom && m_bloomTargetsA.size() > frameIndex && m_bloomTargetsA[frameIndex].IsValid())
 			flags |= GlobalRenderFlags::BloomEnabled;
+		if (m_waterFoamHistoryValid)
+			flags |= GlobalRenderFlags::WaterFoamHistoryValid;
 
 		globalUniform->flags = flags;
 		globalUniform->taaBlendFactor = settings.taaBlendFactor;
@@ -2000,6 +2047,8 @@ namespace BetterThanNothing
 		globalUniform->waterSpecularAAStrength = settings.waterSpecularAAStrength;
 		globalUniform->waterMurkiness = settings.waterMurkiness;
 		globalUniform->waterWindSpeed = settings.waterWindSpeed;
+		globalUniform->waterFoamPersistence = settings.waterFoamPersistence;
+		globalUniform->waterFoamLifetime = settings.waterFoamLifetime;
 		globalUniform->grassWindStrength = settings.grassWindStrength;
 		globalUniform->grassWindSpeed = settings.grassWindSpeed;
 		globalUniform->grassFadeDistance = settings.grassFadeDistance;
@@ -2104,6 +2153,7 @@ namespace BetterThanNothing
 		m_waterDrawStream->Reset(estimatedCount / 8);
 		m_waterReflectionDrawStream->Reset(estimatedCount);
 		m_waterRefractionDrawStream->Reset(estimatedCount);
+		m_waterFoamDrawStream->Reset(estimatedCount / 8);
 
 		const Handle  globalSetHandle = m_globalDescriptorSets[frameIndex];
 		const Handle  reflectionGlobalSetHandle = m_waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
@@ -2146,7 +2196,14 @@ namespace BetterThanNothing
 				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
 				if (inMainView)
+				{
 					m_waterDrawStream->Draw(packet);
+					const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData("Water::Foam");
+					DrawPacket foamPacket = packet;
+					foamPacket.pipeline = foamPipe->pipeline;
+					foamPacket.pipelineLayoutName = foamPipe->layoutName;
+					m_waterFoamDrawStream->Draw(foamPacket);
+				}
 				continue;
 			}
 

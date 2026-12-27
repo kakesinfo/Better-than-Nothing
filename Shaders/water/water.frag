@@ -81,8 +81,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterSpecularAAStrength;
     float waterMurkiness;
     float waterWindSpeed;
-    float _pad2;
-    float _pad3;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
@@ -98,6 +98,7 @@ layout(set = 1, binding = 7) uniform WaterViewBuffer {
 } waterView;
 layout(set = 1, binding = 8) uniform sampler2D refractionColorTex;
 layout(set = 1, binding = 9) uniform sampler2D refractionDepthTex;
+layout(set = 1, binding = 11) uniform sampler2D foamCurrentTex;
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 1) in vec3 inWaveNormal;
@@ -185,6 +186,15 @@ float ValueNoise(vec2 p) {
     float c = Hash21(i + vec2(0.0, 1.0));
     float d = Hash21(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
+    vec2 windDir = normalize(vec2(0.85, 0.52));
+    vec2 crossDir = vec2(-windDir.y, windDir.x);
+    float along = dot(worldXZ, windDir);
+    float across = dot(worldXZ, crossDir);
+    float streakNoise = ValueNoise(vec2(along * 0.18 - t * windSpeed * 0.35, across * 1.8));
+    return smoothstep(0.58, 0.82, streakNoise) * smoothstep(1.5, 6.0, windSpeed) * 0.35;
 }
 
 // ---------------------------------------------------------------------------
@@ -766,10 +776,19 @@ void main() {
     // Combine sources into a coverage mask, then erode with the foam texture:
     // high mask + high noise -> solid foam, edges break up softly. The erosion
     // is deliberately strong so no source forms a solid white outline.
-    float foamMask = clamp(shoreMask * 0.85 + obstacleMask + rapidsMask, 0.0, 1.0);
+    float windStreaks = WindStreakFoam(inWorldXZ, t, globalUniforms.waterWindSpeed);
+    float foamMask = clamp(shoreMask * 0.85 + obstacleMask + rapidsMask + windStreaks, 0.0, 1.0);
     float foamErode = smoothstep(0.20, 0.80, foamTex);
     float foam = clamp(foamMask * 1.4 - (1.0 - foamErode) * 1.5, 0.0, 1.0);
     foam = clamp(foam * globalUniforms.waterFoamIntensity, 0.0, 1.0);
+
+    // Blend the reprojected persistent state over the stateless fallback. The
+    // history-valid flag prevents first-frame/resize/camera-cut ghosting.
+    float persistentFoam = textureLod(foamCurrentTex, screenUV, 0.0).r;
+    float historyBlend = clamp(globalUniforms.waterFoamPersistence, 0.0, 1.0);
+    if ((globalUniforms.flags & (1u << 10)) == 0u)
+        historyBlend = 0.0;
+    foam = mix(foam, persistentFoam, historyBlend);
 
     // Measured foam reflectance: fresh whitecaps ~40%, up to ~55% breaking,
     // ~18% aged (csarko.sh survey) — not a pure white albedo.

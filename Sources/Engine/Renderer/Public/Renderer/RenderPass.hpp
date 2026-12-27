@@ -122,6 +122,10 @@ namespace BetterThanNothing
 		Handle waterRefractionDeferredDescriptorSet{};
 		DrawStream* waterRefractionStream = nullptr;
 		bool waterRefractionEnabled = false;
+		Handle waterFoamCurrent{};
+		Handle waterFoamHistory{};
+		DrawStream* waterFoamStream = nullptr;
+		bool waterFoamWritten = false;
 		Handle taaHistoryRead{};
 		Handle taaResolved{};
 		FfxShadowDenoiserResources rtShadowDenoiser{};

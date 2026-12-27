@@ -1,0 +1,190 @@
+#version 450
+
+// Persistent foam state pass (issue #45). New shoreline/obstacle/rapids foam
+// and wind-aligned streaks are combined with the previous frame's reprojected
+// state. The main water shader samples this target; WaterPass copies it to the
+// history target after shading. Crest/wave foam remains intentionally removed.
+
+layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
+    mat4 proj;
+    mat4 view;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+
+    vec3 lightDirection;
+    float sunAngularRadius;
+    vec3 lightColor;
+    float sunIlluminanceLux;
+    vec3 cameraPosition;
+    float cameraExposure;
+
+    uint pointLightsCount;
+    uint frameIndex;
+    uint screenWidth;
+    uint screenHeight;
+    uint debugView;
+    uint toneMapMode;
+    uint flags;
+    float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+    float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
+} globalUniforms;
+
+layout(set = 1, binding = 0) uniform sampler2D depthTex;
+layout(set = 1, binding = 10) uniform sampler2D foamHistoryTex;
+
+layout(location = 0) in vec3 inWorldPos;
+layout(location = 1) in vec3 inWaveNormal;
+layout(location = 2) in vec2 inWorldXZ;
+layout(location = 3) in float inWaveCrest;
+layout(location = 4) in float inDepthHint;
+layout(location = 5) in vec2 inFlowDir;
+layout(location = 6) in vec3 inPrevWorldPos;
+
+layout(location = 0) out float outFoam;
+
+float Hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float ValueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = Hash21(i);
+    float b = Hash21(i + vec2(1.0, 0.0));
+    float c = Hash21(i + vec2(0.0, 1.0));
+    float d = Hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec3 ReconstructWorldPos(vec2 uv, float depth) {
+    vec4 clipPos = vec4(uv * 2.0 - 1.0, depth, 1.0);
+    vec4 worldPos = globalUniforms.invViewProj * clipPos;
+    return worldPos.xyz / worldPos.w;
+}
+
+float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
+    vec2 windDir = normalize(vec2(0.85, 0.52));
+    vec2 crossDir = vec2(-windDir.y, windDir.x);
+    float along = dot(worldXZ, windDir);
+    float across = dot(worldXZ, crossDir);
+    float streakNoise = ValueNoise(vec2(along * 0.18 - t * windSpeed * 0.35, across * 1.8));
+    return smoothstep(0.58, 0.82, streakNoise) * smoothstep(1.5, 6.0, windSpeed) * 0.35;
+}
+
+void main() {
+    if (globalUniforms.debugView != 0u && globalUniforms.debugView != 11u)
+        discard;
+    if (globalUniforms.cameraPosition.y < globalUniforms.waterLevel)
+        discard;
+
+    vec2 screenUV = gl_FragCoord.xy / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+    float sceneDepth = textureLod(depthTex, screenUV, 0.0).r;
+    float waterDepth = inDepthHint;
+    if (sceneDepth < 0.99999) {
+        vec3 sceneWorldPos = ReconstructWorldPos(screenUV, sceneDepth);
+        waterDepth = max(inWorldPos.y - sceneWorldPos.y, 0.0);
+    }
+    if (waterDepth <= 0.001)
+        discard;
+
+    float viewDist = length(globalUniforms.cameraPosition - inWorldPos);
+    float t = globalUniforms.time;
+    vec2 flowDir = inFlowDir;
+
+    float foamTex = ValueNoise(inWorldXZ * 2.3 + vec2(t * 0.35, -t * 0.22) + flowDir * t * 1.2) * 0.55
+                  + ValueNoise(inWorldXZ * 5.1 - vec2(t * 0.50,  t * 0.40) + flowDir * t * 1.8) * 0.30
+                  + ValueNoise(inWorldXZ * 11.0 + vec2(t * 0.80,  t * 0.60)) * 0.15;
+
+    float shoreLap = sin(waterDepth * 14.0 - t * 2.8 + foamTex * 6.0) * 0.5 + 0.5;
+    float shoreMask = 1.0 - smoothstep(0.02, 0.28 + shoreLap * 0.22, waterDepth);
+
+    float obstacleMask = 0.0;
+    if (sceneDepth < 0.99999 && waterDepth > 0.05) {
+        vec2 texelSize = 1.0 / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+        float depthC = textureLod(depthTex, screenUV, 0.0).r;
+        float depthL = textureLod(depthTex, screenUV - vec2(texelSize.x * 2.0, 0.0), 0.0).r;
+        float depthR = textureLod(depthTex, screenUV + vec2(texelSize.x * 2.0, 0.0), 0.0).r;
+        float depthD = textureLod(depthTex, screenUV - vec2(0.0, texelSize.y * 2.0), 0.0).r;
+        float depthU = textureLod(depthTex, screenUV + vec2(0.0, texelSize.y * 2.0), 0.0).r;
+        depthL = depthL >= 0.99999 ? depthC : depthL;
+        depthR = depthR >= 0.99999 ? depthC : depthR;
+        depthD = depthD >= 0.99999 ? depthC : depthD;
+        depthU = depthU >= 0.99999 ? depthC : depthU;
+
+        vec3 posC = ReconstructWorldPos(screenUV, depthC);
+        vec3 posL = ReconstructWorldPos(screenUV - vec2(texelSize.x * 2.0, 0.0), depthL);
+        vec3 posR = ReconstructWorldPos(screenUV + vec2(texelSize.x * 2.0, 0.0), depthR);
+        vec3 posD = ReconstructWorldPos(screenUV - vec2(0.0, texelSize.y * 2.0), depthD);
+        vec3 posU = ReconstructWorldPos(screenUV + vec2(0.0, texelSize.y * 2.0), depthU);
+        float laplacian = length(posL + posR + posD + posU - 4.0 * posC);
+        obstacleMask = smoothstep(0.05, 0.5, laplacian) * 0.6 * (1.0 - smoothstep(15.0, 40.0, viewDist));
+    }
+
+    float rapidsMask = smoothstep(0.4, 0.9, length(flowDir)) * 0.7;
+    float windStreaks = WindStreakFoam(inWorldXZ, t, globalUniforms.waterWindSpeed);
+    float foamMask = clamp(shoreMask * 0.85 + obstacleMask + rapidsMask + windStreaks, 0.0, 1.0);
+    float foamErode = smoothstep(0.20, 0.80, foamTex);
+    float newFoam = clamp(foamMask * 1.4 - (1.0 - foamErode) * 1.5, 0.0, 1.0);
+    newFoam = clamp(newFoam * globalUniforms.waterFoamIntensity, 0.0, 1.0);
+
+    // Reproject the previous surface position, with a small flow-advection
+    // offset. Camera cuts and off-screen history are rejected explicitly.
+    float previousFoam = 0.0;
+    if ((globalUniforms.flags & (1u << 10)) != 0u) {
+        vec3 previousPos = inPrevWorldPos - vec3(inFlowDir.x, 0.0, inFlowDir.y) * globalUniforms.deltaTime * 0.35;
+        vec4 previousClip = globalUniforms.prevUnjitteredViewProj * vec4(previousPos, 1.0);
+        if (previousClip.w > 0.0) {
+            vec2 previousUV = previousClip.xy / previousClip.w * 0.5 + 0.5;
+            if (all(greaterThanEqual(previousUV, vec2(0.0))) && all(lessThanEqual(previousUV, vec2(1.0))))
+                previousFoam = textureLod(foamHistoryTex, previousUV, 0.0).r;
+        }
+    }
+
+    float decay = exp(-max(globalUniforms.deltaTime, 0.0) / max(globalUniforms.waterFoamLifetime, 0.05));
+    float persistentFoam = previousFoam * decay;
+    outFoam = clamp(max(newFoam, persistentFoam), 0.0, 1.0);
+}

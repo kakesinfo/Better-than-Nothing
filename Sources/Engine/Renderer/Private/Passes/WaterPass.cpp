@@ -92,6 +92,35 @@ namespace BetterThanNothing
 		renderingDevice->TransitionTexture(ctx.waterSceneColorCopy, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.waterDepthCopy, ImageLayout::ShaderReadOnly);
 
+		// Update persistent foam before the main water shader samples it. The
+		// current target is cleared, then written with explicit new+history
+		// blending in water_foam.frag (no fixed-function blend required).
+		if (ctx.waterFoamStream && !ctx.waterFoamStream->Empty() && ctx.waterFoamCurrent.IsValid() && ctx.waterFoamHistory.IsValid())
+		{
+			renderingDevice->TransitionTexture(ctx.waterFoamHistory, ImageLayout::ShaderReadOnly);
+
+			ColorAttachmentDesc foamColor{};
+			foamColor.target = ctx.waterFoamCurrent;
+			foamColor.loadOp = LoadOp::Clear;
+			foamColor.storeOp = StoreOp::Store;
+			foamColor.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+			DepthAttachmentDesc foamDepth{};
+			foamDepth.target = ctx.depthTarget;
+			foamDepth.loadOp = LoadOp::Load;
+			foamDepth.storeOp = StoreOp::Store;
+			RenderPassDescriptor foamDesc{};
+			foamDesc.colorAttachments = {foamColor};
+			foamDesc.depthAttachment = foamDepth;
+			foamDesc.width = ctx.viewportWidth;
+			foamDesc.height = ctx.viewportHeight;
+
+			renderingDevice->BeginRenderPass(foamDesc);
+			renderingDevice->ExecuteDrawStream(ctx.waterFoamStream->Build());
+			renderingDevice->EndRenderPass();
+			renderingDevice->TransitionTexture(ctx.waterFoamCurrent, ImageLayout::ShaderReadOnly);
+			ctx.waterFoamWritten = true;
+		}
+
 		ColorAttachmentDesc colorAttachment{};
 		colorAttachment.target = ctx.hdrColor;
 		colorAttachment.loadOp = LoadOp::Load;
@@ -113,5 +142,8 @@ namespace BetterThanNothing
 		renderingDevice->BeginRenderPass(passDesc);
 		renderingDevice->ExecuteDrawStream(drawView);
 		renderingDevice->EndRenderPass();
+
+		if (ctx.waterFoamWritten)
+			renderingDevice->CopyTexture(ctx.waterFoamCurrent, ctx.waterFoamHistory);
 	}
 }

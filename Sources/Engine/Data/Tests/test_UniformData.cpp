@@ -32,6 +32,8 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(GlobalUniformData, tileSizePx) == 556);
 	static_assert(offsetof(GlobalUniformData, emissiveIntensity) == 560);
 	static_assert(offsetof(GlobalUniformData, bloomIntensity) == 564);
+	static_assert(offsetof(GlobalUniformData, waterFoamPersistence) == 600);
+	static_assert(offsetof(GlobalUniformData, waterFoamLifetime) == 604);
 
 	SUCCEED();
 }

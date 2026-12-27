@@ -94,6 +94,7 @@ layout(location = 2) out vec2 outWorldXZ;
 layout(location = 3) out float outWaveCrest;
 layout(location = 4) out float outDepthHint;
 layout(location = 5) out vec2 outFlowDir;
+layout(location = 6) out vec3 outPrevWorldPos;
 
 const float PI = 3.14159265359;
 
@@ -197,6 +198,17 @@ void main() {
     AddGerstnerWave(vec4( 0.85,  0.52, 0.085, 11.5), baseWorld.xz, t, shoreAtten, depthHint, disp, tangent, bitangent);
     AddGerstnerWave(vec4(-0.40,  0.91, 0.065,  7.2), baseWorld.xz, t, shoreAtten, depthHint, disp, tangent, bitangent);
 
+    // Previous-frame surface position for foam-history reprojection. It uses
+    // the previous model matrix and wave time, not just the current position.
+    vec4 prevBaseWorld = push.prevModel * vec4(inPosition, 1.0);
+    vec3 prevDisp = vec3(0.0);
+    vec3 prevTangent = vec3(1.0, 0.0, 0.0);
+    vec3 prevBitangent = vec3(0.0, 0.0, 1.0);
+    float prevT = t - globalUniforms.deltaTime;
+    AddGerstnerWave(vec4( 0.85,  0.52, 0.085, 11.5), prevBaseWorld.xz, prevT, shoreAtten, depthHint, prevDisp, prevTangent, prevBitangent);
+    AddGerstnerWave(vec4(-0.40,  0.91, 0.065,  7.2), prevBaseWorld.xz, prevT, shoreAtten, depthHint, prevDisp, prevTangent, prevBitangent);
+    vec3 prevWorldPos = prevBaseWorld.xyz + prevDisp;
+
     vec3 worldPos = baseWorld.xyz + disp;
     vec3 waveNormal = normalize(cross(bitangent, tangent));
     if (waveNormal.y < 0.0)
@@ -210,4 +222,5 @@ void main() {
     outWaveCrest = clamp(disp.y * 4.5, 0.0, 1.0);
     outDepthHint = depthHint;
     outFlowDir = flowDir;
+    outPrevWorldPos = prevWorldPos;
 }

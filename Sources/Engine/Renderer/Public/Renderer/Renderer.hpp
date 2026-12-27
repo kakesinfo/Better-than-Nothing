@@ -113,6 +113,7 @@ namespace BetterThanNothing
 		std::unique_ptr<DrawStream> m_waterDrawStream;
 		std::unique_ptr<DrawStream> m_waterReflectionDrawStream;
 		std::unique_ptr<DrawStream> m_waterRefractionDrawStream;
+		std::unique_ptr<DrawStream> m_waterFoamDrawStream;
 
 		std::vector<std::unique_ptr<IRenderPass>> m_passes;
 
@@ -130,6 +131,8 @@ namespace BetterThanNothing
 		Handle	 m_waterDepthCopy{};
 		WaterOffscreenTargets m_waterReflectionTargets{};
 		WaterOffscreenTargets m_waterRefractionTargets{};
+		Handle	 m_waterFoamCurrent{};
+		Handle	 m_waterFoamHistory{};
 		Handle	 m_taaHistory[2]{};
 		Handle	 m_rcasResolved{};
 		FfxShadowDenoiserResources m_rtShadowDenoiser{};
@@ -161,6 +164,9 @@ namespace BetterThanNothing
 		Vector3	 m_waterReflectionCameraPosition{};
 		bool	 m_waterReflectionEnabled = false;
 		bool	 m_waterRefractionEnabled = false;
+		bool	 m_waterFoamHistoryValid = false;
+		bool	 m_hasPreviousCameraPosition = false;
+		Vector3	 m_previousCameraPosition{};
 
 		std::vector<Handle>					m_globalUniformBuffer;
 		std::vector<Handle>					m_globalDescriptorSets;

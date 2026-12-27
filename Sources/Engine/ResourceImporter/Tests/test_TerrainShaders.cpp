@@ -47,3 +47,11 @@ TEST(TerrainShadersTest, CompileUnderwaterWaterShaders)
 	EXPECT_EQ(frag.type, EShaderType::Fragment);
 	EXPECT_FALSE(frag.spirv.empty());
 }
+
+TEST(TerrainShadersTest, CompilePersistentFoamShader)
+{
+	ResourceImporter importer;
+	const ImportedShader frag = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_foam.frag"));
+	EXPECT_EQ(frag.type, EShaderType::Fragment);
+	EXPECT_FALSE(frag.spirv.empty());
+}

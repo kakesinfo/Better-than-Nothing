@@ -37,6 +37,7 @@ namespace BetterThanNothing
 		inline constexpr uint32_t SunMoved = 1u << 7;
 		inline constexpr uint32_t LightTilingEnabled = 1u << 8;
 		inline constexpr uint32_t BloomEnabled = 1u << 9;
+		inline constexpr uint32_t WaterFoamHistoryValid = 1u << 10;
 	}
 
 	struct GlobalUniformData
@@ -117,8 +118,8 @@ namespace BetterThanNothing
 		// Wind speed in m/s driving the base wave roughness (Cox & Munk mean
 		// square slope = 0.003 + 0.00512 * U).
 		float waterWindSpeed = 0.5f;
-		float _pad2 = 0.0f;
-		float _pad3 = 0.0f;
+		float waterFoamPersistence = 0.85f;
+		float waterFoamLifetime = 2.5f;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -175,5 +176,7 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, waterSpecularAAStrength) == 588);
 	static_assert(offsetof(GlobalUniformData, waterMurkiness) == 592);
 	static_assert(offsetof(GlobalUniformData, waterWindSpeed) == 596);
+	static_assert(offsetof(GlobalUniformData, waterFoamPersistence) == 600);
+	static_assert(offsetof(GlobalUniformData, waterFoamLifetime) == 604);
 	static_assert(sizeof(GlobalUniformData) == 608);
 }

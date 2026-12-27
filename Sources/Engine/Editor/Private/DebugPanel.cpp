@@ -302,6 +302,8 @@ namespace BetterThanNothing
 				ImGui::Checkbox("Refraction Target", &settings.enableWaterRefractionTarget);
 				if (settings.enableWaterRefractionTarget)
 					ImGui::SliderFloat("Refraction Target Strength", &settings.waterRefractionTargetStrength, 0.0f, 1.0f, "%.2f");
+				ImGui::SliderFloat("Foam Persistence", &settings.waterFoamPersistence, 0.0f, 1.0f, "%.2f");
+				ImGui::SliderFloat("Foam Lifetime", &settings.waterFoamLifetime, 0.1f, 10.0f, "%.1f s");
 
 				ImGui::EndTabItem();
 			}
