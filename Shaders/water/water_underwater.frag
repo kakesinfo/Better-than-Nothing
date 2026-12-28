@@ -287,8 +287,6 @@ void main() {
         discard;
 
     vec2 screenUV = gl_FragCoord.xy / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
-    // Pre-water background in the same pre-exposed HDR space as the target.
-    vec3 backgroundHdr = textureLod(sceneColorTex, screenUV, 0.0).rgb;
     vec3 camPos = globalUniforms.cameraPosition;
     vec3 toSurface = inWorldPos - camPos;
     float dist = length(toSurface);
@@ -321,13 +319,11 @@ void main() {
     vec2 reflUVDx = dFdx(reflUV);
     vec2 reflUVDy = dFdy(reflUV);
 
-    // A complete below-water image with zero local coverage is the background.
-    // Returning it with camera alpha (rather than discarding) is required for
-    // exact partial-submersion crossfades; fully underwater it is equivalent.
-    if (dist <= 0.0001 || rayDir.y <= 0.001 || hitCoverage <= 0.001) {
-        outColor = vec4(backgroundHdr, cameraCoverage);
-        return;
-    }
+    // Background fragments write neither color nor depth. In particular, an
+    // early-out triangle must not occlude a valid water fragment behind it.
+    // The fullscreen composite supplies the background where nothing was written.
+    if (dist <= 0.0001 || rayDir.y <= 0.001 || hitCoverage <= 0.001)
+        discard;
 
     // Depth is used only for occlusion, never as a terrain-height field.
     float occlusion = 1.0;
@@ -338,10 +334,8 @@ void main() {
         occlusion = smoothstep(dist - 0.3, dist + 0.3, sceneDist);
     }
     float belowAlpha = clamp(hitCoverage * occlusion, 0.0, 1.0);
-    if (belowAlpha <= 0.001) {
-        outColor = vec4(backgroundHdr, cameraCoverage);
-        return;
-    }
+    if (belowAlpha <= 0.001)
+        discard;
 
     float cosI = clamp(dot(rayDir, N), 0.0, 1.0);
     float sinT2 = max(1.0 - cosI * cosI, 0.0) * WATER_IOR * WATER_IOR;
@@ -389,9 +383,8 @@ void main() {
     colorNits += sunIlluminanceLux * glint * 0.02;
     vec3 underwaterHdr = clamp(colorNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
 
-    // Above pass left D = a*A + (1-a)*B. This complete below image is
-    // U = d*underwater + (1-d)*B. Standard src-alpha blending with alpha=c
-    // produces c*U + (1-c)*D, including fractional shoreline/occlusion alpha.
-    vec3 belowImage = mix(backgroundHdr, underwaterHdr, belowAlpha);
-    outColor = vec4(belowImage, cameraCoverage);
+    // Blend-less depth-tested target: the nearest valid fragment wins regardless
+    // of triangle submission order. The composite pass forms
+    // U = d*underwater + (1-d)*B and applies camera coverage once over D.
+    outColor = vec4(underwaterHdr, belowAlpha);
 }

@@ -18,9 +18,13 @@
 
 #include "WaterPass.hpp"
 
+#include <Common/RenderSettings.hpp>
 #include <RenderingDevice/RenderPassDescription.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
+#include <ResourceManager/ResourceManager.hpp>
+#include <ResourceManager/ResourceManager_Types.hpp>
 #include <algorithm>
+#include <array>
 
 namespace BetterThanNothing
 {
@@ -31,14 +35,26 @@ namespace BetterThanNothing
 
 	void WaterPass::Execute(RenderPassContext& ctx)
 	{
-		RenderingDevice* renderingDevice = ctx.renderingDevice;
 		ctx.waterFoamWritten = false;
+		if (!ctx.renderingDevice)
+			return;
+		RenderingDevice* renderingDevice = ctx.renderingDevice;
 		const float coverage = std::clamp(ctx.waterCameraCoverage, 0.0f, 1.0f);
-		const bool haveTargets = ctx.hdrColor.IsValid() && ctx.waterSceneColorCopy.IsValid() && ctx.waterDepthCopy.IsValid();
-		const bool needAbove = coverage < 1.0f && ShouldExecute(ctx.waterStream, ctx.hdrColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy);
+		const bool haveTargets = ctx.hdrColor.IsValid() && ctx.depthTarget.IsValid() &&
+			ctx.waterSceneColorCopy.IsValid() && ctx.waterDepthCopy.IsValid();
+		const bool needAbove = coverage < 1.0f && haveTargets && ctx.waterDescriptorSet.IsValid() &&
+			ShouldExecute(ctx.waterStream, ctx.hdrColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy);
 
-		const bool needBelow = coverage > 0.0f && haveTargets && ctx.waterDescriptorSet.IsValid() &&
-			ShouldExecute(ctx.waterUnderwaterStream, ctx.hdrColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy);
+		const auto& settings = RenderSettings::Get();
+		const bool debugAllowsBelow = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
+		const PipelineResourceCache* compositePipe = ctx.resourceManager
+			? ctx.resourceManager->GetPipelineData("Water::UnderwaterComposite")
+			: nullptr;
+		const bool needBelow = coverage > 0.0f && haveTargets && debugAllowsBelow && compositePipe &&
+			ctx.globalDescriptorSet.IsValid() && ctx.waterDescriptorSet.IsValid() &&
+			ctx.waterUnderwaterColor.IsValid() && ctx.waterUnderwaterDepth.IsValid() &&
+			ctx.waterUnderwaterCompositeDescriptorSet.IsValid() &&
+			ShouldExecute(ctx.waterUnderwaterStream, ctx.waterUnderwaterColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy);
 		if (!needAbove && !needBelow)
 			return;
 
@@ -119,16 +135,43 @@ namespace BetterThanNothing
 
 		if (needBelow)
 		{
-			ColorAttachmentDesc colorAttachment{};
-			colorAttachment.target = ctx.hdrColor;
-			colorAttachment.loadOp = LoadOp::Load;
-			colorAttachment.storeOp = StoreOp::Store;
-			RenderPassDescriptor passDesc{};
-			passDesc.colorAttachments = {colorAttachment};
-			passDesc.width = ctx.viewportWidth;
-			passDesc.height = ctx.viewportHeight;
-			renderingDevice->BeginRenderPass(passDesc);
+			// Resolve the nearest valid water fragment without blending. Background
+			// discards write no depth, so they cannot hide valid triangles behind them.
+			ColorAttachmentDesc belowColor{};
+			belowColor.target = ctx.waterUnderwaterColor;
+			belowColor.loadOp = LoadOp::Clear;
+			belowColor.storeOp = StoreOp::Store;
+			belowColor.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+			DepthAttachmentDesc belowDepth{};
+			belowDepth.target = ctx.waterUnderwaterDepth;
+			belowDepth.loadOp = LoadOp::Clear;
+			belowDepth.storeOp = StoreOp::DontCare;
+			belowDepth.clearDepth = 1.0f;
+			RenderPassDescriptor belowDesc{};
+			belowDesc.colorAttachments = {belowColor};
+			belowDesc.depthAttachment = belowDepth;
+			belowDesc.width = ctx.viewportWidth;
+			belowDesc.height = ctx.viewportHeight;
+
+			renderingDevice->BeginRenderPass(belowDesc);
 			renderingDevice->ExecuteDrawStream(ctx.waterUnderwaterStream->Build());
+			renderingDevice->EndRenderPass();
+			renderingDevice->TransitionTexture(ctx.waterUnderwaterColor, ImageLayout::ShaderReadOnly);
+
+			// Complete the below image over B and crossfade it with the current
+			// above image D exactly once: result = c*U + (1-c)*D.
+			ColorAttachmentDesc compositeColor{};
+			compositeColor.target = ctx.hdrColor;
+			compositeColor.loadOp = LoadOp::Load;
+			compositeColor.storeOp = StoreOp::Store;
+			RenderPassDescriptor compositeDesc{};
+			compositeDesc.colorAttachments = {compositeColor};
+			compositeDesc.width = ctx.viewportWidth;
+			compositeDesc.height = ctx.viewportHeight;
+
+			const std::array<Handle, 2> compositeSets = {ctx.globalDescriptorSet, ctx.waterUnderwaterCompositeDescriptorSet};
+			renderingDevice->BeginRenderPass(compositeDesc);
+			renderingDevice->DrawFullscreenTriangle(compositePipe->pipeline, "Water::UnderwaterComposite", compositeSets);
 			renderingDevice->EndRenderPass();
 		}
 

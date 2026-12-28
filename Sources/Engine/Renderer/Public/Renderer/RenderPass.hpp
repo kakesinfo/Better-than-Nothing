@@ -108,6 +108,8 @@ namespace BetterThanNothing
 		Handle hdrColor{};
 		Handle waterSceneColorCopy{};
 		Handle waterDepthCopy{};
+		Handle waterUnderwaterColor{};
+		Handle waterUnderwaterDepth{};
 		WaterOffscreenTargets waterReflectionTargets{};
 		Handle waterReflectionGlobalDescriptorSet{};
 		Handle waterReflectionDeferredDescriptorSet{};
@@ -147,6 +149,7 @@ namespace BetterThanNothing
 		Handle globalDescriptorSet{};
 		Handle deferredLightingDescriptorSet{};
 		Handle waterDescriptorSet{};
+		Handle waterUnderwaterCompositeDescriptorSet{};
 		Handle tileLightCountBuffer{};
 		bool   lightTilingEnabled = false;
 		uint32_t lightTileCountX = 0;

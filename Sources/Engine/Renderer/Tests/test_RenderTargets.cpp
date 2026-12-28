@@ -20,6 +20,9 @@ TEST(RenderTargetsTest, RenderPassContextExposesGBufferHistoryAndHdrHandles)
 	EXPECT_FALSE(ctx.waterRefractionEnabled);
 	EXPECT_FALSE(ctx.waterFoamCurrent.IsValid());
 	EXPECT_FALSE(ctx.waterFoamHistory.IsValid());
+	EXPECT_FALSE(ctx.waterUnderwaterColor.IsValid());
+	EXPECT_FALSE(ctx.waterUnderwaterDepth.IsValid());
+	EXPECT_FALSE(ctx.waterUnderwaterCompositeDescriptorSet.IsValid());
 	EXPECT_FALSE(ctx.waterFoamWritten);
 }
 

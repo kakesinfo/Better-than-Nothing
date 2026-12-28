@@ -643,6 +643,17 @@ namespace BetterThanNothing
 			blueprint->AddDescriptorSetLayout("Water::Surface");
 			blueprint->AddPushConstant<DynamicUniformData>(EShaderType::Vertex);
 		});
+
+		const std::array<DescriptorBindingDesc, 2> underwaterCompositeBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Water::UnderwaterComposite", underwaterCompositeBindings);
+		m_renderingDevice->CreatePipelineLayout("Water::UnderwaterComposite", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Water::UnderwaterComposite");
+		});
+
 		const auto waterVert = m_resourceManager->LoadShader("Shaders/water/water.vert");
 		const auto waterFrag = m_resourceManager->LoadShader("Shaders/water/water.frag");
 		m_resourceManager->CreatePipeline("Water::Surface", [&](PipelineBlueprint* blueprint) {
@@ -680,14 +691,32 @@ namespace BetterThanNothing
 		});
 
 		// Underwater surface uses the same water mesh, vertex layout, push constants
-		// and descriptors as the above-water pass. Its interpolated base XZ/depth
-		// hint provide local coverage directly; only occlusion uses the depth copy.
+		// and descriptors as the above-water pass. It resolves overlapping wave
+		// triangles into a dedicated color/depth target without blending; a single
+		// fullscreen composite applies camera coverage exactly once afterwards.
 		const auto waterUnderwaterFrag = m_resourceManager->LoadShader("Shaders/water/water_underwater.frag");
 		m_resourceManager->CreatePipeline("Water::Underwater", [&](PipelineBlueprint* blueprint) {
 			blueprint->SetVertexLayout(vertexLayout)
 				->AddShader(waterVert)
 				->AddShader(waterUnderwaterFrag)
 				->SetPipelineLayout("Water::Surface")
+				->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetBlendEnable(false)
+				->SetAlphaToCoverage(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(true)
+				->SetCullMode(CullMode::None);
+		});
+
+		const auto underwaterCompositeVert = m_resourceManager->LoadShader("Shaders/postprocess/tonemap.vert");
+		const auto underwaterCompositeFrag = m_resourceManager->LoadShader("Shaders/water/water_underwater_composite.frag");
+		m_resourceManager->CreatePipeline("Water::UnderwaterComposite", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(VertexLayout{})
+				->AddShader(underwaterCompositeVert)
+				->AddShader(underwaterCompositeFrag)
+				->SetPipelineLayout("Water::UnderwaterComposite")
 				->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
 				->SetDepthFormat(TextureFormat::Undefined)
 				->SetUseMsaa(false)
@@ -980,6 +1009,11 @@ namespace BetterThanNothing
 			if (handle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(handle);
 		}
+		for (const Handle& handle : m_waterUnderwaterCompositeDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
 	}
 
 	std::unique_ptr<Renderer> Renderer::Create(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
@@ -1135,7 +1169,7 @@ namespace BetterThanNothing
 	{
 		const uint64_t currentGen = m_renderingDevice->GetSwapChainGeneration();
 		if (currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid() && m_waterReflectionTargets.IsValid() && m_waterRefractionTargets.IsValid() &&
-			m_waterFoamCurrent.IsValid() && m_waterFoamHistory.IsValid())
+			m_waterUnderwaterColor.IsValid() && m_waterUnderwaterDepth.IsValid() && m_waterFoamCurrent.IsValid() && m_waterFoamHistory.IsValid())
 			return;
 
 		DestroyRenderTargets();
@@ -1171,6 +1205,8 @@ namespace BetterThanNothing
 		m_hdrColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
 		m_waterSceneColorCopy = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_waterDepthCopy = createTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
+		m_waterUnderwaterColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
+		m_waterUnderwaterDepth = createTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::DepthStencilAttachment);
 
 		// Planar reflection uses an independent half-resolution G-Buffer/HDR set.
 		// The main targets remain untouched while the mirrored view is rendered.
@@ -1602,6 +1638,12 @@ namespace BetterThanNothing
 			for (uint32_t i = 0; i < frameCount; ++i)
 				m_waterDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Water::Surface");
 		}
+		if (m_waterUnderwaterCompositeDescriptorSets.size() != frameCount)
+		{
+			m_waterUnderwaterCompositeDescriptorSets.resize(frameCount);
+			for (uint32_t i = 0; i < frameCount; ++i)
+				m_waterUnderwaterCompositeDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Water::UnderwaterComposite");
+		}
 		for (uint32_t i = 0; i < frameCount; ++i)
 		{
 			const Handle set = m_waterDescriptorSets[i];
@@ -1618,6 +1660,10 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 10, m_waterFoamHistory, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_waterFoamCurrent, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_waterFoamTexture, m_waterFoamSampler);
+
+			const Handle compositeSet = m_waterUnderwaterCompositeDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 0, m_waterSceneColorCopy, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 1, m_waterUnderwaterColor, m_linearClampSampler);
 		}
 
 		m_lastSwapChainGeneration = currentGen;
@@ -1645,6 +1691,8 @@ namespace BetterThanNothing
 		destroyIfValid(m_hdrColor);
 		destroyIfValid(m_waterSceneColorCopy);
 		destroyIfValid(m_waterDepthCopy);
+		destroyIfValid(m_waterUnderwaterColor);
+		destroyIfValid(m_waterUnderwaterDepth);
 		destroyIfValid(m_taaHistory[0]);
 		destroyIfValid(m_taaHistory[1]);
 		destroyIfValid(m_rcasResolved);
@@ -1747,6 +1795,8 @@ namespace BetterThanNothing
 		ctx.hdrColor = m_hdrColor;
 		ctx.waterSceneColorCopy = m_waterSceneColorCopy;
 		ctx.waterDepthCopy = m_waterDepthCopy;
+		ctx.waterUnderwaterColor = m_waterUnderwaterColor;
+		ctx.waterUnderwaterDepth = m_waterUnderwaterDepth;
 		ctx.waterReflectionTargets = m_waterReflectionTargets;
 		ctx.waterReflectionGlobalDescriptorSet = m_waterReflectionGlobalDescriptorSets.size() > frameIndex ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
 		ctx.waterReflectionDeferredDescriptorSet = m_waterReflectionDeferredDescriptorSets.size() > frameIndex ? m_waterReflectionDeferredDescriptorSets[frameIndex] : Handle{};
@@ -1784,6 +1834,9 @@ namespace BetterThanNothing
 		ctx.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
 		ctx.deferredLightingDescriptorSet = m_deferredDescriptorSets[frameIndex];
 		ctx.waterDescriptorSet = m_waterDescriptorSets.size() > frameIndex ? m_waterDescriptorSets[frameIndex] : Handle{};
+		ctx.waterUnderwaterCompositeDescriptorSet = m_waterUnderwaterCompositeDescriptorSets.size() > frameIndex
+			? m_waterUnderwaterCompositeDescriptorSets[frameIndex]
+			: Handle{};
 		ctx.lightTilingEnabled = RenderSettings::Get().enableLightTiling;
 		ctx.tileLightCountBuffer = m_tileLightCountBuffers.size() > frameIndex ? m_tileLightCountBuffers[frameIndex] : Handle{};
 		ctx.lightTileCountX = m_lightTileCountX;

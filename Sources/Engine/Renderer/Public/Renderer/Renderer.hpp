@@ -133,6 +133,8 @@ namespace BetterThanNothing
 		Handle	 m_hdrColor{};
 		Handle	 m_waterSceneColorCopy{};
 		Handle	 m_waterDepthCopy{};
+		Handle	 m_waterUnderwaterColor{};
+		Handle	 m_waterUnderwaterDepth{};
 		WaterOffscreenTargets m_waterReflectionTargets{};
 		WaterOffscreenTargets m_waterRefractionTargets{};
 		Handle	 m_waterFoamCurrent{};
@@ -226,6 +228,7 @@ namespace BetterThanNothing
 		Handle								m_forwardIblDescriptorSet{};
 		std::vector<Handle>					m_skyRenderDescriptorSets;
 		std::vector<Handle>					m_waterDescriptorSets;
+		std::vector<Handle>					m_waterUnderwaterCompositeDescriptorSets;
 		Vector3								m_lightDirection{0.0f, -1.0f, 0.0f};
 		Handle								m_computeNearestSampler{};
 		Handle								m_linearClampSampler{};

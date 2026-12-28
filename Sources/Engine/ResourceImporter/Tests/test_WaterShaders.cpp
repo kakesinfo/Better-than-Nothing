@@ -20,6 +20,10 @@ TEST(WaterShadersTest, SharedWaveBankCompilesInEveryWaterEvaluator)
 	EXPECT_EQ(underwater.type, EShaderType::Fragment);
 	EXPECT_FALSE(underwater.spirv.empty());
 
+	const ImportedShader underwaterComposite = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_underwater_composite.frag"));
+	EXPECT_EQ(underwaterComposite.type, EShaderType::Fragment);
+	EXPECT_FALSE(underwaterComposite.spirv.empty());
+
 	const ImportedShader foam = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_foam.frag"));
 	EXPECT_EQ(foam.type, EShaderType::Fragment);
 	EXPECT_FALSE(foam.spirv.empty());
