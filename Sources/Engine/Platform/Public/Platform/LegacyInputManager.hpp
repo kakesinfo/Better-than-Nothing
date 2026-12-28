@@ -62,6 +62,7 @@ namespace BetterThanNothing
 		static void ReleaseKey(int key);
 
 		static void UpdateMouseButton(int button, EMouseButtonAction action);
+		static void UpdateMouseButton(int button, EMouseButtonAction action, float x, float y);
 		static void PressMouseButton(int button);
 		static void ReleaseMouseButton(int button);
 

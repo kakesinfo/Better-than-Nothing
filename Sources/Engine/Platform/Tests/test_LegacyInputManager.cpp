@@ -39,10 +39,9 @@ TEST(LegacyInputManagerTest, HeldKeyDoesNotRetriggerButNewPressDoes)
 TEST(LegacyInputManagerTest, MouseEdgeAndPressPositionSurviveMotionAndSameBatchRelease)
 {
 	LegacyInputManager::Initialize();
-	LegacyInputManager::UpdateMousePosition(10.0f, 20.0f);
-	LegacyInputManager::PressMouseButton(kRight);
+	LegacyInputManager::UpdateMouseButton(kRight, EMouseButtonAction::Pressed, 10.0f, 20.0f);
 	LegacyInputManager::UpdateMousePosition(30.0f, 40.0f);
-	LegacyInputManager::ReleaseMouseButton(kRight);
+	LegacyInputManager::UpdateMouseButton(kRight, EMouseButtonAction::Released, 30.0f, 40.0f);
 
 	EXPECT_TRUE(LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right));
 	EXPECT_FALSE(LegacyInputManager::IsMouseButtonPressed(EMouseButton::Right));
@@ -55,6 +54,18 @@ TEST(LegacyInputManagerTest, MouseEdgeAndPressPositionSurviveMotionAndSameBatchR
 
 	LegacyInputManager::EndFrame();
 	EXPECT_FALSE(LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right));
+}
+
+TEST(LegacyInputManagerTest, ButtonDownCoordinatesDoNotRequirePriorMotion)
+{
+	LegacyInputManager::Initialize();
+	LegacyInputManager::UpdateMouseButton(kRight, EMouseButtonAction::Pressed, 12.0f, 34.0f);
+	const Vector2 current = LegacyInputManager::GetMousePosition();
+	const Vector2 press = LegacyInputManager::GetMouseButtonPressPosition(EMouseButton::Right);
+	EXPECT_FLOAT_EQ(current.GetX(), 12.0f);
+	EXPECT_FLOAT_EQ(current.GetY(), 34.0f);
+	EXPECT_FLOAT_EQ(press.GetX(), 12.0f);
+	EXPECT_FLOAT_EQ(press.GetY(), 34.0f);
 }
 
 TEST(LegacyInputManagerTest, HeldMouseButtonDoesNotRetriggerEdge)

@@ -70,7 +70,7 @@ namespace BetterThanNothing
 		void OnKeyEvent(int32_t key, EKeyAction action);
 		void OnMouseCursorEvent(float xPos, float yPos);
 		void OnMouseScrollEvent(float yOffset);
-		void OnMouseButtonEvent(int32_t button, EMouseButtonAction action);
+		void OnMouseButtonEvent(int32_t button, EMouseButtonAction action, float xPos, float yPos);
 
 	private:
 		const PlatformCreateInfo			  m_createInfo;

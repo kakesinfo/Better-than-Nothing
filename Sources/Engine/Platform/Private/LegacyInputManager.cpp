@@ -103,6 +103,12 @@ namespace BetterThanNothing
 		m_buttons[button] = action;
 	}
 
+	void LegacyInputManager::UpdateMouseButton(const int button, const EMouseButtonAction action, const float x, const float y)
+	{
+		UpdateMousePosition(x, y);
+		UpdateMouseButton(button, action);
+	}
+
 	void LegacyInputManager::PressMouseButton(const int button)
 	{
 		UpdateMouseButton(button, EMouseButtonAction::Pressed);

@@ -87,9 +87,9 @@ namespace BetterThanNothing::RenderingApi
 		vmaUnmapMemory(m_allocator, allocation);
 	}
 
-	void Allocator::FlushAllocation(VmaAllocation allocation, VkDeviceSize offset, VkDeviceSize size) const
+	VkResult Allocator::FlushAllocation(VmaAllocation allocation, VkDeviceSize offset, VkDeviceSize size) const
 	{
-		vmaFlushAllocation(m_allocator, allocation, offset, size);
+		return vmaFlushAllocation(m_allocator, allocation, offset, size);
 	}
 
 	VmaAllocator Allocator::Handle() const

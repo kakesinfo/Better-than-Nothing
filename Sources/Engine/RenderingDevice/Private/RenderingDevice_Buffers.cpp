@@ -193,8 +193,7 @@ namespace BetterThanNothing
 
 		// VMA does not guarantee host-coherent memory for mapped sequential-write
 		// allocations. Flush explicitly so the GPU cannot observe stale contents.
-		m_self->allocator->FlushAllocation(buffer->allocation, offset, size);
-		return true;
+		return m_self->allocator->FlushAllocation(buffer->allocation, offset, size) == VK_SUCCESS;
 	}
 
 	void RenderingDevice::DestroyBuffer(const Handle& handle)
