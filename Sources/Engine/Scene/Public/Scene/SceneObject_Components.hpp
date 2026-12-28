@@ -25,6 +25,7 @@
 #include <entt/entt.hpp>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace BetterThanNothing
 {
@@ -176,5 +177,25 @@ namespace BetterThanNothing
 	{
 		int32_t chunkX = 0;
 		int32_t chunkZ = 0;
+	};
+
+	struct WaterBodyDescriptor
+	{
+		float centerX = 0.0f;
+		float centerZ = 0.0f;
+		float radiusX = 1.0f;
+		float radiusZ = 1.0f;
+		float waterLevel = 0.0f;
+		float depth = 4.0f;
+		float blendMargin = 0.0f;
+		float outerRadius = 1.0f;
+	};
+
+	// Scene-owned water bodies and terrain sampler. TerrainSystem populates this
+	// once; Renderer evaluates camera coverage without duplicating basin config.
+	struct WaterSystemComponent : Component
+	{
+		std::vector<WaterBodyDescriptor> bodies;
+		std::function<float(float, float)> sampleHeight;
 	};
 }

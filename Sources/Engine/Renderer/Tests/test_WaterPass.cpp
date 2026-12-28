@@ -70,7 +70,13 @@ TEST(WaterReflectionPassTest, ClipPlanesKeepOppositeWaterHalfSpaces)
 
 TEST(WaterReflectionPassTest, WaterViewUniformsHaveStableStd140Layout)
 {
-	EXPECT_EQ(sizeof(WaterClipData), 32u);
+	EXPECT_EQ(sizeof(WaterBodyGpu), 32u);
+	EXPECT_EQ(sizeof(WaterClipData), 192u);
+	EXPECT_EQ(offsetof(WaterClipData, plane), 0u);
+	EXPECT_EQ(offsetof(WaterClipData, params), 16u);
+	EXPECT_EQ(offsetof(WaterClipData, camera), 32u);
+	EXPECT_EQ(offsetof(WaterClipData, bodyCount), 48u);
+	EXPECT_EQ(offsetof(WaterClipData, bodies), 64u);
 	EXPECT_EQ(sizeof(WaterViewData), 80u);
 	EXPECT_EQ(offsetof(WaterViewData, params), 64u);
 }

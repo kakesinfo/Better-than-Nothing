@@ -119,6 +119,7 @@ const float WATER_IOR = 1.333;
 const float WATER_F0 = 0.02;
 
 #include "wave_common.glsl"
+#include "water_body_common.glsl"
 
 float SafeSqrt(float x) {
     return sqrt(max(x, 0.0));
@@ -355,7 +356,9 @@ vec4 SampleRefractionTarget(vec3 worldPos, vec2 screenUV, vec3 N, float waterDep
         return vec4(0.0);
 
     vec3 scenePos = ReconstructWorldPos(uv, sceneDepth);
-    if (scenePos.y > globalUniforms.waterLevel + 0.05)
+    float sceneWaterLevel;
+    float sceneCoverage = WaterCoverageAt(scenePos.xz, scenePos.y, globalUniforms.waterLevel, sceneWaterLevel);
+    if (sceneCoverage <= 0.001 || scenePos.y > sceneWaterLevel + 0.05)
         return vec4(0.0);
     opticalDepth = distance(scenePos, worldPos);
 
@@ -461,11 +464,16 @@ void main() {
     if (globalUniforms.debugView != 0u && globalUniforms.debugView != 11u)
         discard;
 
-    // This mesh pass is above-water only. When the camera is submerged, the
-    // surface is rendered by the dedicated full-screen pass
-    // (Shaders/water/water_underwater.frag) which handles Snell's window,
-    // total internal reflection and refraction of the above-water scene.
-    if (globalUniforms.cameraPosition.y < globalUniforms.waterLevel)
+    // Above-water contribution fades out continuously as the camera crosses
+    // the wave-refined surface. The dedicated underwater pass supplies the
+    // complementary coverage, including partial submersion at wave crests.
+    float cameraCoverage = clamp(waterClip.camera.x, 0.0, 1.0);
+    if (cameraCoverage >= 0.999)
+        discard;
+    float bedHeight = globalUniforms.waterLevel - inDepthHint;
+    float surfaceLevel;
+    float surfaceCoverage = WaterCoverageAt(inWorldXZ, bedHeight, globalUniforms.waterLevel, surfaceLevel);
+    if (surfaceCoverage <= 0.001)
         discard;
 
     vec2 screenUV = gl_FragCoord.xy / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
@@ -739,5 +747,5 @@ void main() {
     vec3 finalNits = mix(waterSurfaceNits, foamNits, foam);
 
     vec3 preExposedHdr = clamp(finalNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
-    outColor = vec4(preExposedHdr, edgeAlpha);
+    outColor = vec4(preExposedHdr, edgeAlpha * surfaceCoverage * (1.0 - cameraCoverage));
 }

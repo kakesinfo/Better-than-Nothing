@@ -130,6 +130,7 @@ namespace BetterThanNothing
 		float waterRefractionTargetStrength = 1.0f;
 		float waterFoamPersistence = 0.85f;
 		float waterFoamLifetime = 2.5f;
+		float waterSubmersionBlendWidth = 0.35f;
 
 		int targetFps = 0;
 		int sssDebugMode = 0;

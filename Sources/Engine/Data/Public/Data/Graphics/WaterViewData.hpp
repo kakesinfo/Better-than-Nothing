@@ -21,17 +21,34 @@
 #include "Math/Matrix4.hpp"
 #include "Math/Vector4.hpp"
 #include <cstddef>
+#include <cstdint>
 
 namespace BetterThanNothing
 {
-	// Small per-view clip plane used by the offscreen water passes. Keeping this
-	// separate from GlobalUniformData avoids changing the established 608-byte
-	// layout shared by every shader. params.x = 0 disables clipping; any other
-	// value enables it and the plane sign selects the retained half-space.
+	inline constexpr uint32_t MAX_WATER_BODIES = 4u;
+
+	struct WaterBodyGpu
+	{
+		// centerX, centerZ, inverse radiusX, inverse radiusZ
+		alignas(16) Vector4 ellipse{0.0f, 0.0f, 1.0f, 1.0f};
+		// waterLevel, depth fallback, blend margin, outer ellipse radius
+		alignas(16) Vector4 params{0.0f, 4.0f, 0.0f, 1.0f};
+	};
+
+	// Small per-view clip plane and water-body state. Keeping this separate
+	// from GlobalUniformData avoids changing the established 608-byte layout.
+	// params.x = 0 disables clipping; any other value enables it and the plane
+	// sign selects the retained half-space. camera = coverage, bodyIndex + 1,
+	// static depth and wave-refined surface Y for the view camera.
 	struct WaterClipData
 	{
 		alignas(16) Vector4 plane{0.0f, 1.0f, 0.0f, 0.0f};
 		alignas(16) Vector4 params{0.0f, 0.0f, 0.0f, 0.0f};
+		alignas(16) Vector4 camera{0.0f, 0.0f, 0.0f, 0.0f};
+		uint32_t bodyCount = 0u;
+		float submersionBlendWidth = 0.35f;
+		float padding[2] = {0.0f, 0.0f};
+		WaterBodyGpu bodies[MAX_WATER_BODIES]{};
 	};
 
 	// Per-frame data sampled by the water surface shader. The reflection matrix
@@ -44,9 +61,14 @@ namespace BetterThanNothing
 		alignas(16) Vector4 params{0.0f, 0.0f, 1.0f, 1.0f};
 	};
 
-	static_assert(sizeof(WaterClipData) == 32);
+	static_assert(sizeof(WaterBodyGpu) == 32);
+	static_assert(sizeof(WaterClipData) == 192);
 	static_assert(offsetof(WaterClipData, plane) == 0);
 	static_assert(offsetof(WaterClipData, params) == 16);
+	static_assert(offsetof(WaterClipData, camera) == 32);
+	static_assert(offsetof(WaterClipData, bodyCount) == 48);
+	static_assert(offsetof(WaterClipData, submersionBlendWidth) == 52);
+	static_assert(offsetof(WaterClipData, bodies) == 64);
 	static_assert(sizeof(WaterViewData) == 80);
 	static_assert(offsetof(WaterViewData, reflectionViewProj) == 0);
 	static_assert(offsetof(WaterViewData, params) == 64);

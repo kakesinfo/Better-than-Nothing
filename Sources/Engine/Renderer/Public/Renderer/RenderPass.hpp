@@ -177,6 +177,7 @@ namespace BetterThanNothing
 		Matrix4 inverseViewProj = Matrix4::Identity;
 		Matrix4 previousView = Matrix4::Identity;
 		Vector3 cameraPosition{};
+		float waterCameraCoverage = 0.0f;
 		Vector3 lightDirection{0.0f, -1.0f, 0.0f};
 		bool	resetShadowHistory = false;
 		// Offscreen water views reuse the already-built atmosphere LUTs. Only

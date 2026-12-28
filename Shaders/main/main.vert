@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -38,10 +39,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float _pad2;
 } globalUniforms;
 
-layout(set = 0, binding = 1) uniform WaterClipBuffer {
-    vec4 plane;
-    vec4 params;
-} waterClip;
+#include "Shaders/water/water_body_common.glsl"
 out float gl_ClipDistance[1];
 
 layout(push_constant) uniform constants {

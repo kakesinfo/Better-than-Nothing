@@ -19,6 +19,7 @@
 #include "Renderer/Renderer.hpp"
 #include "Renderer/RenderSettings.hpp"
 #include "Renderer/LightSelection.hpp"
+#include "Renderer/WaterCoverage.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
 #include "Passes/FfxShadowDenoiser.hpp"
@@ -90,7 +91,7 @@ namespace BetterThanNothing
 		// keeping it separate preserves the established GlobalUniformData layout.
 		const std::array<DescriptorBindingDesc, 2> globalBindings = {{
 			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment | ShaderStageFlags::Compute},
-			{.binding = 1, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Vertex},
+			{.binding = 1, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment | ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("GlobalUniforms", globalBindings);
 
@@ -1825,6 +1826,7 @@ namespace BetterThanNothing
 		ctx.inverseViewProj = m_denoiserInverseViewProj;
 		ctx.previousView = m_denoiserPreviousView;
 		ctx.cameraPosition = m_denoiserCameraPosition;
+		ctx.waterCameraCoverage = GetWaterClipBuffer(0, frameIndex)->camera.GetX();
 		ctx.resetShadowHistory = m_resetShadowHistory;
 		ctx.lightDirection = m_lightDirection;
 		ctx.opaqueStream = m_opaqueDrawStream.get();
@@ -2018,6 +2020,16 @@ namespace BetterThanNothing
 									: (1.0f / 60.0f);
 		m_lastFrameElapsedSeconds = elapsedTime;
 
+		const WaterSystemComponent* waterSystem = nullptr;
+		const auto waterSystemView = scene->GetView<WaterSystemComponent>();
+		if (waterSystemView.begin() != waterSystemView.end())
+			waterSystem = &waterSystemView.get<WaterSystemComponent>(*waterSystemView.begin());
+		const WaterCameraEvaluation waterCamera = EvaluateWaterCameraCoverage(
+			camera->GetPosition(), elapsedTime, settings.waterLevel, settings.waterWaveScale,
+			settings.waterSubmersionBlendWidth, waterSystem);
+		if (waterCamera.coverage > 0.001f)
+			m_waterFoamHistoryValid = false; // never accumulate half-submerged foam
+
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
 		if (sunMoved)
 			m_resetShadowHistory = true;
@@ -2088,7 +2100,7 @@ namespace BetterThanNothing
 		*GetWaterClipBuffer(1, frameIndex) = WaterClipData{};
 		*GetWaterClipBuffer(2, frameIndex) = WaterClipData{};
 
-		m_waterReflectionEnabled = settings.enableWaterPlanarReflection && camera->GetPosition().GetY() > settings.waterLevel &&
+		m_waterReflectionEnabled = settings.enableWaterPlanarReflection && waterCamera.coverage < 0.999f &&
 			m_waterReflectionTargets.IsValid() && m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
 		Frustum waterReflectionFrustum = Frustum::FromViewProjection(unjitteredViewProj);
 		WaterViewData waterView{};
@@ -2142,7 +2154,7 @@ namespace BetterThanNothing
 			m_waterReflectionCameraPosition = camera->GetPosition();
 		}
 
-		m_waterRefractionEnabled = settings.enableWaterRefractionTarget && camera->GetPosition().GetY() > settings.waterLevel &&
+		m_waterRefractionEnabled = settings.enableWaterRefractionTarget && waterCamera.coverage < 0.999f &&
 			m_waterRefractionTargets.IsValid() && m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
 		if (m_waterRefractionEnabled)
 		{
@@ -2162,6 +2174,30 @@ namespace BetterThanNothing
 			*GetWaterClipBuffer(2, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, false);
 			waterView.params.SetY(settings.waterRefractionTargetStrength);
 		}
+		auto uploadWaterClip = [&](const uint32_t viewIndex, const bool useMainCamera) {
+			WaterClipData* clip = GetWaterClipBuffer(viewIndex, frameIndex);
+			clip->bodyCount = waterSystem != nullptr
+				? static_cast<uint32_t>(std::min(waterSystem->bodies.size(), static_cast<std::size_t>(MAX_WATER_BODIES)))
+				: 0u;
+			clip->submersionBlendWidth = settings.waterSubmersionBlendWidth;
+			clip->camera = useMainCamera
+				? Vector4(waterCamera.coverage, static_cast<float>(waterCamera.bodyIndex + 1), waterCamera.staticDepth, waterCamera.surfaceY)
+				: Vector4(0.0f, 0.0f, 0.0f, settings.waterLevel);
+			if (waterSystem == nullptr)
+				return;
+			for (uint32_t i = 0; i < clip->bodyCount; ++i)
+			{
+				const WaterBodyDescriptor& body = waterSystem->bodies[i];
+				clip->bodies[i].ellipse = Vector4(body.centerX, body.centerZ,
+					1.0f / std::max(body.radiusX, 1e-3f), 1.0f / std::max(body.radiusZ, 1e-3f));
+				clip->bodies[i].params = Vector4(body.waterLevel, std::max(body.depth, 0.05f),
+					body.blendMargin, std::max(body.outerRadius, 1.001f));
+			}
+		};
+		uploadWaterClip(0u, true);
+		uploadWaterClip(1u, false); // reflected view: no main-camera underwater fog
+		uploadWaterClip(2u, true);
+
 		*GetWaterViewBuffer(frameIndex) = waterView;
 
 		m_lightDirection = dirLightDirection;

@@ -104,6 +104,7 @@ float ValueNoise(vec2 p) {
 }
 
 #include "flow_common.glsl"
+#include "water_body_common.glsl"
 
 vec3 ReconstructWorldPos(vec2 uv, float depth) {
     vec4 clipPos = vec4(uv * 2.0 - 1.0, depth, 1.0);
@@ -123,7 +124,13 @@ float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
 void main() {
     if (globalUniforms.debugView != 0u && globalUniforms.debugView != 11u)
         discard;
-    if (globalUniforms.cameraPosition.y < globalUniforms.waterLevel)
+    float cameraCoverage = clamp(waterClip.camera.x, 0.0, 1.0);
+    if (cameraCoverage >= 0.999)
+        discard;
+    float bedHeight = globalUniforms.waterLevel - inDepthHint;
+    float surfaceLevel;
+    float surfaceCoverage = WaterCoverageAt(inWorldXZ, bedHeight, globalUniforms.waterLevel, surfaceLevel);
+    if (surfaceCoverage <= 0.001)
         discard;
 
     vec2 screenUV = gl_FragCoord.xy / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
@@ -211,5 +218,5 @@ void main() {
     float persistentFoam = previousFoam * decay;
     // Scale new and accumulated foam together. Previously intensity only
     // affected new foam, so setting it to zero left old screen-space ghosts.
-    outFoam = clamp(max(newFoam, persistentFoam) * globalUniforms.waterFoamIntensity, 0.0, 1.0);
+    outFoam = clamp(max(newFoam, persistentFoam) * globalUniforms.waterFoamIntensity * surfaceCoverage * (1.0 - cameraCoverage), 0.0, 1.0);
 }

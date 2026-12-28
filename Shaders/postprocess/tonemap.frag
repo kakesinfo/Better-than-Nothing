@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 const float PI = 3.14159265359;
 
@@ -72,6 +73,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float _pad2;
     float _pad3;
 } globalUniforms;
+
+#include "Shaders/water/water_body_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D resolvedHdrTex;
 layout(set = 1, binding = 1) uniform sampler2D bloomTex;
@@ -234,37 +237,47 @@ void main() {
     // Absorption and ambient fog are applied per fragment by the deferred and
     // water shaders; this is the only HG-weighted veil, so the lobe is not
     // counted twice.
-    if (globalUniforms.cameraPosition.y < globalUniforms.waterLevel && globalUniforms.waterUnderwaterFogDensity > 0.001) {
+    float cameraCoverage = clamp(waterClip.camera.x, 0.0, 1.0);
+    if (cameraCoverage > 0.001 && globalUniforms.waterUnderwaterFogDensity > 0.001) {
         float depth = texture(sceneDepthTex, inUV).r;
-        vec4 wp = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, depth, 1.0);
-        vec3 worldPos = wp.xyz / max(wp.w, 1e-6);
-        vec3 viewDir = normalize(worldPos - globalUniforms.cameraPosition);
-        float viewDist = depth < 0.99999 ? length(worldPos - globalUniforms.cameraPosition) : 60.0;
-        float turbidity = globalUniforms.waterUnderwaterFogDensity;
-        // Forward-scatter blur: radius grows with distance and turbidity.
-        float blurPx = clamp(viewDist * turbidity * 0.6, 0.0, 5.0);
-        if (blurPx > 0.05)
-            hdr = UnderwaterBlur(inUV, blurPx);
+        vec3 worldPos = globalUniforms.cameraPosition;
+        vec3 viewDir;
+        float viewDist = 60.0;
+        float fragmentCoverage = 1.0; // sky seen through the water surface
+        if (depth < 0.99999) {
+            vec4 wp = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, depth, 1.0);
+            worldPos = wp.xyz / max(wp.w, 1e-6);
+            viewDir = normalize(worldPos - globalUniforms.cameraPosition);
+            viewDist = length(worldPos - globalUniforms.cameraPosition);
+            float localWaterLevel;
+            fragmentCoverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
+        } else {
+            vec4 farPos = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, 1.0, 1.0);
+            viewDir = normalize(farPos.xyz / farPos.w - globalUniforms.cameraPosition);
+        }
+        float coverage = clamp(cameraCoverage * fragmentCoverage, 0.0, 1.0);
+        if (coverage > 0.001) {
+            float turbidity = globalUniforms.waterUnderwaterFogDensity;
+            // Forward-scatter blur: radius grows with distance, turbidity and
+            // continuous camera/fragment coverage during partial submersion.
+            float blurPx = clamp(viewDist * turbidity * 0.6 * coverage, 0.0, 5.0);
+            if (blurPx > 0.05)
+                hdr = UnderwaterBlur(inUV, blurPx);
 
-        // Petzold's measured water phase functions fit g in roughly 0.82-0.94.
-        // Use that range as endpoints; optical type and fog density broaden
-        // the real-time lobe as turbidity increases. dot(sunDir, viewDir) = 1
-        // looks toward the sun and therefore evaluates the forward lobe.
-        float densityTurbidity = smoothstep(0.02, 0.35, turbidity);
-        float opticalTurbidity = clamp(max(clamp(globalUniforms.waterMurkiness, 0.0, 1.0), densityTurbidity), 0.0, 1.0);
-        float g = mix(0.94, 0.82, opticalTurbidity);
-        vec3 sunDir = normalize(-globalUniforms.lightDirection);
-        float phaseWeight = UnderwaterVeilPhase(dot(sunDir, viewDir), g);
+            // Petzold's measured water phase functions fit g in roughly 0.82-0.94.
+            float densityTurbidity = smoothstep(0.02, 0.35, turbidity);
+            float opticalTurbidity = clamp(max(clamp(globalUniforms.waterMurkiness, 0.0, 1.0), densityTurbidity), 0.0, 1.0);
+            float g = mix(0.94, 0.82, opticalTurbidity);
+            vec3 sunDir = normalize(-globalUniforms.lightDirection);
+            float phaseWeight = UnderwaterVeilPhase(dot(sunDir, viewDir), g);
 
-        // The selected water type controls chroma; normalizing only the tint
-        // keeps the veil at its previous exposure scale. The forward lobe can
-        // briefly exceed the old cap, while ambient/backscatter stays near 1.
-        float veil = clamp(turbidity * 0.8 * phaseWeight, 0.0, 0.55);
-        float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-        vec3 scatterTint = WaterScatterAlbedo();
-        scatterTint /= max(max(scatterTint.r, scatterTint.g), max(scatterTint.b, 1e-4));
-        vec3 veilColor = vec3(luma) * mix(vec3(1.0), scatterTint, 0.65) + scatterTint * 0.008;
-        hdr = mix(hdr, veilColor, veil);
+            float veil = clamp(turbidity * 0.8 * phaseWeight * coverage, 0.0, 0.55);
+            float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+            vec3 scatterTint = WaterScatterAlbedo();
+            scatterTint /= max(max(scatterTint.r, scatterTint.g), max(scatterTint.b, 1e-4));
+            vec3 veilColor = vec3(luma) * mix(vec3(1.0), scatterTint, 0.65) + scatterTint * 0.008;
+            hdr = mix(hdr, veilColor, veil);
+        }
     }
 
     vec3 mapped;

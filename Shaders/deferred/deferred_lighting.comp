@@ -119,6 +119,7 @@ const float PLANET_RADIUS_KM = 6360.0;
 const float ATMOSPHERE_RADIUS_KM = 6460.0;
 
 #include "Shaders/water/wave_common.glsl"
+#include "Shaders/water/water_body_common.glsl"
 
 vec3 DecodeOctahedral(vec2 e)
 {
@@ -414,8 +415,11 @@ vec3 WaterScatterAlbedo()
 // McGlamery image-formation model; view-path absorption remains separate.
 vec3 WaterDownwellingTransmittance(vec3 worldPos)
 {
-    float depth = max(globalUniforms.waterLevel - worldPos.y, 0.0);
-    return exp(-2.0 * depth * WaterAbsorptionCoeff());
+    float localWaterLevel;
+    float coverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
+    float depth = max(localWaterLevel - worldPos.y, 0.0);
+    vec3 transmittance = exp(-2.0 * depth * WaterAbsorptionCoeff());
+    return mix(vec3(1.0), transmittance, clamp(coverage, 0.0, 1.0));
 }
 
 void main()
@@ -577,14 +581,17 @@ void main()
     vec3 emissive = textureLod(gbufferEmissiveTex, uv, 0.0).rgb * globalUniforms.emissiveIntensity;
     vec3 hdrLuminance = ambient + Lo + emissive;
 
+    float localWaterLevel;
+    float fragmentWaterCoverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
+
     // Underwater sun caustics: sunlight refracted through the animated water
     // surface focuses into a moving light pattern on submerged geometry. The
     // pattern is sampled on the XZ plane, projected along the sun direction,
     // attenuated by Beer-Lambert absorption over the water column, and added
     // as a diffuse-only contribution.
-    if (globalUniforms.waterCausticsIntensity > 0.001 && worldPos.y < globalUniforms.waterLevel)
+    if (globalUniforms.waterCausticsIntensity > 0.001 && fragmentWaterCoverage > 0.001)
     {
-        const float waterDepth = globalUniforms.waterLevel - worldPos.y;
+        const float waterDepth = max(localWaterLevel - worldPos.y, 0.0);
         if (waterDepth > 0.01)
         {
             // Entry point of the sun ray at the surface: the light focused
@@ -618,24 +625,23 @@ void main()
             // the main sun light); max(sunL.y, 0.0) fades caustics out at sunset.
             const float NdotL = max(dot(N, sunL), 0.0);
             const vec3 causticsLight = vec3(causticPattern) * sunRadiance * waterTransmittance
-                * (globalUniforms.waterCausticsIntensity * NdotL * max(sunL.y, 0.0));
+                * (globalUniforms.waterCausticsIntensity * NdotL * max(sunL.y, 0.0) * fragmentWaterCoverage);
 
             hdrLuminance += causticsLight * (albedo / PI);
         }
     }
 
-    // Underwater fog: when the camera is submerged, attenuate submerged
-    // geometry by the water volume between the camera and the fragment so the
-    // underwater world reads as being inside the water body. When the camera
-    // is above the surface this is skipped on purpose: the water surface
-    // shader already applies Beer-Lambert absorption to the refracted color,
-    // and fogging here too would double-attenuate.
+    // Underwater fog uses continuous camera and fragment body coverage.
+    // Above-water refraction already applies Beer-Lambert absorption in the
+    // surface shader, so zero camera coverage skips this pass to avoid double
+    // attenuation; partial submersion scales the fog instead of hard-switching.
     if (globalUniforms.waterUnderwaterFogDensity > 0.001
-        && globalUniforms.cameraPosition.y < globalUniforms.waterLevel
-        && worldPos.y < globalUniforms.waterLevel)
+        && waterClip.camera.x > 0.001
+        && fragmentWaterCoverage > 0.001)
     {
         const float viewLen = length(worldPos - globalUniforms.cameraPosition);
-        const vec3 fogCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity;
+        const float fogCoverage = clamp(waterClip.camera.x * fragmentWaterCoverage, 0.0, 1.0);
+        const vec3 fogCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity * fogCoverage;
         const vec3 fogTrans = exp(-viewLen * fogCoeff);
         // Scatter tint uses the same optical preset as the water surface.
         const vec3 fogColor = WaterScatterAlbedo() * diffuseIrradiance * downwellingTransmittance * 0.09;

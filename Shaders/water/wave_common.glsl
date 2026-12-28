@@ -21,24 +21,15 @@ struct WaterWave {
     float phase;
 };
 
-// Generated once from the integer hash described below with seed 37. The values are
-// constants so evaluators do not repeat four integer hashes per wave/pixel.
-// Hash: x = uint(n) + 0x9e3779b9; two xorshift/multiply rounds with
-// 0x45d9f3b; output = (x & 0x00ffffff) / 16777215.
+// The same table is included by Data/Graphics/WaterWaveBank.hpp for CPU
+// camera coverage, so C++ and GPU evaluators cannot drift to different waves.
+#define WATER_WAVE_FIRST(dx, dz, steepness, wavelength, phase) WaterWave(vec2(dx, dz), steepness, wavelength, phase)
+#define WATER_WAVE_NEXT(dx, dz, steepness, wavelength, phase) ,WaterWave(vec2(dx, dz), steepness, wavelength, phase)
 const WaterWave WATER_WAVES[WATER_WAVE_COUNT] = WaterWave[WATER_WAVE_COUNT](
-    WaterWave(vec2(0.284197415, 0.958765785), 0.050847020, 12.433668334, 4.251296181),
-    WaterWave(vec2(0.691499504, 0.722376935), 0.049754073, 10.879099223, 0.859122170),
-    WaterWave(vec2(0.886518614, -0.462692930), 0.026528689, 9.181515395, 0.718638209),
-    WaterWave(vec2(0.746847773, 0.664995040), 0.026767104, 7.096084046, 0.764055428),
-    WaterWave(vec2(0.724973219, 0.688777055), 0.020263888, 6.269530647, 1.325172975),
-    WaterWave(vec2(0.454665065, 0.890662494), 0.024277472, 5.641027526, 3.222945509),
-    WaterWave(vec2(0.797869108, 0.602830728), 0.015851586, 5.015014007, 1.627424134),
-    WaterWave(vec2(0.977780756, -0.209630133), 0.018060378, 4.247945815, 2.496158027),
-    WaterWave(vec2(0.342270266, 0.939601546), 0.013432475, 3.569504984, 4.975150149),
-    WaterWave(vec2(0.412621875, 0.910902403), 0.009820504, 2.867656155, 3.965289266),
-    WaterWave(vec2(0.985802326, 0.167910016), 0.007605215, 2.737049586, 4.555662555),
-    WaterWave(vec2(0.032293662, 0.999478424), 0.006415219, 2.318461974, 0.685298468)
+#include "Sources/Engine/Data/Public/Data/Graphics/WaterWaveTable.inc"
 );
+#undef WATER_WAVE_FIRST
+#undef WATER_WAVE_NEXT
 
 WaterWave GetWaterWave(int index) {
     return WATER_WAVES[index];

@@ -102,6 +102,7 @@ const float WATER_IOR = 1.333;
 const float WATER_F0 = 0.02;
 
 #include "wave_common.glsl"
+#include "water_body_common.glsl"
 
 float SafeSqrt(float x) {
     return sqrt(max(x, 0.0));
@@ -250,8 +251,9 @@ vec3 WaterScatterAlbedo() {
 }
 
 void main() {
-    // Safety: this pass is only meaningful when the camera is submerged.
-    if (globalUniforms.cameraPosition.y >= globalUniforms.waterLevel)
+    // Continuous camera coverage replaces the former global camera-Y switch.
+    float cameraCoverage = clamp(waterClip.camera.x, 0.0, 1.0);
+    if (cameraCoverage <= 0.001)
         discard;
     if (globalUniforms.debugView != 0u && globalUniforms.debugView != 11u)
         discard;
@@ -259,6 +261,13 @@ void main() {
     vec2 screenUV = gl_FragCoord.xy / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
     vec3 camPos = globalUniforms.cameraPosition;
     float waterY = globalUniforms.waterLevel;
+    float waveDepth = 4.0;
+    int cameraBody = int(floor(waterClip.camera.y + 0.5)) - 1;
+    if (cameraBody >= 0 && cameraBody < int(waterClip.bodyCount)) {
+        waterY = waterClip.bodies[cameraBody].params.x;
+        waveDepth = max(waterClip.bodies[cameraBody].params.y, 0.05);
+    }
+    float bedHeight = waterY - waveDepth;
     float t = globalUniforms.time;
 
     // View ray through this pixel
@@ -269,13 +278,13 @@ void main() {
     if (rayDir.y <= 0.001)
         discard;
 
-    // Recover the local water column from the submerged depth buffer. A 4 m
-    // default is used only where no bottom is visible.
+    // Recover the local water column from the submerged depth buffer. The
+    // authored body depth is used only where no bottom is visible.
     float sceneDepth = textureLod(depthTex, screenUV, 0.0).r;
-    float waveDepth = 4.0;
     if (sceneDepth < 0.99999) {
         vec3 bottomPos = ReconstructWorldPos(screenUV, sceneDepth);
-        waveDepth = max(waterY - bottomPos.y, 0.05);
+        bedHeight = bottomPos.y;
+        waveDepth = max(waterY - bedHeight, 0.05);
     }
 
     // Intersect the water plane, then refine once with the wave height at the
@@ -285,15 +294,22 @@ void main() {
     float ampScale = WaveShoalingScale(waveDepth, globalUniforms.waterWaveScale);
     float dist = (waterY - camPos.y) / rayDir.y;
     vec3 hitPos = camPos + rayDir * dist;
-    float waveH = GerstnerHeight(hitPos.xz, t, ampScale, waveDepth, dist, WATER_LOD_ALL) * smoothstep(0.02, 0.20, rayDir.y);
+    // Geometric coverage uses the same macro waves as vertex displacement;
+    // micro waves remain normal/shading detail only.
+    float waveH = GerstnerHeight(hitPos.xz, t, ampScale, waveDepth, dist, WATER_LOD_MACRO) * smoothstep(0.02, 0.20, rayDir.y);
     dist = (waterY + waveH - camPos.y) / rayDir.y;
     if (dist <= 0.0)
         discard;
     hitPos = camPos + rayDir * dist;
+    float hitLevel;
+    float hitCoverage = WaterCoverageAt(hitPos.xz, bedHeight, waterY, hitLevel);
+    if (hitCoverage <= 0.001)
+        discard;
+    waterY = hitLevel;
 
     // Coverage alpha: fade the surface in above the horizon instead of a hard
     // cutoff, so the water/ground junction is a smooth transition.
-    float alpha = smoothstep(0.001, 0.08, rayDir.y);
+    float alpha = smoothstep(0.001, 0.08, rayDir.y) * cameraCoverage * hitCoverage;
 
     // Manual depth test: submerged geometry closer than the surface occludes
     // it. Soft transition rather than a hard discard to avoid popping where
