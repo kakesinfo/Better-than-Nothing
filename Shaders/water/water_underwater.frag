@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Underwater water-surface pass (full-screen).
 // Rendered only when the camera is below the water level. Per pixel, the view
@@ -100,6 +101,8 @@ const float ATMOSPHERE_RADIUS_KM = 6460.0;
 const float WATER_IOR = 1.333;
 const float WATER_F0 = 0.02;
 
+#include "wave_common.glsl"
+
 float SafeSqrt(float x) {
     return sqrt(max(x, 0.0));
 }
@@ -173,83 +176,6 @@ float ValueNoise(vec2 p) {
     float c = Hash21(i + vec2(0.0, 1.0));
     float d = Hash21(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-// ---------------------------------------------------------------------------
-// Gerstner waves (same 4 wave trains as the above-water surface)
-// ---------------------------------------------------------------------------
-
-float WavePhaseSpeed(float k, float depth) {
-    float h = max(depth, 0.05);
-    return sqrt((9.81 / k) * tanh(k * h));
-}
-
-float WaveShoalingScale(float depth, float waveScale) {
-    float h = max(depth, 0.0);
-    float shoreFade = smoothstep(0.03, 0.35, h);
-    float shoal = 1.0 + 0.85 * (1.0 - smoothstep(0.35, 2.2, h));
-    return max(waveScale, 0.0) * shoreFade * shoal;
-}
-
-float WaveBreakingFactor(float depth, float ampScale) {
-    float steepness = 0.23 * max(ampScale, 0.0);
-    float iribarren = 0.08 / sqrt(max(steepness, 0.01));
-    float breaking = smoothstep(0.35, 0.70, steepness) * (1.0 - smoothstep(0.60, 2.40, max(depth, 0.0)));
-    float plunging = smoothstep(0.50, 1.50, iribarren);
-    return clamp(breaking * mix(0.65, 1.0, plunging), 0.0, 1.0);
-}
-
-float LimitedWaveSteepness(float baseSteepness, float depth, float ampScale) {
-    return baseSteepness * (1.0 - 0.45 * WaveBreakingFactor(depth, ampScale));
-}
-
-void AccumulateWaveDerivatives(vec4 wave, vec2 xz, float t, float ampScale, float depth, inout vec3 tangent, inout vec3 bitangent) {
-    vec2 dir = normalize(wave.xy);
-    float steepness = LimitedWaveSteepness(wave.z * ampScale, depth, ampScale);
-    float k = 2.0 * PI / wave.w;
-    float c = WavePhaseSpeed(k, depth);
-    float f = k * (dot(dir, xz) - c * t);
-    float sinF = sin(f);
-    float cosF = cos(f);
-    tangent += vec3(
-        -dir.x * dir.x * (steepness * sinF),
-        dir.x * (steepness * cosF),
-        -dir.x * dir.y * (steepness * sinF));
-    bitangent += vec3(
-        -dir.x * dir.y * (steepness * sinF),
-        dir.y * (steepness * cosF),
-        -dir.y * dir.y * (steepness * sinF));
-}
-
-float GerstnerHeight(vec2 xz, float t, float ampScale, float depth) {
-    float h = 0.0;
-    vec4 waves[4] = vec4[4](
-        vec4( 0.85,  0.52, 0.085, 11.5),
-        vec4(-0.40,  0.91, 0.065,  7.2),
-        vec4( 0.25, -0.96, 0.048,  4.3),
-        vec4(-0.92, -0.38, 0.032,  2.6));
-    for (int i = 0; i < 4; ++i) {
-        vec2 dir = normalize(waves[i].xy);
-        float steepness = LimitedWaveSteepness(waves[i].z * ampScale, depth, ampScale);
-        float k = 2.0 * PI / waves[i].w;
-        float c = WavePhaseSpeed(k, depth);
-        float f = k * (dot(dir, xz) - c * t);
-        h += (steepness / k) * sin(f);
-    }
-    return h;
-}
-
-vec3 GerstnerNormal(vec2 xz, float t, float ampScale, float depth) {
-    vec3 tangent = vec3(1.0, 0.0, 0.0);
-    vec3 bitangent = vec3(0.0, 0.0, 1.0);
-    AccumulateWaveDerivatives(vec4( 0.85,  0.52, 0.085, 11.5), xz, t, ampScale, depth, tangent, bitangent);
-    AccumulateWaveDerivatives(vec4(-0.40,  0.91, 0.065,  7.2), xz, t, ampScale, depth, tangent, bitangent);
-    AccumulateWaveDerivatives(vec4( 0.25, -0.96, 0.048,  4.3), xz, t, ampScale, depth, tangent, bitangent);
-    AccumulateWaveDerivatives(vec4(-0.92, -0.38, 0.032,  2.6), xz, t, ampScale, depth, tangent, bitangent);
-    vec3 n = normalize(cross(bitangent, tangent));
-    if (n.y < 0.0)
-        n = -n;
-    return n;
 }
 
 // Detail normal from filtered value-noise gradients (same family as water.frag)
@@ -359,7 +285,7 @@ void main() {
     float ampScale = WaveShoalingScale(waveDepth, globalUniforms.waterWaveScale);
     float dist = (waterY - camPos.y) / rayDir.y;
     vec3 hitPos = camPos + rayDir * dist;
-    float waveH = GerstnerHeight(hitPos.xz, t, ampScale, waveDepth) * smoothstep(0.02, 0.20, rayDir.y);
+    float waveH = GerstnerHeight(hitPos.xz, t, ampScale, waveDepth, dist, WATER_LOD_ALL) * smoothstep(0.02, 0.20, rayDir.y);
     dist = (waterY + waveH - camPos.y) / rayDir.y;
     if (dist <= 0.0)
         discard;
@@ -380,9 +306,9 @@ void main() {
     if (alpha <= 0.001)
         discard;
 
-    // Surface normal at the hit point: analytic Gerstner (all 4 wave trains)
+    // Surface normal at the hit point: the shared analytic Gerstner bank
     // plus scrolling detail normals. Points up (out of the water).
-    vec3 N = GerstnerNormal(hitPos.xz, t, ampScale, waveDepth);
+    vec3 N = GerstnerNormal(hitPos.xz, t, ampScale, waveDepth, dist, WATER_LOD_ALL);
     float detailFade = 1.0 - smoothstep(10.0, 60.0, dist);
     vec3 detailN = SampleDetailNormal(hitPos.xz * 2.5 + vec2(t * 0.09, t * 0.06), 0.10 * detailFade * globalUniforms.waterDetailNormalStrength);
     N = normalize(vec3(N.x + detailN.x, max(N.y, 0.35), N.z + detailN.z));

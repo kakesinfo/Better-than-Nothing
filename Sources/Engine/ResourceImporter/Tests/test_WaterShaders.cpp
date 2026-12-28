@@ -1,0 +1,28 @@
+#include <Common/AssetPath.hpp>
+#include <ResourceImporter/ResourceImporter.hpp>
+#include <gtest/gtest.h>
+
+using namespace BetterThanNothing;
+
+TEST(WaterShadersTest, SharedWaveBankCompilesInEveryWaterEvaluator)
+{
+	ResourceImporter importer;
+
+	const ImportedShader vert = importer.ImportShader(AssetPath::Resolve("Shaders/water/water.vert"));
+	EXPECT_EQ(vert.type, EShaderType::Vertex);
+	EXPECT_FALSE(vert.spirv.empty());
+
+	const ImportedShader frag = importer.ImportShader(AssetPath::Resolve("Shaders/water/water.frag"));
+	EXPECT_EQ(frag.type, EShaderType::Fragment);
+	EXPECT_FALSE(frag.spirv.empty());
+
+	const ImportedShader underwater = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_underwater.frag"));
+	EXPECT_EQ(underwater.type, EShaderType::Fragment);
+	EXPECT_FALSE(underwater.spirv.empty());
+
+	// This include uses the project-root resolution path rather than the
+	// same-directory path used by the three water shaders above.
+	const ImportedShader deferred = importer.ImportShader(AssetPath::Resolve("Shaders/deferred/deferred_lighting.comp"));
+	EXPECT_EQ(deferred.type, EShaderType::Compute);
+	EXPECT_FALSE(deferred.spirv.empty());
+}

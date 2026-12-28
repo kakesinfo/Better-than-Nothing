@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -116,6 +117,8 @@ layout(set = 1, binding = 13) uniform sampler2D brdfLUT;
 const float PI = 3.14159265359;
 const float PLANET_RADIUS_KM = 6360.0;
 const float ATMOSPHERE_RADIUS_KM = 6460.0;
+
+#include "Shaders/water/wave_common.glsl"
 
 vec3 DecodeOctahedral(vec2 e)
 {
@@ -354,64 +357,6 @@ float VoronoiEdgeDist(vec2 p, float phase)
     return sqrt(d2) - sqrt(d1);
 }
 
-// Finite-depth dispersion/shoaling mirrors the visible water evaluators so
-// caustics remain locked to the same wave phases.
-float WavePhaseSpeed(float k, float depth)
-{
-    float h = max(depth, 0.05);
-    return sqrt((9.81 / k) * tanh(k * h));
-}
-
-float WaveShoalingScale(float depth, float waveScale)
-{
-    float h = max(depth, 0.0);
-    float shoreFade = smoothstep(0.03, 0.35, h);
-    float shoal = 1.0 + 0.85 * (1.0 - smoothstep(0.35, 2.2, h));
-    return max(waveScale, 0.0) * shoreFade * shoal;
-}
-
-float WaveBreakingFactor(float depth, float ampScale)
-{
-    float steepness = 0.23 * max(ampScale, 0.0);
-    float iribarren = 0.08 / sqrt(max(steepness, 0.01));
-    float breaking = smoothstep(0.35, 0.70, steepness) * (1.0 - smoothstep(0.60, 2.40, max(depth, 0.0)));
-    float plunging = smoothstep(0.50, 1.50, iribarren);
-    return clamp(breaking * mix(0.65, 1.0, plunging), 0.0, 1.0);
-}
-
-float LimitedWaveSteepness(float baseSteepness, float depth, float ampScale)
-{
-    return baseSteepness * (1.0 - 0.45 * WaveBreakingFactor(depth, ampScale));
-}
-
-// Surface wave field shared with water.vert/water.frag: the same 4 Gerstner
-// trains. Returns the horizontal orbital displacement at xz and outputs the
-// accumulated phase of the slow (swell) and fast (chop) trains, so the
-// caustics can be advected and animated by the very waves that focus them.
-vec2 GerstnerOrbital(vec2 xz, float t, float ampScale, float depth, out float slowPhase, out float fastPhase)
-{
-    vec2 disp = vec2(0.0);
-    slowPhase = 0.0;
-    fastPhase = 0.0;
-    vec4 waves[4] = vec4[4](
-        vec4( 0.85,  0.52, 0.085, 11.5),
-        vec4(-0.40,  0.91, 0.065,  7.2),
-        vec4( 0.25, -0.96, 0.048,  4.3),
-        vec4(-0.92, -0.38, 0.032,  2.6));
-    for (int i = 0; i < 4; ++i)
-    {
-        vec2 dir = normalize(waves[i].xy);
-        float k = 2.0 * PI / waves[i].w;
-        float c = WavePhaseSpeed(k, depth);
-        float f = k * (dot(dir, xz) - c * t);
-        float steepness = LimitedWaveSteepness(waves[i].z * ampScale, depth, ampScale);
-        disp += dir * ((steepness / k) * cos(f));
-        if (i < 2) slowPhase += f;
-        else fastPhase += f;
-    }
-    return disp;
-}
-
 float SampleCausticPattern(vec2 p, float slowPhase, float fastPhase, float time)
 {
     // Large cells evolve with the swell phase, small cells with the chop
@@ -648,15 +593,15 @@ void main()
             // (depth * tan(sun zenith angle)).
             vec2 entryXZ = worldPos.xz + sunL.xz * (waterDepth / max(sunL.y, 0.2));
 
-            // The focal pattern rides the surface wave field: the same
-            // Gerstner trains as the visible waves advect it (orbital
+            // The focal pattern rides the surface wave field: the shared
+            // Gerstner bank advects it with the visible waves (orbital
             // motion) and drive its evolution (local wave phase), so the
             // caustics move at the waves' direction, speed and rhythm
             // instead of drifting on an independent timer.
             float slowPhase;
             float fastPhase;
             float waveAmpScale = WaveShoalingScale(waterDepth, globalUniforms.waterWaveScale);
-            vec2 orbital = GerstnerOrbital(entryXZ, globalUniforms.time, waveAmpScale, waterDepth, slowPhase, fastPhase);
+            vec2 orbital = GerstnerOrbital(entryXZ, globalUniforms.time, waveAmpScale, waterDepth, length(worldPos - globalUniforms.cameraPosition), slowPhase, fastPhase);
             vec2 causticPos = (entryXZ + orbital * 3.0) * 2.0;
             float causticPattern = SampleCausticPattern(causticPos, slowPhase, fastPhase, globalUniforms.time);
 
