@@ -19,6 +19,7 @@
 #pragma once
 
 #include "DeferredLightingPass.hpp"
+#include "ForwardTransparentPass.hpp"
 #include "GBufferPass.hpp"
 #include <Renderer/RenderPass.hpp>
 
@@ -36,5 +37,6 @@ namespace BetterThanNothing
 	private:
 		GBufferPass			 m_gbufferPass;
 		DeferredLightingPass m_deferredPass;
+		ForwardTransparentPass m_transparentPass;
 	};
 }

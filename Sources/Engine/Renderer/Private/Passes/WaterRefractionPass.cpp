@@ -64,19 +64,22 @@ namespace BetterThanNothing
 		refraction.globalDescriptorSet = ctx.waterRefractionGlobalDescriptorSet;
 		refraction.deferredLightingDescriptorSet = ctx.waterRefractionDeferredDescriptorSet;
 		refraction.opaqueStream = ctx.waterRefractionStream;
-		refraction.transparentStream = nullptr;
+		refraction.transparentStream = ctx.waterRefractionTransparentStream;
 		refraction.waterStream = nullptr;
 		refraction.waterReflectionStream = nullptr;
 		refraction.waterRefractionStream = nullptr;
+		refraction.waterRefractionTransparentStream = nullptr;
 		refraction.waterReflectionEnabled = false;
 		refraction.waterRefractionEnabled = false;
 		refraction.resetShadowHistory = true;
 		refraction.skipAtmosphereLutUpdates = true;
+		refraction.lightTilingEnabled = false; // brute-force lights; tile lists are main-view only
 		refraction.lightTileCountX = (refraction.viewportWidth + 15u) / 16u;
 		refraction.lightTileCountY = (refraction.viewportHeight + 15u) / 16u;
 
 		m_gbufferPass.Execute(refraction);
 		m_deferredPass.Execute(refraction);
+		m_transparentPass.Execute(refraction);
 
 		// Main deferred lighting rebuilds the shared tile-light lists next.
 		renderingDevice->ComputeBarrier();

@@ -19,6 +19,7 @@
 #pragma once
 
 #include "DeferredLightingPass.hpp"
+#include "ForwardTransparentPass.hpp"
 #include "GBufferPass.hpp"
 #include "SkyAtmospherePass.hpp"
 #include <Data/Graphics/WaterViewData.hpp>
@@ -45,5 +46,6 @@ namespace BetterThanNothing
 		GBufferPass			 m_gbufferPass;
 		SkyAtmospherePass	 m_skyPass;
 		DeferredLightingPass m_deferredPass;
+		ForwardTransparentPass m_transparentPass;
 	};
 }

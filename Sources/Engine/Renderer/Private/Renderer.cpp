@@ -20,6 +20,7 @@
 #include "Renderer/RenderSettings.hpp"
 #include "Renderer/LightSelection.hpp"
 #include "Renderer/WaterCoverage.hpp"
+#include "Renderer/WaterTransparentRouting.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
 #include "Passes/FfxShadowDenoiser.hpp"
@@ -732,9 +733,12 @@ namespace BetterThanNothing
 
 		m_opaqueDrawStream = std::make_unique<DrawStream>();
 		m_transparentDrawStream = std::make_unique<DrawStream>();
+		m_transparentBeforeWaterDrawStream = std::make_unique<DrawStream>();
 		m_waterDrawStream = std::make_unique<DrawStream>();
 		m_waterReflectionDrawStream = std::make_unique<DrawStream>();
+		m_waterReflectionTransparentDrawStream = std::make_unique<DrawStream>();
 		m_waterRefractionDrawStream = std::make_unique<DrawStream>();
+		m_waterRefractionTransparentDrawStream = std::make_unique<DrawStream>();
 		m_waterFoamDrawStream = std::make_unique<DrawStream>();
 
 		m_waterFoamTextureId = m_resourceManager->LoadTexture("Assets/Textures/Water/foam_photo.png", 1024, false);
@@ -762,6 +766,7 @@ namespace BetterThanNothing
 		AddPass(std::make_unique<WaterReflectionPass>());
 		AddPass(std::make_unique<WaterRefractionPass>());
 		AddPass(std::make_unique<DeferredLightingPass>());
+		AddPass(std::make_unique<ForwardTransparentPass>(true));
 		AddPass(std::make_unique<WaterPass>());
 		AddPass(std::make_unique<ForwardTransparentPass>());
 		AddPass(std::make_unique<PostProcessPass>());
@@ -1753,11 +1758,13 @@ namespace BetterThanNothing
 		ctx.waterReflectionInverseViewProj = m_waterReflectionInverseViewProj;
 		ctx.waterReflectionCameraPosition = m_waterReflectionCameraPosition;
 		ctx.waterReflectionStream = m_waterReflectionDrawStream.get();
+		ctx.waterReflectionTransparentStream = m_waterReflectionTransparentDrawStream.get();
 		ctx.waterReflectionEnabled = m_waterReflectionEnabled;
 		ctx.waterRefractionTargets = m_waterRefractionTargets;
 		ctx.waterRefractionGlobalDescriptorSet = m_waterRefractionGlobalDescriptorSets.size() > frameIndex ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
 		ctx.waterRefractionDeferredDescriptorSet = m_waterRefractionDeferredDescriptorSets.size() > frameIndex ? m_waterRefractionDeferredDescriptorSets[frameIndex] : Handle{};
 		ctx.waterRefractionStream = m_waterRefractionDrawStream.get();
+		ctx.waterRefractionTransparentStream = m_waterRefractionTransparentDrawStream.get();
 		ctx.waterRefractionEnabled = m_waterRefractionEnabled;
 		ctx.waterFoamCurrent = m_waterFoamCurrent;
 		ctx.waterFoamHistory = m_waterFoamHistory;
@@ -1831,6 +1838,7 @@ namespace BetterThanNothing
 		ctx.lightDirection = m_lightDirection;
 		ctx.opaqueStream = m_opaqueDrawStream.get();
 		ctx.transparentStream = m_transparentDrawStream.get();
+		ctx.transparentBeforeWaterStream = m_transparentBeforeWaterDrawStream.get();
 		ctx.waterStream = m_waterDrawStream.get();
 
 		for (const auto& pass : m_passes)
@@ -2138,7 +2146,7 @@ namespace BetterThanNothing
 			reflectionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled |
 				GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled |
 				GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved |
-				GlobalRenderFlags::BloomEnabled);
+				GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled);
 
 			*GetWaterClipBuffer(1, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, true);
 
@@ -2170,7 +2178,7 @@ namespace BetterThanNothing
 			refractionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled |
 				GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled |
 				GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved |
-				GlobalRenderFlags::BloomEnabled);
+				GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled);
 			*GetWaterClipBuffer(2, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, false);
 			waterView.params.SetY(settings.waterRefractionTargetStrength);
 		}
@@ -2210,9 +2218,12 @@ namespace BetterThanNothing
 		const auto estimatedCount = static_cast<uint32_t>(meshView.size_hint());
 		m_opaqueDrawStream->Reset(estimatedCount);
 		m_transparentDrawStream->Reset(estimatedCount / 4);
+		m_transparentBeforeWaterDrawStream->Reset(estimatedCount / 4);
 		m_waterDrawStream->Reset(estimatedCount / 8);
 		m_waterReflectionDrawStream->Reset(estimatedCount);
+		m_waterReflectionTransparentDrawStream->Reset(estimatedCount / 4);
 		m_waterRefractionDrawStream->Reset(estimatedCount);
+		m_waterRefractionTransparentDrawStream->Reset(estimatedCount / 4);
 		m_waterFoamDrawStream->Reset(estimatedCount / 8);
 
 		const Handle  globalSetHandle = m_globalDescriptorSets[frameIndex];
@@ -2346,7 +2357,29 @@ namespace BetterThanNothing
 			if (isTransparent)
 			{
 				if (inMainView)
-					m_transparentDrawStream->Draw(packet);
+				{
+					const WaterBoundsY bounds = ComputeWorldBoundsY(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
+					const bool cameraAboveWater = waterCamera.coverage < 0.5f;
+					if (ShouldRenderTransparentBeforeWater(bounds, cameraAboveWater, settings.waterLevel))
+						m_transparentBeforeWaterDrawStream->Draw(packet);
+					else
+						m_transparentDrawStream->Draw(packet);
+				}
+				if (inReflectionView)
+				{
+					DrawPacket reflectionPacket = packet;
+					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
+					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
+					reflectionPacket.sortBackToFront = true;
+					m_waterReflectionTransparentDrawStream->Draw(reflectionPacket);
+				}
+				if (inMainView && m_waterRefractionEnabled)
+				{
+					DrawPacket refractionPacket = packet;
+					refractionPacket.descriptorSets[0] = refractionGlobalSetHandle;
+					refractionPacket.sortBackToFront = true;
+					m_waterRefractionTransparentDrawStream->Draw(refractionPacket);
+				}
 			}
 			else
 			{

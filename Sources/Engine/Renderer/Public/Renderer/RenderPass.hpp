@@ -116,11 +116,13 @@ namespace BetterThanNothing
 		Matrix4 waterReflectionInverseViewProj = Matrix4::Identity;
 		Vector3 waterReflectionCameraPosition{};
 		DrawStream* waterReflectionStream = nullptr;
+		DrawStream* waterReflectionTransparentStream = nullptr;
 		bool waterReflectionEnabled = false;
 		WaterOffscreenTargets waterRefractionTargets{};
 		Handle waterRefractionGlobalDescriptorSet{};
 		Handle waterRefractionDeferredDescriptorSet{};
 		DrawStream* waterRefractionStream = nullptr;
+		DrawStream* waterRefractionTransparentStream = nullptr;
 		bool waterRefractionEnabled = false;
 		Handle waterFoamCurrent{};
 		Handle waterFoamHistory{};
@@ -186,6 +188,7 @@ namespace BetterThanNothing
 
 		DrawStream* opaqueStream = nullptr;
 		DrawStream* transparentStream = nullptr;
+		DrawStream* transparentBeforeWaterStream = nullptr;
 		DrawStream* waterStream = nullptr;
 	};
 

@@ -25,7 +25,8 @@ namespace BetterThanNothing
 {
 	void ForwardTransparentPass::Execute(RenderPassContext& ctx)
 	{
-		if (!ctx.transparentStream || ctx.transparentStream->Empty() || !ctx.hdrColor.IsValid())
+		DrawStream* stream = m_beforeWater ? ctx.transparentBeforeWaterStream : ctx.transparentStream;
+		if (!stream || stream->Empty() || !ctx.hdrColor.IsValid())
 			return;
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
@@ -51,7 +52,7 @@ namespace BetterThanNothing
 		passDesc.width = ctx.viewportWidth;
 		passDesc.height = ctx.viewportHeight;
 
-		const DrawStreamView drawView = ctx.transparentStream->Build();
+		const DrawStreamView drawView = stream->Build();
 
 		renderingDevice->BeginRenderPass(passDesc);
 		renderingDevice->ExecuteDrawStream(drawView);

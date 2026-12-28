@@ -80,9 +80,10 @@ namespace BetterThanNothing
 		reflection.deferredLightingDescriptorSet = ctx.waterReflectionDeferredDescriptorSet;
 		reflection.skyRenderDescriptorSet = ctx.waterReflectionSkyDescriptorSet;
 		reflection.opaqueStream = ctx.waterReflectionStream;
-		reflection.transparentStream = nullptr;
+		reflection.transparentStream = ctx.waterReflectionTransparentStream;
 		reflection.waterStream = nullptr;
 		reflection.waterReflectionStream = nullptr;
+		reflection.waterReflectionTransparentStream = nullptr;
 		reflection.waterReflectionEnabled = false;
 		reflection.cameraPosition = ctx.waterReflectionCameraPosition;
 		reflection.unjitteredViewProj = ctx.waterReflectionViewProj;
@@ -92,12 +93,14 @@ namespace BetterThanNothing
 		reflection.previousView = ctx.waterReflectionViewProj;
 		reflection.resetShadowHistory = true;
 		reflection.skipAtmosphereLutUpdates = true;
+		reflection.lightTilingEnabled = false; // brute-force lights; tile lists are main-view only
 		reflection.lightTileCountX = (reflection.viewportWidth + 15u) / 16u;
 		reflection.lightTileCountY = (reflection.viewportHeight + 15u) / 16u;
 
 		m_gbufferPass.Execute(reflection);
 		m_skyPass.Execute(reflection);
 		m_deferredPass.Execute(reflection);
+		m_transparentPass.Execute(reflection);
 
 		// The main deferred pass reuses the tile-light buffers and must see the
 		// reflection dispatch's writes before it rebuilds its own lists.

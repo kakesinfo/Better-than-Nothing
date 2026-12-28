@@ -110,9 +110,12 @@ namespace BetterThanNothing
 		Editor*						m_editor = nullptr;
 		std::unique_ptr<DrawStream> m_opaqueDrawStream;
 		std::unique_ptr<DrawStream> m_transparentDrawStream;
+		std::unique_ptr<DrawStream> m_transparentBeforeWaterDrawStream;
 		std::unique_ptr<DrawStream> m_waterDrawStream;
 		std::unique_ptr<DrawStream> m_waterReflectionDrawStream;
+		std::unique_ptr<DrawStream> m_waterReflectionTransparentDrawStream;
 		std::unique_ptr<DrawStream> m_waterRefractionDrawStream;
+		std::unique_ptr<DrawStream> m_waterRefractionTransparentDrawStream;
 		std::unique_ptr<DrawStream> m_waterFoamDrawStream;
 
 		std::vector<std::unique_ptr<IRenderPass>> m_passes;

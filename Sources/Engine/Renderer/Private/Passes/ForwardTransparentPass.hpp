@@ -25,7 +25,14 @@ namespace BetterThanNothing
 	class ForwardTransparentPass final : public IRenderPass
 	{
 	public:
-		[[nodiscard]] std::string_view GetName() const override { return "ForwardTransparentPass"; }
-		void						   Execute(RenderPassContext& ctx) override;
+		explicit ForwardTransparentPass(const bool beforeWater = false) noexcept : m_beforeWater(beforeWater) {}
+
+		[[nodiscard]] std::string_view GetName() const override {
+			return m_beforeWater ? "ForwardTransparentBeforeWaterPass" : "ForwardTransparentPass";
+		}
+		void Execute(RenderPassContext& ctx) override;
+
+	private:
+		bool m_beforeWater = false;
 	};
 }
