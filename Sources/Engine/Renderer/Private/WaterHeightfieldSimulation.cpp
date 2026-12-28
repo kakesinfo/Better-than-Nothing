@@ -148,13 +148,14 @@ namespace BetterThanNothing
 		constexpr float dt = kFixedDeltaTime;
 		const float damping = std::exp(-1.5f * dt);
 		const float waveSpeedSquared = m_waveSpeed * m_waveSpeed;
+		const float inverseCellArea = 1.0f / (m_cellSize * m_cellSize);
 		for (int z = 1; z < kCells; ++z)
 		{
 			for (int x = 1; x < kCells; ++x)
 			{
 				const std::size_t index = Index(x, z);
-				const float laplacian = m_heights[Index(x - 1, z)] + m_heights[Index(x + 1, z)]
-					+ m_heights[Index(x, z - 1)] + m_heights[Index(x, z + 1)] - 4.0f * m_heights[index];
+				const float laplacian = (m_heights[Index(x - 1, z)] + m_heights[Index(x + 1, z)]
+					+ m_heights[Index(x, z - 1)] + m_heights[Index(x, z + 1)] - 4.0f * m_heights[index]) * inverseCellArea;
 				const float velocity = (m_velocities[index] + waveSpeedSquared * laplacian * dt) * damping;
 				m_scratchVelocities[index] = velocity;
 				m_scratchHeights[index] = m_heights[index] + velocity * dt;
