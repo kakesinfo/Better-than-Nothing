@@ -193,6 +193,8 @@ float ValueNoise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+#include "flow_common.glsl"
+
 float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
     vec2 windDir = normalize(vec2(0.85, 0.52));
     vec2 crossDir = vec2(-windDir.y, windDir.x);
@@ -200,19 +202,6 @@ float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
     float across = dot(worldXZ, crossDir);
     float streakNoise = ValueNoise(vec2(along * 0.18 - t * windSpeed * 0.35, across * 1.8));
     return smoothstep(0.58, 0.82, streakNoise) * smoothstep(1.5, 6.0, windSpeed) * 0.35;
-}
-
-float SamplePhotographicFoam(vec2 worldXZ, vec2 flowDir, float t, float viewDist) {
-    float detailFade = 1.0 - smoothstep(12.0, 45.0, viewDist);
-    if (detailFade <= 0.001)
-        return 1.0;
-    vec2 uv0 = worldXZ * 0.55 + flowDir * t * 0.15 + vec2(t * 0.015, -t * 0.011);
-    vec2 uv1 = worldXZ * 1.37 - flowDir * t * 0.09 + vec2(0.37, 0.61);
-    float a = textureLod(photographicFoamTex, uv0, 0.0).r;
-    float b = textureLod(photographicFoamTex, uv1, 0.0).r;
-    float photo = mix(a, b, 0.35);
-    // Center the multiplier around 1 so detail does not simply erase coverage.
-    return mix(1.0, 0.55 + 0.90 * photo, 0.65 * detailFade);
 }
 
 // ---------------------------------------------------------------------------
@@ -237,26 +226,14 @@ vec3 SampleDetailNormal(vec2 uv, float strength) {
     return normalize(vec3((hC - hX) / eps * strength, 1.0, (hC - hZ) / eps * strength));
 }
 
-// Two-phase flow advection: sample two offset phases and blend so advected
-// patterns never stretch indefinitely (Far Cry 5 / 80.lv River Editor technique).
-vec3 SampleFlowAdvectedNormal(vec2 baseUV, vec2 flowDir, float t, float strength) {
-    float flowLen = length(flowDir);
-    if (flowLen < 0.001)
-        return SampleDetailNormal(baseUV, strength);
-
-    vec2 dir = flowDir / flowLen;
-    float speed = flowLen;
-    const float phaseDuration = 2.5;
-    float phase0 = fract(t / phaseDuration);
-    float phase1 = fract(t / phaseDuration + 0.5);
-    float blend = abs(phase0 * 2.0 - 1.0);
-
-    vec2 uv0 = baseUV - dir * speed * phase0 * phaseDuration;
-    vec2 uv1 = baseUV - dir * speed * phase1 * phaseDuration;
-
-    vec3 n0 = SampleDetailNormal(uv0, strength);
-    vec3 n1 = SampleDetailNormal(uv1, strength);
-    return normalize(mix(n0, n1, blend));
+// Valve-style bounded two-phase advection with phase-noise anti-pulsing and
+// flow-speed-dependent normal strength (shared with foam UVs).
+vec3 SampleFlowAdvectedNormal(vec2 baseUV, vec2 velocity, float t, float strength, float phaseDuration) {
+    WaterFlowSample flow = GetWaterFlowSample(baseUV, velocity, t, phaseDuration);
+    float scaledStrength = strength * flow.normalStrength;
+    vec3 n0 = SampleDetailNormal(flow.uv0, scaledStrength);
+    vec3 n1 = SampleDetailNormal(flow.uv1, scaledStrength);
+    return BlendWaterFlowNormals(n0, n1, flow.blend);
 }
 
 // Returns vec4(reflectionColor, hitMask). hitMask=0 means no SSR hit (miss).
@@ -533,10 +510,13 @@ void main() {
     // faceting) — used for backlit SSS, not as a foam source.
     float crestFactor = clamp(GerstnerHeight(inWorldXZ, t, shoreAtten, waterDepth, viewDist, WATER_LOD_ALL) * 4.5, 0.0, 1.0);
 
-    // Scale 1: large detail (0.15m features), slow scroll
-    vec3 detailN1 = SampleFlowAdvectedNormal(inWorldXZ * 1.8 + vec2(t * 0.08, t * 0.05), flowDir * 0.6, t, detailStrength);
-    // Scale 2: small detail (0.04m features), faster scroll, different direction
-    vec3 detailN2 = SampleDetailNormal(inWorldXZ * 6.5 + vec2(-t * 0.22, t * 0.16) + flowDir * t * 0.8, detailStrength * 0.7);
+    // Scale 1: large detail, slow bounded flow advection.
+    float windSpeed = max(globalUniforms.waterWindSpeed, 0.0);
+    vec2 detailVelocity1 = flowDir * 0.6 + vec2(0.16, 0.10) * windSpeed;
+    vec3 detailN1 = SampleFlowAdvectedNormal(inWorldXZ * 1.8, detailVelocity1, t, detailStrength, 2.5);
+    // Scale 2: small detail, faster bounded advection in another direction.
+    vec2 detailVelocity2 = flowDir * 0.8 + vec2(-0.44, 0.32) * windSpeed;
+    vec3 detailN2 = SampleFlowAdvectedNormal(inWorldXZ * 6.5 + vec2(5.2, 1.3), detailVelocity2, t, detailStrength * 0.7, 1.9);
 
     // Legacy micro-ripples as distance fallback
     float rippleFade = 1.0 - smoothstep(25.0, 140.0, viewDist);
@@ -682,11 +662,8 @@ void main() {
     // edges stay soft and natural instead of binary thresholded blobs.
     // ------------------------------------------------------------------
 
-    // Fbm foam texture, advected by the flow field (two offset scales).
-    float foamTex = ValueNoise(inWorldXZ * 2.3 + vec2(t * 0.35, -t * 0.22) + flowDir * t * 1.2) * 0.55
-                  + ValueNoise(inWorldXZ * 5.1 - vec2(t * 0.50,  t * 0.40) + flowDir * t * 1.8) * 0.30
-                  + ValueNoise(inWorldXZ * 11.0 + vec2(t * 0.80,  t * 0.60)) * 0.15;
-    foamTex *= SamplePhotographicFoam(inWorldXZ, flowDir, t, viewDist);
+    // Shared bounded flow advection for procedural and photographic detail.
+    float foamTex = SampleWaterFoamDetail(photographicFoamTex, inWorldXZ, flowDir, t, viewDist, windSpeed);
 
     // Baked world-space depth is used only to gate foam sources. The
     // reconstructed waterDepth remains the shoreline/optical depth: replacing

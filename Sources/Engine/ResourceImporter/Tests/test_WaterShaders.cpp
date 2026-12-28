@@ -20,6 +20,10 @@ TEST(WaterShadersTest, SharedWaveBankCompilesInEveryWaterEvaluator)
 	EXPECT_EQ(underwater.type, EShaderType::Fragment);
 	EXPECT_FALSE(underwater.spirv.empty());
 
+	const ImportedShader foam = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_foam.frag"));
+	EXPECT_EQ(foam.type, EShaderType::Fragment);
+	EXPECT_FALSE(foam.spirv.empty());
+
 	// This include uses the project-root resolution path rather than the
 	// same-directory path used by the three water shaders above.
 	const ImportedShader deferred = importer.ImportShader(AssetPath::Resolve("Shaders/deferred/deferred_lighting.comp"));

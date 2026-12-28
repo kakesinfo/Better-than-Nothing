@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Persistent foam state pass (issue #45). Obstacle/rapids foam and wind-aligned
 // streaks are combined with the previous frame's reprojected state. Shoreline
@@ -102,6 +103,8 @@ float ValueNoise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+#include "flow_common.glsl"
+
 vec3 ReconstructWorldPos(vec2 uv, float depth) {
     vec4 clipPos = vec4(uv * 2.0 - 1.0, depth, 1.0);
     vec4 worldPos = globalUniforms.invViewProj * clipPos;
@@ -115,18 +118,6 @@ float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
     float across = dot(worldXZ, crossDir);
     float streakNoise = ValueNoise(vec2(along * 0.18 - t * windSpeed * 0.35, across * 1.8));
     return smoothstep(0.58, 0.82, streakNoise) * smoothstep(1.5, 6.0, windSpeed) * 0.35;
-}
-
-float SamplePhotographicFoam(vec2 worldXZ, vec2 flowDir, float t, float viewDist) {
-    float detailFade = 1.0 - smoothstep(12.0, 45.0, viewDist);
-    if (detailFade <= 0.001)
-        return 1.0;
-    vec2 uv0 = worldXZ * 0.55 + flowDir * t * 0.15 + vec2(t * 0.015, -t * 0.011);
-    vec2 uv1 = worldXZ * 1.37 - flowDir * t * 0.09 + vec2(0.37, 0.61);
-    float a = textureLod(photographicFoamTex, uv0, 0.0).r;
-    float b = textureLod(photographicFoamTex, uv1, 0.0).r;
-    float photo = mix(a, b, 0.35);
-    return mix(1.0, 0.55 + 0.90 * photo, 0.65 * detailFade);
 }
 
 void main() {
@@ -149,10 +140,9 @@ void main() {
     float t = globalUniforms.time;
     vec2 flowDir = inFlowDir;
 
-    float foamTex = ValueNoise(inWorldXZ * 2.3 + vec2(t * 0.35, -t * 0.22) + flowDir * t * 1.2) * 0.55
-                  + ValueNoise(inWorldXZ * 5.1 - vec2(t * 0.50,  t * 0.40) + flowDir * t * 1.8) * 0.30
-                  + ValueNoise(inWorldXZ * 11.0 + vec2(t * 0.80,  t * 0.60)) * 0.15;
-    foamTex *= SamplePhotographicFoam(inWorldXZ, flowDir, t, viewDist);
+    float foamTex = SampleWaterFoamDetail(
+        photographicFoamTex, inWorldXZ, flowDir, t, viewDist,
+        max(globalUniforms.waterWindSpeed, 0.0));
 
     // Baked world-space depth gates the persistent foam sources. Shoreline
     // foam is computed statelessly in water.frag and is intentionally not
