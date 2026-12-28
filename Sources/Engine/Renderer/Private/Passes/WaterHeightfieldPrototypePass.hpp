@@ -39,6 +39,7 @@ namespace BetterThanNothing
 		};
 
 		bool EnsureResources(RenderPassContext& ctx);
+		bool EnsureResourcesImpl(RenderPassContext& ctx);
 		void DestroyResources() noexcept;
 
 		RenderingDevice* m_renderingDevice = nullptr;
@@ -48,6 +49,9 @@ namespace BetterThanNothing
 		uint32_t m_indexCount = 0;
 		std::vector<FrameResources> m_frames;
 		bool m_resourcesInitialized = false;
+		// Device-owned named layouts survive partial initialization retries.
+		bool m_descriptorLayoutInitialized = false;
+		bool m_pipelineLayoutInitialized = false;
 		bool m_wasEnabled = false;
 		WaterHeightfieldSimulation m_simulation{};
 		DrawStream m_drawStream{};

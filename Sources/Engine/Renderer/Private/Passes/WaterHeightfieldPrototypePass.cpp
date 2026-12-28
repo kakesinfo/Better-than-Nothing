@@ -10,6 +10,7 @@
 
 #include "WaterHeightfieldPrototypePass.hpp"
 
+#include <Common/Logger.hpp>
 #include <Common/RenderSettings.hpp>
 #include <RenderingDevice/Blueprint/PipelineLayoutBlueprint.hpp>
 #include <RenderingDevice/RenderPassDescription.hpp>
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -46,6 +48,29 @@ namespace BetterThanNothing
 
 	bool WaterHeightfieldPrototypePass::EnsureResources(RenderPassContext& ctx)
 	{
+		try
+		{
+			const bool initialized = EnsureResourcesImpl(ctx);
+			if (!initialized)
+				DestroyResources();
+			return initialized;
+		}
+		catch (const std::exception& error)
+		{
+			Logger::Log<WARNING>("Water heightfield initialization failed: {}", error.what());
+			DestroyResources();
+			return false;
+		}
+		catch (...)
+		{
+			Logger::Log<WARNING>("Water heightfield initialization failed with an unknown error");
+			DestroyResources();
+			return false;
+		}
+	}
+
+	bool WaterHeightfieldPrototypePass::EnsureResourcesImpl(RenderPassContext& ctx)
+	{
 		if (m_resourcesInitialized)
 			return true;
 		if (!ctx.renderingDevice || !ctx.resourceManager)
@@ -59,10 +84,18 @@ namespace BetterThanNothing
 			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Vertex},
 		}};
-		device->CreateDescriptorSetLayout(kLayoutName, bindings);
-		device->CreatePipelineLayout(kLayoutName, [&](PipelineLayoutBlueprint* blueprint) {
-			blueprint->AddDescriptorSetLayout(kLayoutName);
-		});
+		if (!m_descriptorLayoutInitialized)
+		{
+			device->CreateDescriptorSetLayout(kLayoutName, bindings);
+			m_descriptorLayoutInitialized = true;
+		}
+		if (!m_pipelineLayoutInitialized)
+		{
+			device->CreatePipelineLayout(kLayoutName, [&](PipelineLayoutBlueprint* blueprint) {
+				blueprint->AddDescriptorSetLayout(kLayoutName);
+			});
+			m_pipelineLayoutInitialized = true;
+		}
 
 		const auto vertexShader = resourceManager->LoadShader("Shaders/water/heightfield_overlay.vert");
 		const auto fragmentShader = resourceManager->LoadShader("Shaders/water/heightfield_overlay.frag");
@@ -106,6 +139,8 @@ namespace BetterThanNothing
 		}
 		m_vertexBuffer = device->CreateVertexBuffer(vertices.data(), vertices.size() * sizeof(GridVertex));
 		m_indexBuffer = device->CreateIndexBuffer(indices.data(), indices.size() * sizeof(uint32_t));
+		if (!m_vertexBuffer.IsValid() || !m_indexBuffer.IsValid())
+			return false;
 		m_indexCount = static_cast<uint32_t>(indices.size());
 
 		const uint32_t frameCount = device->GetMaxFramesInFlight();
@@ -117,6 +152,8 @@ namespace BetterThanNothing
 			frame.uniformBuffer = device->CreateUniformBuffer(sizeof(WaterHeightfieldData));
 			frame.heightBuffer = device->CreateStorageBuffer(WaterHeightfieldSimulation::kValueCount * sizeof(float));
 			frame.descriptorSet = device->CreateDescriptorSet(kLayoutName);
+			if (!frame.uniformBuffer.IsValid() || !frame.heightBuffer.IsValid() || !frame.descriptorSet.IsValid())
+				return false;
 			device->UpdateDescriptorUniformBuffer(frame.descriptorSet, 0, frame.uniformBuffer, sizeof(WaterHeightfieldData));
 			device->UpdateDescriptorStorageBuffer(frame.descriptorSet, 1, frame.heightBuffer,
 				WaterHeightfieldSimulation::kValueCount * sizeof(float));
@@ -238,6 +275,8 @@ namespace BetterThanNothing
 		m_pipeline = {};
 		m_indexCount = 0;
 		m_resourcesInitialized = false;
+		// Named layouts belong to the device and are reused on the next retry;
+		// their initialization flags deliberately remain set.
 		m_wasEnabled = false;
 		m_renderingDevice = nullptr;
 	}
