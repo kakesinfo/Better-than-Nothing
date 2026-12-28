@@ -135,13 +135,9 @@ namespace BetterThanNothing
 				z -= damping * current.z;
 			}
 
-			if (bestResidual > 0.05f)
-			{
-				// Safe legacy fallback: never return a divergent base point. The
-				// residual remains visible to callers/tests for further diagnosis.
-				const Residual world = evaluate(worldX, worldZ);
-				return {worldX, worldZ, world.length};
-			}
+			// Always retain the lowest-residual iterate. Falling back to identity
+			// above an arbitrary threshold can discard a substantially better
+			// base point and make the reported residual discontinuous.
 			return {bestX, bestZ, bestResidual};
 		}
 	}

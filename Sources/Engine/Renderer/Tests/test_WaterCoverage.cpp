@@ -287,6 +287,28 @@ TEST(WaterCoverageTest, WaveInversionRetainsLowResidualIterateInOscillatingCase)
 	EXPECT_NEAR(result.inversionResidual, residual, 1e-4f);
 }
 
+TEST(WaterCoverageTest, WaveInversionKeepsBestIterateWhenIdentityIsWorse)
+{
+	WaterSystemComponent system{};
+	auto depthAt = [](const float x, const float z) {
+		return std::clamp(1.5f + 1.5f * x + 0.4f * z, 0.05f, 4.0f);
+	};
+	system.sampleWaterDepth = depthAt;
+	constexpr float worldX = -0.125145f;
+	constexpr float worldZ = 1.416798f;
+	constexpr float time = 18.848461f;
+	constexpr float waveScale = 2.5f;
+	const Vector3 camera(worldX, -1.0f, worldZ);
+
+	const WaterCameraEvaluation result = EvaluateWaterCameraCoverage(camera, time, 0.0f, waveScale, 0.35f, &system);
+	const float identityResidual = ForwardWaveResidual(worldX, worldZ, worldX, worldZ, time, waveScale, depthAt(worldX, worldZ));
+	const float resultResidual = ForwardWaveResidual(result.baseX, result.baseZ, worldX, worldZ, time, waveScale, depthAt(result.baseX, result.baseZ));
+	ASSERT_GT(identityResidual, 0.5f); // Distinguishes this case from an already-accurate identity fallback.
+	EXPECT_LT(resultResidual, 0.2f);
+	EXPECT_LT(resultResidual, identityResidual * 0.5f);
+	EXPECT_NEAR(result.inversionResidual, resultResidual, 1e-4f);
+}
+
 TEST(WaterCoverageTest, WaveInversionUsesIdentityIncludingFiniteDifferenceJacobian)
 {
 	WaterSystemComponent system{};
