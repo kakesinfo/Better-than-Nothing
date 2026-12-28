@@ -308,7 +308,8 @@ vec3 WaterScatterAlbedo() {
 
 vec3 WaterDownwellingTransmittance(vec3 worldPos) {
     float depth = max(globalUniforms.waterLevel - worldPos.y, 0.0);
-    return exp(-2.0 * depth * WaterAbsorptionCoeff());
+    // One vertical downwelling path; the water surface applies view absorption.
+    return exp(-depth * WaterAbsorptionCoeff());
 }
 
 void main() {

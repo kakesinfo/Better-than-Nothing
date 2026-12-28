@@ -410,15 +410,15 @@ vec3 WaterScatterAlbedo()
     );
 }
 
-// Downwelling irradiance crosses the water column on its way to the submerged
-// surface. The factor 2 accounts for the downwelling path used by the Jaffe-
-// McGlamery image-formation model; view-path absorption remains separate.
+// Downwelling irradiance crosses the water column once on its way to the
+// submerged surface. This is the vertical-path approximation; view-path
+// absorption is applied separately by the water surface/underwater fog.
 vec3 WaterDownwellingTransmittance(vec3 worldPos)
 {
     float localWaterLevel;
     float coverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
     float depth = max(localWaterLevel - worldPos.y, 0.0);
-    vec3 transmittance = exp(-2.0 * depth * WaterAbsorptionCoeff());
+    vec3 transmittance = exp(-depth * WaterAbsorptionCoeff());
     return mix(vec3(1.0), transmittance, clamp(coverage, 0.0, 1.0));
 }
 
@@ -618,7 +618,7 @@ void main()
             // Focused sunlight uses the same downwelling attenuation as the
             // direct sun above; the water surface applies view-path absorption
             // separately when this color is refracted to the camera.
-            const vec3 waterTransmittance = exp(-2.0 * waterDepth * WaterAbsorptionCoeff());
+            const vec3 waterTransmittance = exp(-waterDepth * WaterAbsorptionCoeff());
 
             // sunRadiance already carries the atmospheric transmittance from
             // SampleSunTransmittance(viewHeightKm, sunL.y) (same parameters as
