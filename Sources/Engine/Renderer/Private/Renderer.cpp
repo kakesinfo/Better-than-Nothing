@@ -2309,6 +2309,8 @@ namespace BetterThanNothing
 			if (scene->GetRegistry().all_of<WaterChunkComponent>(entity))
 			{
 				const PipelineResourceCache* waterPipe = m_resourceManager->GetPipelineData("Water::Surface");
+				if (!waterPipe)
+					continue;
 				DrawPacket					 packet{};
 				packet.pipeline = waterPipe->pipeline;
 				packet.pipelineLayoutName = waterPipe->layoutName;
@@ -2332,10 +2334,13 @@ namespace BetterThanNothing
 						m_underwaterDrawStream->Draw(underwaterPacket);
 					}
 					const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData("Water::Foam");
-					DrawPacket foamPacket = packet;
-					foamPacket.pipeline = foamPipe->pipeline;
-					foamPacket.pipelineLayoutName = foamPipe->layoutName;
-					m_waterFoamDrawStream->Draw(foamPacket);
+					if (foamPipe)
+					{
+						DrawPacket foamPacket = packet;
+						foamPacket.pipeline = foamPipe->pipeline;
+						foamPacket.pipelineLayoutName = foamPipe->layoutName;
+						m_waterFoamDrawStream->Draw(foamPacket);
+					}
 				}
 				continue;
 			}
