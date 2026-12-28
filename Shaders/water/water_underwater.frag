@@ -156,16 +156,14 @@ vec3 ReconstructWorldPos(vec2 uv, float depth) {
     return worldPos.xyz / worldPos.w;
 }
 
-// Projects a world point to screen UV. Returns false when behind the camera
-// or outside the scene-color target, allowing the environment fallback.
+// Projects a world point to a finite, bounded UV for derivative evaluation.
+// The return value separately reports whether that UV is valid for color reads.
 bool WorldToScreenUV(vec3 worldPos, out vec2 uv) {
     vec4 clipPos = globalUniforms.viewProj * vec4(worldPos, 1.0);
-    if (clipPos.w <= 1e-5) {
-        uv = vec2(0.5);
-        return false;
-    }
-    uv = clipPos.xy / clipPos.w * 0.5 + 0.5;
-    return all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
+    float safeW = abs(clipPos.w) > 1e-5 ? clipPos.w : (clipPos.w < 0.0 ? -1e-5 : 1e-5);
+    vec2 rawUV = clipPos.xy / safeW * 0.5 + 0.5;
+    uv = clamp(rawUV, vec2(0.0), vec2(1.0));
+    return clipPos.w > 1e-5 && all(greaterThanEqual(rawUV, vec2(0.0))) && all(lessThanEqual(rawUV, vec2(1.0)));
 }
 
 // Filter screen-space color by its actual UV footprint. Wave refraction can
@@ -308,9 +306,21 @@ void main() {
     // Compute all projected UV derivatives before any fragment-varying return.
     // Shoreline, occlusion and looking-down pixels can therefore not invalidate
     // dFdx/dFdy for neighboring pixels in the same 2x2 quad.
+    float cosI = clamp(dot(rayDir, N), 0.0, 1.0);
+    float sinT2 = max(1.0 - cosI * cosI, 0.0) * WATER_IOR * WATER_IOR;
     vec3 refrDir = refract(rayDir, -N, WATER_IOR);
+    bool validRefrDir = sinT2 < 1.0 && dot(refrDir, refrDir) > 1e-8;
+    vec3 tangentDir = rayDir - N * dot(rayDir, N);
+    float tangentLength = length(tangentDir);
+    if (sinT2 >= 1.0 || dot(refrDir, refrDir) < 1e-8) {
+        // GLSL refract() returns zero on TIR. The tangent is its critical-angle
+        // limiting direction; N is a finite degenerate-ray fallback. Projection
+        // UVs are bounded separately, keeping derivative footprints finite.
+        refrDir = tangentLength > 0.0001 ? tangentDir / tangentLength : N;
+    }
     vec2 refrUV;
-    bool hasRefrUV = WorldToScreenUV(inWorldPos + refrDir * 40.0, refrUV);
+    bool refrProjected = WorldToScreenUV(inWorldPos + refrDir * 40.0, refrUV);
+    bool hasRefrUV = validRefrDir && refrProjected;
     vec2 refrUVDx = dFdx(refrUV);
     vec2 refrUVDy = dFdy(refrUV);
     vec3 reflDir = reflect(rayDir, N);
@@ -337,8 +347,6 @@ void main() {
     if (belowAlpha <= 0.001)
         discard;
 
-    float cosI = clamp(dot(rayDir, N), 0.0, 1.0);
-    float sinT2 = max(1.0 - cosI * cosI, 0.0) * WATER_IOR * WATER_IOR;
     float fresnel = FresnelDielectric(cosI, WATER_IOR, 1.0);
 
     // Atmospheric sun transmittance (for the murk/scatter tint)
