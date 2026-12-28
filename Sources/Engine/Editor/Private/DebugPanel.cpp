@@ -281,7 +281,7 @@ namespace BetterThanNothing
 				if (settings.enableProceduralGrass)
 				{
 					ImGui::SliderFloat("Wind Strength", &settings.grassWindStrength, 0.0f, 3.0f, "%.2f");
-					ImGui::SliderFloat("Wind Speed", &settings.grassWindSpeed, 0.0f, 3.0f, "%.2f");
+					ImGui::SliderFloat("Wind Speed##Grass", &settings.grassWindSpeed, 0.0f, 3.0f, "%.2f");
 					ImGui::SliderFloat("Fade Distance", &settings.grassFadeDistance, 25.0f, 220.0f, "%.0f m");
 				}
 
@@ -313,7 +313,7 @@ namespace BetterThanNothing
 					ImGui::EndCombo();
 				}
 				ImGui::SliderFloat("Optical preset blend", &settings.waterMurkiness, 0.0f, 1.0f, "%.3f");
-				ImGui::SliderFloat("Wind Speed", &settings.waterWindSpeed, 0.0f, 15.0f, "%.1f m/s");
+				ImGui::SliderFloat("Wind Speed##Water", &settings.waterWindSpeed, 0.0f, 15.0f, "%.1f m/s");
 				ImGui::Checkbox("Planar Reflection", &settings.enableWaterPlanarReflection);
 				if (settings.enableWaterPlanarReflection)
 					ImGui::SliderFloat("Planar Reflection Strength", &settings.waterPlanarReflectionStrength, 0.0f, 1.0f, "%.2f");
