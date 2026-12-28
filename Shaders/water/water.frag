@@ -251,9 +251,9 @@ vec4 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
     vec3 rayPos = worldPos + N * 0.05;
     vec3 rayDir = R;
 
-    const int MAX_STEPS = 24;
     const float STEP_SIZE = 0.25;
     const float MAX_DIST = 12.0;
+    const int MAX_STEPS = 48; // MAX_DIST / STEP_SIZE: reach the full fade range.
 
     float travelled = 0.0;
     for (int i = 0; i < MAX_STEPS; ++i) {
@@ -637,21 +637,18 @@ void main() {
     R.y = max(R.y, 0.02); // Keep reflection above horizon
     vec3 envReflectionNits = SamplePrefilteredEnv(R, waterRoughness) * globalUniforms.irradianceIntensity;
 
-    // Planar reflection is the primary still-water reflection. SSR remains a
-    // fallback for off-screen geometry and for pixels outside the mirrored view.
-    vec4 planarReflection = SamplePlanarReflection(inWorldPos, N, waterRoughness);
-    envReflectionNits = mix(envReflectionNits, planarReflection.rgb, clamp(planarReflection.a, 0.0, 1.0));
-
-    // Screen-space reflections
+    // SSR first supplies the environment fallback only where it hits. Planar
+    // reflection is applied last so valid mirrored pixels remain primary;
+    // SSR is visible only in the remaining (1 - planarReflection.a) portion.
     if (globalUniforms.waterSSRStrength > 0.001) {
         vec4 ssr = SampleSSR(inWorldPos, N, V, waterRoughness, viewDist);
-        // Blend SSR over env reflection using the hit mask (standard SSR blend).
-        // ssrBlend attenuates by roughness: sharp water gets strong SSR,
-        // rough water falls back to env reflection.
         float ssrBlend = clamp((1.0 - waterRoughness * 2.0) * globalUniforms.waterSSRStrength, 0.0, 0.85);
         float blendFactor = ssr.a * ssrBlend;
         envReflectionNits = mix(envReflectionNits, ssr.rgb, blendFactor);
     }
+
+    vec4 planarReflection = SamplePlanarReflection(inWorldPos, N, waterRoughness);
+    envReflectionNits = mix(envReflectionNits, planarReflection.rgb, clamp(planarReflection.a, 0.0, 1.0));
 
     // Direct GGX sun specular glints
     float NdotL = max(dot(N, sunDir), 0.0);
