@@ -12,8 +12,8 @@
 // - GGX sun specular + variance-based specular anti-aliasing (LEAN-style)
 // - Backlit wave-crest subsurface scattering
 // - Underwater camera support (total internal reflection, inverted refraction, fog)
-// - Persistent shoreline/obstacle/rapids foam with photographic detail
-//   (crest/wave foam intentionally removed)
+// - Stateless shoreline foam + persistent obstacle/rapids/wind foam
+//   with photographic detail (crest/wave foam intentionally removed)
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -773,48 +773,52 @@ void main() {
                   + ValueNoise(inWorldXZ * 11.0 + vec2(t * 0.80,  t * 0.60)) * 0.15;
     foamTex *= SamplePhotographicFoam(inWorldXZ, flowDir, t, viewDist);
 
+    // Baked world-space depth is used only to gate foam sources. The
+    // reconstructed waterDepth remains the shoreline/optical depth: replacing
+    // it here made the shoreline disappear at grazing views.
+    float foamDepth = max(inDepthHint, 0.0);
+
     // Shoreline mask with an animated lapping edge (advances/retreats over time).
     // Kept narrow: a wide band reads as a solid white ring around the shore.
     float shoreLap = sin(waterDepth * 14.0 - t * 2.8 + foamTex * 6.0) * 0.5 + 0.5;
     float shoreMask = 1.0 - smoothstep(0.02, 0.28 + shoreLap * 0.22, waterDepth);
 
-    // Obstacle mask: depth discontinuities (rocks, pillars) via the
-    // world-space Laplacian of reconstructed positions. Works in meters, so
-    // the non-linear depth buffer distribution doesn't cause false positives.
+    // Obstacle foam is intentionally conservative. A raw world-space
+    // Laplacian also responds to perspective on a perfectly flat plane, so
+    // reject incomplete neighborhoods, normalize by the local footprint,
+    // and limit the effect to shallow, non-grazing, nearby water.
     float obstacleMask = 0.0;
-    if (sceneDepth < 0.99999 && waterDepth > 0.05) {
+    if (sceneDepth < 0.99999 && foamDepth > 0.05 && foamDepth < 1.25) {
         vec2 texelSize = 1.0 / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
         float depthC = textureLod(depthTex, screenUV, 0.0).r;
         float depthL = textureLod(depthTex, screenUV - vec2(texelSize.x * 2.0, 0.0), 0.0).r;
         float depthR = textureLod(depthTex, screenUV + vec2(texelSize.x * 2.0, 0.0), 0.0).r;
         float depthD = textureLod(depthTex, screenUV - vec2(0.0, texelSize.y * 2.0), 0.0).r;
         float depthU = textureLod(depthTex, screenUV + vec2(0.0, texelSize.y * 2.0), 0.0).r;
-
-        // Sky/far-plane neighbors would reconstruct to extreme positions:
-        // fall back to the center depth so silhouettes don't trigger foam.
-        depthL = depthL >= 0.99999 ? depthC : depthL;
-        depthR = depthR >= 0.99999 ? depthC : depthR;
-        depthD = depthD >= 0.99999 ? depthC : depthD;
-        depthU = depthU >= 0.99999 ? depthC : depthU;
-
-        vec3 posC = ReconstructWorldPos(screenUV, depthC);
-        vec3 posL = ReconstructWorldPos(screenUV - vec2(texelSize.x * 2.0, 0.0), depthL);
-        vec3 posR = ReconstructWorldPos(screenUV + vec2(texelSize.x * 2.0, 0.0), depthR);
-        vec3 posD = ReconstructWorldPos(screenUV - vec2(0.0, texelSize.y * 2.0), depthD);
-        vec3 posU = ReconstructWorldPos(screenUV + vec2(0.0, texelSize.y * 2.0), depthU);
-
-        // World-space Laplacian magnitude: small on smooth terrain,
-        // large at rocks/shoreline discontinuities. Faded with distance:
-        // depth reconstruction loses precision far away and would otherwise
-        // spawn spurious foam arcs on the horizon. Kept subtle so obstacle
-        // outlines (walls, rocks) break up instead of forming solid rings.
-        float laplacian = length(posL + posR + posD + posU - 4.0 * posC);
-        obstacleMask = smoothstep(0.05, 0.5, laplacian) * 0.6 * (1.0 - smoothstep(15.0, 40.0, viewDist));
+        bool validNeighbors = depthL < 0.99999 && depthR < 0.99999 && depthD < 0.99999 && depthU < 0.99999;
+        if (validNeighbors) {
+            vec3 posC = ReconstructWorldPos(screenUV, depthC);
+            vec3 posL = ReconstructWorldPos(screenUV - vec2(texelSize.x * 2.0, 0.0), depthL);
+            vec3 posR = ReconstructWorldPos(screenUV + vec2(texelSize.x * 2.0, 0.0), depthR);
+            vec3 posD = ReconstructWorldPos(screenUV - vec2(0.0, texelSize.y * 2.0), depthD);
+            vec3 posU = ReconstructWorldPos(screenUV + vec2(0.0, texelSize.y * 2.0), depthU);
+            float laplacian = length(posL + posR + posD + posU - 4.0 * posC);
+            float footprint = max(max(length(posR - posL), length(posU - posD)), 0.001);
+            float discontinuity = laplacian / footprint;
+            float nDotV = abs(dot(normalize(inWaveNormal), V));
+            float angleFade = smoothstep(0.18, 0.45, nDotV);
+            obstacleMask = smoothstep(0.80, 2.50, discontinuity) * 0.35 * angleFade
+                         * (1.0 - smoothstep(10.0, 25.0, viewDist));
+        }
     }
 
-    // Rapids mask: foam where the flow speed is high
+    // Rapids are fast, shallow flow — not every sloped basin wall. Baked
+    // lake flow is at most 1 at the default Flow Strength, below this
+    // threshold; raising the slider deliberately authors stronger rapids.
+    // The depth gate keeps those rapids out of the deep basin interior.
     float flowSpeed = length(flowDir);
-    float rapidsMask = smoothstep(0.4, 0.9, flowSpeed) * 0.7;
+    float rapidsDepthFade = 1.0 - smoothstep(0.30, 1.10, foamDepth);
+    float rapidsMask = smoothstep(1.10, 1.90, flowSpeed) * rapidsDepthFade * 0.45;
 
     // Combine sources into a coverage mask, then erode with the foam texture:
     // high mask + high noise -> solid foam, edges break up softly. The erosion
@@ -825,13 +829,15 @@ void main() {
     float foam = clamp(foamMask * 1.4 - (1.0 - foamErode) * 1.5, 0.0, 1.0);
     foam = clamp(foam * globalUniforms.waterFoamIntensity, 0.0, 1.0);
 
-    // Blend the reprojected persistent state over the stateless fallback. The
-    // history-valid flag prevents first-frame/resize/camera-cut ghosting.
+    // The history target contains only obstacle/rapids/wind foam. Shoreline
+    // foam is evaluated statelessly above so its animated contour cannot be
+    // smeared into a solid ring by temporal accumulation. Max preserves the
+    // current shoreline while adding validated persistent foam elsewhere.
     float persistentFoam = textureLod(foamCurrentTex, screenUV, 0.0).r;
     float historyBlend = clamp(globalUniforms.waterFoamPersistence, 0.0, 1.0);
     if ((globalUniforms.flags & (1u << 10)) == 0u)
         historyBlend = 0.0;
-    foam = mix(foam, persistentFoam, historyBlend);
+    foam = max(foam, persistentFoam * historyBlend);
 
     // Measured foam reflectance: fresh whitecaps ~40%, up to ~55% breaking,
     // ~18% aged (csarko.sh survey) — not a pure white albedo.
