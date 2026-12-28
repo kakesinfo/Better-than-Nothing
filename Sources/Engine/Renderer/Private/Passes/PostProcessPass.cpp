@@ -56,6 +56,14 @@ namespace BetterThanNothing
 
 		const auto& settings = RenderSettings::Get();
 
+		// Tonemap descriptors reference bloomA even when the feature is disabled.
+		// Transition both targets on every frame so first-use and bloom-off frames
+		// never sample a texture still in VK_IMAGE_LAYOUT_UNDEFINED.
+		if (ctx.bloomTargetA.IsValid())
+			renderingDevice->TransitionTexture(ctx.bloomTargetA, ImageLayout::ShaderReadOnly);
+		if (ctx.bloomTargetB.IsValid())
+			renderingDevice->TransitionTexture(ctx.bloomTargetB, ImageLayout::ShaderReadOnly);
+
 		// Bloom: prefilter + separable blur at half resolution; the result is
 		// added to the HDR image in the tonemap shader (flag-gated).
 		if (settings.enableBloom && ctx.bloomTargetA.IsValid() && ctx.bloomTargetB.IsValid() &&
