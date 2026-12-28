@@ -53,6 +53,32 @@ TEST(TerrainGeneratorTest, WaterChunkOnlyEmitsNearBasins)
 		EXPECT_FLOAT_EQ(v.position.GetY(), gen.GetConfig().waterLevel);
 }
 
+TEST(TerrainGeneratorTest, WaterDepthIsZeroOutsideGeneratedChunks)
+{
+	TerrainConfig config = TerrainConfig::CreateSponzaLandscapeDefaults();
+	config.waterLevel = 1000.0f; // Make every generated corner wet for a discriminating test.
+	config.chunkMinX = -1;
+	config.chunkMaxX = 0;
+	config.chunkMinZ = -2;
+	config.chunkMaxZ = 1;
+	config.chunkSize = 8.0f;
+	config.quadsPerChunk = 4u;
+	const TerrainGenerator gen(config);
+	constexpr float minX = -8.0f;
+	constexpr float maxX = 8.0f;
+	constexpr float minZ = -16.0f;
+	constexpr float maxZ = 16.0f;
+
+	EXPECT_GT(gen.SampleWaterDepth(0.0f, 0.0f), 0.0f);
+	EXPECT_GT(gen.SampleWaterDepth(minX, minZ), 0.0f);
+	EXPECT_GT(gen.SampleWaterDepth(maxX, maxZ), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(minX - 0.01f, 0.0f), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(maxX + 0.01f, 0.0f), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(0.0f, minZ - 0.01f), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(0.0f, maxZ + 0.01f), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(-1000.0f, 1000.0f), 0.0f);
+}
+
 TEST(TerrainGeneratorTest, GrassChunkExcludesSponzaAndUnderwater)
 {
 	const TerrainGenerator gen;
