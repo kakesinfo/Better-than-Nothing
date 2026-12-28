@@ -33,8 +33,5 @@ namespace BetterThanNothing
 		void OnEnable(Scene* scene) override;
 		void OnUpdate(Scene* scene, float deltaTime) override;
 		void OnDisable() override;
-
-	private:
-		bool m_waterHeightfieldKeyDown = false;
 	};
 };

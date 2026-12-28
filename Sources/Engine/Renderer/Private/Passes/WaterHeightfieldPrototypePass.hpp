@@ -49,7 +49,6 @@ namespace BetterThanNothing
 		std::vector<FrameResources> m_frames;
 		bool m_resourcesInitialized = false;
 		bool m_wasEnabled = false;
-		bool m_rightMouseWasActive = false;
 		WaterHeightfieldSimulation m_simulation{};
 		DrawStream m_drawStream{};
 	};

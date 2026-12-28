@@ -185,6 +185,18 @@ namespace BetterThanNothing
 		return true;
 	}
 
+	bool RenderingDevice::FlushBuffer(const Handle& bufferHandle, const size_t offset, const size_t size)
+	{
+		const RenderingApi::Buffer* buffer = m_self->buffers.Get(bufferHandle);
+		if (buffer->allocInfo.pMappedData == nullptr || size == 0 || offset > buffer->size || size > buffer->size - offset)
+			return false;
+
+		// VMA does not guarantee host-coherent memory for mapped sequential-write
+		// allocations. Flush explicitly so the GPU cannot observe stale contents.
+		m_self->allocator->FlushAllocation(buffer->allocation, offset, size);
+		return true;
+	}
+
 	void RenderingDevice::DestroyBuffer(const Handle& handle)
 	{
 		if (!m_self->buffers.Has(handle))

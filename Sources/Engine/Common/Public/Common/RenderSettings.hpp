@@ -136,8 +136,11 @@ namespace BetterThanNothing
 		// This is intentionally separate from the water surface and physics.
 		bool  enableWaterHeightfieldPrototype = false;
 		bool  waterHeightfieldRightMouseActive = false;
+		bool  waterHeightfieldRightMousePressed = false; // latched this-frame edge
 		float waterHeightfieldMouseX = 0.0f;
 		float waterHeightfieldMouseY = 0.0f;
+		float waterHeightfieldRightMousePressX = 0.0f;
+		float waterHeightfieldRightMousePressY = 0.0f;
 
 		int targetFps = 0;
 		int sssDebugMode = 0;

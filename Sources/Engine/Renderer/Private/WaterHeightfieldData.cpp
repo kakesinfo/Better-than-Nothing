@@ -18,8 +18,10 @@ namespace BetterThanNothing
 	{
 		if (width == 0 || height == 0)
 			return Vector2::Zero;
+		// The engine flips projection Y and uses a positive-height Vulkan
+		// viewport, so top-left window coordinates map to NDC (-1, -1).
 		return Vector2(2.0f * mouseX / static_cast<float>(width) - 1.0f,
-			1.0f - 2.0f * mouseY / static_cast<float>(height));
+			2.0f * mouseY / static_cast<float>(height) - 1.0f);
 	}
 
 	bool TryIntersectWaterHeightfieldPlane(const Matrix4& inverseViewProj, const Vector2& ndc,

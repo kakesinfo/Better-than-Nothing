@@ -17,17 +17,17 @@ TEST(WaterHeightfieldPrototypeTest, UniformLayoutAndDefaultsMatchShader)
 	EXPECT_FLOAT_EQ(data.grid.GetZ(), 0.0f);
 }
 
-TEST(WaterHeightfieldPrototypeTest, MouseCoordinatesUseTopLeftPixels)
+TEST(WaterHeightfieldPrototypeTest, MouseCoordinatesMatchFlippedProjectionAndVulkanViewport)
 {
 	const Vector2 center = WaterHeightfieldMouseToNdc(640.0f, 360.0f, 1280, 720);
 	EXPECT_FLOAT_EQ(center.GetX(), 0.0f);
 	EXPECT_FLOAT_EQ(center.GetY(), 0.0f);
 	const Vector2 topLeft = WaterHeightfieldMouseToNdc(0.0f, 0.0f, 1280, 720);
 	EXPECT_FLOAT_EQ(topLeft.GetX(), -1.0f);
-	EXPECT_FLOAT_EQ(topLeft.GetY(), 1.0f);
+	EXPECT_FLOAT_EQ(topLeft.GetY(), -1.0f);
 	const Vector2 bottomRight = WaterHeightfieldMouseToNdc(1280.0f, 720.0f, 1280, 720);
 	EXPECT_FLOAT_EQ(bottomRight.GetX(), 1.0f);
-	EXPECT_FLOAT_EQ(bottomRight.GetY(), -1.0f);
+	EXPECT_FLOAT_EQ(bottomRight.GetY(), 1.0f);
 	EXPECT_EQ(WaterHeightfieldMouseToNdc(1.0f, 1.0f, 0, 0), Vector2::Zero);
 }
 

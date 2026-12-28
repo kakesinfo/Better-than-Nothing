@@ -159,19 +159,24 @@ namespace BetterThanNothing
 	void Runtime::OnUpdate(Scene* scene, const float deltaTime)
 	{
 		auto& renderSettings = RenderSettings::Get();
-		const bool heightfieldKeyDown = LegacyInputManager::IsKeyPressed(EKey::H);
-		if (heightfieldKeyDown && !m_waterHeightfieldKeyDown)
+		if (LegacyInputManager::WasKeyPressedThisFrame(EKey::H))
 		{
 			renderSettings.enableWaterHeightfieldPrototype = !renderSettings.enableWaterHeightfieldPrototype;
 			Logger::Log<INFO>("Water heightfield prototype {}{}",
 				renderSettings.enableWaterHeightfieldPrototype ? "enabled" : "disabled",
 				renderSettings.enableWaterHeightfieldPrototype ? " (right mouse: impulse)" : "");
 		}
-		m_waterHeightfieldKeyDown = heightfieldKeyDown;
+		renderSettings.waterHeightfieldRightMousePressed = LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right);
 		renderSettings.waterHeightfieldRightMouseActive = LegacyInputManager::IsMouseButtonPressed(EMouseButton::Right);
 		const Vector2 mousePosition = LegacyInputManager::GetMousePosition();
 		renderSettings.waterHeightfieldMouseX = mousePosition.GetX();
 		renderSettings.waterHeightfieldMouseY = mousePosition.GetY();
+		if (renderSettings.waterHeightfieldRightMousePressed)
+		{
+			const Vector2 pressPosition = LegacyInputManager::GetMouseButtonPressPosition(EMouseButton::Right);
+			renderSettings.waterHeightfieldRightMousePressX = pressPosition.GetX();
+			renderSettings.waterHeightfieldRightMousePressY = pressPosition.GetY();
+		}
 
 		if (LegacyInputManager::IsMouseButtonPressed(EMouseButton::Left))
 		{
@@ -205,7 +210,7 @@ namespace BetterThanNothing
 		auto& renderSettings = RenderSettings::Get();
 		renderSettings.enableWaterHeightfieldPrototype = false;
 		renderSettings.waterHeightfieldRightMouseActive = false;
-		m_waterHeightfieldKeyDown = false;
+		renderSettings.waterHeightfieldRightMousePressed = false;
 	}
 
 	std::unique_ptr<IEngineApplication> CreateEngineApplication()

@@ -20,6 +20,7 @@
 #include <ResourceManager/ResourceManager_Types.hpp>
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -133,10 +134,7 @@ namespace BetterThanNothing
 			// Disabled frames do not touch the device, allocate resources, or record
 			// commands. Drop simulation history so re-enabling starts from rest.
 			if (m_wasEnabled)
-			{
 				m_simulation = WaterHeightfieldSimulation{};
-				m_rightMouseWasActive = false;
-			}
 			m_wasEnabled = false;
 			return;
 		}
@@ -155,12 +153,12 @@ namespace BetterThanNothing
 		m_wasEnabled = true;
 
 		const bool pointerActive = settings.waterHeightfieldRightMouseActive;
-		const bool pointerPressed = pointerActive && !m_rightMouseWasActive;
-		m_rightMouseWasActive = pointerActive;
-		if (pointerActive)
+		const bool pointerPressed = settings.waterHeightfieldRightMousePressed;
+		if (pointerPressed || pointerActive)
 		{
-			const Vector2 ndc = WaterHeightfieldMouseToNdc(settings.waterHeightfieldMouseX, settings.waterHeightfieldMouseY,
-				ctx.viewportWidth, ctx.viewportHeight);
+			const float mouseX = pointerPressed ? settings.waterHeightfieldRightMousePressX : settings.waterHeightfieldMouseX;
+			const float mouseY = pointerPressed ? settings.waterHeightfieldRightMousePressY : settings.waterHeightfieldMouseY;
+			const Vector2 ndc = WaterHeightfieldMouseToNdc(mouseX, mouseY, ctx.viewportWidth, ctx.viewportHeight);
 			Vector2 worldXZ{};
 			if (TryIntersectWaterHeightfieldPlane(ctx.inverseViewProj, ndc, settings.waterLevel, worldXZ) &&
 				WaterHeightfieldGridContains(m_simulation.GetOrigin(), m_simulation.GetCellSize(),
@@ -177,10 +175,12 @@ namespace BetterThanNothing
 		data.viewProj = ctx.unjitteredViewProj;
 		data.grid = Vector4(m_simulation.GetOrigin().GetX(), m_simulation.GetOrigin().GetY(),
 			m_simulation.GetCellSize(), static_cast<float>(WaterHeightfieldSimulation::kVerticesPerSide));
-		data.water = Vector4(settings.waterLevel, ctx.elapsedTime, 1.0f, pointerActive ? 1.0f : 0.0f);
+		data.water = Vector4(settings.waterLevel, ctx.elapsedTime, 1.0f, (pointerActive || pointerPressed) ? 1.0f : 0.0f);
+		constexpr std::size_t heightBytes = WaterHeightfieldSimulation::kValueCount * sizeof(float);
 		if (!ctx.renderingDevice->CopyDataToBuffer(frame.uniformBuffer, &data, sizeof(data)) ||
-			!ctx.renderingDevice->CopyDataToBuffer(frame.heightBuffer, m_simulation.GetHeights().data(),
-				WaterHeightfieldSimulation::kValueCount * sizeof(float)))
+			!ctx.renderingDevice->CopyDataToBuffer(frame.heightBuffer, m_simulation.GetHeights().data(), heightBytes) ||
+			!ctx.renderingDevice->FlushBuffer(frame.uniformBuffer, 0, sizeof(data)) ||
+			!ctx.renderingDevice->FlushBuffer(frame.heightBuffer, 0, heightBytes))
 			return;
 
 		DrawPacket packet{};
@@ -238,7 +238,6 @@ namespace BetterThanNothing
 		m_indexCount = 0;
 		m_resourcesInitialized = false;
 		m_wasEnabled = false;
-		m_rightMouseWasActive = false;
 		m_renderingDevice = nullptr;
 	}
 }
