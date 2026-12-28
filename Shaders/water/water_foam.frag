@@ -217,7 +217,10 @@ void main() {
 
     float decay = exp(-max(globalUniforms.deltaTime, 0.0) / max(globalUniforms.waterFoamLifetime, 0.05));
     float persistentFoam = previousFoam * decay;
-    // Scale new and accumulated foam together. Previously intensity only
-    // affected new foam, so setting it to zero left old screen-space ghosts.
-    outFoam = clamp(max(newFoam, persistentFoam) * globalUniforms.waterFoamIntensity * surfaceCoverage * (1.0 - cameraCoverage), 0.0, 1.0);
+    // Store unscaled temporal state. Applying intensity here as well as at
+    // read time made values >1 grow exponentially and values <1 erase history.
+    float foamState = max(newFoam, persistentFoam) * surfaceCoverage;
+    if (globalUniforms.waterFoamIntensity <= 0.001)
+        foamState = 0.0;
+    outFoam = clamp(foamState, 0.0, 1.0);
 }

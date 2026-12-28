@@ -2204,7 +2204,7 @@ namespace BetterThanNothing
 		};
 		uploadWaterClip(0u, true);
 		uploadWaterClip(1u, false); // reflected view: no main-camera underwater fog
-		uploadWaterClip(2u, true);
+		uploadWaterClip(2u, false); // refraction view: avoid fogging the target twice
 
 		*GetWaterViewBuffer(frameIndex) = waterView;
 

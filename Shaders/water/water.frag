@@ -738,7 +738,9 @@ void main() {
     float historyBlend = clamp(globalUniforms.waterFoamPersistence, 0.0, 1.0);
     if ((globalUniforms.flags & (1u << 10)) == 0u)
         historyBlend = 0.0;
-    foam = max(foam, persistentFoam * historyBlend);
+    // Intensity is a display multiplier, never part of the accumulated state.
+    persistentFoam = clamp(persistentFoam * historyBlend * globalUniforms.waterFoamIntensity, 0.0, 1.0);
+    foam = max(foam, persistentFoam);
 
     // Measured foam reflectance: fresh whitecaps ~40%, up to ~55% breaking,
     // ~18% aged (csarko.sh survey) — not a pure white albedo.
