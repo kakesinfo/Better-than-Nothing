@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace BetterThanNothing;
 
@@ -93,6 +94,57 @@ TEST(WaterHeightfieldSimulationTest, LaplacianUsesPhysicalCellArea)
 		expectSubstep(64, 63);
 		expectSubstep(60, 60);
 	}
+}
+
+TEST(WaterHeightfieldSimulationTest, NonFiniteInputsLeaveStateUntouched)
+{
+	constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+	constexpr float infinity = std::numeric_limits<float>::infinity();
+	WaterHeightfieldSimulation simulation{};
+	simulation.Reset(Vector2(0.0f, 0.0f), 0.5f);
+	simulation.ApplyImpulse(Vector2(0.0f, 0.0f), 1.0f);
+	simulation.Step(WaterHeightfieldSimulation::kFixedDeltaTime);
+	const auto previousHeights = simulation.GetHeights();
+	const auto previousVelocities = simulation.GetVelocities();
+	const float previousAccumulator = simulation.GetAccumulator();
+
+	simulation.Step(nan);
+	simulation.Step(infinity);
+	simulation.ApplyImpulse(Vector2(nan, 0.0f), 1.0f);
+	simulation.ApplyImpulse(Vector2(0.0f, infinity), 1.0f);
+	simulation.ApplyImpulse(Vector2(0.0f, 0.0f), nan);
+	simulation.Reproject(Vector2(nan, infinity));
+	EXPECT_EQ(simulation.GetHeights(), previousHeights);
+	EXPECT_EQ(simulation.GetVelocities(), previousVelocities);
+	EXPECT_FLOAT_EQ(simulation.GetAccumulator(), previousAccumulator);
+
+	simulation.Step(WaterHeightfieldSimulation::kFixedDeltaTime);
+	EXPECT_TRUE(std::all_of(simulation.GetHeights().begin(), simulation.GetHeights().end(), [](float h) { return std::isfinite(h); }));
+	EXPECT_TRUE(std::all_of(simulation.GetVelocities().begin(), simulation.GetVelocities().end(), [](float v) { return std::isfinite(v); }));
+}
+
+TEST(WaterHeightfieldSimulationTest, InvalidResetAndHugeCoordinatesAreRejected)
+{
+	constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+	constexpr float infinity = std::numeric_limits<float>::infinity();
+	WaterHeightfieldSimulation simulation{};
+	simulation.Reset(Vector2(nan, 0.0f), 0.5f);
+	EXPECT_FALSE(simulation.IsInitialized());
+	simulation.Reset(Vector2(0.0f, 0.0f), infinity);
+	EXPECT_FALSE(simulation.IsInitialized());
+	simulation.Reset(Vector2(1e30f, 0.0f), 0.5f);
+	EXPECT_FALSE(simulation.IsInitialized());
+
+	simulation.Reset(Vector2(0.0f, 0.0f), 0.5f);
+	ASSERT_TRUE(simulation.IsInitialized());
+	const Vector2 origin = simulation.GetOrigin();
+	simulation.Reproject(Vector2(1e30f, -1e30f));
+	EXPECT_EQ(simulation.GetOrigin(), origin);
+	simulation.ApplyImpulse(Vector2(1e30f, -1e30f), 1.0f);
+	EXPECT_TRUE(std::all_of(simulation.GetVelocities().begin(), simulation.GetVelocities().end(), [](float v) { return v == 0.0f; }));
+	simulation.ApplyImpulse(Vector2(0.0f, 0.0f), 1.0f);
+	simulation.Step(WaterHeightfieldSimulation::kFixedDeltaTime);
+	EXPECT_TRUE(std::all_of(simulation.GetHeights().begin(), simulation.GetHeights().end(), [](float h) { return std::isfinite(h); }));
 }
 
 TEST(WaterHeightfieldSimulationTest, MinimumCellSizeRemainsStableOverTenSeconds)
