@@ -14,6 +14,15 @@ TEST(PipelineBlueprintMrt, DefaultsToEmptyColorFormats)
 	EXPECT_TRUE(desc.colorFormats.empty());
 }
 
+TEST(PipelineBlueprintMrt, DefaultsToD32DepthUnlessExplicitlyDisabled)
+{
+	PipelineBlueprint blueprint;
+	EXPECT_EQ(blueprint.GetDepthFormat(), TextureFormat::D32_SFLOAT);
+
+	blueprint.SetDepthFormat(TextureFormat::Undefined);
+	EXPECT_EQ(blueprint.GetDepthFormat(), TextureFormat::Undefined);
+}
+
 TEST(PipelineBlueprintMrt, SetColorFormatsStoresAndChainsFourTargets)
 {
 	PipelineBlueprint blueprint;
