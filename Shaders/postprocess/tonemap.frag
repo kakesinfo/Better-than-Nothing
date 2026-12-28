@@ -161,15 +161,15 @@ vec3 LinearToSRGB(vec3 c) {
 // 9-tap blur used for the underwater forward-scattering blur.
 vec3 UnderwaterBlur(vec2 uv, float radiusPx) {
     vec2 texel = radiusPx / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
-    vec3 c = texture(resolvedHdrTex, uv).rgb * 0.20;
-    c += texture(resolvedHdrTex, uv + vec2( texel.x, 0.0)).rgb * 0.12;
-    c += texture(resolvedHdrTex, uv + vec2(-texel.x, 0.0)).rgb * 0.12;
-    c += texture(resolvedHdrTex, uv + vec2(0.0,  texel.y)).rgb * 0.12;
-    c += texture(resolvedHdrTex, uv + vec2(0.0, -texel.y)).rgb * 0.12;
-    c += texture(resolvedHdrTex, uv + vec2( texel.x,  texel.y)).rgb * 0.08;
-    c += texture(resolvedHdrTex, uv + vec2(-texel.x,  texel.y)).rgb * 0.08;
-    c += texture(resolvedHdrTex, uv + vec2( texel.x, -texel.y)).rgb * 0.08;
-    c += texture(resolvedHdrTex, uv + vec2(-texel.x, -texel.y)).rgb * 0.08;
+    vec3 c = textureLod(resolvedHdrTex, uv, 0.0).rgb * 0.20;
+    c += textureLod(resolvedHdrTex, uv + vec2( texel.x, 0.0), 0.0).rgb * 0.12;
+    c += textureLod(resolvedHdrTex, uv + vec2(-texel.x, 0.0), 0.0).rgb * 0.12;
+    c += textureLod(resolvedHdrTex, uv + vec2(0.0,  texel.y), 0.0).rgb * 0.12;
+    c += textureLod(resolvedHdrTex, uv + vec2(0.0, -texel.y), 0.0).rgb * 0.12;
+    c += textureLod(resolvedHdrTex, uv + vec2( texel.x,  texel.y), 0.0).rgb * 0.08;
+    c += textureLod(resolvedHdrTex, uv + vec2(-texel.x,  texel.y), 0.0).rgb * 0.08;
+    c += textureLod(resolvedHdrTex, uv + vec2( texel.x, -texel.y), 0.0).rgb * 0.08;
+    c += textureLod(resolvedHdrTex, uv + vec2(-texel.x, -texel.y), 0.0).rgb * 0.08;
     return c;
 }
 
@@ -226,10 +226,7 @@ void main() {
         return;
     }
 
-    // HDR buffer is already physically pre-exposed by cameraExposure (1 / (1.2 * 2^EV100))
-    // Add the blurred bloom (half-res, bilinear upsampled) before tonemapping.
-    if ((globalUniforms.flags & (1u << 9)) != 0u)
-        hdr += texture(bloomTex, inUV).rgb * globalUniforms.bloomIntensity;
+    // HDR buffer is already physically pre-exposed by cameraExposure (1 / (1.2 * 2^EV100)).
 
     // Underwater image formation (Jaffe-McGlamery model, MDPI J. Imaging
     // 2026 review): forward scattering blurs scene detail with distance (I_F),
@@ -245,12 +242,16 @@ void main() {
         float viewDist = 60.0;
         if (depth < 0.99999) {
             vec4 wp = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, depth, 1.0);
-            worldPos = wp.xyz / max(wp.w, 1e-6);
-            viewDir = normalize(worldPos - globalUniforms.cameraPosition);
-            viewDist = length(worldPos - globalUniforms.cameraPosition);
+            float safeW = abs(wp.w) > 1e-6 ? wp.w : 1e-6;
+            worldPos = wp.xyz / safeW;
+            vec3 toWorld = worldPos - globalUniforms.cameraPosition;
+            viewDist = length(toWorld);
+            viewDir = toWorld / max(viewDist, 1e-6);
         } else {
             vec4 farPos = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, 1.0, 1.0);
-            viewDir = normalize(farPos.xyz / farPos.w - globalUniforms.cameraPosition);
+            float safeW = abs(farPos.w) > 1e-6 ? farPos.w : 1e-6;
+            vec3 toFar = farPos.xyz / safeW - globalUniforms.cameraPosition;
+            viewDir = toFar / max(length(toFar), 1e-6);
         }
         // Full-screen scattering is gated by the camera, not by the fragment's
         // water coverage: above-water objects seen through Snell's window must
@@ -280,6 +281,11 @@ void main() {
             hdr = mix(hdr, veilColor, veil);
         }
     }
+
+    // Add bloom after the underwater blur, which resamples the source HDR
+    // target and would otherwise overwrite the bloom contribution.
+    if ((globalUniforms.flags & (1u << 9)) != 0u)
+        hdr += textureLod(bloomTex, inUV, 0.0).rgb * globalUniforms.bloomIntensity;
 
     vec3 mapped;
     if (globalUniforms.toneMapMode == 0u)
