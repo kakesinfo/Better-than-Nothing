@@ -1,0 +1,73 @@
+#include <Renderer/WaterHeightfieldData.hpp>
+#include <Renderer/WaterHeightfieldSimulation.hpp>
+#include "Passes/WaterHeightfieldPrototypePass.hpp"
+#include <Common/RenderSettings.hpp>
+#include <gtest/gtest.h>
+#include <cmath>
+
+using namespace BetterThanNothing;
+
+TEST(WaterHeightfieldPrototypeTest, UniformLayoutAndDefaultsMatchShader)
+{
+	EXPECT_EQ(sizeof(WaterHeightfieldData), 96u);
+	EXPECT_EQ(offsetof(WaterHeightfieldData, grid), 64u);
+	EXPECT_EQ(offsetof(WaterHeightfieldData, water), 80u);
+	const WaterHeightfieldData data{};
+	EXPECT_FLOAT_EQ(data.water.GetZ(), 0.0f);
+	EXPECT_FLOAT_EQ(data.grid.GetZ(), 0.0f);
+}
+
+TEST(WaterHeightfieldPrototypeTest, MouseCoordinatesUseTopLeftPixels)
+{
+	const Vector2 center = WaterHeightfieldMouseToNdc(640.0f, 360.0f, 1280, 720);
+	EXPECT_FLOAT_EQ(center.GetX(), 0.0f);
+	EXPECT_FLOAT_EQ(center.GetY(), 0.0f);
+	const Vector2 topLeft = WaterHeightfieldMouseToNdc(0.0f, 0.0f, 1280, 720);
+	EXPECT_FLOAT_EQ(topLeft.GetX(), -1.0f);
+	EXPECT_FLOAT_EQ(topLeft.GetY(), 1.0f);
+	const Vector2 bottomRight = WaterHeightfieldMouseToNdc(1280.0f, 720.0f, 1280, 720);
+	EXPECT_FLOAT_EQ(bottomRight.GetX(), 1.0f);
+	EXPECT_FLOAT_EQ(bottomRight.GetY(), -1.0f);
+	EXPECT_EQ(WaterHeightfieldMouseToNdc(1.0f, 1.0f, 0, 0), Vector2::Zero);
+}
+
+TEST(WaterHeightfieldPrototypeTest, PointerRayHitsWaterPlaneAndRejectsMisses)
+{
+	// Affine inverse VP: near=(x,10,y), far=(x,-10,y), w=1.
+	const float elements[16] = {
+		1.0f, 0.0f, 0.0f, 0.0f,
+		0.0f, 0.0f, 1.0f, 0.0f,
+		0.0f, -20.0f, 0.0f, 0.0f,
+		0.0f, 10.0f, 0.0f, 1.0f,
+	};
+	const Matrix4 inverseViewProj = Matrix4::FromColumnMajor(elements);
+	Vector2 hit{};
+	ASSERT_TRUE(TryIntersectWaterHeightfieldPlane(inverseViewProj, Vector2(0.5f, -0.25f), 0.0f, hit));
+	EXPECT_FLOAT_EQ(hit.GetX(), 0.5f);
+	EXPECT_FLOAT_EQ(hit.GetY(), -0.25f);
+	EXPECT_FALSE(TryIntersectWaterHeightfieldPlane(inverseViewProj, Vector2(0.0f, 0.0f), 20.0f, hit));
+	EXPECT_FALSE(TryIntersectWaterHeightfieldPlane(inverseViewProj, Vector2(2.0f, 0.0f), 0.0f, hit));
+	EXPECT_FALSE(TryIntersectWaterHeightfieldPlane(Matrix4::Identity, Vector2(0.0f, 0.0f), 0.0f, hit));
+}
+
+TEST(WaterHeightfieldPrototypeTest, GridContainsIncludesOnlyTheSnappedFootprint)
+{
+	const Vector2 origin(-32.0f, -32.0f);
+	EXPECT_TRUE(WaterHeightfieldGridContains(origin, 0.5f, WaterHeightfieldSimulation::kCells, Vector2(0.0f, 0.0f)));
+	EXPECT_TRUE(WaterHeightfieldGridContains(origin, 0.5f, WaterHeightfieldSimulation::kCells, Vector2(32.0f, 32.0f)));
+	EXPECT_FALSE(WaterHeightfieldGridContains(origin, 0.5f, WaterHeightfieldSimulation::kCells, Vector2(32.1f, 0.0f)));
+	EXPECT_FALSE(WaterHeightfieldGridContains(origin, 0.5f, WaterHeightfieldSimulation::kCells, Vector2(-32.1f, 0.0f)));
+	EXPECT_FALSE(WaterHeightfieldGridContains(origin, 0.0f, WaterHeightfieldSimulation::kCells, Vector2(0.0f, 0.0f)));
+}
+
+TEST(WaterHeightfieldPrototypeTest, DisabledPassDoesNotTouchDeviceOrAllocate)
+{
+	auto& settings = RenderSettings::Get();
+	const bool previous = settings.enableWaterHeightfieldPrototype;
+	settings.enableWaterHeightfieldPrototype = false;
+	WaterHeightfieldPrototypePass pass{};
+	RenderPassContext ctx{}; // Null device/resource manager: disabled must return first.
+	pass.Execute(ctx);
+	EXPECT_FALSE(pass.HasResources());
+	settings.enableWaterHeightfieldPrototype = previous;
+}

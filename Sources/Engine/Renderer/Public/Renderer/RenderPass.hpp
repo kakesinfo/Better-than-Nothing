@@ -92,6 +92,8 @@ namespace BetterThanNothing
 		uint32_t swapChainImageIndex = 0;
 		uint32_t viewportWidth = 0;
 		uint32_t viewportHeight = 0;
+		float deltaTime = 0.0f;
+		float elapsedTime = 0.0f;
 		bool	 useMsaa = false;
 
 		Handle colorTarget{};

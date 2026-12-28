@@ -132,6 +132,13 @@ namespace BetterThanNothing
 		float waterFoamLifetime = 2.5f;
 		float waterSubmersionBlendWidth = 0.35f;
 
+		// Default-off visual prototype (H toggles, right mouse applies impulses).
+		// This is intentionally separate from the water surface and physics.
+		bool  enableWaterHeightfieldPrototype = false;
+		bool  waterHeightfieldRightMouseActive = false;
+		float waterHeightfieldMouseX = 0.0f;
+		float waterHeightfieldMouseY = 0.0f;
+
 		int targetFps = 0;
 		int sssDebugMode = 0;
 

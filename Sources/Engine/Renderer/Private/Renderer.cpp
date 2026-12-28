@@ -34,6 +34,7 @@
 #include "Passes/ScreenSpaceShadowPass.hpp"
 #include "Passes/SkyAtmospherePass.hpp"
 #include "Passes/WaterPass.hpp"
+#include "Passes/WaterHeightfieldPrototypePass.hpp"
 #include "Passes/WaterReflectionPass.hpp"
 #include "Passes/WaterRefractionPass.hpp"
 
@@ -770,6 +771,7 @@ namespace BetterThanNothing
 		AddPass(std::make_unique<WaterPass>());
 		AddPass(std::make_unique<ForwardTransparentPass>());
 		AddPass(std::make_unique<PostProcessPass>());
+		AddPass(std::make_unique<WaterHeightfieldPrototypePass>());
 #ifndef NDEBUG
 		if (m_editor)
 			AddPass(std::make_unique<EditorPass>());
@@ -1731,6 +1733,9 @@ namespace BetterThanNothing
 		ctx.swapChainImageIndex = imageIndex;
 		ctx.viewportWidth = viewportWidth;
 		ctx.viewportHeight = viewportHeight;
+		const GlobalUniformData* frameUniforms = GetGlobalUniformBuffer(frameIndex);
+		ctx.deltaTime = frameUniforms->deltaTime;
+		ctx.elapsedTime = frameUniforms->time;
 		ctx.useMsaa = m_renderingDevice->IsMsaaEnabled();
 		ctx.topLevelAS = tlasValid ? m_tlasHandles[frameIndex] : Handle{};
 		ctx.colorTarget = m_colorTarget;
