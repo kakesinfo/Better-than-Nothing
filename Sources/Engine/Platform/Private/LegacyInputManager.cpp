@@ -105,7 +105,16 @@ namespace BetterThanNothing
 
 	void LegacyInputManager::UpdateMouseButton(const int button, const EMouseButtonAction action, const float x, const float y)
 	{
-		UpdateMousePosition(x, y);
+		// Button events carry a position but are not mouse motion. Latch it for
+		// picking/press coordinates without injecting a camera rotation delta.
+		if (!m_hasMousePosition)
+		{
+			m_lastMouseX = x;
+			m_lastMouseY = y;
+			m_hasMousePosition = true;
+		}
+		m_mouseX = x;
+		m_mouseY = y;
 		UpdateMouseButton(button, action);
 	}
 

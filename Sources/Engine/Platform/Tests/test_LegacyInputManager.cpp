@@ -9,6 +9,7 @@ using namespace BetterThanNothing;
 namespace
 {
 	constexpr int kH = static_cast<int>(EKey::H);
+	constexpr int kLeft = static_cast<int>(EMouseButton::Left);
 	constexpr int kRight = static_cast<int>(EMouseButton::Right);
 }
 
@@ -66,6 +67,29 @@ TEST(LegacyInputManagerTest, ButtonDownCoordinatesDoNotRequirePriorMotion)
 	EXPECT_FLOAT_EQ(current.GetY(), 34.0f);
 	EXPECT_FLOAT_EQ(press.GetX(), 12.0f);
 	EXPECT_FLOAT_EQ(press.GetY(), 34.0f);
+}
+
+TEST(LegacyInputManagerTest, ButtonCoordinatesLatchWithoutInjectingCameraDelta)
+{
+	LegacyInputManager::Initialize();
+	LegacyInputManager::UpdateMousePosition(10.0f, 20.0f);
+	LegacyInputManager::EndFrame();
+	LegacyInputManager::UpdateMousePosition(15.0f, 25.0f);
+	LegacyInputManager::EndFrame();
+
+	LegacyInputManager::UpdateMouseButton(kLeft, EMouseButtonAction::Pressed, 100.0f, 120.0f);
+	EXPECT_EQ(LegacyInputManager::GetMouseDelta(), Vector2::Zero);
+	const Vector2 current = LegacyInputManager::GetMousePosition();
+	const Vector2 press = LegacyInputManager::GetMouseButtonPressPosition(EMouseButton::Left);
+	EXPECT_FLOAT_EQ(current.GetX(), 100.0f);
+	EXPECT_FLOAT_EQ(current.GetY(), 120.0f);
+	EXPECT_FLOAT_EQ(press.GetX(), 100.0f);
+	EXPECT_FLOAT_EQ(press.GetY(), 120.0f);
+
+	LegacyInputManager::UpdateMousePosition(110.0f, 130.0f);
+	const Vector2 delta = LegacyInputManager::GetMouseDelta();
+	EXPECT_FLOAT_EQ(delta.GetX(), 10.0f);
+	EXPECT_FLOAT_EQ(delta.GetY(), 10.0f);
 }
 
 TEST(LegacyInputManagerTest, HeldMouseButtonDoesNotRetriggerEdge)
