@@ -336,6 +336,22 @@ vec4 SamplePlanarReflection(vec3 worldPos, vec3 N, float roughness) {
     return vec4(max(color, vec3(0.0)), edgeFade * strength);
 }
 
+vec3 SampleRefractionNeighbor(vec2 tapUV, vec3 centerColor) {
+    // The offscreen target is cleared black. Never let an invalid neighbor
+    // tap bleed that clear color across a submerged silhouette or shoreline.
+    if (any(lessThan(tapUV, vec2(0.0))) || any(greaterThan(tapUV, vec2(1.0))))
+        return centerColor;
+    float tapDepth = textureLod(refractionDepthTex, tapUV, 0.0).r;
+    if (tapDepth >= 0.99999 || tapDepth + 1e-5 < gl_FragCoord.z)
+        return centerColor;
+    vec3 tapPos = ReconstructWorldPos(tapUV, tapDepth);
+    float tapWaterLevel;
+    float tapCoverage = WaterCoverageAt(tapPos.xz, tapPos.y, globalUniforms.waterLevel, tapWaterLevel);
+    if (tapCoverage <= 0.001 || tapPos.y > tapWaterLevel + 0.05)
+        return centerColor;
+    return textureLod(refractionColorTex, tapUV, 0.0).rgb;
+}
+
 // Samples the dedicated submerged-geometry target. Invalid/background taps
 // return a zero mask so the existing screen-space refraction remains fallback.
 vec4 SampleRefractionTarget(vec3 worldPos, vec2 screenUV, vec3 N, float waterDepth, float viewDist, out float opticalDepth) {
@@ -367,11 +383,12 @@ vec4 SampleRefractionTarget(vec3 worldPos, vec2 screenUV, vec3 N, float waterDep
     float radius = 0.75 + min(waterDepth, 2.0);
     vec2 dx = vec2(texel.x * radius, 0.0);
     vec2 dy = vec2(0.0, texel.y * radius);
-    vec3 color = textureLod(refractionColorTex, uv, 0.0).rgb * 0.60;
-    color += textureLod(refractionColorTex, uv + dx, 0.0).rgb * 0.10;
-    color += textureLod(refractionColorTex, uv - dx, 0.0).rgb * 0.10;
-    color += textureLod(refractionColorTex, uv + dy, 0.0).rgb * 0.10;
-    color += textureLod(refractionColorTex, uv - dy, 0.0).rgb * 0.10;
+    vec3 centerColor = textureLod(refractionColorTex, uv, 0.0).rgb;
+    vec3 color = centerColor * 0.60;
+    color += SampleRefractionNeighbor(uv + dx, centerColor) * 0.10;
+    color += SampleRefractionNeighbor(uv - dx, centerColor) * 0.10;
+    color += SampleRefractionNeighbor(uv + dy, centerColor) * 0.10;
+    color += SampleRefractionNeighbor(uv - dy, centerColor) * 0.10;
     color *= 1.0 / max(globalUniforms.cameraExposure, 1e-8);
     return vec4(max(color, vec3(0.0)), edgeFade * strength);
 }
