@@ -643,8 +643,11 @@ void main()
         const float fogCoverage = clamp(waterClip.camera.x * fragmentWaterCoverage, 0.0, 1.0);
         const vec3 fogCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity * fogCoverage;
         const vec3 fogTrans = exp(-viewLen * fogCoeff);
-        // Scatter tint uses the same optical preset as the water surface.
-        const vec3 fogColor = WaterScatterAlbedo() * diffuseIrradiance * downwellingTransmittance * 0.09;
+        // Scatter tint uses the same optical preset as the water surface. Fog
+        // irradiance comes from the zenith, not the receiving surface normal:
+        // overhangs and downward faces must not turn the water volume black.
+        const vec3 fogIrradiance = SampleIrradiance(vec3(0.0, 1.0, 0.0)) * globalUniforms.irradianceIntensity;
+        const vec3 fogColor = WaterScatterAlbedo() * fogIrradiance * downwellingTransmittance * 0.09;
         hdrLuminance = hdrLuminance * fogTrans + fogColor * (1.0 - fogTrans);
     }
 
