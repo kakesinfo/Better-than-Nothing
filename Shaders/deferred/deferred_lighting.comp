@@ -589,10 +589,11 @@ void main()
     // pattern is sampled on the XZ plane, projected along the sun direction,
     // attenuated by Beer-Lambert absorption over the water column, and added
     // as a diffuse-only contribution.
-    if (globalUniforms.waterCausticsIntensity > 0.001 && fragmentWaterCoverage > 0.001)
+    if (globalUniforms.waterCausticsIntensity > 0.001 && abs(globalUniforms.waterWaveScale) > 0.001 && fragmentWaterCoverage > 0.001)
     {
         const float waterDepth = max(localWaterLevel - worldPos.y, 0.0);
-        if (waterDepth > 0.01)
+        const float NdotL = max(dot(N, sunL), 0.0);
+        if (waterDepth > 0.01 && waterDepth < 12.0 && sunL.y > 0.0 && NdotL > 0.0 && combinedShadow > 0.0)
         {
             // Entry point of the sun ray at the surface: the light focused
             // onto this fragment crossed the surface up-sun of it, offset by
@@ -623,11 +624,10 @@ void main()
             // sunRadiance already carries the atmospheric transmittance from
             // SampleSunTransmittance(viewHeightKm, sunL.y) (same parameters as
             // the main sun light); max(sunL.y, 0.0) fades caustics out at sunset.
-            const float NdotL = max(dot(N, sunL), 0.0);
             const vec3 causticsLight = vec3(causticPattern) * sunRadiance * waterTransmittance
                 * (globalUniforms.waterCausticsIntensity * NdotL * max(sunL.y, 0.0) * fragmentWaterCoverage);
 
-            hdrLuminance += causticsLight * (albedo / PI);
+            hdrLuminance += causticsLight * (albedo / PI) * (1.0 - metallic);
         }
     }
 
