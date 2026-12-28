@@ -679,22 +679,15 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		// Underwater water-surface pass: full-screen triangle rendered when the
-		// camera is below the water level. Shares the water descriptor set layout
-		// (depth/sceneColor copies + atmosphere LUTs) but needs no vertex input,
-		// no push constants and no depth attachment (depth test is manual in the
-		// shader against the depth copy).
-		m_renderingDevice->CreatePipelineLayout("Water::Underwater", [&](PipelineLayoutBlueprint* blueprint) {
-			blueprint->AddDescriptorSetLayout("GlobalUniforms");
-			blueprint->AddDescriptorSetLayout("Water::Surface");
-		});
-		const auto waterUnderwaterVert = m_resourceManager->LoadShader("Shaders/water/water_underwater.vert");
+		// Underwater surface uses the same water mesh, vertex layout, push constants
+		// and descriptors as the above-water pass. Its interpolated base XZ/depth
+		// hint provide local coverage directly; only occlusion uses the depth copy.
 		const auto waterUnderwaterFrag = m_resourceManager->LoadShader("Shaders/water/water_underwater.frag");
 		m_resourceManager->CreatePipeline("Water::Underwater", [&](PipelineBlueprint* blueprint) {
-			blueprint->SetVertexLayout(VertexLayout{})
-				->AddShader(waterUnderwaterVert)
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(waterVert)
 				->AddShader(waterUnderwaterFrag)
-				->SetPipelineLayout("Water::Underwater")
+				->SetPipelineLayout("Water::Surface")
 				->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
 				->SetDepthFormat(TextureFormat::Undefined)
 				->SetUseMsaa(false)
@@ -736,6 +729,7 @@ namespace BetterThanNothing
 		m_transparentDrawStream = std::make_unique<DrawStream>();
 		m_transparentBeforeWaterDrawStream = std::make_unique<DrawStream>();
 		m_waterDrawStream = std::make_unique<DrawStream>();
+		m_underwaterDrawStream = std::make_unique<DrawStream>();
 		m_waterReflectionDrawStream = std::make_unique<DrawStream>();
 		m_waterReflectionTransparentDrawStream = std::make_unique<DrawStream>();
 		m_waterRefractionDrawStream = std::make_unique<DrawStream>();
@@ -1845,6 +1839,7 @@ namespace BetterThanNothing
 		ctx.transparentStream = m_transparentDrawStream.get();
 		ctx.transparentBeforeWaterStream = m_transparentBeforeWaterDrawStream.get();
 		ctx.waterStream = m_waterDrawStream.get();
+		ctx.waterUnderwaterStream = m_underwaterDrawStream.get();
 
 		for (const auto& pass : m_passes)
 			pass->Execute(ctx);
@@ -2225,6 +2220,7 @@ namespace BetterThanNothing
 		m_transparentDrawStream->Reset(estimatedCount / 4);
 		m_transparentBeforeWaterDrawStream->Reset(estimatedCount / 4);
 		m_waterDrawStream->Reset(estimatedCount / 8);
+		m_underwaterDrawStream->Reset(estimatedCount / 8);
 		m_waterReflectionDrawStream->Reset(estimatedCount);
 		m_waterReflectionTransparentDrawStream->Reset(estimatedCount / 4);
 		m_waterRefractionDrawStream->Reset(estimatedCount);
@@ -2274,6 +2270,14 @@ namespace BetterThanNothing
 				if (inMainView)
 				{
 					m_waterDrawStream->Draw(packet);
+					const PipelineResourceCache* underwaterPipe = m_resourceManager->GetPipelineData("Water::Underwater");
+					if (underwaterPipe)
+					{
+						DrawPacket underwaterPacket = packet;
+						underwaterPacket.pipeline = underwaterPipe->pipeline;
+						underwaterPacket.pipelineLayoutName = underwaterPipe->layoutName;
+						m_underwaterDrawStream->Draw(underwaterPacket);
+					}
 					const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData("Water::Foam");
 					DrawPacket foamPacket = packet;
 					foamPacket.pipeline = foamPipe->pipeline;

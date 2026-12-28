@@ -184,8 +184,13 @@ namespace BetterThanNothing
 		multisampling.minSampleShading = 1.0f;
 
 		const std::vector<VkFormat> colorAttachmentFormats = ResolvePipelineColorFormats(desc, self->swapChain->GetImageFormat());
-		const VkFormat				depthAttachmentFormat = ToVkFormat(desc.depthFormat, self->device->FindDepthFormat());
-		const VkFormat	  stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
+		// Undefined means that dynamic rendering has no depth attachment. Do not
+		// substitute the device depth format: that would make the pipeline
+		// incompatible with a render pass whose pDepthAttachment is null.
+		const VkFormat depthAttachmentFormat = desc.depthFormat == TextureFormat::Undefined
+			? VK_FORMAT_UNDEFINED
+			: ToVkFormat(desc.depthFormat, self->device->FindDepthFormat());
+		const VkFormat stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
 
 		VkPipelineRenderingCreateInfo pipelineRenderingInfo{};
 		pipelineRenderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;

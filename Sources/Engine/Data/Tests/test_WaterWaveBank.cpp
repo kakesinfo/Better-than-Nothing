@@ -32,8 +32,26 @@ TEST(WaterWaveBankTest, CpuHeightMatchesIndependentDeepWaterEvaluation)
 	EXPECT_NEAR(WaterWaves::Height(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Micro), 0.00060479f, 1e-6f);
 }
 
+TEST(WaterWaveBankTest, CpuHorizontalDisplacementMatchesIndependentDeepWaterEvaluation)
+{
+	// Independent evaluation of WaterWaveTable.inc at the same point as the
+	// height test: x=3.2, z=-4.1, t=2.5, ampScale=0.8, depth=3.
+	const WaterWaves::Displacement2D all = WaterWaves::HorizontalDisplacement(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::All);
+	EXPECT_NEAR(all.x, 0.01866287f, 1e-6f);
+	EXPECT_NEAR(all.z, -0.00425537f, 1e-6f);
+	const WaterWaves::Displacement2D macro = WaterWaves::HorizontalDisplacement(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Macro);
+	EXPECT_NEAR(macro.x, 0.01939952f, 1e-6f);
+	EXPECT_NEAR(macro.z, -0.00033929f, 1e-6f);
+	const WaterWaves::Displacement2D micro = WaterWaves::HorizontalDisplacement(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Micro);
+	EXPECT_NEAR(micro.x, -0.00073665f, 1e-6f);
+	EXPECT_NEAR(micro.z, -0.00391609f, 1e-6f);
+}
+
 TEST(WaterWaveBankTest, ShorelineAttenuationRemainsExactlyZero)
 {
 	EXPECT_FLOAT_EQ(WaterWaves::ShoalingScale(0.0f, 1.0f), 0.0f);
 	EXPECT_FLOAT_EQ(WaterWaves::Height(3.2f, -4.1f, 2.5f, 0.0f, 3.0f), 0.0f);
+	const WaterWaves::Displacement2D offset = WaterWaves::HorizontalDisplacement(3.2f, -4.1f, 2.5f, 0.0f, 3.0f);
+	EXPECT_FLOAT_EQ(offset.x, 0.0f);
+	EXPECT_FLOAT_EQ(offset.z, 0.0f);
 }

@@ -112,6 +112,7 @@ namespace BetterThanNothing
 		std::unique_ptr<DrawStream> m_transparentDrawStream;
 		std::unique_ptr<DrawStream> m_transparentBeforeWaterDrawStream;
 		std::unique_ptr<DrawStream> m_waterDrawStream;
+		std::unique_ptr<DrawStream> m_underwaterDrawStream;
 		std::unique_ptr<DrawStream> m_waterReflectionDrawStream;
 		std::unique_ptr<DrawStream> m_waterReflectionTransparentDrawStream;
 		std::unique_ptr<DrawStream> m_waterRefractionDrawStream;

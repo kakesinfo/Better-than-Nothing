@@ -46,4 +46,18 @@ namespace BetterThanNothing
 	{
 		return cameraAboveWater ? bounds.max < waterLevel : bounds.min > waterLevel;
 	}
+
+	// One color channel of the complete-image water crossfade mirrored by
+	// water.frag and water_underwater.frag. A/a are the above image/alpha,
+	// U/d the below image/alpha, B the shared pre-water background and c the
+	// continuous camera coverage. Each image is completed over B before the
+	// camera crossfade, so fractional shoreline/occlusion alpha cannot leak B.
+	[[nodiscard]] inline constexpr float CompositeWaterImagesChannel(
+		const float background, const float above, const float below,
+		const float aboveAlpha, const float belowAlpha, const float cameraCoverage) noexcept
+	{
+		const float aboveImage = aboveAlpha * above + (1.0f - aboveAlpha) * background;
+		const float belowImage = belowAlpha * below + (1.0f - belowAlpha) * background;
+		return cameraCoverage * belowImage + (1.0f - cameraCoverage) * aboveImage;
+	}
 }

@@ -1,10 +1,10 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Underwater water-surface pass (full-screen).
-// Rendered only when the camera is below the water level. Per pixel, the view
-// ray is intersected with the (wave-displaced) water plane and the surface is
-// shaded as seen from below:
+// Underwater water-surface pass (the shared displaced water mesh).
+// Rendered only when the camera is below the water level. Interpolated base XZ
+// and depth hints provide local coverage; the depth copy is used only for
+// occlusion. The surface is shaded as seen from below:
 // - Snell's window (within the critical angle): the above-water scene is
 //   refracted through the surface, sampled from the scene color copy (which
 //   already contains the sky and the above-water geometry) and attenuated by
@@ -92,7 +92,14 @@ layout(set = 1, binding = 3) uniform sampler2D irradianceLUT;
 layout(set = 1, binding = 4) uniform sampler2D prefilteredEnvLUT;
 layout(set = 1, binding = 5) uniform sampler2D brdfLUT;
 
-layout(location = 0) in vec2 inTexCoord;
+layout(location = 0) in vec3 inWorldPos;
+layout(location = 1) in vec3 inWaveNormal;
+layout(location = 2) in vec2 inWorldXZ;
+layout(location = 3) in float inWaveCrest;
+layout(location = 4) in float inDepthHint;
+layout(location = 5) in vec2 inFlowDir;
+layout(location = 6) in vec3 inPrevWorldPos;
+layout(location = 7) in vec2 inBaseWorldXZ;
 layout(location = 0) out vec4 outColor;
 
 const float PI = 3.14159265359;
@@ -149,15 +156,36 @@ vec3 ReconstructWorldPos(vec2 uv, float depth) {
     return worldPos.xyz / worldPos.w;
 }
 
-// Projects a world point to screen UV. Returns false when behind the camera.
+// Projects a world point to screen UV. Returns false when behind the camera
+// or outside the scene-color target, allowing the environment fallback.
 bool WorldToScreenUV(vec3 worldPos, out vec2 uv) {
     vec4 clipPos = globalUniforms.viewProj * vec4(worldPos, 1.0);
     if (clipPos.w <= 1e-5) {
         uv = vec2(0.5);
         return false;
     }
-    uv = clamp(clipPos.xy / clipPos.w * 0.5 + 0.5, vec2(0.002), vec2(0.998));
-    return true;
+    uv = clipPos.xy / clipPos.w * 0.5 + 0.5;
+    return all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
+}
+
+// Filter screen-space color by its actual UV footprint. Wave refraction can
+// magnify a single scene texel into large blocks; derivative-sized taps reduce
+// that aliasing without blurring calm pixels or the whole frame indiscriminately.
+vec3 SampleSceneColorFiltered(vec2 uv, vec2 uvDx, vec2 uvDy) {
+    vec2 screenSize = vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+    float footprintPx = max(length(uvDx * screenSize), length(uvDy * screenSize));
+    float radiusPx = clamp(footprintPx * 0.65, 0.75, 10.0);
+    vec2 texel = radiusPx / screenSize;
+    vec3 c = textureLod(sceneColorTex, uv, 0.0).rgb * 0.20;
+    c += textureLod(sceneColorTex, uv + vec2( texel.x, 0.0), 0.0).rgb * 0.12;
+    c += textureLod(sceneColorTex, uv + vec2(-texel.x, 0.0), 0.0).rgb * 0.12;
+    c += textureLod(sceneColorTex, uv + vec2(0.0,  texel.y), 0.0).rgb * 0.12;
+    c += textureLod(sceneColorTex, uv + vec2(0.0, -texel.y), 0.0).rgb * 0.12;
+    c += textureLod(sceneColorTex, uv + vec2( texel.x,  texel.y), 0.0).rgb * 0.08;
+    c += textureLod(sceneColorTex, uv + vec2(-texel.x,  texel.y), 0.0).rgb * 0.08;
+    c += textureLod(sceneColorTex, uv + vec2( texel.x, -texel.y), 0.0).rgb * 0.08;
+    c += textureLod(sceneColorTex, uv + vec2(-texel.x, -texel.y), 0.0).rgb * 0.08;
+    return c;
 }
 
 // Robust lattice hash (Hoskins style) — see water.frag for why the old one
@@ -251,87 +279,70 @@ vec3 WaterScatterAlbedo() {
 }
 
 void main() {
-    // Continuous camera coverage replaces the former global camera-Y switch.
+    // Only uniform discards happen before derivative evaluation.
     float cameraCoverage = clamp(waterClip.camera.x, 0.0, 1.0);
-    if (cameraCoverage <= 0.001)
+    if (cameraCoverage <= 0.0)
         discard;
     if (globalUniforms.debugView != 0u && globalUniforms.debugView != 11u)
         discard;
 
     vec2 screenUV = gl_FragCoord.xy / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+    // Pre-water background in the same pre-exposed HDR space as the target.
+    vec3 backgroundHdr = textureLod(sceneColorTex, screenUV, 0.0).rgb;
     vec3 camPos = globalUniforms.cameraPosition;
-    float waterY = globalUniforms.waterLevel;
-    float waveDepth = 4.0;
-    int cameraBody = int(floor(waterClip.camera.y + 0.5)) - 1;
-    if (cameraBody >= 0 && cameraBody < int(waterClip.bodyCount)) {
-        waterY = waterClip.bodies[cameraBody].params.x;
-        waveDepth = max(waterClip.bodies[cameraBody].params.y, 0.05);
-    }
-    float bedHeight = waterY - waveDepth;
+    vec3 toSurface = inWorldPos - camPos;
+    float dist = length(toSurface);
+    vec3 rayDir = toSurface / max(dist, 0.0001);
+
+    // The mesh supplies local bed/depth in the same base-XZ parameterization.
+    float bedHeight = globalUniforms.waterLevel - max(inDepthHint, 0.0);
+    float waterY;
+    float hitCoverage = WaterCoverageAt(inBaseWorldXZ, bedHeight, globalUniforms.waterLevel, waterY);
+    float waveDepth = max(waterY - bedHeight, 0.05);
     float t = globalUniforms.time;
+    float ampScale = WaveShoalingScale(waveDepth, globalUniforms.waterWaveScale);
 
-    // View ray through this pixel
-    vec4 worldFar = globalUniforms.invViewProj * vec4(screenUV * 2.0 - 1.0, 1.0, 1.0);
-    vec3 rayDir = normalize(worldFar.xyz / worldFar.w - camPos);
+    vec3 N = GerstnerNormal(inBaseWorldXZ, t, ampScale, waveDepth, dist, WATER_LOD_ALL);
+    float detailFade = 1.0 - smoothstep(10.0, 60.0, dist);
+    vec3 detailN = SampleDetailNormal(inWorldXZ * 2.5 + vec2(t * 0.09, t * 0.06), 0.10 * detailFade * globalUniforms.waterDetailNormalStrength);
+    N = normalize(vec3(N.x + detailN.x, max(N.y, 0.35), N.z + detailN.z));
 
-    // Looking down: the submerged scene shows directly (fogged in deferred).
-    if (rayDir.y <= 0.001)
-        discard;
+    // Compute all projected UV derivatives before any fragment-varying return.
+    // Shoreline, occlusion and looking-down pixels can therefore not invalidate
+    // dFdx/dFdy for neighboring pixels in the same 2x2 quad.
+    vec3 refrDir = refract(rayDir, -N, WATER_IOR);
+    vec2 refrUV;
+    bool hasRefrUV = WorldToScreenUV(inWorldPos + refrDir * 40.0, refrUV);
+    vec2 refrUVDx = dFdx(refrUV);
+    vec2 refrUVDy = dFdy(refrUV);
+    vec3 reflDir = reflect(rayDir, N);
+    vec2 reflUV;
+    bool hasReflUV = WorldToScreenUV(inWorldPos + reflDir * 10.0, reflUV);
+    vec2 reflUVDx = dFdx(reflUV);
+    vec2 reflUVDy = dFdy(reflUV);
 
-    // Recover the local water column from the submerged depth buffer. The
-    // authored body depth is used only where no bottom is visible.
-    float sceneDepth = textureLod(depthTex, screenUV, 0.0).r;
-    if (sceneDepth < 0.99999) {
-        vec3 bottomPos = ReconstructWorldPos(screenUV, sceneDepth);
-        bedHeight = bottomPos.y;
-        waveDepth = max(waterY - bedHeight, 0.05);
+    // A complete below-water image with zero local coverage is the background.
+    // Returning it with camera alpha (rather than discarding) is required for
+    // exact partial-submersion crossfades; fully underwater it is equivalent.
+    if (dist <= 0.0001 || rayDir.y <= 0.001 || hitCoverage <= 0.001) {
+        outColor = vec4(backgroundHdr, cameraCoverage);
+        return;
     }
 
-    // Intersect the water plane, then refine once with the wave height at the
-    // hit point so the surface boundary moves with the waves. The refinement
-    // fades out at grazing angles: dividing by a near-zero rayDir.y made the
-    // boundary jitter, which showed as flickering at the water/ground junction.
-    float ampScale = WaveShoalingScale(waveDepth, globalUniforms.waterWaveScale);
-    float dist = (waterY - camPos.y) / rayDir.y;
-    vec3 hitPos = camPos + rayDir * dist;
-    // Geometric coverage uses the same macro waves as vertex displacement;
-    // micro waves remain normal/shading detail only.
-    float waveH = GerstnerHeight(hitPos.xz, t, ampScale, waveDepth, dist, WATER_LOD_MACRO) * smoothstep(0.02, 0.20, rayDir.y);
-    dist = (waterY + waveH - camPos.y) / rayDir.y;
-    if (dist <= 0.0)
-        discard;
-    hitPos = camPos + rayDir * dist;
-    float hitLevel;
-    float hitCoverage = WaterCoverageAt(hitPos.xz, bedHeight, waterY, hitLevel);
-    if (hitCoverage <= 0.001)
-        discard;
-    waterY = hitLevel;
-
-    // Coverage alpha: fade the surface in above the horizon instead of a hard
-    // cutoff, so the water/ground junction is a smooth transition.
-    float alpha = smoothstep(0.001, 0.08, rayDir.y) * cameraCoverage * hitCoverage;
-
-    // Manual depth test: submerged geometry closer than the surface occludes
-    // it. Soft transition rather than a hard discard to avoid popping where
-    // the bed rises to meet the surface.
+    // Depth is used only for occlusion, never as a terrain-height field.
+    float occlusion = 1.0;
+    float sceneDepth = textureLod(depthTex, screenUV, 0.0).r;
     if (sceneDepth < 0.99999) {
         vec3 scenePos = ReconstructWorldPos(screenUV, sceneDepth);
         float sceneDist = dot(scenePos - camPos, rayDir);
-        alpha *= smoothstep(dist - 0.3, dist + 0.3, sceneDist);
+        occlusion = smoothstep(dist - 0.3, dist + 0.3, sceneDist);
     }
-    if (alpha <= 0.001)
-        discard;
+    float belowAlpha = clamp(hitCoverage * occlusion, 0.0, 1.0);
+    if (belowAlpha <= 0.001) {
+        outColor = vec4(backgroundHdr, cameraCoverage);
+        return;
+    }
 
-    // Surface normal at the hit point: the shared analytic Gerstner bank
-    // plus scrolling detail normals. Points up (out of the water).
-    vec3 N = GerstnerNormal(hitPos.xz, t, ampScale, waveDepth, dist, WATER_LOD_ALL);
-    float detailFade = 1.0 - smoothstep(10.0, 60.0, dist);
-    vec3 detailN = SampleDetailNormal(hitPos.xz * 2.5 + vec2(t * 0.09, t * 0.06), 0.10 * detailFade * globalUniforms.waterDetailNormalStrength);
-    N = normalize(vec3(N.x + detailN.x, max(N.y, 0.35), N.z + detailN.z));
-
-    // Angle of incidence from below and exact Fresnel (water -> air). The
-    // exact curve reaches 1 at the critical angle and stays there (TIR), so
-    // it drives the window -> mirror blend directly.
     float cosI = clamp(dot(rayDir, N), 0.0, 1.0);
     float sinT2 = max(1.0 - cosI * cosI, 0.0) * WATER_IOR * WATER_IOR;
     float fresnel = FresnelDielectric(cosI, WATER_IOR, 1.0);
@@ -345,28 +356,18 @@ void main() {
     vec3 sunIlluminanceLux = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
     vec3 skyIrradianceLux = textureLod(irradianceLUT, DirectionToEquirectUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb * globalUniforms.irradianceIntensity;
 
-    // Water scatter color, consistent with the deferred underwater fog and
-    // the selected Jerlov/lake optical preset.
     vec3 scatterAlbedo = WaterScatterAlbedo();
     vec3 murkColor = scatterAlbedo * skyIrradianceLux * 0.09
                    + scatterAlbedo * sunIlluminanceLux * max(sunDir.y, 0.0) * 0.0125;
-
-    // Beer-Lambert absorption over the underwater path (camera -> surface),
-    // same coefficients and density scale as the deferred underwater fog.
     vec3 absorptionCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity;
     vec3 pathTransmittance = exp(-dist * absorptionCoeff);
-
     float invExposure = 1.0 / max(globalUniforms.cameraExposure, 1e-8);
 
     // --- Snell's window: refracted above-water scene -----------------------
     vec3 windowColor = murkColor;
     if (sinT2 < 1.0) {
-        vec3 refrDir = refract(rayDir, -N, WATER_IOR);
-        vec2 refrUV;
-        if (WorldToScreenUV(hitPos + refrDir * 40.0, refrUV)) {
-            // The scene color copy already contains the sky and the
-            // above-water geometry (rendered before this pass).
-            windowColor = textureLod(sceneColorTex, refrUV, 0.0).rgb * invExposure;
+        if (hasRefrUV) {
+            windowColor = SampleSceneColorFiltered(refrUV, refrUVDx, refrUVDy) * invExposure;
         } else {
             windowColor = SamplePrefilteredEnv(refrDir, 0.06) * globalUniforms.irradianceIntensity;
         }
@@ -374,26 +375,23 @@ void main() {
     }
 
     // --- Total internal reflection: mirror of the submerged depths ---------
-    vec3 reflDir = reflect(rayDir, N);
     vec3 tirColor = murkColor;
-    vec2 reflUV;
-    if (WorldToScreenUV(hitPos + reflDir * 10.0, reflUV)) {
-        vec3 depthsColor = textureLod(sceneColorTex, reflUV, 0.0).rgb * invExposure;
-        // The depths are already fogged by the deferred pass; blend toward
-        // the murk so the reflection reads as underwater, not as a clear mirror.
+    if (hasReflUV) {
+        vec3 depthsColor = SampleSceneColorFiltered(reflUV, reflUVDx, reflUVDy) * invExposure;
         tirColor = mix(murkColor, depthsColor, 0.35);
     }
-    // Modulate the murk with the wave normal so TIR never looks like a flat fill.
     tirColor *= 0.85 + 0.30 * clamp(dot(N, normalize(vec3(sunDir.x, 0.6, sunDir.z))), 0.0, 1.0);
 
     vec3 colorNits = mix(windowColor, tirColor, fresnel);
-
-    // Sun glint on the underside of the surface (visible through the window).
     vec3 H = normalize(rayDir + sunDir);
     float NdotH = max(dot(N, H), 0.0);
     float glint = pow(NdotH, 400.0) * (1.0 - fresnel);
     colorNits += sunIlluminanceLux * glint * 0.02;
+    vec3 underwaterHdr = clamp(colorNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
 
-    vec3 preExposedHdr = clamp(colorNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
-    outColor = vec4(preExposedHdr, alpha);
+    // Above pass left D = a*A + (1-a)*B. This complete below image is
+    // U = d*underwater + (1-d)*B. Standard src-alpha blending with alpha=c
+    // produces c*U + (1-c)*D, including fractional shoreline/occlusion alpha.
+    vec3 belowImage = mix(backgroundHdr, underwaterHdr, belowAlpha);
+    outColor = vec4(belowImage, cameraCoverage);
 }

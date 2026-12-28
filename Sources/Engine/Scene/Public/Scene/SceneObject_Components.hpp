@@ -191,11 +191,14 @@ namespace BetterThanNothing
 		float outerRadius = 1.0f;
 	};
 
-	// Scene-owned water bodies and terrain sampler. TerrainSystem populates this
+	// Scene-owned water bodies and terrain samplers. TerrainSystem populates these
 	// once; Renderer evaluates camera coverage without duplicating basin config.
+	// sampleWaterDepth matches the rendered water mesh; sampleHeight is the
+	// analytic fallback for systems that do not provide rendered depth.
 	struct WaterSystemComponent : Component
 	{
 		std::vector<WaterBodyDescriptor> bodies;
 		std::function<float(float, float)> sampleHeight;
+		std::function<float(float, float)> sampleWaterDepth;
 	};
 }

@@ -100,6 +100,7 @@ layout(location = 3) out float outWaveCrest;
 layout(location = 4) out float outDepthHint;
 layout(location = 5) out vec2 outFlowDir;
 layout(location = 6) out vec3 outPrevWorldPos;
+layout(location = 7) out vec2 outBaseWorldXZ;
 
 #include "wave_common.glsl"
 
@@ -143,4 +144,5 @@ void main() {
     outDepthHint = depthHint;
     outFlowDir = flowDir;
     outPrevWorldPos = prevWorldPos;
+    outBaseWorldXZ = baseWorld.xz;
 }

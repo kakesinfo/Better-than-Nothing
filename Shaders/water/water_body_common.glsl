@@ -31,31 +31,40 @@ float WaterBodyFootprint(int index, vec2 xz) {
     return WaterQuinticSmoothstep(1.0 - clamp((normDist - 1.0) / (outerRadius - 1.0), 0.0, 1.0));
 }
 
-// Coverage is the product of the authored ellipse footprint and actual water
-// depth. terrainHeight is the bed height, not the wave-displaced surface Y.
-// The selected local level is returned through waterLevel. With no authored
-// bodies this preserves the previous infinite-plane fallback.
+// Union of authored-body coverage and natural terrain depressions. The
+// fallback is smoothly suppressed inside an authored ellipse instead of being
+// discarded whenever a body list exists. terrainHeight is the bed height, not
+// the wave-displaced surface Y. The dominant local level is returned through
+// waterLevel. With no authored bodies this preserves the depth-only fallback.
 float WaterCoverageAt(vec2 xz, float terrainHeight, float fallbackLevel, out float waterLevel) {
     waterLevel = fallbackLevel;
-    if (waterClip.bodyCount == 0u) {
-        float depth = max(fallbackLevel - terrainHeight, 0.0);
-        return smoothstep(0.0, 0.15, depth);
-    }
+    float fallbackDepth = max(fallbackLevel - terrainHeight, 0.0);
+    float fallbackCoverage = smoothstep(0.0, 0.15, fallbackDepth);
+    float bestBodyCoverage = 0.0;
+    float bestBodyLevel = fallbackLevel;
+    float maxFootprint = 0.0;
 
-    float best = 0.0;
     for (int i = 0; i < 4; ++i) {
         if (i >= int(waterClip.bodyCount))
             break;
         WaterBodyGpu body = waterClip.bodies[i];
         float footprint = WaterBodyFootprint(i, xz);
+        maxFootprint = max(maxFootprint, footprint);
         float depth = max(body.params.x - terrainHeight, 0.0);
         float coverage = footprint * smoothstep(0.0, 0.15, depth);
-        if (coverage > best) {
-            best = coverage;
-            waterLevel = body.params.x;
+        if (coverage > bestBodyCoverage) {
+            bestBodyCoverage = coverage;
+            bestBodyLevel = body.params.x;
         }
     }
-    return best;
+
+    // With one body at the same level this remains continuous at every ellipse
+    // boundary: footprint * depth + (1 - footprint) * depth == depth. Coverage
+    // uses a continuous max footprint, independent of the discrete level winner.
+    float fallbackContribution = fallbackCoverage * (1.0 - maxFootprint);
+    if (bestBodyCoverage > 0.0 && bestBodyCoverage >= fallbackContribution)
+        waterLevel = bestBodyLevel;
+    return clamp(bestBodyCoverage + fallbackContribution, 0.0, 1.0);
 }
 
 #endif

@@ -108,6 +108,7 @@ layout(location = 1) in vec3 inWaveNormal;
 layout(location = 2) in vec2 inWorldXZ;
 layout(location = 3) in float inWaveCrest;
 layout(location = 4) in float inDepthHint;
+layout(location = 7) in vec2 inBaseWorldXZ;
 layout(location = 5) in vec2 inFlowDir;
 
 layout(location = 0) out vec4 outColor;
@@ -464,15 +465,15 @@ void main() {
     if (globalUniforms.debugView != 0u && globalUniforms.debugView != 11u)
         discard;
 
-    // Above-water contribution fades out continuously as the camera crosses
-    // the wave-refined surface. The dedicated underwater pass supplies the
-    // complementary coverage, including partial submersion at wave crests.
+    // Above-water mesh is skipped only when fully submerged. During partial
+    // submersion it is the base layer; the dedicated underwater pass applies
+    // cameraCoverage over it for complementary, leak-free compositing.
     float cameraCoverage = clamp(waterClip.camera.x, 0.0, 1.0);
-    if (cameraCoverage >= 0.999)
+    if (cameraCoverage >= 1.0)
         discard;
     float bedHeight = globalUniforms.waterLevel - inDepthHint;
     float surfaceLevel;
-    float surfaceCoverage = WaterCoverageAt(inWorldXZ, bedHeight, globalUniforms.waterLevel, surfaceLevel);
+    float surfaceCoverage = WaterCoverageAt(inBaseWorldXZ, bedHeight, globalUniforms.waterLevel, surfaceLevel);
     if (surfaceCoverage <= 0.001)
         discard;
 
@@ -747,5 +748,8 @@ void main() {
     vec3 finalNits = mix(waterSurfaceNits, foamNits, foam);
 
     vec3 preExposedHdr = clamp(finalNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
-    outColor = vec4(preExposedHdr, edgeAlpha * surfaceCoverage * (1.0 - cameraCoverage));
+    // During partial submersion this pass is the unweighted base. The following
+    // underwater mesh applies cameraCoverage over it, yielding complementary
+    // above/below weights without leaking the background through both alphas.
+    outColor = vec4(preExposedHdr, edgeAlpha * surfaceCoverage);
 }

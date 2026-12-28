@@ -243,19 +243,20 @@ void main() {
         vec3 worldPos = globalUniforms.cameraPosition;
         vec3 viewDir;
         float viewDist = 60.0;
-        float fragmentCoverage = 1.0; // sky seen through the water surface
         if (depth < 0.99999) {
             vec4 wp = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, depth, 1.0);
             worldPos = wp.xyz / max(wp.w, 1e-6);
             viewDir = normalize(worldPos - globalUniforms.cameraPosition);
             viewDist = length(worldPos - globalUniforms.cameraPosition);
-            float localWaterLevel;
-            fragmentCoverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
         } else {
             vec4 farPos = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, 1.0, 1.0);
             viewDir = normalize(farPos.xyz / farPos.w - globalUniforms.cameraPosition);
         }
-        float coverage = clamp(cameraCoverage * fragmentCoverage, 0.0, 1.0);
+        // Full-screen scattering is gated by the camera, not by the fragment's
+        // water coverage: above-water objects seen through Snell's window must
+        // still be blurred/veiled. Per-fragment absorption stays in the
+        // deferred and water shaders, and dry cameras have zero coverage.
+        float coverage = cameraCoverage;
         if (coverage > 0.001) {
             float turbidity = globalUniforms.waterUnderwaterFogDensity;
             // Forward-scatter blur: radius grows with distance, turbidity and

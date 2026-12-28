@@ -21,6 +21,20 @@ TEST(WaterTransparentRoutingTest, BelowCameraRoutesOnlyFullyAboveGeometryBeforeW
 	EXPECT_FALSE(ShouldRenderTransparentBeforeWater({level, 0.0f}, false, level));
 }
 
+TEST(WaterTransparentRoutingTest, PartialCompositeCrossfadesCompleteImages)
+{
+	constexpr float background = 0.2f;
+	constexpr float above = 0.8f;
+	constexpr float below = 0.4f;
+	constexpr float alpha = 0.5f;
+	constexpr float coverage = 0.5f;
+	constexpr float expected = 0.25f * above + 0.25f * below + 0.5f * background;
+	EXPECT_FLOAT_EQ(CompositeWaterImagesChannel(background, above, below, alpha, alpha, coverage), expected);
+	EXPECT_FLOAT_EQ(CompositeWaterImagesChannel(background, above, below, 1.0f, 1.0f, coverage), 0.5f * above + 0.5f * below);
+	EXPECT_FLOAT_EQ(CompositeWaterImagesChannel(background, above, below, alpha, alpha, 0.0f), alpha * above + (1.0f - alpha) * background);
+	EXPECT_FLOAT_EQ(CompositeWaterImagesChannel(background, above, below, alpha, alpha, 1.0f), alpha * below + (1.0f - alpha) * background);
+}
+
 TEST(WaterTransparentRoutingTest, TransformedBoundsUseScaledAndTranslatedExtents)
 {
 	const Matrix4 world = Matrix4::Identity.Translate(0.0f, 5.0f, 0.0f) * Matrix4::Identity.Scale(Vector3(1.0f, 2.0f, 1.0f));

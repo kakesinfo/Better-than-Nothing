@@ -71,6 +71,36 @@ namespace BetterThanNothing
 		return height;
 	}
 
+	float TerrainGenerator::SampleWaterDepth(const float worldX, const float worldZ) const
+	{
+		const uint32_t quads = std::max(m_config.quadsPerChunk, 1u);
+		const float step = m_config.chunkSize / static_cast<float>(quads);
+		if (step <= 0.0f)
+			return 0.0f;
+
+		const float x0 = std::floor(worldX / step) * step;
+		const float z0 = std::floor(worldZ / step) * step;
+		const float x1 = x0 + step;
+		const float z1 = z0 + step;
+		const float u = std::clamp((worldX - x0) / step, 0.0f, 1.0f);
+		const float v = std::clamp((worldZ - z0) / step, 0.0f, 1.0f);
+
+		auto cornerDepth = [this](const float x, const float z) {
+			return std::max(m_config.waterLevel - SampleHeight(x, z), 0.0f);
+		};
+		const float d00 = cornerDepth(x0, z0);
+		const float d10 = cornerDepth(x1, z0);
+		const float d01 = cornerDepth(x0, z1);
+		const float d11 = cornerDepth(x1, z1);
+
+		// GenerateWaterChunkMesh emits (00, 01, 10) and (10, 01, 11).
+		// Reproduce its barycentric interpolation instead of sampling the analytic
+		// height at the camera, which can disagree inside a small depression.
+		if (u + v <= 1.0f)
+			return d00 * (1.0f - u - v) + d01 * v + d10 * u;
+		return d10 * (1.0f - v) + d01 * (1.0f - u) + d11 * (u + v - 1.0f);
+	}
+
 	Vector3 TerrainGenerator::SampleNormal(const float worldX, const float worldZ) const
 	{
 		constexpr float eps = 0.25f;

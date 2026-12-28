@@ -192,6 +192,7 @@ namespace BetterThanNothing
 		DrawStream* transparentStream = nullptr;
 		DrawStream* transparentBeforeWaterStream = nullptr;
 		DrawStream* waterStream = nullptr;
+		DrawStream* waterUnderwaterStream = nullptr;
 	};
 
 	class IRenderPass

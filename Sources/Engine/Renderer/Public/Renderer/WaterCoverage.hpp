@@ -22,6 +22,11 @@ namespace BetterThanNothing
 		int32_t bodyIndex = -1;
 		float staticDepth = 0.0f;
 		float surfaceY = 0.0f;
+		// Undisplaced mesh XZ and forward residual used to validate the
+		// world-to-base Gerstner inversion (not uploaded to the GPU).
+		float baseX = 0.0f;
+		float baseZ = 0.0f;
+		float inversionResidual = 0.0f;
 	};
 
 	[[nodiscard]] WaterCameraEvaluation EvaluateWaterCameraCoverage(

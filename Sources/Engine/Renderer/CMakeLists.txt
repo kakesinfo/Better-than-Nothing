@@ -66,6 +66,7 @@ if(TARGET GTest::gtest_main)
                 Engine::ResourceManager
                 Engine::ResourceImporter
                 Engine::Scene
+                Engine::Terrain
                 GTest::gtest_main
         )
         add_test(NAME ${PROJECT_NAME}_test COMMAND ${PROJECT_NAME}_test)

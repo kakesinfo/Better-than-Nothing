@@ -115,6 +115,35 @@ namespace BetterThanNothing::WaterWaves
 		return k * (wave.directionX * (x + warpX) + wave.directionZ * (z + warpZ) - c * t) + wave.phase + phaseModulation;
 	}
 
+	struct Displacement2D
+	{
+		float x = 0.0f;
+		float z = 0.0f;
+	};
+
+	// Horizontal Gerstner displacement in the same base-XZ parameterization as
+	// Shaders/water/wave_common.glsl. Used to invert mesh displacement for CPU
+	// camera coverage instead of treating world XZ as undisplaced mesh XZ.
+	[[nodiscard]] inline Displacement2D HorizontalDisplacement(const float x, const float z, const float t, const float ampScale,
+		const float depth, const Lod lod = Lod::All, const float viewDist = 0.0f) noexcept
+	{
+		Displacement2D result{};
+		for (const Wave& wave : kWaves)
+		{
+			const bool macro = IsMacro(wave);
+			if ((lod == Lod::Macro && !macro) || (lod == Lod::Micro && macro))
+				continue;
+			const float lodFade = MicroFade(wave, viewDist);
+			const float steepness = Steepness(wave, x, z, t, ampScale, depth, lodFade);
+			const float k = 2.0f * Pi() / wave.wavelength;
+			const float amplitude = steepness / k;
+			const float cosPhase = std::cos(Phase(wave, x, z, t, depth));
+			result.x += wave.directionX * amplitude * cosPhase;
+			result.z += wave.directionZ * amplitude * cosPhase;
+		}
+		return result;
+	}
+
 	[[nodiscard]] inline float Height(const float x, const float z, const float t, const float ampScale,
 		const float depth, const Lod lod = Lod::All, const float viewDist = 0.0f) noexcept
 	{

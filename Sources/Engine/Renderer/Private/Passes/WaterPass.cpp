@@ -20,10 +20,7 @@
 
 #include <RenderingDevice/RenderPassDescription.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
-#include <ResourceManager/ResourceManager.hpp>
-#include <ResourceManager/ResourceManager_Types.hpp>
 #include <algorithm>
-#include <array>
 
 namespace BetterThanNothing
 {
@@ -38,15 +35,10 @@ namespace BetterThanNothing
 		ctx.waterFoamWritten = false;
 		const float coverage = std::clamp(ctx.waterCameraCoverage, 0.0f, 1.0f);
 		const bool haveTargets = ctx.hdrColor.IsValid() && ctx.waterSceneColorCopy.IsValid() && ctx.waterDepthCopy.IsValid();
-		const bool needAbove = coverage < 0.999f && ShouldExecute(ctx.waterStream, ctx.hdrColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy);
+		const bool needAbove = coverage < 1.0f && ShouldExecute(ctx.waterStream, ctx.hdrColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy);
 
-		const PipelineResourceCache* underwaterPipeline = nullptr;
-		bool needBelow = false;
-		if (coverage > 0.001f && haveTargets && ctx.waterDescriptorSet.IsValid())
-		{
-			underwaterPipeline = ctx.resourceManager->GetPipelineData("Water::Underwater");
-			needBelow = underwaterPipeline != nullptr;
-		}
+		const bool needBelow = coverage > 0.0f && haveTargets && ctx.waterDescriptorSet.IsValid() &&
+			ShouldExecute(ctx.waterUnderwaterStream, ctx.hdrColor, ctx.waterSceneColorCopy, ctx.waterDepthCopy);
 		if (!needAbove && !needBelow)
 			return;
 
@@ -135,10 +127,8 @@ namespace BetterThanNothing
 			passDesc.colorAttachments = {colorAttachment};
 			passDesc.width = ctx.viewportWidth;
 			passDesc.height = ctx.viewportHeight;
-			const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.waterDescriptorSet};
-
 			renderingDevice->BeginRenderPass(passDesc);
-			renderingDevice->DrawFullscreenTriangle(underwaterPipeline->pipeline, "Water::Underwater", sets);
+			renderingDevice->ExecuteDrawStream(ctx.waterUnderwaterStream->Build());
 			renderingDevice->EndRenderPass();
 		}
 

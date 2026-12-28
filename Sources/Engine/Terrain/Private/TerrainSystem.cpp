@@ -131,6 +131,9 @@ namespace BetterThanNothing
 		waterSystem.sampleHeight = [generator = m_generator](const float x, const float z) {
 			return generator.SampleHeight(x, z);
 		};
+		waterSystem.sampleWaterDepth = [generator = m_generator](const float x, const float z) {
+			return generator.SampleWaterDepth(x, z);
+		};
 
 		std::vector<std::string> pathsToPreloadSRGB;
 		std::vector<std::string> pathsToPreloadLinear;

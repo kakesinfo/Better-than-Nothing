@@ -83,6 +83,7 @@ layout(location = 3) in float inWaveCrest;
 layout(location = 4) in float inDepthHint;
 layout(location = 5) in vec2 inFlowDir;
 layout(location = 6) in vec3 inPrevWorldPos;
+layout(location = 7) in vec2 inBaseWorldXZ;
 
 layout(location = 0) out float outFoam;
 
@@ -129,7 +130,7 @@ void main() {
         discard;
     float bedHeight = globalUniforms.waterLevel - inDepthHint;
     float surfaceLevel;
-    float surfaceCoverage = WaterCoverageAt(inWorldXZ, bedHeight, globalUniforms.waterLevel, surfaceLevel);
+    float surfaceCoverage = WaterCoverageAt(inBaseWorldXZ, bedHeight, globalUniforms.waterLevel, surfaceLevel);
     if (surfaceCoverage <= 0.001)
         discard;
 
