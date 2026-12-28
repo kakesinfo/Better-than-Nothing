@@ -523,7 +523,7 @@ void main() {
     float shoreAtten = WaveShoalingScale(waterDepth, globalUniforms.waterWaveScale);
 
     // Micro Gerstner waves per pixel, faded by wavelength and view distance.
-    vec3 shortWaveN = GerstnerNormal(inWorldXZ, globalUniforms.time, shoreAtten, waterDepth, viewDist, WATER_LOD_MICRO);
+    vec3 shortWaveN = GerstnerNormal(inBaseWorldXZ, globalUniforms.time, shoreAtten, waterDepth, viewDist, WATER_LOD_MICRO);
 
     // Dual-scale scrolling detail normals with flow advection
     float detailFade = 1.0 - smoothstep(20.0, 80.0, viewDist);
@@ -534,7 +534,7 @@ void main() {
 
     // Per-pixel crest factor from the analytic wave height (smooth, no mesh
     // faceting) — used for backlit SSS, not as a foam source.
-    float crestFactor = clamp(GerstnerHeight(inWorldXZ, t, shoreAtten, waterDepth, viewDist, WATER_LOD_ALL) * 4.5, 0.0, 1.0);
+    float crestFactor = clamp(GerstnerHeight(inBaseWorldXZ, t, shoreAtten, waterDepth, viewDist, WATER_LOD_ALL) * 4.5, 0.0, 1.0);
 
     // Scale 1: large detail, slow bounded flow advection.
     float windSpeed = max(globalUniforms.waterWindSpeed, 0.0);
