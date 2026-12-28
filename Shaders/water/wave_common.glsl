@@ -81,10 +81,38 @@ float LimitedWaveSteepness(float baseSteepness, float depth, float ampScale) {
     return baseSteepness * (1.0 - 0.45 * WaveBreakingFactor(depth, ampScale));
 }
 
+// Low-frequency, incommensurate modulation breaks the exact repeat of a
+// finite Gerstner bank without the swimming caused by high-frequency noise.
+// The warp is at most ~0.26 m and all temporal rates are below 0.08 rad/s.
+vec2 WaterDomainWarp(vec2 xz, float t) {
+    float a = dot(xz, vec2(0.083, 0.061));
+    float b = dot(xz, vec2(-0.047, 0.097));
+    vec2 warp = vec2(
+        sin(a + t * 0.037) + 0.45 * sin(b - t * 0.059),
+        cos(b + t * 0.043) + 0.45 * cos(a - t * 0.071));
+    return warp * 0.18;
+}
+
+float WaterAmplitudeModulation(WaterWave wave, vec2 xz, float t) {
+    return 1.0
+        + 0.10 * sin(t * 0.031 + wave.phase * 1.7 + dot(xz, vec2(0.019, -0.013)))
+        + 0.05 * sin(t * 0.053 + wave.phase * 2.3);
+}
+
+float WaterSteepness(WaterWave wave, vec2 xz, float t, float ampScale, float depth, float lodFade) {
+    // ampScale still contains WaveShoalingScale, so the exact shoreline fade
+    // remains zero even when the bounded modulation is at its maximum.
+    float modulation = WaterAmplitudeModulation(wave, xz, t);
+    return LimitedWaveSteepness(wave.steepness * ampScale * lodFade * modulation, depth, ampScale);
+}
+
 float WaterWavePhase(WaterWave wave, vec2 xz, float t, float depth) {
     float k = 2.0 * WATER_PI / wave.wavelength;
     float c = WavePhaseSpeed(k, depth);
-    return k * (dot(wave.direction, xz) - c * t) + wave.phase;
+    vec2 warpedXZ = xz + WaterDomainWarp(xz, t);
+    float phaseModulation = 0.18 * sin(t * 0.041 + wave.phase * 1.3)
+                          + 0.09 * sin(t * 0.067 + wave.phase * 2.1);
+    return k * (dot(wave.direction, warpedXZ) - c * t) + wave.phase + phaseModulation;
 }
 
 void EvaluateWaterWaves(
@@ -109,7 +137,7 @@ void EvaluateWaterWaves(
 
         WaterWave wave = GetWaterWave(i);
         float lodFade = WaterMicroWaveFade(i, viewDist);
-        float steepness = LimitedWaveSteepness(wave.steepness * ampScale * lodFade, depth, ampScale);
+        float steepness = WaterSteepness(wave, xz, t, ampScale, depth, lodFade);
         float k = 2.0 * WATER_PI / wave.wavelength;
         float f = WaterWavePhase(wave, xz, t, depth);
         float a = steepness / k;
@@ -153,7 +181,7 @@ float GerstnerHeight(vec2 xz, float t, float ampScale, float depth, float viewDi
             continue;
         WaterWave wave = GetWaterWave(i);
         float lodFade = WaterMicroWaveFade(i, viewDist);
-        float steepness = LimitedWaveSteepness(wave.steepness * ampScale * lodFade, depth, ampScale);
+        float steepness = WaterSteepness(wave, xz, t, ampScale, depth, lodFade);
         float k = 2.0 * WATER_PI / wave.wavelength;
         float f = WaterWavePhase(wave, xz, t, depth);
         h += (steepness / k) * sin(f);
@@ -176,7 +204,7 @@ vec2 GerstnerOrbital(
     for (int i = 0; i < WATER_WAVE_COUNT; ++i) {
         WaterWave wave = GetWaterWave(i);
         float lodFade = WaterMicroWaveFade(i, viewDist);
-        float steepness = LimitedWaveSteepness(wave.steepness * ampScale * lodFade, depth, ampScale);
+        float steepness = WaterSteepness(wave, xz, t, ampScale, depth, lodFade);
         float k = 2.0 * WATER_PI / wave.wavelength;
         float f = WaterWavePhase(wave, xz, t, depth);
         disp += wave.direction * ((steepness / k) * cos(f));
