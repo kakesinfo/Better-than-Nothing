@@ -16,7 +16,19 @@ namespace BetterThanNothing
 {
 	Vector2 WaterHeightfieldMouseToNdc(const float mouseX, const float mouseY, const uint32_t width, const uint32_t height) noexcept
 	{
-		if (width == 0 || height == 0)
+		return WaterHeightfieldMouseToNdc(mouseX, mouseY, width, height, width, height);
+	}
+
+	Vector2 WaterHeightfieldMouseToNdc(const float mouseX, const float mouseY,
+		const uint32_t logicalWidth, const uint32_t logicalHeight,
+		const uint32_t physicalWidth, const uint32_t physicalHeight) noexcept
+	{
+		// SDL mouse events are logical-window coordinates even when the
+		// swapchain extent is larger on HiDPI. Fall back to physical dimensions
+		// only when no valid logical size has been published yet.
+		const uint32_t width = logicalWidth != 0u ? logicalWidth : physicalWidth;
+		const uint32_t height = logicalHeight != 0u ? logicalHeight : physicalHeight;
+		if (width == 0u || height == 0u)
 			return Vector2::Zero;
 		// The engine flips projection Y and uses a positive-height Vulkan
 		// viewport, so top-left window coordinates map to NDC (-1, -1).

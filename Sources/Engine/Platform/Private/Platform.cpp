@@ -133,6 +133,13 @@ namespace BetterThanNothing
 		return {width, height};
 	}
 
+	auto Platform::GetWindowLogicalSize() const -> std::pair<int32_t, int32_t>
+	{
+		int32_t width, height;
+		SDL_GetWindowSize(m_window, &width, &height);
+		return {width, height};
+	}
+
 	void* Platform::GetWindow() const
 	{
 		return m_window;

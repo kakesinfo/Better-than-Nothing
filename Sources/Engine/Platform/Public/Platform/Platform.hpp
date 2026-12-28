@@ -58,6 +58,7 @@ namespace BetterThanNothing
 		void				SetWindowResized(bool resized);
 		[[nodiscard]] bool	IsWindowResized() const;
 		[[nodiscard]] auto	GetWindowSize() const -> std::pair<int32_t, int32_t>;
+		[[nodiscard]] auto	GetWindowLogicalSize() const -> std::pair<int32_t, int32_t>;
 		[[nodiscard]] void* GetWindow() const;
 		[[nodiscard]] bool	IsRunning() const;
 

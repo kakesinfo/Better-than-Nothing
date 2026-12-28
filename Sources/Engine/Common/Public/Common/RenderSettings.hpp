@@ -142,6 +142,11 @@ namespace BetterThanNothing
 		float waterHeightfieldRightMousePressX = 0.0f;
 		float waterHeightfieldRightMousePressY = 0.0f;
 
+		// SDL mouse events use logical window coordinates; the swapchain may use
+		// a different physical pixel extent on HiDPI displays.
+		uint32_t windowLogicalWidth = 1280u;
+		uint32_t windowLogicalHeight = 720u;
+
 		int targetFps = 0;
 		int sssDebugMode = 0;
 

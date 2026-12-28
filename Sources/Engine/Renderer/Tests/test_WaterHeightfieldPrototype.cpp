@@ -4,6 +4,7 @@
 #include <Common/RenderSettings.hpp>
 #include <gtest/gtest.h>
 #include <cmath>
+#include <utility>
 
 using namespace BetterThanNothing;
 
@@ -29,6 +30,28 @@ TEST(WaterHeightfieldPrototypeTest, MouseCoordinatesMatchFlippedProjectionAndVul
 	EXPECT_FLOAT_EQ(bottomRight.GetX(), 1.0f);
 	EXPECT_FLOAT_EQ(bottomRight.GetY(), 1.0f);
 	EXPECT_EQ(WaterHeightfieldMouseToNdc(1.0f, 1.0f, 0, 0), Vector2::Zero);
+}
+
+TEST(WaterHeightfieldPrototypeTest, LogicalMouseCoordinatesAreIndependentFromPhysicalPixels)
+{
+	for (const auto& physical : {std::pair<uint32_t, uint32_t>{1280u, 720u}, {1920u, 1080u}})
+	{
+		const Vector2 center = WaterHeightfieldMouseToNdc(320.0f, 180.0f, 640u, 360u, physical.first, physical.second);
+		EXPECT_EQ(center, Vector2::Zero);
+		const Vector2 topLeft = WaterHeightfieldMouseToNdc(0.0f, 0.0f, 640u, 360u, physical.first, physical.second);
+		EXPECT_FLOAT_EQ(topLeft.GetX(), -1.0f);
+		EXPECT_FLOAT_EQ(topLeft.GetY(), -1.0f);
+		const Vector2 bottomRight = WaterHeightfieldMouseToNdc(640.0f, 360.0f, 640u, 360u, physical.first, physical.second);
+		EXPECT_FLOAT_EQ(bottomRight.GetX(), 1.0f);
+		EXPECT_FLOAT_EQ(bottomRight.GetY(), 1.0f);
+	}
+
+	// Before a logical size is published, the physical extent remains a safe fallback.
+	EXPECT_EQ(WaterHeightfieldMouseToNdc(640.0f, 360.0f, 0u, 0u, 1280u, 720u), Vector2::Zero);
+	// Using physical pixels directly for the same logical center would be wrong.
+	const Vector2 wrong = WaterHeightfieldMouseToNdc(320.0f, 180.0f, 1280u, 720u);
+	EXPECT_FLOAT_EQ(wrong.GetX(), -0.5f);
+	EXPECT_FLOAT_EQ(wrong.GetY(), -0.5f);
 }
 
 TEST(WaterHeightfieldPrototypeTest, PointerRayHitsWaterPlaneAndRejectsMisses)

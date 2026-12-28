@@ -158,7 +158,8 @@ namespace BetterThanNothing
 		{
 			const float mouseX = pointerPressed ? settings.waterHeightfieldRightMousePressX : settings.waterHeightfieldMouseX;
 			const float mouseY = pointerPressed ? settings.waterHeightfieldRightMousePressY : settings.waterHeightfieldMouseY;
-			const Vector2 ndc = WaterHeightfieldMouseToNdc(mouseX, mouseY, ctx.viewportWidth, ctx.viewportHeight);
+			const Vector2 ndc = WaterHeightfieldMouseToNdc(mouseX, mouseY,
+				settings.windowLogicalWidth, settings.windowLogicalHeight, ctx.viewportWidth, ctx.viewportHeight);
 			Vector2 worldXZ{};
 			if (TryIntersectWaterHeightfieldPlane(ctx.inverseViewProj, ndc, settings.waterLevel, worldXZ) &&
 				WaterHeightfieldGridContains(m_simulation.GetOrigin(), m_simulation.GetCellSize(),

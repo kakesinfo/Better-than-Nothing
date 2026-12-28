@@ -101,6 +101,14 @@ namespace BetterThanNothing
 
 			m_platform->PollEvents();
 
+			const auto [logicalWidth, logicalHeight] = m_platform->GetWindowLogicalSize();
+			if (logicalWidth > 0 && logicalHeight > 0)
+			{
+				auto& settings = RenderSettings::Get();
+				settings.windowLogicalWidth = static_cast<uint32_t>(logicalWidth);
+				settings.windowLogicalHeight = static_cast<uint32_t>(logicalHeight);
+			}
+
 			if (LegacyInputManager::IsKeyPressed(EKey::Escape))
 				shouldClose = true;
 

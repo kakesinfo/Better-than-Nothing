@@ -34,6 +34,8 @@ namespace BetterThanNothing
 	static_assert(offsetof(WaterHeightfieldData, water) == 80);
 
 	[[nodiscard]] Vector2 WaterHeightfieldMouseToNdc(float mouseX, float mouseY, uint32_t width, uint32_t height) noexcept;
+	[[nodiscard]] Vector2 WaterHeightfieldMouseToNdc(float mouseX, float mouseY,
+		uint32_t logicalWidth, uint32_t logicalHeight, uint32_t physicalWidth, uint32_t physicalHeight) noexcept;
 	[[nodiscard]] bool TryIntersectWaterHeightfieldPlane(const Matrix4& inverseViewProj, const Vector2& ndc,
 		float waterLevel, Vector2& outWorldXZ) noexcept;
 	[[nodiscard]] bool WaterHeightfieldGridContains(const Vector2& origin, float cellSize, int cells,
