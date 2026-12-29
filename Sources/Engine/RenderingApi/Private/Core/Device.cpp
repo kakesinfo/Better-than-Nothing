@@ -129,6 +129,18 @@ namespace BetterThanNothing::RenderingApi
 			if (robustness2Features.nullDescriptor == VK_TRUE)
 				m_nullDescriptorSupported = true;
 		}
+
+		{
+			VkPhysicalDeviceVulkan12Features vulkan12Features{};
+			vulkan12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+
+			VkPhysicalDeviceFeatures2 features2{};
+			features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+			features2.pNext = &vulkan12Features;
+			vkGetPhysicalDeviceFeatures2(m_physicalDevice, &features2);
+
+			m_drawIndirectCountSupported = (vulkan12Features.drawIndirectCount == VK_TRUE);
+		}
 	}
 
 	void Device::CreateLogicalDevice()
@@ -160,17 +172,18 @@ namespace BetterThanNothing::RenderingApi
 		deviceFeatures.shaderStorageImageExtendedFormats = VK_TRUE;
 		deviceFeatures.shaderClipDistance = VK_TRUE; // Offscreen water reflection/refraction clip planes
 
-		VkPhysicalDeviceShaderFloat16Int8Features float16Features{};
-		float16Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
-		float16Features.shaderFloat16 = VK_TRUE;
+		// Vulkan forbids chaining VkPhysicalDeviceVulkan12Features alongside individual
+		// 1.2 feature structs (VUID-VkDeviceCreateInfo-pNext-02830), so consolidate
+		// shaderFloat16, bufferDeviceAddress, and drawIndirectCount here.
+		VkPhysicalDeviceVulkan12Features vulkan12Features{};
+		vulkan12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+		vulkan12Features.shaderFloat16 = VK_TRUE;
+		vulkan12Features.bufferDeviceAddress = m_rayQuerySupported ? VK_TRUE : VK_FALSE;
+		vulkan12Features.drawIndirectCount = m_drawIndirectCountSupported ? VK_TRUE : VK_FALSE;
 
 		VkPhysicalDeviceSynchronization2Features sync2Features{};
 		sync2Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
 		sync2Features.synchronization2 = VK_TRUE;
-
-		VkPhysicalDeviceBufferDeviceAddressFeatures bdaFeatures{};
-		bdaFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
-		bdaFeatures.bufferDeviceAddress = VK_TRUE;
 
 		VkPhysicalDeviceAccelerationStructureFeaturesKHR asFeatures{};
 		asFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
@@ -192,8 +205,7 @@ namespace BetterThanNothing::RenderingApi
 			enabledExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
 			enabledExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 
-			*pNextTail = &bdaFeatures;
-			bdaFeatures.pNext = &asFeatures;
+			*pNextTail = &asFeatures;
 			asFeatures.pNext = &rqFeatures;
 			pNextTail = &rqFeatures.pNext;
 		}
@@ -208,8 +220,8 @@ namespace BetterThanNothing::RenderingApi
 		VkPhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures{};
 		dynamicRenderingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
 		dynamicRenderingFeatures.dynamicRendering = VK_TRUE;
-		dynamicRenderingFeatures.pNext = &float16Features;
-		float16Features.pNext = &sync2Features;
+		dynamicRenderingFeatures.pNext = &vulkan12Features;
+		vulkan12Features.pNext = &sync2Features;
 
 		VkDeviceCreateInfo createInfo{};
 		createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -254,6 +266,11 @@ namespace BetterThanNothing::RenderingApi
 			Logger::Log<SUCCESS>("Vulkan nullDescriptor (VK_EXT_robustness2): ok");
 		else
 			Logger::Log<INFO>("Vulkan nullDescriptor (VK_EXT_robustness2): not supported");
+
+		if (m_drawIndirectCountSupported)
+			Logger::Log<SUCCESS>("Vulkan drawIndirectCount: ok");
+		else
+			Logger::Log<INFO>("Vulkan drawIndirectCount: not supported");
 	}
 
 	std::unique_ptr<Queue> Device::CreateGraphicsQueue() const
@@ -619,6 +636,11 @@ namespace BetterThanNothing::RenderingApi
 	bool Device::IsNullDescriptorSupported() const
 	{
 		return m_nullDescriptorSupported;
+	}
+
+	bool Device::IsDrawIndirectCountSupported() const
+	{
+		return m_drawIndirectCountSupported;
 	}
 
 	uint32_t Device::GetMinAccelerationStructureScratchOffsetAlignment() const

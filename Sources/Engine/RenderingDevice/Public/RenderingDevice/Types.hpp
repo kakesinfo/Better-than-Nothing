@@ -192,6 +192,7 @@ namespace BetterThanNothing
 		Storage = 0x00000020,
 		Index = 0x00000040,
 		Vertex = 0x00000080,
+		Indirect = 0x00000100,
 		ShaderDeviceAddress = 0x00020000,
 		AccelerationStructureBuildInputReadOnly = 0x00080000,
 		AccelerationStructureStorage = 0x00100000,
@@ -203,6 +204,7 @@ namespace BetterThanNothing
 		Mapped = 0x00000004,					// VMA_ALLOCATION_CREATE_MAPPED_BIT
 		Dedicated = 0x00000001,					// VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT
 		HostAccessSequentialWrite = 0x00000400, // VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
+		HostAccessRandom = 0x00000800,			// VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
 	};
 
 	inline BufferUsageFlags operator|(BufferUsageFlags a, BufferUsageFlags b)

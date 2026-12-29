@@ -71,6 +71,9 @@ namespace BetterThanNothing::RenderingApi
 
 		void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance);
 		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance);
+		void DrawIndexedIndirect(VkBuffer buffer, VkDeviceSize offset, uint32_t drawCount, uint32_t stride) const;
+		void DrawIndexedIndirectCount(VkBuffer buffer, VkDeviceSize offset, VkBuffer countBuffer, VkDeviceSize countBufferOffset, uint32_t maxDrawCount, uint32_t stride) const;
+		void FillBuffer(VkBuffer dstBuffer, VkDeviceSize dstOffset, VkDeviceSize size, uint32_t data) const;
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) const;
 
 		void CopyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, uint64_t bufferSize, uint64_t offset);
@@ -83,7 +86,14 @@ namespace BetterThanNothing::RenderingApi
 		// Makes compute-shader writes (e.g. the light cull tile lists) visible to
 		// subsequent fragment-shader reads (e.g. the forward transparent pass).
 		void ComputeToFragmentBarrier() const;
+		// Makes compute-shader writes to indirect draw buffers and count buffers
+		// visible to subsequent indirect draw commands and vertex shaders.
+		void ComputeToIndirectBarrier() const;
+		// Makes transfer writes (e.g. vkCmdFillBuffer clearing indirect counts/stats)
+		// visible to subsequent compute shaders.
+		void TransferToComputeBarrier() const;
 		[[nodiscard]] static VkMemoryBarrier2 MakeComputeMemoryBarrier();
+		[[nodiscard]] static VkMemoryBarrier2 MakeComputeToIndirectMemoryBarrier();
 		void BlitImage(VkImage srcImage, VkImageLayout srcImageLayout, VkImage dstImage, VkImageLayout dstImageLayout, const VkImageBlit* blit, VkFilter filter);
 		void CopyImage(VkImage srcImage, VkImageLayout srcImageLayout, VkImage dstImage, VkImageLayout dstImageLayout, const VkImageCopy& region) const;
 		[[nodiscard]] static VkImageCopy MakeFullImageCopyRegion(VkImageAspectFlags srcAspect, VkImageAspectFlags dstAspect, uint32_t width, uint32_t height);

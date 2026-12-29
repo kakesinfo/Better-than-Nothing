@@ -167,6 +167,19 @@ namespace BetterThanNothing
 		if (m_self->device->CreateImageView(createInfo, &texture->defaultView) != VK_SUCCESS)
 			return false;
 
+		if (texture->mipLevels > 1)
+		{
+			texture->mipViews.resize(texture->mipLevels, VK_NULL_HANDLE);
+			for (uint32_t mip = 0; mip < texture->mipLevels; ++mip)
+			{
+				VkImageViewCreateInfo mipViewInfo = createInfo;
+				mipViewInfo.subresourceRange.baseMipLevel = mip;
+				mipViewInfo.subresourceRange.levelCount = 1;
+				if (m_self->device->CreateImageView(mipViewInfo, &texture->mipViews[mip]) != VK_SUCCESS)
+					return false;
+			}
+		}
+
 		return true;
 	}
 
@@ -406,13 +419,16 @@ namespace BetterThanNothing
 
 		const RenderingApi::Texture* texture = m_self->textures.Get(handle);
 		const VkImageView			 view = texture->defaultView;
+		const std::vector<VkImageView> mipViews = texture->mipViews;
 		const VkImage				 image = texture->value;
 		const VmaAllocation			 allocation = texture->allocation;
 		m_self->textures.Destroy(handle);
 
 		RenderingApi::Device*	 device = m_self->device.get();
 		RenderingApi::Allocator* allocator = m_self->allocator.get();
-		Internal_EnqueueDeletion([device, allocator, view, image, allocation]() {
+		Internal_EnqueueDeletion([device, allocator, view, mipViews, image, allocation]() {
+			for (VkImageView mipView : mipViews)
+				device->DestroyImageView(mipView);
 			device->DestroyImageView(view);
 			allocator->DestroyImage(image, allocation);
 		});

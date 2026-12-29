@@ -24,6 +24,7 @@
 #include <Common/EShaderType.hpp>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <type_traits>
@@ -33,6 +34,17 @@ namespace BetterThanNothing
 {
 	class DrawStreamView;
 	class DrawStreamViewIterator;
+
+	// Layout-identical to VkDrawIndexedIndirectCommand (20 bytes).
+	struct DrawIndexedIndirectCommand
+	{
+		uint32_t indexCount = 0;
+		uint32_t instanceCount = 0;
+		uint32_t firstIndex = 0;
+		int32_t	 vertexOffset = 0;
+		uint32_t firstInstance = 0;
+	};
+	static_assert(sizeof(DrawIndexedIndirectCommand) == 20);
 
 	struct DrawPacket
 	{
@@ -45,6 +57,7 @@ namespace BetterThanNothing
 		Handle									   indexBuffer{};
 		uint32_t								   indexCount = 0;
 		uint32_t								   instanceCount = 1;
+		uint32_t								   indirectCommandIndex = UINT32_MAX;
 		std::array<Handle, MaxDescriptorSets>	   descriptorSets{};
 		uint32_t								   descriptorSetCount = 0;
 		std::array<std::byte, MaxPushConstantSize> pushConstantData{};
@@ -80,6 +93,12 @@ namespace BetterThanNothing
 
 		void						 Reset(std::uint32_t newSize);
 		void						 Draw(const DrawPacket& drawPacket);
+		void						 SetIndirectBuffers(Handle perObjectIndirectBuffer, Handle compactedIndirectBuffer = {}, Handle countBuffer = {});
+		void						 ClearIndirectBuffers();
+		[[nodiscard]] Handle		 GetIndirectBuffer() const { return m_indirectBuffer; }
+		[[nodiscard]] Handle		 GetCompactedIndirectBuffer() const { return m_compactedIndirectBuffer; }
+		[[nodiscard]] Handle		 GetCountBuffer() const { return m_countBuffer; }
+		[[nodiscard]] bool			 IsIndirectEnabled() const { return m_indirectBuffer.IsValid(); }
 		[[nodiscard]] DrawStreamView Build();
 		[[nodiscard]] bool			 Empty() const { return m_packets.empty(); }
 		[[nodiscard]] size_t		 Size() const { return m_packets.size(); }
@@ -87,6 +106,9 @@ namespace BetterThanNothing
 	private:
 		std::vector<DrawPacket>		   m_packets;
 		std::vector<DrawPacketSortKey> m_sortKeys;
+		Handle						   m_indirectBuffer{};
+		Handle						   m_compactedIndirectBuffer{};
+		Handle						   m_countBuffer{};
 	};
 
 	class DrawStreamView
@@ -94,16 +116,24 @@ namespace BetterThanNothing
 	public:
 		using Iterator = DrawStreamViewIterator;
 
-		DrawStreamView(DrawPacket* packets, DrawPacketSortKey* keys, size_t count) : m_packets(packets), m_keys(keys), m_count(count) {}
+		DrawStreamView(DrawPacket* packets, DrawPacketSortKey* keys, size_t count, Handle indirectBuffer = {}, Handle compactedIndirectBuffer = {}, Handle countBuffer = {})
+			: m_packets(packets), m_keys(keys), m_count(count), m_indirectBuffer(indirectBuffer), m_compactedIndirectBuffer(compactedIndirectBuffer), m_countBuffer(countBuffer) {}
 		~DrawStreamView() = default;
 
 		[[nodiscard]] Iterator begin() const;
 		[[nodiscard]] Iterator end() const;
+		[[nodiscard]] Handle   GetIndirectBuffer() const { return m_indirectBuffer; }
+		[[nodiscard]] Handle   GetCompactedIndirectBuffer() const { return m_compactedIndirectBuffer; }
+		[[nodiscard]] Handle   GetCountBuffer() const { return m_countBuffer; }
+		[[nodiscard]] bool	   IsIndirectEnabled() const { return m_indirectBuffer.IsValid(); }
 
 	private:
 		DrawPacket*		   m_packets;
 		DrawPacketSortKey* m_keys;
 		size_t			   m_count;
+		Handle			   m_indirectBuffer{};
+		Handle			   m_compactedIndirectBuffer{};
+		Handle			   m_countBuffer{};
 	};
 
 	class DrawStreamViewIterator

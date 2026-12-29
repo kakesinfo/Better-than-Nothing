@@ -117,6 +117,7 @@ namespace BetterThanNothing::RenderingApi
 		[[nodiscard]] uint32_t				  GetMaxTextureCubeSize() const;
 		[[nodiscard]] bool					  IsRayQuerySupported() const;
 		[[nodiscard]] bool					  IsNullDescriptorSupported() const;
+		[[nodiscard]] bool					  IsDrawIndirectCountSupported() const;
 		[[nodiscard]] uint32_t				  GetMinAccelerationStructureScratchOffsetAlignment() const;
 		[[nodiscard]] bool					  HasAccelerationStructureFunctions() const;
 		[[nodiscard]] VkDeviceAddress		  GetBufferDeviceAddress(VkBuffer buffer) const;
@@ -144,6 +145,7 @@ namespace BetterThanNothing::RenderingApi
 		uint32_t			  m_maxTextureCubeSize = 0;
 		bool				  m_rayQuerySupported = false;
 		bool				  m_nullDescriptorSupported = false;
+		bool				  m_drawIndirectCountSupported = false;
 		uint32_t			  m_minAccelerationStructureScratchOffsetAlignment = 256;
 
 		PFN_vkCreateAccelerationStructureKHR		   m_vkCreateAccelerationStructureKHR = nullptr;

@@ -31,6 +31,8 @@
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/ForwardTransparentPass.hpp"
 #include "Passes/GBufferPass.hpp"
+#include "Passes/GpuCullPass.hpp"
+#include "Passes/HiZPass.hpp"
 #include "Passes/PostProcessPass.hpp"
 #include "Passes/RTShadowPass.hpp"
 #include "Passes/ScreenSpaceShadowPass.hpp"
@@ -63,6 +65,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace BetterThanNothing
 {
@@ -285,7 +288,7 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 21> deferredBindings = {{
+		const std::array<DescriptorBindingDesc, 22> deferredBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -307,6 +310,7 @@ namespace BetterThanNothing
 			{.binding = 18, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 19, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 20, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 21, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("DeferredLighting", deferredBindings);
 
@@ -320,6 +324,46 @@ namespace BetterThanNothing
 
 		const auto lightCullComp = m_resourceManager->LoadShader("Shaders/deferred/light_cull.comp");
 		m_resourceManager->CreateComputePipeline("Deferred::LightCull", lightCullComp, "DeferredLighting");
+
+		// Hi-Z pyramid copy + downsample pipelines (issue #70).
+		const std::array<DescriptorBindingDesc, 2> hiZCopyBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("HiZ::Copy", hiZCopyBindings);
+		m_renderingDevice->CreatePipelineLayout("HiZ::Copy", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("HiZ::Copy");
+			blueprint->AddPushConstant<HiZCopyPushConstants>(EShaderType::Compute);
+		});
+		m_resourceManager->CreateComputePipeline("HiZ::Copy", m_resourceManager->LoadShader("Shaders/hiz/hi_z_copy.comp"), "HiZ::Copy");
+
+		const std::array<DescriptorBindingDesc, 2> hiZDownsampleBindings = {{
+			{.binding = 0, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("HiZ::Downsample", hiZDownsampleBindings);
+		m_renderingDevice->CreatePipelineLayout("HiZ::Downsample", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("HiZ::Downsample");
+			blueprint->AddPushConstant<HiZDownsamplePushConstants>(EShaderType::Compute);
+		});
+		m_resourceManager->CreateComputePipeline("HiZ::Downsample", m_resourceManager->LoadShader("Shaders/hiz/hi_z_downsample.comp"), "HiZ::Downsample");
+
+		// GPU-driven frustum + Hi-Z occlusion culling pipeline (issue #70).
+		const std::array<DescriptorBindingDesc, 8> gpuCullBindings = {{
+			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 4, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 5, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 6, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 7, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("GpuCull", gpuCullBindings);
+		m_renderingDevice->CreatePipelineLayout("GpuCull", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GpuCull");
+		});
+		m_resourceManager->CreateComputePipeline("GpuCull::Cull", m_resourceManager->LoadShader("Shaders/hiz/gpu_cull.comp"), "GpuCull");
 
 		SamplerDescription computeSamplerDesc{};
 		computeSamplerDesc.magFilter = SamplerFilter::Nearest;
@@ -802,6 +846,7 @@ namespace BetterThanNothing
 		CreateGlobalUniformDescriptorSets();
 		CreatePointLightBuffers();
 		CreatePointLightDescriptorSets();
+		CreateGpuCullBuffers();
 		CreateAtmosphereLuts();
 		CreateCloudTextures();
 		{
@@ -809,7 +854,12 @@ namespace BetterThanNothing
 			EnsureRenderTargets(swWidth, swHeight);
 		}
 
+		// Note: ForwardOpaquePass is not in the active pass list — all opaque
+		// geometry renders through GBufferPass. It remains compatible with
+		// ExecuteDrawStream indirect draws if re-enabled.
+		AddPass(std::make_unique<GpuCullPass>());
 		AddPass(std::make_unique<GBufferPass>());
+		AddPass(std::make_unique<HiZPass>());
 		AddPass(std::make_unique<RTShadowPass>());
 		AddPass(std::make_unique<ScreenSpaceShadowPass>());
 		AddPass(std::make_unique<AOPass>());
@@ -867,6 +917,7 @@ namespace BetterThanNothing
 		DestroyAtmosphereLuts();
 		DestroyCloudTextures();
 		DestroyRenderTargets();
+		DestroyGpuCullBuffers();
 
 		for (const Handle& handle : m_globalDescriptorSets)
 		{
@@ -1588,7 +1639,46 @@ namespace BetterThanNothing
 		m_aoDenoised = m_aoDenoiser.output;
 		m_resetShadowHistory = true;
 
+		// Hi-Z pyramid (R32F, conservative max-depth mip chain for GPU occlusion culling).
+		m_hiZWidth = width;
+		m_hiZHeight = height;
+		m_hiZMipLevels = std::min(HiZPass::ComputeMipLevels(width, height), RenderPassContext::kMaxHiZMipSets + 1u);
+		m_hiZValid = false;
+		{
+			TextureCreateInfo hiZDesc{};
+			hiZDesc.width = width;
+			hiZDesc.height = height;
+			hiZDesc.format = TextureFormat::R32_SFLOAT;
+			hiZDesc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
+			hiZDesc.useMsaa = false;
+			hiZDesc.dedicated = true;
+			hiZDesc.mipLevels = static_cast<uint8_t>(m_hiZMipLevels);
+			m_hiZPyramid = m_renderingDevice->CreateTexture(hiZDesc);
+		}
+		if (!m_hiZCopyDescriptorSet.IsValid())
+			m_hiZCopyDescriptorSet = m_renderingDevice->CreateDescriptorSet("HiZ::Copy");
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_hiZCopyDescriptorSet, 0, m_depthTarget, m_computeNearestSampler);
+		m_renderingDevice->UpdateDescriptorStorageImageMip(m_hiZCopyDescriptorSet, 1, m_hiZPyramid, 0);
+
+		const uint32_t downsampleSetCount = m_hiZMipLevels > 1u ? m_hiZMipLevels - 1u : 0u;
+		while (m_hiZDownsampleDescriptorSets.size() < downsampleSetCount)
+			m_hiZDownsampleDescriptorSets.push_back(m_renderingDevice->CreateDescriptorSet("HiZ::Downsample"));
+		for (uint32_t i = 0; i < downsampleSetCount; ++i)
+		{
+			m_renderingDevice->UpdateDescriptorStorageImageMip(m_hiZDownsampleDescriptorSets[i], 0, m_hiZPyramid, i);
+			m_renderingDevice->UpdateDescriptorStorageImageMip(m_hiZDownsampleDescriptorSets[i], 1, m_hiZPyramid, i + 1u);
+		}
+
 		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
+
+		for (uint32_t v = 0; v < 3u; ++v)
+		{
+			for (uint32_t i = 0; i < frameCount && i < m_gpuCullViews[v].descriptorSets.size(); ++i)
+			{
+				if (m_gpuCullViews[v].descriptorSets[i].IsValid())
+					m_renderingDevice->UpdateDescriptorCombinedImage(m_gpuCullViews[v].descriptorSets[i], 6, m_hiZPyramid, m_computeNearestSampler);
+			}
+		}
 
 		// Light tiling: per-tile light lists, rebuilt every frame by the cull pass.
 		m_lightTileCountX = (width + LIGHT_TILE_SIZE_PX - 1) / LIGHT_TILE_SIZE_PX;
@@ -1629,6 +1719,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_multiScatteringLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 21, m_hiZPyramid, m_computeNearestSampler);
 		}
 
 		if (m_waterReflectionDeferredDescriptorSets.size() != frameCount)
@@ -1661,6 +1752,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_multiScatteringLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 21, m_hiZPyramid, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, reflectionTargets.gbufferEmissive, m_computeNearestSampler);
@@ -1699,6 +1791,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_multiScatteringLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 21, m_hiZPyramid, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, refractionTargets.gbufferEmissive, m_computeNearestSampler);
@@ -2075,6 +2168,12 @@ namespace BetterThanNothing
 		m_aoRaw = {};
 		m_aoDenoised = {};
 
+		destroyIfValid(m_hiZPyramid);
+		m_hiZWidth = 0;
+		m_hiZHeight = 0;
+		m_hiZMipLevels = 1;
+		m_hiZValid = false;
+
 		DestroyLightTileBuffers();
 		DestroyBloomTargets();
 		DestroyEditorViewportTarget();
@@ -2230,8 +2329,140 @@ namespace BetterThanNothing
 		const uint32_t viewportWidth = renderWidth;
 		const uint32_t viewportHeight = renderHeight;
 
+		const auto gpuCullStartTime = std::chrono::steady_clock::now();
 		const bool tlasValid = BuildAccelerationStructures(scene, frameIndex);
 		BuildDrawStreams(scene, frameIndex, tlasValid);
+
+		const auto& settings = RenderSettings::Get();
+		const bool	gpuCullActive = settings.enableGPUCulling && m_hiZPyramid.IsValid() &&
+									!m_gpuCullObjectBuffers.empty() && m_gpuCullObjectBuffers[frameIndex].IsValid();
+
+		if (gpuCullActive)
+		{
+			if (m_renderSystem->ConsumeGpuObjectsDirty())
+				std::fill(m_gpuCullObjectBufferDirty.begin(), m_gpuCullObjectBufferDirty.end(), true);
+
+			const auto& gpuObjects = m_renderSystem->GetGpuObjects();
+			const uint32_t objectCount = static_cast<uint32_t>(std::min<size_t>(gpuObjects.size(), MAX_GPU_CULL_OBJECTS));
+
+			// Read back previous frame's stats from this frame slot (fence already waited in BeginFrame).
+			if (m_gpuCullViews[0].statsBuffers.size() > frameIndex && m_gpuCullViews[0].statsBuffers[frameIndex].IsValid())
+			{
+				const auto* stats = static_cast<const GpuCullStats*>(m_renderingDevice->GetBufferData(m_gpuCullViews[0].statsBuffers[frameIndex]));
+				if (stats != nullptr)
+				{
+					uint32_t mismatches = 0u;
+					if (settings.validateGPUCulling && objectCount > 0u &&
+						m_gpuCullViews[0].visibilityBuffers.size() > frameIndex && m_gpuCullViews[0].visibilityBuffers[frameIndex].IsValid())
+					{
+						const auto* vis = static_cast<const uint32_t*>(m_renderingDevice->GetBufferData(m_gpuCullViews[0].visibilityBuffers[frameIndex]));
+						if (vis != nullptr)
+						{
+							mismatches = RenderSystem::CompareCpuVsGpuVisibility(
+								m_renderSystem->GetCpuFrustumVisible(),
+								std::span<const uint32_t>(vis, objectCount),
+								settings.enableHiZOcclusion && m_hiZValid
+							);
+						}
+					}
+					Metrics::SetGpuCullStats(stats->totalSubmitted, stats->frustumCulled, stats->occlusionCulled, stats->visibleCount, m_lastGpuCullCpuTimeMs, mismatches);
+				}
+			}
+
+			if (objectCount > 0u && m_gpuCullObjectBufferDirty[frameIndex])
+			{
+				const size_t uploadBytes = static_cast<size_t>(objectCount) * sizeof(GpuCullObjectData);
+				m_renderingDevice->CopyDataToBuffer(m_gpuCullObjectBuffers[frameIndex], gpuObjects.data(), uploadBytes);
+				m_renderingDevice->FlushBuffer(m_gpuCullObjectBuffers[frameIndex], 0, uploadBytes);
+				m_gpuCullObjectBufferDirty[frameIndex] = false;
+			}
+
+			// Detect camera cut for temporal Hi-Z safety.
+			const GlobalUniformData* currentGlobal = GetGlobalUniformBuffer(frameIndex);
+			const bool cameraCut = !m_hasGpuCullPrevCamera ||
+								   HiZPass::IsCameraCut(m_gpuCullPrevMainPos, m_denoiserCameraPosition, m_gpuCullPrevMainView, currentGlobal->view);
+			const bool allowHiZ = settings.enableHiZOcclusion && m_hiZValid && !m_resetShadowHistory && (!cameraCut || settings.freezeCulling);
+
+			if (settings.freezeCulling && !m_gpuCullFrozen)
+			{
+				m_gpuCullFrozen = true;
+				m_frozenViewProj = currentGlobal->viewProj;
+				m_frozenPrevViewProj = currentGlobal->prevUnjitteredViewProj;
+			}
+			else if (!settings.freezeCulling)
+			{
+				m_gpuCullFrozen = false;
+			}
+
+			const Matrix4& mainCullVP = m_gpuCullFrozen ? m_frozenViewProj : currentGlobal->viewProj;
+			const Matrix4& mainPrevVP = m_gpuCullFrozen ? m_frozenPrevViewProj : currentGlobal->prevUnjitteredViewProj;
+
+			uint32_t mainFlags = GpuCullFlags::EnableFrustum;
+			if (allowHiZ)
+				mainFlags |= GpuCullFlags::EnableHiZ;
+			if (settings.debugShowCulled)
+				mainFlags |= GpuCullFlags::InvertForDebugCulled;
+			if (settings.validateGPUCulling)
+				mainFlags |= GpuCullFlags::RecordVisibilityMask;
+
+			auto writeCullUbo = [&](const uint32_t viewIdx, const Matrix4& vp, const Matrix4& prevVp, const uint32_t viewBit, const uint32_t flags) {
+				if (m_gpuCullViews[viewIdx].uniformBuffers.size() <= frameIndex || !m_gpuCullViews[viewIdx].uniformBuffers[frameIndex].IsValid())
+					return;
+				auto* ubo = static_cast<GpuCullUniformData*>(m_renderingDevice->GetBufferData(m_gpuCullViews[viewIdx].uniformBuffers[frameIndex]));
+				ubo->viewProj = vp;
+				ubo->prevViewProj = prevVp;
+				ubo->objectCount = objectCount;
+				ubo->viewBit = viewBit;
+				ubo->hiZWidth = std::max(1u, m_hiZWidth);
+				ubo->hiZHeight = std::max(1u, m_hiZHeight);
+				ubo->hiZMipLevels = std::max(1u, m_hiZMipLevels);
+				ubo->flags = flags;
+				ubo->depthBias = settings.hiZDepthBias;
+				ubo->nearPlane = 0.1f;
+				m_renderingDevice->FlushBuffer(m_gpuCullViews[viewIdx].uniformBuffers[frameIndex], 0, sizeof(GpuCullUniformData));
+			};
+
+			writeCullUbo(0u, mainCullVP, mainPrevVP, GpuCullViewBits::Main, mainFlags);
+			if (m_waterReflectionEnabled)
+				writeCullUbo(1u, m_waterReflectionViewProj, m_waterReflectionViewProj, GpuCullViewBits::WaterReflection, GpuCullFlags::EnableFrustum);
+			if (m_waterRefractionEnabled)
+				writeCullUbo(2u, mainCullVP, mainPrevVP, GpuCullViewBits::WaterRefraction, mainFlags & ~GpuCullFlags::EnableHiZ);
+
+			// Attach per-object indirect buffers to opaque draw streams.
+			if (auto* opaqueStream = m_renderSystem->GetOpaqueStream())
+				opaqueStream->SetIndirectBuffers(m_gpuCullViews[0].perObjectIndirectBuffers[frameIndex], m_gpuCullViews[0].compactedIndirectBuffers[frameIndex], m_gpuCullViews[0].countBuffers[frameIndex]);
+			if (m_waterReflectionEnabled)
+			{
+				if (auto* reflStream = m_renderSystem->GetWaterReflectionStream())
+					reflStream->SetIndirectBuffers(m_gpuCullViews[1].perObjectIndirectBuffers[frameIndex], m_gpuCullViews[1].compactedIndirectBuffers[frameIndex], m_gpuCullViews[1].countBuffers[frameIndex]);
+			}
+			if (m_waterRefractionEnabled)
+			{
+				if (auto* refrStream = m_renderSystem->GetWaterRefractionStream())
+					refrStream->SetIndirectBuffers(m_gpuCullViews[2].perObjectIndirectBuffers[frameIndex], m_gpuCullViews[2].compactedIndirectBuffers[frameIndex], m_gpuCullViews[2].countBuffers[frameIndex]);
+			}
+
+			// Propagate flat-color culled debug flag & Hi-Z debug mip to global uniforms.
+			auto* mutableGlobal = GetGlobalUniformBuffer(frameIndex);
+			if (settings.debugShowCulled)
+				mutableGlobal->flags |= GlobalRenderFlags::DebugCulledFlatColor;
+			else
+				mutableGlobal->flags &= ~GlobalRenderFlags::DebugCulledFlatColor;
+			mutableGlobal->hiZDebugMip = static_cast<uint32_t>(std::clamp(settings.hiZDebugMip, 0, static_cast<int>(std::max(1u, m_hiZMipLevels) - 1u)));
+
+			m_gpuCullPrevMainView = currentGlobal->view;
+			m_gpuCullPrevMainPos = m_denoiserCameraPosition;
+			m_hasGpuCullPrevCamera = true;
+			m_lastGpuCullCpuTimeMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - gpuCullStartTime).count();
+		}
+		else
+		{
+			auto* mutableGlobal = GetGlobalUniformBuffer(frameIndex);
+			mutableGlobal->flags &= ~GlobalRenderFlags::DebugCulledFlatColor;
+			mutableGlobal->hiZDebugMip = static_cast<uint32_t>(std::clamp(settings.hiZDebugMip, 0, static_cast<int>(std::max(1u, m_hiZMipLevels) - 1u)));
+			m_hasGpuCullPrevCamera = false;
+			m_gpuCullFrozen = false;
+		}
 
 		RenderPassContext ctx{};
 		ctx.renderingDevice = m_renderingDevice;
@@ -2369,8 +2600,34 @@ namespace BetterThanNothing
 		ctx.waterStream = m_renderSystem->GetWaterStream();
 		ctx.waterUnderwaterStream = m_renderSystem->GetUnderwaterStream();
 
+		ctx.hiZPyramid = m_hiZPyramid;
+		ctx.hiZCopyDescriptorSet = m_hiZCopyDescriptorSet;
+		ctx.hiZDownsampleDescriptorSetCount = static_cast<uint32_t>(std::min<size_t>(m_hiZDownsampleDescriptorSets.size(), RenderPassContext::kMaxHiZMipSets));
+		for (uint32_t i = 0u; i < ctx.hiZDownsampleDescriptorSetCount; ++i)
+			ctx.hiZDownsampleDescriptorSets[i] = m_hiZDownsampleDescriptorSets[i];
+		ctx.hiZWidth = m_hiZWidth;
+		ctx.hiZHeight = m_hiZHeight;
+		ctx.hiZMipLevels = m_hiZMipLevels;
+		ctx.gpuCullEnabled = gpuCullActive;
+		ctx.freezeCulling = settings.freezeCulling;
+		ctx.gpuCullObjectCount = gpuCullActive ? static_cast<uint32_t>(std::min<size_t>(m_renderSystem->GetGpuObjects().size(), MAX_GPU_CULL_OBJECTS)) : 0u;
+		if (gpuCullActive)
+		{
+			const std::array<bool, 3> viewEnabled = {true, m_waterReflectionEnabled, m_waterRefractionEnabled};
+			for (uint32_t v = 0u; v < 3u; ++v)
+			{
+				ctx.gpuCullViews[v].descriptorSet = m_gpuCullViews[v].descriptorSets[frameIndex];
+				ctx.gpuCullViews[v].countBuffer = m_gpuCullViews[v].countBuffers[frameIndex];
+				ctx.gpuCullViews[v].statsBuffer = m_gpuCullViews[v].statsBuffers[frameIndex];
+				ctx.gpuCullViews[v].enabled = viewEnabled[v];
+			}
+		}
+
 		for (const auto& pass : m_passes)
 			pass->Execute(ctx);
+
+		if (m_hiZPyramid.IsValid() && !settings.freezeCulling)
+			m_hiZValid = true;
 
 		m_waterFoamTargetsNeedClear = ctx.waterFoamTargetsNeedClear;
 		if (ctx.waterFoamWritten)
@@ -2999,5 +3256,121 @@ namespace BetterThanNothing
 		}
 
 		Logger::Log<SUCCESS>("Point light descriptor sets: ok (count: {})", m_pointLightDescriptorSets.size());
+	}
+
+	void Renderer::CreateGpuCullBuffers()
+	{
+		DestroyGpuCullBuffers();
+
+		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
+		const size_t   objectBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(GpuCullObjectData);
+		const size_t   indirectBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(DrawIndexedIndirectCommand);
+		const size_t   visBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(uint32_t);
+
+		m_gpuCullObjectBuffers.resize(frameCount);
+		m_gpuCullObjectBufferDirty.assign(frameCount, true);
+		for (uint32_t i = 0; i < frameCount; ++i)
+			m_gpuCullObjectBuffers[i] = m_renderingDevice->CreateStorageBuffer(objectBufSize);
+
+		for (uint32_t v = 0; v < 3u; ++v)
+		{
+			auto& vb = m_gpuCullViews[v];
+			vb.uniformBuffers.resize(frameCount);
+			vb.perObjectIndirectBuffers.resize(frameCount);
+			vb.compactedIndirectBuffers.resize(frameCount);
+			vb.countBuffers.resize(frameCount);
+			vb.statsBuffers.resize(frameCount);
+			vb.visibilityBuffers.resize(frameCount);
+			vb.descriptorSets.resize(frameCount);
+
+			for (uint32_t i = 0; i < frameCount; ++i)
+			{
+				vb.uniformBuffers[i] = m_renderingDevice->CreateUniformBuffer(sizeof(GpuCullUniformData));
+				vb.perObjectIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(indirectBufSize);
+				vb.compactedIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(indirectBufSize);
+				vb.countBuffers[i] = m_renderingDevice->CreateIndirectBuffer(sizeof(uint32_t));
+				vb.statsBuffers[i] = m_renderingDevice->CreateReadbackBuffer(sizeof(GpuCullStats));
+				vb.visibilityBuffers[i] = m_renderingDevice->CreateReadbackBuffer(visBufSize);
+
+				// Zero-initialize readback stats so frame 0 reads clean zeroes.
+				if (void* ptr = m_renderingDevice->GetBufferData(vb.statsBuffers[i]))
+					std::memset(ptr, 0, sizeof(GpuCullStats));
+
+				vb.descriptorSets[i] = m_renderingDevice->CreateDescriptorSet("GpuCull");
+				m_renderingDevice->UpdateDescriptorUniformBuffer(vb.descriptorSets[i], 0, vb.uniformBuffers[i], sizeof(GpuCullUniformData));
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 1, m_gpuCullObjectBuffers[i], objectBufSize);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 2, vb.perObjectIndirectBuffers[i], indirectBufSize);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 3, vb.compactedIndirectBuffers[i], indirectBufSize);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 4, vb.countBuffers[i], sizeof(uint32_t));
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 5, vb.statsBuffers[i], sizeof(GpuCullStats));
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 7, vb.visibilityBuffers[i], visBufSize);
+			}
+		}
+
+		Logger::Log<SUCCESS>("GPU cull buffers: ok (frames: {}, max objects: {})", frameCount, MAX_GPU_CULL_OBJECTS);
+	}
+
+	void Renderer::DestroyGpuCullBuffers()
+	{
+		if (m_hiZCopyDescriptorSet.IsValid())
+		{
+			m_renderingDevice->DestroyDescriptorSet(m_hiZCopyDescriptorSet);
+			m_hiZCopyDescriptorSet = {};
+		}
+		for (Handle& handle : m_hiZDownsampleDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		m_hiZDownsampleDescriptorSets.clear();
+
+		for (uint32_t v = 0; v < 3u; ++v)
+		{
+			auto& vb = m_gpuCullViews[v];
+			for (Handle& h : vb.descriptorSets)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyDescriptorSet(h);
+			}
+			for (Handle& h : vb.uniformBuffers)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyBuffer(h);
+			}
+			for (Handle& h : vb.perObjectIndirectBuffers)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyBuffer(h);
+			}
+			for (Handle& h : vb.compactedIndirectBuffers)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyBuffer(h);
+			}
+			for (Handle& h : vb.countBuffers)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyBuffer(h);
+			}
+			for (Handle& h : vb.statsBuffers)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyBuffer(h);
+			}
+			for (Handle& h : vb.visibilityBuffers)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyBuffer(h);
+			}
+			vb = {};
+		}
+
+		for (Handle& h : m_gpuCullObjectBuffers)
+		{
+			if (h.IsValid())
+				m_renderingDevice->DestroyBuffer(h);
+		}
+		m_gpuCullObjectBuffers.clear();
+		m_gpuCullObjectBufferDirty.clear();
 	}
 }

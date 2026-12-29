@@ -200,6 +200,9 @@ namespace BetterThanNothing
 		});
 
 		m_self->textures.ForEachActive([&](const uint32_t idx, RenderingApi::Texture& texture) {
+			for (VkImageView mipView : texture.mipViews)
+				m_self->device->DestroyImageView(mipView);
+			texture.mipViews.clear();
 			m_self->device->DestroyImageView(texture.defaultView);
 			m_self->allocator->DestroyImage(texture.value, texture.allocation);
 			m_self->textures.Destroy(idx);
@@ -608,6 +611,7 @@ namespace BetterThanNothing
 	void RenderingDevice::ExecuteDrawStream(const DrawStreamView& drawStream)
 	{
 		const auto cmd = m_self->commandBuffers[m_currentFrameIndex].get();
+		const RenderingApi::Buffer* indirectBuf = drawStream.GetIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetIndirectBuffer()) : nullptr;
 
 		Handle												  lastPipeline{};
 		std::string											  lastLayoutName;
@@ -664,7 +668,15 @@ namespace BetterThanNothing
 				lastIndexBuffer = packet.indexBuffer;
 			}
 
-			cmd->DrawIndexed(packet.indexCount, packet.instanceCount, 0, 0, 0);
+			if (indirectBuf != nullptr && packet.indirectCommandIndex != UINT32_MAX)
+			{
+				const VkDeviceSize offset = static_cast<VkDeviceSize>(packet.indirectCommandIndex) * sizeof(VkDrawIndexedIndirectCommand);
+				cmd->DrawIndexedIndirect(indirectBuf->value, offset, 1, sizeof(VkDrawIndexedIndirectCommand));
+			}
+			else
+			{
+				cmd->DrawIndexed(packet.indexCount, packet.instanceCount, 0, 0, 0);
+			}
 		}
 	}
 
@@ -712,6 +724,35 @@ namespace BetterThanNothing
 	void RenderingDevice::ComputeBarrier()
 	{
 		m_self->commandBuffers[m_currentFrameIndex]->ComputeBarrier();
+	}
+
+	void RenderingDevice::DrawIndexedIndirect(const Handle& indirectBuffer, const uint64_t offset, const uint32_t drawCount, const uint32_t stride)
+	{
+		const auto* buffer = GetBuffer(indirectBuffer);
+		m_self->commandBuffers[m_currentFrameIndex]->DrawIndexedIndirect(buffer->value, offset, drawCount, stride);
+	}
+
+	void RenderingDevice::DrawIndexedIndirectCount(const Handle& indirectBuffer, const uint64_t offset, const Handle& countBuffer, const uint64_t countOffset, const uint32_t maxDrawCount, const uint32_t stride)
+	{
+		const auto* buffer = GetBuffer(indirectBuffer);
+		const auto* countBuf = GetBuffer(countBuffer);
+		m_self->commandBuffers[m_currentFrameIndex]->DrawIndexedIndirectCount(buffer->value, offset, countBuf->value, countOffset, maxDrawCount, stride);
+	}
+
+	void RenderingDevice::FillBuffer(const Handle& dstBuffer, const uint64_t offset, const uint64_t size, const uint32_t value)
+	{
+		const auto* buffer = GetBuffer(dstBuffer);
+		m_self->commandBuffers[m_currentFrameIndex]->FillBuffer(buffer->value, offset, size, value);
+	}
+
+	void RenderingDevice::ComputeToIndirectBarrier()
+	{
+		m_self->commandBuffers[m_currentFrameIndex]->ComputeToIndirectBarrier();
+	}
+
+	void RenderingDevice::TransferToComputeBarrier()
+	{
+		m_self->commandBuffers[m_currentFrameIndex]->TransferToComputeBarrier();
 	}
 
 	void RenderingDevice::ComputeToFragmentBarrier()
@@ -764,6 +805,11 @@ namespace BetterThanNothing
 	bool RenderingDevice::IsRayQuerySupported() const
 	{
 		return m_self->device->IsRayQuerySupported();
+	}
+
+	bool RenderingDevice::IsDrawIndirectCountSupported() const
+	{
+		return m_self->device->IsDrawIndirectCountSupported();
 	}
 
 	RenderingApi::CommandBuffer* RenderingDevice::GetCurrentCommandBuffer() const

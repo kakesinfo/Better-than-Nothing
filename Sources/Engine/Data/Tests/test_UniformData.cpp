@@ -1,5 +1,6 @@
 #include <Data/Graphics/DynamicUniformData.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
+#include <Data/Graphics/GpuCullData.hpp>
 #include <gtest/gtest.h>
 
 using namespace BetterThanNothing;
@@ -10,7 +11,11 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(DynamicUniformData, model) == 0);
 	static_assert(offsetof(DynamicUniformData, prevModel) == 64);
 
-	static_assert(sizeof(GlobalUniformData) == 672);
+	static_assert(sizeof(GlobalUniformData) == 688);
+	static_assert(offsetof(GlobalUniformData, hiZDebugMip) == 672);
+	static_assert(offsetof(GlobalUniformData, _gpuCullPad0) == 676);
+	static_assert(offsetof(GlobalUniformData, _gpuCullPad1) == 680);
+	static_assert(offsetof(GlobalUniformData, _gpuCullPad2) == 684);
 	static_assert(offsetof(GlobalUniformData, viewProj) == 128);
 	static_assert(offsetof(GlobalUniformData, invViewProj) == 192);
 	static_assert(offsetof(GlobalUniformData, unjitteredViewProj) == 256);
@@ -50,6 +55,34 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(GlobalUniformData, cloudMultiScatterC) == 660);
 	static_assert(offsetof(GlobalUniformData, cloudShadowTapNearM) == 664);
 	static_assert(offsetof(GlobalUniformData, cloudShadowTapFarM) == 668);
+
+	SUCCEED();
+}
+
+TEST(UniformDataTest, GpuCullDataMatchesStd430AndStd140Layout)
+{
+	static_assert(sizeof(GpuCullObjectData) == 112);
+	static_assert(offsetof(GpuCullObjectData, worldMatrix) == 0);
+	static_assert(offsetof(GpuCullObjectData, boundsMin) == 64);
+	static_assert(offsetof(GpuCullObjectData, boundsMax) == 80);
+	static_assert(offsetof(GpuCullObjectData, objectId) == 96);
+	static_assert(offsetof(GpuCullObjectData, indexCount) == 100);
+	static_assert(offsetof(GpuCullObjectData, viewMask) == 104);
+	static_assert(offsetof(GpuCullObjectData, _pad) == 108);
+
+	static_assert(sizeof(GpuCullUniformData) == 160);
+	static_assert(offsetof(GpuCullUniformData, viewProj) == 0);
+	static_assert(offsetof(GpuCullUniformData, prevViewProj) == 64);
+	static_assert(offsetof(GpuCullUniformData, objectCount) == 128);
+	static_assert(offsetof(GpuCullUniformData, viewBit) == 132);
+	static_assert(offsetof(GpuCullUniformData, hiZWidth) == 136);
+	static_assert(offsetof(GpuCullUniformData, hiZHeight) == 140);
+	static_assert(offsetof(GpuCullUniformData, hiZMipLevels) == 144);
+	static_assert(offsetof(GpuCullUniformData, flags) == 148);
+	static_assert(offsetof(GpuCullUniformData, depthBias) == 152);
+	static_assert(offsetof(GpuCullUniformData, nearPlane) == 156);
+
+	static_assert(sizeof(GpuCullStats) == 16);
 
 	SUCCEED();
 }

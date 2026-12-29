@@ -1,0 +1,226 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+const uint FLAG_ENABLE_FRUSTUM       = 1u << 0;
+const uint FLAG_ENABLE_HIZ           = 1u << 1;
+const uint FLAG_INVERT_FOR_DEBUG     = 1u << 2;
+const uint FLAG_RECORD_VISIBILITY    = 1u << 3;
+
+struct GpuCullObjectData {
+    mat4 worldMatrix;
+    vec4 boundsMin;
+    vec4 boundsMax;
+    uint objectId;
+    uint indexCount;
+    uint viewMask;
+    uint _pad;
+};
+
+struct DrawIndexedIndirectCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+layout(set = 0, binding = 0) uniform GpuCullUniforms {
+    mat4 viewProj;
+    mat4 prevViewProj;
+    uint objectCount;
+    uint viewBit;
+    uint hiZWidth;
+    uint hiZHeight;
+    uint hiZMipLevels;
+    uint flags;
+    float depthBias;
+    float nearPlane;
+} ubo;
+
+layout(std430, set = 0, binding = 1) readonly buffer ObjectBuffer {
+    GpuCullObjectData objects[];
+} objectBuf;
+
+layout(std430, set = 0, binding = 2) writeonly buffer PerObjectIndirectBuffer {
+    DrawIndexedIndirectCommand cmds[];
+} perObjectCmds;
+
+layout(std430, set = 0, binding = 3) writeonly buffer CompactedIndirectBuffer {
+    DrawIndexedIndirectCommand cmds[];
+} compactedCmds;
+
+layout(std430, set = 0, binding = 4) buffer DrawCountBuffer {
+    uint drawCount;
+} countBuf;
+
+layout(std430, set = 0, binding = 5) buffer StatsBuffer {
+    uint totalSubmitted;
+    uint frustumCulled;
+    uint occlusionCulled;
+    uint visibleCount;
+} statsBuf;
+
+layout(set = 0, binding = 6) uniform sampler2D hiZPyramid;
+
+layout(std430, set = 0, binding = 7) writeonly buffer VisibilityBuffer {
+    uint visible[];
+} visibilityBuf;
+
+void EmitDebugCulled(uint idx, uint indexCount)
+{
+    DrawIndexedIndirectCommand cmd;
+    cmd.indexCount = indexCount;
+    cmd.instanceCount = 1u;
+    cmd.firstIndex = 0u;
+    cmd.vertexOffset = 0;
+    cmd.firstInstance = idx;
+    perObjectCmds.cmds[idx] = cmd;
+
+    uint dst = atomicAdd(countBuf.drawCount, 1u);
+    compactedCmds.cmds[dst] = cmd;
+}
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= ubo.objectCount)
+        return;
+
+    GpuCullObjectData obj = objectBuf.objects[idx];
+
+    DrawIndexedIndirectCommand culledCmd;
+    culledCmd.indexCount = obj.indexCount;
+    culledCmd.instanceCount = 0u;
+    culledCmd.firstIndex = 0u;
+    culledCmd.vertexOffset = 0;
+    culledCmd.firstInstance = idx;
+    perObjectCmds.cmds[idx] = culledCmd;
+
+    if ((obj.viewMask & ubo.viewBit) == 0u)
+    {
+        if ((ubo.flags & FLAG_RECORD_VISIBILITY) != 0u)
+            visibilityBuf.visible[idx] = 0u;
+        return;
+    }
+
+    atomicAdd(statsBuf.totalSubmitted, 1u);
+
+    vec3 bMin = obj.boundsMin.xyz;
+    vec3 bMax = obj.boundsMax.xyz;
+    vec4 worldCorners[8];
+    worldCorners[0] = obj.worldMatrix * vec4(bMin.x, bMin.y, bMin.z, 1.0);
+    worldCorners[1] = obj.worldMatrix * vec4(bMax.x, bMin.y, bMin.z, 1.0);
+    worldCorners[2] = obj.worldMatrix * vec4(bMin.x, bMax.y, bMin.z, 1.0);
+    worldCorners[3] = obj.worldMatrix * vec4(bMax.x, bMax.y, bMin.z, 1.0);
+    worldCorners[4] = obj.worldMatrix * vec4(bMin.x, bMin.y, bMax.z, 1.0);
+    worldCorners[5] = obj.worldMatrix * vec4(bMax.x, bMin.y, bMax.z, 1.0);
+    worldCorners[6] = obj.worldMatrix * vec4(bMin.x, bMax.y, bMax.z, 1.0);
+    worldCorners[7] = obj.worldMatrix * vec4(bMax.x, bMax.y, bMax.z, 1.0);
+
+    bool invertForDebug = (ubo.flags & FLAG_INVERT_FOR_DEBUG) != 0u;
+    bool recordVis = (ubo.flags & FLAG_RECORD_VISIBILITY) != 0u;
+
+    // 1. Frustum culling in clip space (Vulkan z in [0, w]).
+    // Exact 6-plane outcode test: reject only if all 8 corners fail the same plane.
+    if ((ubo.flags & FLAG_ENABLE_FRUSTUM) != 0u)
+    {
+        uint outLeft = 0u;
+        uint outRight = 0u;
+        uint outBottom = 0u;
+        uint outTop = 0u;
+        uint outNear = 0u;
+        uint outFar = 0u;
+
+        for (int i = 0; i < 8; ++i)
+        {
+            vec4 clip = ubo.viewProj * worldCorners[i];
+            if (clip.x < -clip.w) outLeft++;
+            if (clip.x >  clip.w) outRight++;
+            if (clip.y < -clip.w) outBottom++;
+            if (clip.y >  clip.w) outTop++;
+            if (clip.z <  0.0)    outNear++;
+            if (clip.z >  clip.w) outFar++;
+        }
+
+        if (outLeft == 8u || outRight == 8u || outBottom == 8u || outTop == 8u || outNear == 8u || outFar == 8u)
+        {
+            atomicAdd(statsBuf.frustumCulled, 1u);
+            if (recordVis)
+                visibilityBuf.visible[idx] = 0u;
+            if (invertForDebug)
+                EmitDebugCulled(idx, obj.indexCount);
+            return;
+        }
+    }
+
+    // 2. Hi-Z occlusion culling (reprojected against previous frame's depth pyramid).
+    if ((ubo.flags & FLAG_ENABLE_HIZ) != 0u)
+    {
+        bool behindNear = false;
+        vec2 rawMinUV = vec2( 1e30);
+        vec2 rawMaxUV = vec2(-1e30);
+        float minDepth = 1.0;
+
+        for (int i = 0; i < 8; ++i)
+        {
+            vec4 prevClip = ubo.prevViewProj * worldCorners[i];
+            if (prevClip.w <= 0.0001 || prevClip.z <= 0.0)
+            {
+                behindNear = true;
+                break;
+            }
+            vec3 ndc = prevClip.xyz / prevClip.w;
+            vec2 uv = ndc.xy * 0.5 + 0.5;
+            rawMinUV = min(rawMinUV, uv);
+            rawMaxUV = max(rawMaxUV, uv);
+            minDepth = min(minDepth, ndc.z);
+        }
+
+        bool outsidePrevScreen = (rawMaxUV.x <= 0.0 || rawMinUV.x >= 1.0 || rawMaxUV.y <= 0.0 || rawMinUV.y >= 1.0);
+        if (!behindNear && !outsidePrevScreen)
+        {
+            vec2 minUV = clamp(rawMinUV, vec2(0.0), vec2(1.0));
+            vec2 maxUV = clamp(rawMaxUV, vec2(0.0), vec2(1.0));
+            vec2 rectPx = (maxUV - minUV) * vec2(float(ubo.hiZWidth), float(ubo.hiZHeight));
+            float maxDim = max(rectPx.x, rectPx.y);
+            float maxMip = float(max(ubo.hiZMipLevels, 1u) - 1u);
+            float mip = clamp(ceil(log2(max(maxDim, 1.0))), 0.0, maxMip);
+
+            float d00 = textureLod(hiZPyramid, vec2(minUV.x, minUV.y), mip).r;
+            float d10 = textureLod(hiZPyramid, vec2(maxUV.x, minUV.y), mip).r;
+            float d01 = textureLod(hiZPyramid, vec2(minUV.x, maxUV.y), mip).r;
+            float d11 = textureLod(hiZPyramid, vec2(maxUV.x, maxUV.y), mip).r;
+            float hiZMaxDepth = max(max(d00, d10), max(d01, d11));
+
+            if (minDepth > hiZMaxDepth + ubo.depthBias)
+            {
+                atomicAdd(statsBuf.occlusionCulled, 1u);
+                if (recordVis)
+                    visibilityBuf.visible[idx] = 0u;
+                if (invertForDebug)
+                    EmitDebugCulled(idx, obj.indexCount);
+                return;
+            }
+        }
+    }
+
+    // 3. Visible object.
+    atomicAdd(statsBuf.visibleCount, 1u);
+    if (recordVis)
+        visibilityBuf.visible[idx] = 1u;
+
+    if (!invertForDebug)
+    {
+        DrawIndexedIndirectCommand visCmd;
+        visCmd.indexCount = obj.indexCount;
+        visCmd.instanceCount = 1u;
+        visCmd.firstIndex = 0u;
+        visCmd.vertexOffset = 0;
+        visCmd.firstInstance = idx;
+        perObjectCmds.cmds[idx] = visCmd;
+
+        uint dst = atomicAdd(countBuf.drawCount, 1u);
+        compactedCmds.cmds[dst] = visCmd;
+    }
+}

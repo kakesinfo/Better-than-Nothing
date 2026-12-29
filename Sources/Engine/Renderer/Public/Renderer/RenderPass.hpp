@@ -22,6 +22,7 @@
 #include <Math/Vector3.hpp>
 #include <RenderingDevice/DrawStream.hpp>
 #include <RenderingDevice/Handle.hpp>
+#include <array>
 #include <cstdint>
 #include <string_view>
 
@@ -78,6 +79,14 @@ namespace BetterThanNothing
 			return color.IsValid() && depth.IsValid() && gbufferAlbedo.IsValid() && gbufferNormal.IsValid() && gbufferMaterial.IsValid() &&
 				   gbufferMotion.IsValid() && gbufferEmissive.IsValid() && width > 0 && height > 0;
 		}
+	};
+
+	struct GpuCullViewHandles
+	{
+		Handle descriptorSet{};
+		Handle countBuffer{};
+		Handle statsBuffer{};
+		bool   enabled = false;
 	};
 
 	struct RenderPassContext
@@ -215,6 +224,20 @@ namespace BetterThanNothing
 		DrawStream* transparentBeforeWaterStream = nullptr;
 		DrawStream* waterStream = nullptr;
 		DrawStream* waterUnderwaterStream = nullptr;
+
+		// GPU-driven culling & Hi-Z pyramid (issue #70).
+		static constexpr uint32_t		   kMaxHiZMipSets = 16;
+		Handle							   hiZPyramid{};
+		Handle							   hiZCopyDescriptorSet{};
+		std::array<Handle, kMaxHiZMipSets> hiZDownsampleDescriptorSets{};
+		uint32_t						   hiZDownsampleDescriptorSetCount = 0;
+		uint32_t						   hiZWidth = 0;
+		uint32_t						   hiZHeight = 0;
+		uint32_t						   hiZMipLevels = 1;
+		bool							   gpuCullEnabled = false;
+		bool							   freezeCulling = false;
+		uint32_t						   gpuCullObjectCount = 0;
+		std::array<GpuCullViewHandles, 3>  gpuCullViews{}; // 0 = main, 1 = water reflection, 2 = water refraction
 	};
 
 	[[nodiscard]] inline bool ShouldExecuteWaterOffscreenView(const bool enabled, const DrawStream* mainWaterStream, const DrawStream* offscreenStream) noexcept

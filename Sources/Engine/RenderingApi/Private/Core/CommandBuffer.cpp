@@ -144,6 +144,21 @@ namespace BetterThanNothing::RenderingApi
 		vkCmdDrawIndexed(m_commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 	}
 
+	void CommandBuffer::DrawIndexedIndirect(VkBuffer buffer, const VkDeviceSize offset, const uint32_t drawCount, const uint32_t stride) const
+	{
+		vkCmdDrawIndexedIndirect(m_commandBuffer, buffer, offset, drawCount, stride);
+	}
+
+	void CommandBuffer::DrawIndexedIndirectCount(VkBuffer buffer, const VkDeviceSize offset, VkBuffer countBuffer, const VkDeviceSize countBufferOffset, const uint32_t maxDrawCount, const uint32_t stride) const
+	{
+		vkCmdDrawIndexedIndirectCount(m_commandBuffer, buffer, offset, countBuffer, countBufferOffset, maxDrawCount, stride);
+	}
+
+	void CommandBuffer::FillBuffer(VkBuffer dstBuffer, const VkDeviceSize dstOffset, const VkDeviceSize size, const uint32_t data) const
+	{
+		vkCmdFillBuffer(m_commandBuffer, dstBuffer, dstOffset, size, data);
+	}
+
 	void CommandBuffer::Dispatch(const uint32_t groupX, const uint32_t groupY, const uint32_t groupZ) const
 	{
 		vkCmdDispatch(m_commandBuffer, groupX, groupY, groupZ);
@@ -311,6 +326,46 @@ namespace BetterThanNothing::RenderingApi
 		barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
 		barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 		barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+
+		VkDependencyInfo depInfo{};
+		depInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		depInfo.memoryBarrierCount = 1;
+		depInfo.pMemoryBarriers = &barrier;
+
+		PipelineBarrier2(depInfo);
+	}
+
+	VkMemoryBarrier2 CommandBuffer::MakeComputeToIndirectMemoryBarrier()
+	{
+		VkMemoryBarrier2 barrier{};
+		barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+		barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+		barrier.dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		barrier.dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT;
+		return barrier;
+	}
+
+	void CommandBuffer::ComputeToIndirectBarrier() const
+	{
+		const VkMemoryBarrier2 barrier = MakeComputeToIndirectMemoryBarrier();
+
+		VkDependencyInfo depInfo{};
+		depInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		depInfo.memoryBarrierCount = 1;
+		depInfo.pMemoryBarriers = &barrier;
+
+		PipelineBarrier2(depInfo);
+	}
+
+	void CommandBuffer::TransferToComputeBarrier() const
+	{
+		VkMemoryBarrier2 barrier{};
+		barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+		barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+		barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+		barrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
 
 		VkDependencyInfo depInfo{};
 		depInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;

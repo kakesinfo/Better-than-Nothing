@@ -152,6 +152,8 @@ namespace BetterThanNothing
 		Handle				  CreateBuffer(const BufferDescription& desc);
 		Handle				  CreateUniformBuffer(size_t size);
 		Handle				  CreateStorageBuffer(size_t size);
+		Handle				  CreateIndirectBuffer(size_t size);
+		Handle				  CreateReadbackBuffer(size_t size);
 		Handle				  CreateVertexBuffer(const void* data, size_t size);
 		Handle				  CreateIndexBuffer(const void* data, size_t size);
 		bool				  StageDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size);
@@ -191,7 +193,9 @@ namespace BetterThanNothing
 		[[nodiscard]] Handle		 CreateMaterialDescriptorSet(std::span<const TextureBindingUpdate> textureBindings, uint32_t uboBinding, const Handle& uboHandle, size_t uboSize, std::string_view layoutType);
 		void						 RequestDescriptorSetUpdate(const DescriptorSetUpdateRequest& request);
 		void						 UpdateDescriptorCombinedImage(const Handle& setHandle, uint32_t binding, const Handle& textureHandle, const Handle& samplerHandle);
+		void						 UpdateDescriptorCombinedImageMip(const Handle& setHandle, uint32_t binding, const Handle& textureHandle, const Handle& samplerHandle, uint32_t mipLevel);
 		void						 UpdateDescriptorStorageImage(const Handle& setHandle, uint32_t binding, const Handle& textureHandle);
+		void						 UpdateDescriptorStorageImageMip(const Handle& setHandle, uint32_t binding, const Handle& textureHandle, uint32_t mipLevel);
 		void						 UpdateDescriptorUniformBuffer(const Handle& setHandle, uint32_t binding, const Handle& bufferHandle, size_t size);
 		void						 UpdateDescriptorStorageBuffer(const Handle& setHandle, uint32_t binding, const Handle& bufferHandle, size_t size);
 		void						 UpdateDescriptorAccelerationStructure(const Handle& setHandle, uint32_t binding, const Handle& tlasHandle);
@@ -223,11 +227,16 @@ namespace BetterThanNothing
 		void EndRenderPass();
 		void ExecuteDrawStream(const DrawStreamView& drawStream);
 		void DrawFullscreenTriangle(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets);
+		void DrawIndexedIndirect(const Handle& indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride);
+		void DrawIndexedIndirectCount(const Handle& indirectBuffer, uint64_t offset, const Handle& countBuffer, uint64_t countOffset, uint32_t maxDrawCount, uint32_t stride);
+		void FillBuffer(const Handle& dstBuffer, uint64_t offset, uint64_t size, uint32_t value);
 		void BindComputePipeline(const Handle& pipeline);
 		void BindComputeDescriptorSets(std::string_view layoutName, uint32_t firstSet, std::span<const Handle> sets);
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ);
 		void ComputeBarrier();
 		void ComputeToFragmentBarrier();
+		void ComputeToIndirectBarrier();
+		void TransferToComputeBarrier();
 		void PushComputeConstants(std::string_view layoutName, const void* data, uint32_t size);
 
 		void WaitIdle() const;
@@ -240,6 +249,7 @@ namespace BetterThanNothing
 		[[nodiscard]] uint64_t					  GetSwapChainGeneration() const;
 		[[nodiscard]] bool						  IsMsaaEnabled() const;
 		[[nodiscard]] bool						  IsRayQuerySupported() const;
+		[[nodiscard]] bool						  IsDrawIndirectCountSupported() const;
 
 		// Acceleration Structures (Hardware Ray Query)
 		[[nodiscard]] Handle							   CreateBlas(const Handle& vertexBuffer, uint32_t vertexCount, uint32_t vertexStride, const Handle& indexBuffer, uint32_t indexCount);

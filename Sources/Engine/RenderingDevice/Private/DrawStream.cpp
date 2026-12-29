@@ -36,6 +36,22 @@ namespace BetterThanNothing
 		m_sortKeys.clear();
 		if (newSize > m_sortKeys.capacity())
 			m_sortKeys.reserve(newSize);
+
+		ClearIndirectBuffers();
+	}
+
+	void DrawStream::SetIndirectBuffers(const Handle perObjectIndirectBuffer, const Handle compactedIndirectBuffer, const Handle countBuffer)
+	{
+		m_indirectBuffer = perObjectIndirectBuffer;
+		m_compactedIndirectBuffer = compactedIndirectBuffer;
+		m_countBuffer = countBuffer;
+	}
+
+	void DrawStream::ClearIndirectBuffers()
+	{
+		m_indirectBuffer = {};
+		m_compactedIndirectBuffer = {};
+		m_countBuffer = {};
 	}
 
 	void DrawStream::Draw(const DrawPacket& drawPacket)
@@ -68,7 +84,7 @@ namespace BetterThanNothing
 	{
 		std::sort(m_sortKeys.begin(), m_sortKeys.end());
 
-		return DrawStreamView{m_packets.data(), m_sortKeys.data(), m_packets.size()};
+		return DrawStreamView{m_packets.data(), m_sortKeys.data(), m_packets.size(), m_indirectBuffer, m_compactedIndirectBuffer, m_countBuffer};
 	}
 
 	DrawStreamView::Iterator DrawStreamView::begin() const
