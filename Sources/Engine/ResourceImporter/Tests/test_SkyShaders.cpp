@@ -20,6 +20,14 @@ TEST(SkyShadersTest, CompileMultiScatteringLutShader)
 	EXPECT_FALSE(comp.spirv.empty());
 }
 
+TEST(SkyShadersTest, CompileGroundIrradianceLutShader)
+{
+	ResourceImporter	 importer;
+	const ImportedShader comp = importer.ImportShader(AssetPath::Resolve("Shaders/sky/ground_irradiance_lut.comp"));
+	EXPECT_EQ(comp.type, EShaderType::Compute);
+	EXPECT_FALSE(comp.spirv.empty());
+}
+
 TEST(SkyShadersTest, CompileSkyViewLutShader)
 {
 	ResourceImporter	 importer;
