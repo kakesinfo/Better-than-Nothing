@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Forward Transparent PBR Pass with Irradiance Lighting (Split-Sum IBL) & Fixed Vulkan Jacobian Normal Mapping
 
@@ -80,6 +81,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterSpecularAAStrength;
     float waterMurkiness;
 } globalUniforms;
+
+#include "Shaders/water/water_body_common.glsl"
 
 layout(location = 0) in vec3 fragPosition;
 layout(location = 1) in vec3 fragColor;
@@ -307,9 +310,13 @@ vec3 WaterScatterAlbedo() {
 }
 
 vec3 WaterDownwellingTransmittance(vec3 worldPos) {
-    float depth = max(globalUniforms.waterLevel - worldPos.y, 0.0);
-    // One vertical downwelling path; the water surface applies view absorption.
-    return exp(-depth * WaterAbsorptionCoeff());
+    float localWaterLevel;
+    float coverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
+    float depth = max(localWaterLevel - worldPos.y, 0.0);
+    // One vertical downwelling path; dry fragments and local per-body levels
+    // match the deferred path instead of using only the global water plane.
+    vec3 transmittance = exp(-depth * WaterAbsorptionCoeff());
+    return mix(vec3(1.0), transmittance, clamp(coverage, 0.0, 1.0));
 }
 
 void main() {
