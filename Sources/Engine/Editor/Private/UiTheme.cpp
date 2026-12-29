@@ -357,13 +357,15 @@ namespace BetterThanNothing::UiTheme
 	bool ToggleSwitch(const char* label, bool* value)
 	{
 		const Palette& p = g_palette;
-		ImGuiIO& io = ImGui::GetIO();
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 
 		const float height = ImGui::GetFrameHeight();
 		const float width = height * 1.8f;
 		const float radius = height * 0.5f;
 
+		// PushID ensures each toggle has a unique ID even when multiple
+		// toggles share the same label or are rendered in the same window.
+		ImGui::PushID(label ? label : "##toggle");
 		ImGui::BeginGroup();
 
 		const ImVec2 cursorPos = ImGui::GetCursorScreenPos();
@@ -404,7 +406,7 @@ namespace BetterThanNothing::UiTheme
 		}
 
 		ImGui::EndGroup();
-		(void)io;
+		ImGui::PopID();
 		return changed;
 	}
 
