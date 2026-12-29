@@ -123,7 +123,10 @@ namespace BetterThanNothing
 		}
 
 		Handle toneMapSource = ctx.taaResolved;
-		if (settings.fsrEnableSharpening && settings.debugView == EDebugViewMode::Final && ctx.rcasResolved.IsValid() && ctx.rcasDescriptorSet.IsValid())
+		const bool underwaterScatteringActive = ctx.waterCameraCoverage > 0.001f && settings.waterUnderwaterFogDensity > 0.001f;
+		// Skip RCAS while underwater scattering is active so we do not sharpen
+		// underwater noise immediately before tonemap applies forward-scatter blur.
+		if (!underwaterScatteringActive && settings.fsrEnableSharpening && settings.debugView == EDebugViewMode::Final && ctx.rcasResolved.IsValid() && ctx.rcasDescriptorSet.IsValid())
 		{
 			renderingDevice->TransitionTexture(ctx.rcasResolved, ImageLayout::General);
 

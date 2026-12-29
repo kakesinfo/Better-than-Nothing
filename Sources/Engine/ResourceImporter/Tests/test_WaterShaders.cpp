@@ -191,3 +191,17 @@ TEST(WaterShadersTest, HeightfieldOverlayShadersCompile)
 	EXPECT_EQ(frag.type, EShaderType::Fragment);
 	EXPECT_FALSE(frag.spirv.empty());
 }
+
+TEST(WaterShadersTest, TonemapUnderwaterVeilGatesSunAndDistance)
+{
+	ResourceImporter importer;
+	const ImportedShader tonemap = importer.ImportShader(AssetPath::Resolve("Shaders/postprocess/tonemap.frag"));
+	EXPECT_EQ(tonemap.type, EShaderType::Fragment);
+	EXPECT_FALSE(tonemap.spirv.empty());
+
+	std::ifstream input(AssetPath::Resolve("Shaders/postprocess/tonemap.frag"));
+	ASSERT_TRUE(input.good());
+	const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+	EXPECT_NE(source.find("sunHorizonFade"), std::string::npos);
+	EXPECT_NE(source.find("distFactor"), std::string::npos);
+}

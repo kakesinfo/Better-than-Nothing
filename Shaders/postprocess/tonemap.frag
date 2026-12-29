@@ -230,33 +230,42 @@ void main() {
             vec3 toFar = farPos.xyz / safeW - globalUniforms.cameraPosition;
             viewDir = toFar / max(length(toFar), 1e-6);
         }
+        float surfaceY = waterClip.camera.w;
+        float camDepth = max(surfaceY - globalUniforms.cameraPosition.y, 0.05);
+        if (depth >= 0.99999) {
+            // Sky seen through Snell's window travels only to the surface, not 60 m.
+            viewDist = viewDir.y > 0.02 ? min(camDepth / viewDir.y, 60.0) : 60.0;
+        } else if (worldPos.y > surfaceY) {
+            // Above-water geometry seen through Snell's window: clamp path to surface exit.
+            viewDist = min(viewDist, camDepth / max(viewDir.y, 0.02));
+        }
+
         // Full-screen scattering is gated by the camera, not by the fragment's
         // water coverage: above-water objects seen through Snell's window must
         // still be blurred/veiled. Per-fragment absorption stays in the
         // deferred and water shaders, and dry cameras have zero coverage.
-        float coverage = cameraCoverage;
-        if (coverage > 0.001) {
-            float turbidity = globalUniforms.waterUnderwaterFogDensity;
-            // Forward-scatter blur: radius grows with distance, turbidity and
-            // continuous camera/fragment coverage during partial submersion.
-            float blurPx = clamp(viewDist * turbidity * 0.6 * coverage, 0.0, 5.0);
-            if (blurPx > 0.05)
-                hdr = UnderwaterBlur(inUV, blurPx);
+        float turbidity = globalUniforms.waterUnderwaterFogDensity;
+        // Forward-scatter blur: radius grows with underwater distance, turbidity
+        // and continuous camera coverage during partial submersion.
+        float blurPx = clamp(viewDist * turbidity * 0.6 * cameraCoverage, 0.0, 5.0);
+        if (blurPx > 0.05)
+            hdr = UnderwaterBlur(inUV, blurPx);
 
-            // Petzold's measured water phase functions fit g in roughly 0.82-0.94.
-            float densityTurbidity = smoothstep(0.02, 0.35, turbidity);
-            float opticalTurbidity = clamp(max(clamp(globalUniforms.waterMurkiness, 0.0, 1.0), densityTurbidity), 0.0, 1.0);
-            float g = mix(0.94, 0.82, opticalTurbidity);
-            vec3 sunDir = normalize(-globalUniforms.lightDirection);
-            float phaseWeight = UnderwaterVeilPhase(dot(sunDir, viewDir), g);
+        // Petzold's measured water phase functions fit g in roughly 0.82-0.94.
+        float densityTurbidity = smoothstep(0.02, 0.35, turbidity);
+        float opticalTurbidity = clamp(max(clamp(globalUniforms.waterMurkiness, 0.0, 1.0), densityTurbidity), 0.0, 1.0);
+        float g = mix(0.94, 0.82, opticalTurbidity);
+        vec3 sunDir = normalize(-globalUniforms.lightDirection);
+        float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
+        float phaseWeight = mix(1.0, UnderwaterVeilPhase(dot(sunDir, viewDir), g), sunHorizonFade);
 
-            float veil = clamp(turbidity * 0.8 * phaseWeight * coverage, 0.0, 0.55);
-            float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-            vec3 scatterTint = WaterScatterAlbedo();
-            scatterTint /= max(max(scatterTint.r, scatterTint.g), max(scatterTint.b, 1e-4));
-            vec3 veilColor = vec3(luma) * mix(vec3(1.0), scatterTint, 0.65) + scatterTint * 0.008;
-            hdr = mix(hdr, veilColor, veil);
-        }
+        float distFactor = 1.0 - exp(-viewDist * turbidity * 0.5);
+        float veil = clamp(turbidity * 0.8 * phaseWeight * distFactor * cameraCoverage, 0.0, 0.55);
+        float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+        vec3 scatterTint = WaterScatterAlbedo();
+        scatterTint /= max(max(scatterTint.r, scatterTint.g), max(scatterTint.b, 1e-4));
+        vec3 veilColor = vec3(luma) * mix(vec3(1.0), scatterTint, 0.65) + scatterTint * (0.008 * sunHorizonFade);
+        hdr = mix(hdr, veilColor, veil);
     }
 
     // Add bloom after the underwater blur, which resamples the source HDR
