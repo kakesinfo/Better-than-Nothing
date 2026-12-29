@@ -123,7 +123,7 @@ namespace BetterThanNothing
 
 		m_self = std::make_unique<RenderingDeviceInternals>();
 
-		m_self->instance = RenderingApi::Instance::Create({.enableValidation = true});
+		m_self->instance = RenderingApi::Instance::Create({.enableValidation = m_createInfo.enableValidation});
 		m_self->surface = RenderingApi::Surface::Create({m_createInfo.platform->GetWindow(), m_self->instance.get()});
 		m_self->device = RenderingApi::Device::Create({m_self->instance.get(), m_self->surface.get()});
 		m_self->graphicsQueue = m_self->device->CreateGraphicsQueue();

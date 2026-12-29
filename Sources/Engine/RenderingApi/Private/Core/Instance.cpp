@@ -29,11 +29,10 @@ namespace BetterThanNothing::RenderingApi
 	{
 		const bool validationLayersAvailable = CheckValidationLayerSupport();
 
-#ifndef NDEBUG
+		// The caller decides whether validation is enabled (Engine defaults it to
+		// true in Debug and false in Release, overridable via --validation /
+		// --no-validation). Respect that choice in all build configurations.
 		const bool validationLayersEnabled = m_createInfo.enableValidation;
-#else
-		constexpr bool validationLayersEnabled = false;
-#endif
 
 		if (validationLayersEnabled && !validationLayersAvailable)
 			Logger::Log<WARNING>("Validation layers are enabled but not available on this system");

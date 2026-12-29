@@ -17,6 +17,8 @@
  */
 
 #include <Common/EKey.hpp>
+#include <Common/CommandLine.hpp>
+#include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Core/Engine.hpp>
@@ -43,12 +45,85 @@
 
 namespace BetterThanNothing
 {
-	Engine::Engine(IEngineApplication* application) : m_application(application)
+	Engine::Engine(IEngineApplication* application, const CommandLine& cmdLine)
+		: m_application(application)
+		, m_cmdLine(cmdLine)
 	{
-		m_platform = Platform::Create("Better Than Nothing", 1280, 720);
+		// --- Window settings from command line ---
+		int32_t windowWidth = 1280;
+		int32_t windowHeight = 720;
+		bool windowFullscreen = false;
+
+		if (const auto w = cmdLine.GetInt("width"))
+		{
+			if (*w > 0)
+				windowWidth = *w;
+			else
+				Logger::Log<WARNING>("Invalid --width value {} (expected > 0), using default {}", *w, windowWidth);
+		}
+		if (const auto h = cmdLine.GetInt("height"))
+		{
+			if (*h > 0)
+				windowHeight = *h;
+			else
+				Logger::Log<WARNING>("Invalid --height value {} (expected > 0), using default {}", *h, windowHeight);
+		}
+		if (cmdLine.HasFlag("fullscreen"))
+			windowFullscreen = true;
+
+		PlatformCreateInfo platformCreateInfo{
+			.windowTitle = "Better Than Nothing",
+			.windowWidth = windowWidth,
+			.windowHeight = windowHeight,
+			.windowFullscreen = windowFullscreen,
+			.windowResizable = true,
+		};
+		m_platform = Platform::Create(platformCreateInfo);
 		LegacyInputManager::Initialize();
 
-		m_renderingDevice = RenderingDevice::Create({m_platform.get(), EBufferingMode::Triple});
+		// --- Render settings from command line ---
+		auto& settings = RenderSettings::Get();
+
+		if (cmdLine.HasFlag("no-taa"))
+			settings.enableTAA = false;
+		if (cmdLine.HasFlag("no-rt-shadows"))
+			settings.enableRTShadows = false;
+		if (cmdLine.HasFlag("no-bloom"))
+			settings.enableBloom = false;
+		if (cmdLine.HasFlag("no-grass"))
+			settings.enableProceduralGrass = false;
+		if (cmdLine.HasFlag("no-clouds"))
+			settings.enableClouds = false;
+		if (cmdLine.HasFlag("no-water-reflection"))
+			settings.enableWaterPlanarReflection = false;
+		if (cmdLine.HasFlag("no-water-refraction"))
+			settings.enableWaterRefractionTarget = false;
+		if (cmdLine.HasFlag("no-sss"))
+			settings.enableScreenSpaceShadows = false;
+		if (cmdLine.HasFlag("no-light-tiling"))
+			settings.enableLightTiling = false;
+
+		// --- VSync ---
+		// Triple buffering (mailbox) when enabled, immediate mode (tearing, minimal
+		// latency) when disabled.
+		EBufferingMode bufferingMode = EBufferingMode::Triple;
+		if (const auto vsync = cmdLine.GetBool("vsync"))
+			bufferingMode = *vsync ? EBufferingMode::Triple : EBufferingMode::Immediate;
+
+		// --- Validation layers ---
+		// Default: enabled in Debug builds, disabled in Release. Both can be
+		// overridden explicitly from the command line.
+#ifdef NDEBUG
+		bool enableValidation = false;
+#else
+		bool enableValidation = true;
+#endif
+		if (cmdLine.HasFlag("validation"))
+			enableValidation = true;
+		if (cmdLine.HasFlag("no-validation"))
+			enableValidation = false;
+
+		m_renderingDevice = RenderingDevice::Create({m_platform.get(), bufferingMode, enableValidation});
 		m_resourceManager = ResourceManager::Create(m_renderingDevice.get());
 
 #ifndef NDEBUG
@@ -81,10 +156,24 @@ namespace BetterThanNothing
 		bool shouldClose = false;
 		auto lastTime = std::chrono::steady_clock::now();
 
+		// Give the application access to command-line arguments before OnEnable
+		m_application->SetCommandLine(&m_cmdLine);
+
 		m_application->OnEnable(m_defaultScene.get());
 		m_defaultScene->UpdateTransforms();
 
 		m_platform->ShowWindow();
+
+		// --- Benchmark mode: render a fixed number of frames then exit ---
+		int maxFrames = 0; // 0 = unlimited
+		if (const auto framesOpt = m_cmdLine.GetInt("frames"))
+		{
+			if (*framesOpt > 0)
+				maxFrames = *framesOpt;
+			else
+				Logger::Log<WARNING>("Invalid --frames value {} (expected > 0), ignoring", *framesOpt);
+		}
+		int frameCount = 0;
 
 		while (m_platform->IsRunning() && !shouldClose)
 		{
@@ -121,6 +210,13 @@ namespace BetterThanNothing
 
 			Metrics::EndRecording();
 
+			// --- Benchmark frame counting ---
+			if (maxFrames > 0 && ++frameCount >= maxFrames)
+			{
+				Logger::Log<INFO>("Rendered {} frames, exiting (--frames {})", frameCount, maxFrames);
+				shouldClose = true;
+			}
+
 			const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - currentTime);
 			const auto sleepDuration = RenderSettings::ComputeFrameSleepDuration(elapsed, RenderSettings::Get().targetFps);
 			if (sleepDuration.count() > 0)
@@ -130,9 +226,18 @@ namespace BetterThanNothing
 		m_application->OnDisable();
 	}
 
-	int BootEngine(IEngineApplication* app)
+	int BootEngine(IEngineApplication* app, int argc, char** argv)
 	{
-		const Engine engine(app);
+		const CommandLine cmdLine(argc, argv);
+
+		// Handle --help early and exit
+		if (cmdLine.HasFlag("help"))
+		{
+			CommandLine::PrintHelp();
+			return EXIT_SUCCESS;
+		}
+
+		const Engine engine(app, cmdLine);
 		engine.Run();
 		return EXIT_SUCCESS;
 	}

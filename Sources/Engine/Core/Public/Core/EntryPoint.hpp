@@ -22,11 +22,11 @@
 
 namespace BetterThanNothing
 {
-	extern int BootEngine(IEngineApplication* app);
+	extern int BootEngine(IEngineApplication* app, int argc, char** argv);
 }
 
-int main()
+int main(int argc, char** argv)
 {
 	const auto app = BetterThanNothing::CreateEngineApplication();
-	return BetterThanNothing::BootEngine(app.get());
+	return BetterThanNothing::BootEngine(app.get(), argc, argv);
 }
