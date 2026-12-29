@@ -654,18 +654,19 @@ void main() {
     R.y = max(R.y, 0.02); // Keep reflection above horizon
     vec3 envReflectionNits = SamplePrefilteredEnv(R, waterRoughness) * globalUniforms.irradianceIntensity;
 
-    // SSR first supplies the environment fallback only where it hits. Planar
-    // reflection is applied last so valid mirrored pixels remain primary;
-    // SSR is visible only in the remaining (1 - planarReflection.a) portion.
-    if (globalUniforms.waterSSRStrength > 0.001) {
+    // Evaluate the planar reflection first: fully covered pixels must not pay
+    // for an SSR raymarch whose result would immediately be overwritten.
+    // SSR supplies only the remaining environment fallback portion.
+    vec4 planarReflection = SamplePlanarReflection(inWorldPos, N, waterRoughness);
+    float planarBlend = clamp(planarReflection.a, 0.0, 1.0);
+    if (globalUniforms.waterSSRStrength > 0.001 && planarBlend < 0.999) {
         vec4 ssr = SampleSSR(inWorldPos, N, V, waterRoughness, viewDist);
         float ssrBlend = clamp((1.0 - waterRoughness * 2.0) * globalUniforms.waterSSRStrength, 0.0, 0.85);
         float blendFactor = ssr.a * ssrBlend;
         envReflectionNits = mix(envReflectionNits, ssr.rgb, blendFactor);
     }
 
-    vec4 planarReflection = SamplePlanarReflection(inWorldPos, N, waterRoughness);
-    envReflectionNits = mix(envReflectionNits, planarReflection.rgb, clamp(planarReflection.a, 0.0, 1.0));
+    envReflectionNits = mix(envReflectionNits, planarReflection.rgb, planarBlend);
 
     // Direct GGX sun specular glints
     float NdotL = max(dot(N, sunDir), 0.0);

@@ -1,6 +1,9 @@
 #include <Common/AssetPath.hpp>
 #include <ResourceImporter/ResourceImporter.hpp>
 #include <gtest/gtest.h>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 using namespace BetterThanNothing;
 
@@ -33,6 +36,22 @@ TEST(WaterShadersTest, SharedWaveBankCompilesInEveryWaterEvaluator)
 	const ImportedShader deferred = importer.ImportShader(AssetPath::Resolve("Shaders/deferred/deferred_lighting.comp"));
 	EXPECT_EQ(deferred.type, EShaderType::Compute);
 	EXPECT_FALSE(deferred.spirv.empty());
+}
+
+TEST(WaterShadersTest, PlanarReflectionPrecedesAndGatesSSR)
+{
+	std::ifstream input(AssetPath::Resolve("Shaders/water/water.frag"));
+	ASSERT_TRUE(input.good());
+	const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+
+	const std::size_t planar = source.find("vec4 planarReflection = SamplePlanarReflection(inWorldPos");
+	const std::size_t gate = source.find("globalUniforms.waterSSRStrength > 0.001 && planarBlend < 0.999");
+	const std::size_t ssr = source.find("vec4 ssr = SampleSSR(inWorldPos");
+	ASSERT_NE(planar, std::string::npos);
+	ASSERT_NE(gate, std::string::npos);
+	ASSERT_NE(ssr, std::string::npos);
+	EXPECT_LT(planar, gate);
+	EXPECT_LT(gate, ssr);
 }
 
 TEST(WaterShadersTest, HeightfieldOverlayShadersCompile)
