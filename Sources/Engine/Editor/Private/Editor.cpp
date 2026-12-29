@@ -199,9 +199,9 @@ namespace BetterThanNothing
 		{
 			if (ImGui::MenuItem("Exit", "Esc"))
 			{
-				// Exit is handled by the engine's Escape key check in Engine::Run.
-				// This menu item is informational — the actual exit happens via
-				// the platform event loop when Escape is pressed.
+				SDL_Event quitEvent{};
+				quitEvent.type = SDL_EVENT_QUIT;
+				SDL_PushEvent(&quitEvent);
 			}
 			ImGui::EndMenu();
 		}

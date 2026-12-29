@@ -74,16 +74,23 @@ namespace BetterThanNothing
 
 		ImGui::Separator();
 
-		// --- Log entries ---
-		std::lock_guard lock(m_mutex);
+		// --- Snapshot entries under a short lock, then render without it ---
+		// Holding m_mutex during ImGui rendering could deadlock if another
+		// thread calls Logger::Log (which holds s_printMutex while invoking
+		// our callback that takes m_mutex).
+		std::deque<LogEntry> snapshot;
+		{
+			std::lock_guard lock(m_mutex);
+			snapshot = m_entries;
+		}
 
-		const float footerHeight = ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeightWithSpacing();
-		if (ImGui::BeginChild("##log_scroll", ImVec2(0.0f, -footerHeight), ImGuiChildFlags_None,
+		// --- Log entries ---
+		if (ImGui::BeginChild("##log_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None,
 			ImGuiWindowFlags_HorizontalScrollbar))
 		{
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 1.0f));
 
-			for (const auto& entry : m_entries)
+			for (const auto& entry : snapshot)
 			{
 				// Level filter
 				bool visible = false;

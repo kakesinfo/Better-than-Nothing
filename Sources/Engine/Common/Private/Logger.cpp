@@ -130,6 +130,12 @@ namespace BetterThanNothing
 
 		std::lock_guard lock(s_printMutex);
 
+		// Compute shared formatting once — used by both console output and
+		// the log capture callback to avoid redundant work.
+		const std::string timestamp = GetTimestamp();
+		const std::string sourceFile = FormatSourceFile(location);
+		const std::string sanitizedMsg = SanitizeMessage(message);
+
 		std::string levelStr;
 		switch (level)
 		{
@@ -160,9 +166,9 @@ namespace BetterThanNothing
 		{
 			LogEntry entry{};
 			entry.level = level;
-			entry.timestamp = GetTimestamp();
-			entry.source = FormatSourceFile(location);
-			entry.message = SanitizeMessage(message);
+			entry.timestamp = timestamp;
+			entry.source = sourceFile;
+			entry.message = sanitizedMsg;
 			s_logCallback(entry);
 		}
 	}

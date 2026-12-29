@@ -356,6 +356,9 @@ namespace BetterThanNothing::UiTheme
 
 	bool ToggleSwitch(const char* label, bool* value)
 	{
+		if (!value)
+			return false;
+
 		const Palette& p = g_palette;
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 
@@ -715,7 +718,7 @@ namespace BetterThanNothing::UiTheme
 
 	bool LabelToggle(const char* label, bool* value, const float labelWidth)
 	{
-		ImGui::PushID(label);
+		ImGui::PushID(value);
 		ImGui::TextUnformatted(label);
 		ImGui::SameLine(labelWidth);
 		const bool changed = ToggleSwitch("##toggle", value);
@@ -726,7 +729,7 @@ namespace BetterThanNothing::UiTheme
 	bool LabelSliderFloat(const char* label, float* value, const float min, const float max,
 		const char* format, const float labelWidth, const ImGuiSliderFlags flags)
 	{
-		ImGui::PushID(label);
+		ImGui::PushID(value);
 		ImGui::TextUnformatted(label);
 		ImGui::SameLine(labelWidth);
 		ImGui::SetNextItemWidth(-1.0f);
@@ -738,7 +741,7 @@ namespace BetterThanNothing::UiTheme
 	bool LabelSliderInt(const char* label, int* value, const int min, const int max,
 		const char* format, const float labelWidth, const ImGuiSliderFlags flags)
 	{
-		ImGui::PushID(label);
+		ImGui::PushID(value);
 		ImGui::TextUnformatted(label);
 		ImGui::SameLine(labelWidth);
 		ImGui::SetNextItemWidth(-1.0f);
@@ -750,7 +753,7 @@ namespace BetterThanNothing::UiTheme
 	bool LabelCombo(const char* label, int* currentItem, const char* const items[],
 		const int itemsCount, const float labelWidth)
 	{
-		ImGui::PushID(label);
+		ImGui::PushID(currentItem);
 		ImGui::TextUnformatted(label);
 		ImGui::SameLine(labelWidth);
 		ImGui::SetNextItemWidth(-1.0f);
@@ -762,7 +765,7 @@ namespace BetterThanNothing::UiTheme
 	bool LabelDragFloat(const char* label, float* value, const float speed,
 		const float min, const float max, const char* format, const float labelWidth)
 	{
-		ImGui::PushID(label);
+		ImGui::PushID(value);
 		ImGui::TextUnformatted(label);
 		ImGui::SameLine(labelWidth);
 		ImGui::SetNextItemWidth(-1.0f);
