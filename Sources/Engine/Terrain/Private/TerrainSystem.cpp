@@ -229,9 +229,15 @@ namespace BetterThanNothing
 		const std::vector<Vector3> positions = ComputeTreePositions(config);
 		SeededRng				   rng(config.seed + 555u);
 
+		// Group all tree instances under a single parent folder in the
+		// hierarchy instead of polluting the scene root with one entry per tree.
+		const std::string groupName = std::filesystem::path(config.modelPath).parent_path().filename().string() + " (" + std::to_string(positions.size()) + ")";
+		SceneObject group = scene->CreateObject(groupName.empty() ? "Trees" : groupName);
+
 		for (const Vector3& pos : positions)
 		{
 			SceneObject tree = scene->LoadModel(config.modelPath, true);
+			scene->SetParent(tree.GetEntity(), group.GetEntity());
 			const float yaw = rng.NextRange(0.0f, 360.0f);
 			const float scale = rng.NextRange(config.minScale, config.maxScale);
 			tree.GetTransform().SetPosition(pos);
@@ -239,6 +245,6 @@ namespace BetterThanNothing
 			tree.GetTransform().SetScale(Vector3(scale, scale, scale));
 		}
 
-		Logger::Log<INFO>("TerrainSystem: scattered {} trees", positions.size());
+		Logger::Log<INFO>("TerrainSystem: scattered {} trees under '{}'", positions.size(), groupName);
 	}
 }
