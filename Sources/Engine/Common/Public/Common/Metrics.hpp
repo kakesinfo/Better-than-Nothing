@@ -73,6 +73,12 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.pointLights = count;
 		}
 
+		static void AddGpuCullDrawCounts(const uint32_t visibleCount, const uint32_t culledCount)
+		{
+			s_currentFrameMetrics.drawCalls += visibleCount;
+			s_currentFrameMetrics.culledDrawCalls += culledCount;
+		}
+
 		static void SetGpuCullStats(const uint32_t submitted, const uint32_t frustumCulled, const uint32_t occlusionCulled, const uint32_t visible, const float timeMs, const uint32_t validationMismatches)
 		{
 			s_currentFrameMetrics.gpuCullSubmitted = submitted;

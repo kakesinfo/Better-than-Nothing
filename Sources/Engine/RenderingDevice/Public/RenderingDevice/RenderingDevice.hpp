@@ -159,6 +159,7 @@ namespace BetterThanNothing
 		bool				  StageDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size);
 		bool				  CopyDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size);
 		bool				  FlushBuffer(const Handle& bufferHandle, size_t offset, size_t size);
+		bool				  InvalidateBuffer(const Handle& bufferHandle, size_t offset, size_t size);
 		void				  DestroyBuffer(const Handle& handle);
 		RenderingApi::Buffer* GetBuffer(const Handle& handle);
 		void*				  GetBufferData(const Handle& handle);

@@ -222,6 +222,19 @@ namespace BetterThanNothing
 		return m_self->allocator->FlushAllocation(buffer->allocation, offset, size) == VK_SUCCESS;
 	}
 
+	bool RenderingDevice::InvalidateBuffer(const Handle& bufferHandle, const size_t offset, const size_t size)
+	{
+		if (!m_self->buffers.Has(bufferHandle))
+			return false;
+
+		const RenderingApi::Buffer* buffer = m_self->buffers.Get(bufferHandle);
+		if (buffer->allocInfo.pMappedData == nullptr || size == 0 || offset > buffer->size || size > buffer->size - offset)
+			return false;
+
+		// Ensure GPU writes to mapped readback buffers are visible to the CPU.
+		return m_self->allocator->InvalidateAllocation(buffer->allocation, offset, size) == VK_SUCCESS;
+	}
+
 	void RenderingDevice::DestroyBuffer(const Handle& handle)
 	{
 		if (!m_self->buffers.Has(handle))

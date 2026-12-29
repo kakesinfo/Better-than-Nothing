@@ -132,7 +132,7 @@ namespace BetterThanNothing
 			UiTheme::LabelToggle("Freeze Culling", &settings.freezeCulling);
 			UiTheme::LabelToggle("Show Culled (Flat)", &settings.debugShowCulled);
 			UiTheme::LabelToggle("Validate vs CPU", &settings.validateGPUCulling);
-			UiTheme::LabelSliderFloat("Hi-Z Depth Bias", &settings.hiZDepthBias, 0.0f, 0.01f, "%.5f");
+			UiTheme::LabelSliderFloat("Hi-Z Depth Bias", &settings.hiZDepthBias, 0.0f, 0.001f, "%.6f", 180.0f, ImGuiSliderFlags_Logarithmic);
 			UiTheme::LabelSliderInt("Hi-Z Debug Mip", &settings.hiZDebugMip, 0, 11, "%d");
 		}
 

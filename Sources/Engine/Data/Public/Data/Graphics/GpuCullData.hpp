@@ -73,7 +73,7 @@ namespace BetterThanNothing
 		uint32_t hiZHeight = 1;
 		uint32_t hiZMipLevels = 1;
 		uint32_t flags = 0;
-		float	 depthBias = 0.0005f;
+		float	 depthBias = 0.00001f;
 		float	 nearPlane = 0.1f;
 	};
 	static_assert(offsetof(GpuCullUniformData, viewProj) == 0);

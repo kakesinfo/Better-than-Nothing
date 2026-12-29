@@ -184,13 +184,29 @@ void main()
             vec2 maxUV = clamp(rawMaxUV, vec2(0.0), vec2(1.0));
             vec2 rectPx = (maxUV - minUV) * vec2(float(ubo.hiZWidth), float(ubo.hiZHeight));
             float maxDim = max(rectPx.x, rectPx.y);
-            float maxMip = float(max(ubo.hiZMipLevels, 1u) - 1u);
-            float mip = clamp(ceil(log2(max(maxDim, 1.0))), 0.0, maxMip);
+            int maxMip = int(max(ubo.hiZMipLevels, 1u) - 1u);
+            int mip = clamp(int(ceil(log2(max(maxDim, 1.0)))), 0, maxMip);
 
-            float d00 = textureLod(hiZPyramid, vec2(minUV.x, minUV.y), mip).r;
-            float d10 = textureLod(hiZPyramid, vec2(maxUV.x, minUV.y), mip).r;
-            float d01 = textureLod(hiZPyramid, vec2(minUV.x, maxUV.y), mip).r;
-            float d11 = textureLod(hiZPyramid, vec2(maxUV.x, maxUV.y), mip).r;
+            // Step down 1 mip level when the projected rect fits inside a 2x2 texel
+            // footprint at (mip - 1). This reduces the Hi-Z footprint area by 4x and
+            // avoids touching nearby sky texels behind occluder edges.
+            if (mip > 0)
+            {
+                ivec2 lowerSize = max(textureSize(hiZPyramid, mip - 1), ivec2(1));
+                ivec2 lMin = clamp(ivec2(floor(minUV * vec2(lowerSize))), ivec2(0), lowerSize - ivec2(1));
+                ivec2 lMax = clamp(ivec2(floor(maxUV * vec2(lowerSize))), ivec2(0), lowerSize - ivec2(1));
+                if (lMax.x - lMin.x <= 1 && lMax.y - lMin.y <= 1)
+                    mip -= 1;
+            }
+
+            ivec2 mipSize = max(textureSize(hiZPyramid, mip), ivec2(1));
+            ivec2 tMin = clamp(ivec2(floor(minUV * vec2(mipSize))), ivec2(0), mipSize - ivec2(1));
+            ivec2 tMax = clamp(ivec2(floor(maxUV * vec2(mipSize))), ivec2(0), mipSize - ivec2(1));
+
+            float d00 = texelFetch(hiZPyramid, ivec2(tMin.x, tMin.y), mip).r;
+            float d10 = texelFetch(hiZPyramid, ivec2(tMax.x, tMin.y), mip).r;
+            float d01 = texelFetch(hiZPyramid, ivec2(tMin.x, tMax.y), mip).r;
+            float d11 = texelFetch(hiZPyramid, ivec2(tMax.x, tMax.y), mip).r;
             float hiZMaxDepth = max(max(d00, d10), max(d01, d11));
 
             if (minDepth > hiZMaxDepth + ubo.depthBias)

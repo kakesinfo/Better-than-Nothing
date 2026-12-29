@@ -2348,6 +2348,7 @@ namespace BetterThanNothing
 			// Read back previous frame's stats from this frame slot (fence already waited in BeginFrame).
 			if (m_gpuCullViews[0].statsBuffers.size() > frameIndex && m_gpuCullViews[0].statsBuffers[frameIndex].IsValid())
 			{
+				m_renderingDevice->InvalidateBuffer(m_gpuCullViews[0].statsBuffers[frameIndex], 0, sizeof(GpuCullStats));
 				const auto* stats = static_cast<const GpuCullStats*>(m_renderingDevice->GetBufferData(m_gpuCullViews[0].statsBuffers[frameIndex]));
 				if (stats != nullptr)
 				{
@@ -2355,6 +2356,7 @@ namespace BetterThanNothing
 					if (settings.validateGPUCulling && objectCount > 0u &&
 						m_gpuCullViews[0].visibilityBuffers.size() > frameIndex && m_gpuCullViews[0].visibilityBuffers[frameIndex].IsValid())
 					{
+						m_renderingDevice->InvalidateBuffer(m_gpuCullViews[0].visibilityBuffers[frameIndex], 0, static_cast<size_t>(objectCount) * sizeof(uint32_t));
 						const auto* vis = static_cast<const uint32_t*>(m_renderingDevice->GetBufferData(m_gpuCullViews[0].visibilityBuffers[frameIndex]));
 						if (vis != nullptr)
 						{
@@ -2366,6 +2368,7 @@ namespace BetterThanNothing
 						}
 					}
 					Metrics::SetGpuCullStats(stats->totalSubmitted, stats->frustumCulled, stats->occlusionCulled, stats->visibleCount, m_lastGpuCullCpuTimeMs, mismatches);
+					Metrics::AddGpuCullDrawCounts(stats->visibleCount, stats->frustumCulled + stats->occlusionCulled);
 				}
 			}
 
@@ -2378,18 +2381,22 @@ namespace BetterThanNothing
 			}
 
 			// Detect camera cut for temporal Hi-Z safety.
+			// When Show Culled (Flat) is enabled, preserve the last valid Hi-Z
+			// pyramid (do not rebuild it from the culled-only G-Buffer, which
+			// would overwrite occluders with sky depth 1.0).
+			const bool preserveHiZ = settings.freezeCulling || settings.debugShowCulled;
 			const GlobalUniformData* currentGlobal = GetGlobalUniformBuffer(frameIndex);
 			const bool cameraCut = !m_hasGpuCullPrevCamera ||
 								   HiZPass::IsCameraCut(m_gpuCullPrevMainPos, m_denoiserCameraPosition, m_gpuCullPrevMainView, currentGlobal->view);
-			const bool allowHiZ = settings.enableHiZOcclusion && m_hiZValid && !m_resetShadowHistory && (!cameraCut || settings.freezeCulling);
+			const bool allowHiZ = settings.enableHiZOcclusion && m_hiZValid && !m_resetShadowHistory && (!cameraCut || preserveHiZ);
 
-			if (settings.freezeCulling && !m_gpuCullFrozen)
+			if (preserveHiZ && !m_gpuCullFrozen)
 			{
 				m_gpuCullFrozen = true;
 				m_frozenViewProj = currentGlobal->viewProj;
 				m_frozenPrevViewProj = currentGlobal->prevUnjitteredViewProj;
 			}
-			else if (!settings.freezeCulling)
+			else if (!preserveHiZ)
 			{
 				m_gpuCullFrozen = false;
 			}
@@ -2423,24 +2430,11 @@ namespace BetterThanNothing
 			};
 
 			writeCullUbo(0u, mainCullVP, mainPrevVP, GpuCullViewBits::Main, mainFlags);
-			if (m_waterReflectionEnabled)
-				writeCullUbo(1u, m_waterReflectionViewProj, m_waterReflectionViewProj, GpuCullViewBits::WaterReflection, GpuCullFlags::EnableFrustum);
-			if (m_waterRefractionEnabled)
-				writeCullUbo(2u, mainCullVP, mainPrevVP, GpuCullViewBits::WaterRefraction, mainFlags & ~GpuCullFlags::EnableHiZ);
 
-			// Attach per-object indirect buffers to opaque draw streams.
+			// Attach per-object indirect buffers to the main opaque stream only.
+			// Secondary water reflection/refraction views use CPU frustum culling.
 			if (auto* opaqueStream = m_renderSystem->GetOpaqueStream())
 				opaqueStream->SetIndirectBuffers(m_gpuCullViews[0].perObjectIndirectBuffers[frameIndex], m_gpuCullViews[0].compactedIndirectBuffers[frameIndex], m_gpuCullViews[0].countBuffers[frameIndex]);
-			if (m_waterReflectionEnabled)
-			{
-				if (auto* reflStream = m_renderSystem->GetWaterReflectionStream())
-					reflStream->SetIndirectBuffers(m_gpuCullViews[1].perObjectIndirectBuffers[frameIndex], m_gpuCullViews[1].compactedIndirectBuffers[frameIndex], m_gpuCullViews[1].countBuffers[frameIndex]);
-			}
-			if (m_waterRefractionEnabled)
-			{
-				if (auto* refrStream = m_renderSystem->GetWaterRefractionStream())
-					refrStream->SetIndirectBuffers(m_gpuCullViews[2].perObjectIndirectBuffers[frameIndex], m_gpuCullViews[2].compactedIndirectBuffers[frameIndex], m_gpuCullViews[2].countBuffers[frameIndex]);
-			}
 
 			// Propagate flat-color culled debug flag & Hi-Z debug mip to global uniforms.
 			auto* mutableGlobal = GetGlobalUniformBuffer(frameIndex);
@@ -2609,24 +2603,22 @@ namespace BetterThanNothing
 		ctx.hiZHeight = m_hiZHeight;
 		ctx.hiZMipLevels = m_hiZMipLevels;
 		ctx.gpuCullEnabled = gpuCullActive;
-		ctx.freezeCulling = settings.freezeCulling;
+		ctx.freezeCulling = settings.freezeCulling || settings.debugShowCulled;
 		ctx.gpuCullObjectCount = gpuCullActive ? static_cast<uint32_t>(std::min<size_t>(m_renderSystem->GetGpuObjects().size(), MAX_GPU_CULL_OBJECTS)) : 0u;
 		if (gpuCullActive)
 		{
-			const std::array<bool, 3> viewEnabled = {true, m_waterReflectionEnabled, m_waterRefractionEnabled};
-			for (uint32_t v = 0u; v < 3u; ++v)
-			{
-				ctx.gpuCullViews[v].descriptorSet = m_gpuCullViews[v].descriptorSets[frameIndex];
-				ctx.gpuCullViews[v].countBuffer = m_gpuCullViews[v].countBuffers[frameIndex];
-				ctx.gpuCullViews[v].statsBuffer = m_gpuCullViews[v].statsBuffers[frameIndex];
-				ctx.gpuCullViews[v].enabled = viewEnabled[v];
-			}
+			ctx.gpuCullViews[0].descriptorSet = m_gpuCullViews[0].descriptorSets[frameIndex];
+			ctx.gpuCullViews[0].countBuffer = m_gpuCullViews[0].countBuffers[frameIndex];
+			ctx.gpuCullViews[0].statsBuffer = m_gpuCullViews[0].statsBuffers[frameIndex];
+			ctx.gpuCullViews[0].enabled = true;
+			ctx.gpuCullViews[1].enabled = false;
+			ctx.gpuCullViews[2].enabled = false;
 		}
 
 		for (const auto& pass : m_passes)
 			pass->Execute(ctx);
 
-		if (m_hiZPyramid.IsValid() && !settings.freezeCulling)
+		if (m_hiZPyramid.IsValid() && !ctx.freezeCulling)
 			m_hiZValid = true;
 
 		m_waterFoamTargetsNeedClear = ctx.waterFoamTargetsNeedClear;

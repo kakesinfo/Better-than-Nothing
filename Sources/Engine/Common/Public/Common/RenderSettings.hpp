@@ -209,7 +209,7 @@ namespace BetterThanNothing
 		bool  debugShowCulled = false;
 		bool  validateGPUCulling = false;
 		int	  hiZDebugMip = 0;
-		float hiZDepthBias = 0.0005f;
+		float hiZDepthBias = 0.00001f;
 
 		// Editor viewport input state (debug builds only, issue #60 C5).
 		// Updated by the Editor during RenderPanels; read by CameraControllerSystem

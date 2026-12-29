@@ -155,16 +155,17 @@ namespace BetterThanNothing
 
 			// Cull the main and mirrored views independently: geometry behind the
 			// main camera can still be visible in a lake reflection.
-			// When GPU culling is active, opaque objects defer visibility testing
-			// to gpu_cull.comp; transparent and water streams stay CPU-culled.
+			// When GPU culling is active, only the main opaque stream defers
+			// visibility testing to gpu_cull.comp; transparent, water, and
+			// secondary water offscreen views stay CPU frustum-culled so we
+			// never emit thousands of redundant indirect draw calls per frame.
 			const bool cpuInMainView = (!useGpuCull || settings.validateGPUCulling)
 										   ? mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix)
 										   : true;
-			const bool cpuInReflectionView = context.reflectionEnabled && (!useGpuCull
-																			   ? waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix)
-																			   : true);
+			const bool cpuInReflectionView = context.reflectionEnabled &&
+											 waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
 			const bool inMainView = useGpuCull ? true : cpuInMainView;
-			const bool inReflectionView = context.reflectionEnabled && (useGpuCull ? true : cpuInReflectionView);
+			const bool inReflectionView = cpuInReflectionView;
 
 			if (!useGpuCull && !inMainView && !inReflectionView)
 			{
@@ -253,13 +254,15 @@ namespace BetterThanNothing
 				if (inReflectionView)
 				{
 					DrawPacket reflectionPacket = packet;
+					reflectionPacket.indirectCommandIndex = UINT32_MAX;
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, transform.GetWorldPosition());
 					m_waterReflectionDrawStream->Draw(reflectionPacket);
 				}
-				if (inMainView && context.refractionEnabled)
+				if (context.refractionEnabled && (!useGpuCull || mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix)))
 				{
 					DrawPacket refractionPacket = packet;
+					refractionPacket.indirectCommandIndex = UINT32_MAX;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
 					m_waterRefractionDrawStream->Draw(refractionPacket);
 				}
@@ -369,21 +372,23 @@ namespace BetterThanNothing
 				if (inReflectionView)
 				{
 					DrawPacket reflectionPacket = packet;
+					reflectionPacket.indirectCommandIndex = UINT32_MAX;
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, transform.GetWorldPosition());
 					reflectionPacket.sortBackToFront = false;
 					m_waterReflectionDrawStream->Draw(reflectionPacket);
 				}
-				if (inMainView && context.refractionEnabled)
+				if (context.refractionEnabled && (!useGpuCull || mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix)))
 				{
 					DrawPacket refractionPacket = packet;
+					refractionPacket.indirectCommandIndex = UINT32_MAX;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
 					refractionPacket.sortBackToFront = false;
 					m_waterRefractionDrawStream->Draw(refractionPacket);
 				}
 			}
 
-			if (inMainView)
+			if (inMainView && (!useGpuCull || isTransparent))
 				Metrics::AddDrawCall(meshData->vertexCount);
 		}
 
