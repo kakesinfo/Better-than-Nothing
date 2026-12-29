@@ -20,64 +20,84 @@
 #include <Common/Logger.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 
 namespace BetterThanNothing
 {
 	namespace
 	{
-		// List of all recognized option names (flags and valued options).
-		// Used to detect unknown arguments and to print help.
-		constexpr std::string_view kKnownOptions[] = {
-			// Help
-			"help",
-			// Camera
-			"camera-position",
-			"camera-rotation",
-			"camera-fov",
-			"camera-exposure",
-			"camera-aperture",
-			"camera-shutter",
-			"camera-iso",
-			// Window
-			"width",
-			"height",
-			"fullscreen",
-			"vsync",
-			// Render toggles
-			"no-taa",
-			"no-rt-shadows",
-			"no-bloom",
-			"no-grass",
-			"no-clouds",
-			"no-water-reflection",
-			"no-water-refraction",
-			"no-sss",
-			"no-light-tiling",
-			// Capture / benchmark
-			"screenshot",
-			"frames",
-			// Debug
-			"validation",
-			"stress-lights",
-			"stress-light-cd",
-			"water-heightfield",
+		struct OptionSpec
+		{
+			std::string_view name;
+			bool			 takesValue;
 		};
 
-		bool IsKnownOption(std::string_view name)
+		// List of all recognized options. Pure boolean flags have takesValue=false;
+		// options expecting a value have takesValue=true. Only value-options consume
+		// the following token, so a flag never swallows the next argument.
+		constexpr OptionSpec kKnownOptions[] = {
+			// Help
+			{"help", false},
+			// Camera
+			{"camera-position", true},
+			{"camera-rotation", true},
+			{"camera-fov", true},
+			{"camera-exposure", true},
+			{"camera-aperture", true},
+			{"camera-shutter", true},
+			{"camera-iso", true},
+			// Window
+			{"width", true},
+			{"height", true},
+			{"fullscreen", false},
+			{"vsync", true},
+			// Render toggles
+			{"no-taa", false},
+			{"no-rt-shadows", false},
+			{"no-bloom", false},
+			{"no-grass", false},
+			{"no-clouds", false},
+			{"no-water-reflection", false},
+			{"no-water-refraction", false},
+			{"no-sss", false},
+			{"no-light-tiling", false},
+			// Benchmark
+			{"frames", true},
+			// Debug
+			{"validation", false},
+			{"no-validation", false},
+			{"stress-lights", true},
+			{"stress-light-cd", true},
+			{"water-heightfield", false},
+		};
+
+		const OptionSpec* FindOptionSpec(std::string_view name)
 		{
-			return std::ranges::find(kKnownOptions, name) != std::end(kKnownOptions);
+			for (const auto& spec : kKnownOptions)
+			{
+				if (spec.name == name)
+					return &spec;
+			}
+			return nullptr;
 		}
 
-		// Strips the leading "--" prefix from an argument, if present.
-		std::string_view StripPrefix(std::string_view arg)
+		// Strict float parsing: no leading whitespace, no trailing garbage,
+		// no locale dependency, and non-finite values (nan/inf) are rejected.
+		bool ParseFloat(std::string_view str, float& out)
 		{
-			if (arg.starts_with("--"))
-				return arg.substr(2);
-			return arg;
+			if (str.empty())
+				return false;
+
+			const char* begin = str.data();
+			const char* end = begin + str.size();
+			const auto [ptr, ec] = std::from_chars(begin, end, out, std::chars_format::general);
+			if (ec != std::errc{} || ptr != end)
+				return false;
+
+			return std::isfinite(out);
 		}
 	}
 
@@ -88,12 +108,13 @@ namespace BetterThanNothing
 
 	void CommandLine::Parse(int argc, const char* const* argv)
 	{
-		m_args.clear();
+		m_options.clear();
+		m_flags.clear();
 		m_unknownArgs.clear();
 
 		for (int i = 1; i < argc; ++i) // skip argv[0] (program name)
 		{
-			std::string_view arg = argv[i];
+			const std::string_view arg = argv[i];
 
 			if (!arg.starts_with("--"))
 			{
@@ -101,78 +122,72 @@ namespace BetterThanNothing
 				continue;
 			}
 
-			std::string_view stripped = StripPrefix(arg);
+			const std::string_view stripped = arg.substr(2);
+			const size_t		   eqPos = stripped.find('=');
+			const std::string_view name = stripped.substr(0, eqPos); // npos -> whole string
 
-			// Check for --option=value syntax
-			const size_t eqPos = stripped.find('=');
-			if (eqPos != std::string_view::npos)
-			{
-				const std::string_view name = stripped.substr(0, eqPos);
-				if (!IsKnownOption(name))
-				{
-					m_unknownArgs.emplace_back(arg);
-					continue;
-				}
-				m_args.emplace_back(arg);
-				continue;
-			}
-
-			if (!IsKnownOption(stripped))
+			const OptionSpec* spec = FindOptionSpec(name);
+			if (!spec)
 			{
 				m_unknownArgs.emplace_back(arg);
 				continue;
 			}
 
-			m_args.emplace_back(arg);
-
-			// If the next argument doesn't start with "--", it's the value for this option.
-			// We store them as separate entries; GetOption will handle pairing.
-			if (i + 1 < argc)
+			if (eqPos != std::string_view::npos)
 			{
-				std::string_view next = argv[i + 1];
-				if (!next.starts_with("--"))
+				// --name=value syntax
+				const std::string_view value = stripped.substr(eqPos + 1);
+
+				if (!spec->takesValue)
 				{
-					m_args.emplace_back(next);
-					++i;
+					Logger::Log<WARNING>("Flag '--{}' does not take a value (got '{}')", name, value);
+					continue;
 				}
+				if (value.empty())
+				{
+					Logger::Log<WARNING>("Option '--{}' requires a non-empty value", name);
+					continue;
+				}
+
+				m_options[std::string(name)] = std::string(value); // last occurrence wins
+				continue;
+			}
+
+			if (!spec->takesValue)
+			{
+				m_flags.emplace(std::string(name));
+				continue;
+			}
+
+			// --name value syntax: only value-options consume the next token,
+			// and only if it does not look like another option.
+			if (i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--"))
+			{
+				m_options[std::string(name)] = argv[i + 1]; // last occurrence wins
+				++i;
+			}
+			else
+			{
+				Logger::Log<WARNING>("Option '--{}' requires a value", name);
 			}
 		}
 
-		// Warn about unknown arguments
 		for (const auto& unknown : m_unknownArgs)
 			Logger::Log<WARNING>("Unknown command-line argument: {}", unknown);
 	}
 
 	bool CommandLine::HasFlag(std::string_view name) const
 	{
-		const std::string prefixed = "--" + std::string(name);
-		return std::ranges::find(m_args, prefixed) != m_args.end();
+		const std::string key(name);
+		return m_flags.contains(key) || m_options.contains(key);
 	}
 
 	std::optional<std::string> CommandLine::GetOption(std::string_view name) const
 	{
-		const std::string prefixed = "--" + std::string(name);
-		const std::string prefixedEq = prefixed + "=";
-
-		for (size_t i = 0; i < m_args.size(); ++i)
-		{
-			const std::string& arg = m_args[i];
-
-			// --option=value syntax
-			if (arg.starts_with(prefixedEq))
-				return arg.substr(prefixedEq.size());
-
-			// --option value syntax (value is the next entry)
-			if (arg == prefixed && i + 1 < m_args.size())
-			{
-				const std::string& next = m_args[i + 1];
-				// Make sure the next entry is not another option
-				if (!next.starts_with("--"))
-					return next;
-			}
-		}
-
-		return std::nullopt;
+		const auto it = m_options.find(std::string(name));
+		if (it == m_options.end())
+			return std::nullopt;
+		return it->second;
 	}
 
 	std::optional<int> CommandLine::GetInt(std::string_view name) const
@@ -199,9 +214,8 @@ namespace BetterThanNothing
 		if (!opt)
 			return std::nullopt;
 
-		char* endPtr = nullptr;
-		const float result = std::strtof(opt->c_str(), &endPtr);
-		if (endPtr == opt->c_str() || *endPtr != '\0')
+		float result = 0.0f;
+		if (!ParseFloat(*opt, result))
 		{
 			Logger::Log<WARNING>("Invalid float value for --{}: '{}'", name, *opt);
 			return std::nullopt;
@@ -234,7 +248,7 @@ namespace BetterThanNothing
 
 	bool CommandLine::ParseVec3(std::string_view value, float& outX, float& outY, float& outZ)
 	{
-		// Expected format: "x,y,z"
+		// Expected format: "x,y,z" (exactly three components)
 		const size_t firstComma = value.find(',');
 		if (firstComma == std::string_view::npos)
 			return false;
@@ -243,48 +257,26 @@ namespace BetterThanNothing
 		if (secondComma == std::string_view::npos)
 			return false;
 
-		const std::string_view xStr = value.substr(0, firstComma);
-		const std::string_view yStr = value.substr(firstComma + 1, secondComma - firstComma - 1);
-		const std::string_view zStr = value.substr(secondComma + 1);
+		if (value.find(',', secondComma + 1) != std::string_view::npos)
+			return false; // extra component: "1,2,3,4"
 
-		auto parseFloat = [](std::string_view str, float& out) -> bool {
-			// Copy to a null-terminated buffer for strtof
-			char buf[64];
-			if (str.size() >= sizeof(buf))
-				return false;
-			std::memcpy(buf, str.data(), str.size());
-			buf[str.size()] = '\0';
-
-			char* endPtr = nullptr;
-			out = std::strtof(buf, &endPtr);
-			return endPtr != buf && *endPtr == '\0';
-		};
-
-		return parseFloat(xStr, outX) && parseFloat(yStr, outY) && parseFloat(zStr, outZ);
+		return ParseFloat(value.substr(0, firstComma), outX)
+			&& ParseFloat(value.substr(firstComma + 1, secondComma - firstComma - 1), outY)
+			&& ParseFloat(value.substr(secondComma + 1), outZ);
 	}
 
 	bool CommandLine::ParseVec2(std::string_view value, float& outX, float& outY)
 	{
+		// Expected format: "x,y" (exactly two components)
 		const size_t comma = value.find(',');
 		if (comma == std::string_view::npos)
 			return false;
 
-		const std::string_view xStr = value.substr(0, comma);
-		const std::string_view yStr = value.substr(comma + 1);
+		if (value.find(',', comma + 1) != std::string_view::npos)
+			return false; // extra component: "1,2,3"
 
-		auto parseFloat = [](std::string_view str, float& out) -> bool {
-			char buf[64];
-			if (str.size() >= sizeof(buf))
-				return false;
-			std::memcpy(buf, str.data(), str.size());
-			buf[str.size()] = '\0';
-
-			char* endPtr = nullptr;
-			out = std::strtof(buf, &endPtr);
-			return endPtr != buf && *endPtr == '\0';
-		};
-
-		return parseFloat(xStr, outX) && parseFloat(yStr, outY);
+		return ParseFloat(value.substr(0, comma), outX)
+			&& ParseFloat(value.substr(comma + 1), outY);
 	}
 
 	void CommandLine::PrintHelp()
@@ -297,17 +289,17 @@ namespace BetterThanNothing
 			"Camera:\n"
 			"  --camera-position <x,y,z>     Camera position (e.g. 44,16,34)\n"
 			"  --camera-rotation <yaw,pitch> Camera rotation in degrees (e.g. 42,-15)\n"
-			"  --camera-fov <degrees>        Camera field of view (e.g. 55)\n"
+			"  --camera-fov <degrees>        Camera field of view, in (0, 180) (e.g. 55)\n"
 			"  --camera-exposure <ev>        Exposure compensation in EV\n"
-			"  --camera-aperture <f>         Physical camera aperture (e.g. 11.0)\n"
-			"  --camera-shutter <seconds>    Physical camera shutter speed (e.g. 0.008)\n"
-			"  --camera-iso <iso>            Physical camera ISO (e.g. 100)\n"
+			"  --camera-aperture <f>         Physical camera aperture > 0 (e.g. 11.0)\n"
+			"  --camera-shutter <seconds>    Physical camera shutter speed > 0 (e.g. 0.008)\n"
+			"  --camera-iso <iso>            Physical camera ISO > 0 (e.g. 100)\n"
 			"\n"
 			"Window:\n"
-			"  --width <px>                  Window width  (default: 1280)\n"
-			"  --height <px>                 Window height (default: 720)\n"
+			"  --width <px>                  Window width > 0  (default: 1280)\n"
+			"  --height <px>                 Window height > 0 (default: 720)\n"
 			"  --fullscreen                  Start in fullscreen mode\n"
-			"  --vsync <on|off>              Enable or disable VSync\n"
+			"  --vsync <on|off>              Enable or disable VSync (default: on)\n"
 			"\n"
 			"Render toggles:\n"
 			"  --no-taa                      Disable TAA\n"
@@ -320,12 +312,12 @@ namespace BetterThanNothing
 			"  --no-sss                      Disable screen-space shadows\n"
 			"  --no-light-tiling             Disable light tiling\n"
 			"\n"
-			"Capture / benchmark:\n"
-			"  --screenshot <path>           Render N frames, save screenshot, then exit\n"
-			"  --frames <N>                  Number of frames to render (with --screenshot)\n"
+			"Benchmark:\n"
+			"  --frames <N>                  Render N frames then exit (N > 0)\n"
 			"\n"
 			"Debug:\n"
-			"  --validation                  Enable Vulkan validation layers\n"
+			"  --validation                  Force-enable Vulkan validation layers\n"
+			"  --no-validation               Force-disable Vulkan validation layers\n"
 			"  --stress-lights <N>           Spawn N point lights for stress testing\n"
 			"  --stress-light-cd <cd>        Per-light candela for stress test\n"
 			"  --water-heightfield           Enable water heightfield prototype\n"

@@ -145,7 +145,7 @@ TEST(CommandLineTest, UnknownArgumentsAreReported)
 	CommandLine cmd(args.argc(), args.data());
 
 	const auto& unknown = cmd.GetUnknownArguments();
-	EXPECT_EQ(unknown.size(), 3u);
+	ASSERT_EQ(unknown.size(), 3u);
 	EXPECT_EQ(unknown[0], "--unknown-flag");
 	EXPECT_EQ(unknown[1], "--another-unknown");
 	EXPECT_EQ(unknown[2], "value");
@@ -163,7 +163,7 @@ TEST(CommandLineTest, MissingOptionReturnsNullopt)
 
 	EXPECT_FALSE(cmd.GetInt("height").has_value());
 	EXPECT_FALSE(cmd.GetFloat("camera-fov").has_value());
-	EXPECT_FALSE(cmd.GetString("screenshot").has_value());
+	EXPECT_FALSE(cmd.GetString("frames").has_value());
 	EXPECT_FALSE(cmd.HasFlag("fullscreen"));
 }
 
@@ -192,6 +192,9 @@ TEST(CommandLineTest, ParseVec3RejectsMalformedInput)
 	EXPECT_FALSE(CommandLine::ParseVec3("a,b,c", x, y, z));
 	EXPECT_FALSE(CommandLine::ParseVec3("", x, y, z));
 	EXPECT_FALSE(CommandLine::ParseVec3("1.5,2.5", x, y, z));
+	EXPECT_FALSE(CommandLine::ParseVec3("1,2,", x, y, z));   // trailing comma
+	EXPECT_FALSE(CommandLine::ParseVec3("1,2,3,", x, y, z)); // trailing comma
+	EXPECT_FALSE(CommandLine::ParseVec3(",2,3", x, y, z));   // empty component
 }
 
 TEST(CommandLineTest, ParseVec3AcceptsValidInput)
@@ -221,6 +224,10 @@ TEST(CommandLineTest, ParseVec2RejectsMalformedInput)
 	EXPECT_FALSE(CommandLine::ParseVec2("1", x, y));
 	EXPECT_FALSE(CommandLine::ParseVec2("a,b", x, y));
 	EXPECT_FALSE(CommandLine::ParseVec2("", x, y));
+	EXPECT_FALSE(CommandLine::ParseVec2("1,2,3", x, y)); // extra component
+	EXPECT_FALSE(CommandLine::ParseVec2("1,2,", x, y));  // trailing comma
+	EXPECT_FALSE(CommandLine::ParseVec2("1,", x, y));    // empty component
+	EXPECT_FALSE(CommandLine::ParseVec2(",2", x, y));    // empty component
 }
 
 TEST(CommandLineTest, ParseVec2AcceptsValidInput)
@@ -264,7 +271,6 @@ TEST(CommandLineTest, MixedFlagsAndOptions)
 		"--no-taa",
 		"--width", "1920",
 		"--height", "1080",
-		"--screenshot", "repro.png",
 		"--frames", "120"
 	};
 	CommandLine cmd(args.argc(), args.data());
@@ -287,11 +293,177 @@ TEST(CommandLineTest, MixedFlagsAndOptions)
 	ASSERT_TRUE(h.has_value());
 	EXPECT_EQ(*h, 1080);
 
-	const auto screenshot = cmd.GetString("screenshot");
-	ASSERT_TRUE(screenshot.has_value());
-	EXPECT_EQ(*screenshot, "repro.png");
-
 	const auto frames = cmd.GetInt("frames");
 	ASSERT_TRUE(frames.has_value());
 	EXPECT_EQ(*frames, 120);
+
+	EXPECT_TRUE(cmd.GetUnknownArguments().empty());
+}
+
+// ---------------------------------------------------------------------------
+// Regression tests for review findings
+// ---------------------------------------------------------------------------
+
+TEST(CommandLineTest, BooleanFlagDoesNotSwallowNextArgument)
+{
+	// A pure flag must not consume the following token: it should be
+	// reported as unknown instead of being eaten as the flag's "value".
+	FakeArgv args{"--fullscreen", "unexpected"};
+	CommandLine cmd(args.argc(), args.data());
+
+	EXPECT_TRUE(cmd.HasFlag("fullscreen"));
+	const auto& unknown = cmd.GetUnknownArguments();
+	ASSERT_EQ(unknown.size(), 1u);
+	EXPECT_EQ(unknown[0], "unexpected");
+}
+
+TEST(CommandLineTest, LastOccurrenceWins)
+{
+	{
+		FakeArgv args{"--width", "800", "--width", "1920"};
+		CommandLine cmd(args.argc(), args.data());
+		const auto w = cmd.GetInt("width");
+		ASSERT_TRUE(w.has_value());
+		EXPECT_EQ(*w, 1920);
+	}
+	{
+		FakeArgv args{"--width=800", "--width=1920"};
+		CommandLine cmd(args.argc(), args.data());
+		const auto w = cmd.GetInt("width");
+		ASSERT_TRUE(w.has_value());
+		EXPECT_EQ(*w, 1920);
+	}
+	{
+		// Mixed syntaxes
+		FakeArgv args{"--width", "800", "--width=1920"};
+		CommandLine cmd(args.argc(), args.data());
+		const auto w = cmd.GetInt("width");
+		ASSERT_TRUE(w.has_value());
+		EXPECT_EQ(*w, 1920);
+	}
+}
+
+TEST(CommandLineTest, ValueOptionWithoutValueIsNotRegistered)
+{
+	// Trailing option with no value
+	{
+		FakeArgv args{"--width"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetInt("width").has_value());
+		EXPECT_TRUE(cmd.GetUnknownArguments().empty()); // known option, just misused
+	}
+	// Followed by another option: must not swallow it
+	{
+		FakeArgv args{"--width", "--height", "720"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetInt("width").has_value());
+		const auto h = cmd.GetInt("height");
+		ASSERT_TRUE(h.has_value());
+		EXPECT_EQ(*h, 720);
+	}
+}
+
+TEST(CommandLineTest, EmptyEqualsValueIsRejected)
+{
+	FakeArgv args{"--width=", "--frames="};
+	CommandLine cmd(args.argc(), args.data());
+
+	EXPECT_FALSE(cmd.GetInt("width").has_value());
+	EXPECT_FALSE(cmd.GetInt("frames").has_value());
+	EXPECT_TRUE(cmd.GetUnknownArguments().empty()); // known options, just misused
+}
+
+TEST(CommandLineTest, BooleanFlagWithEqualsValueIsRejected)
+{
+	// A pure flag must not accept =value (e.g. --fullscreen=false must not
+	// silently enable fullscreen).
+	FakeArgv args{"--fullscreen=false"};
+	CommandLine cmd(args.argc(), args.data());
+
+	EXPECT_FALSE(cmd.HasFlag("fullscreen"));
+	EXPECT_TRUE(cmd.GetUnknownArguments().empty()); // known option, just misused
+}
+
+TEST(CommandLineTest, NonFiniteFloatsAreRejected)
+{
+	{
+		FakeArgv args{"--camera-fov", "nan"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetFloat("camera-fov").has_value());
+	}
+	{
+		FakeArgv args{"--camera-fov", "inf"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetFloat("camera-fov").has_value());
+	}
+	{
+		FakeArgv args{"--camera-fov", "-inf"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetFloat("camera-fov").has_value());
+	}
+	{
+		FakeArgv args{"--camera-fov", "1e999"}; // overflows to inf
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetFloat("camera-fov").has_value());
+	}
+
+	float x, y, z;
+	EXPECT_FALSE(CommandLine::ParseVec2("nan,1", x, y));
+	EXPECT_FALSE(CommandLine::ParseVec2("1,inf", x, y));
+	EXPECT_FALSE(CommandLine::ParseVec3("1,nan,3", x, y, z));
+	EXPECT_FALSE(CommandLine::ParseVec3("1,2,-inf", x, y, z));
+}
+
+TEST(CommandLineTest, FloatRejectsLeadingWhitespaceAndTrailingGarbage)
+{
+	{
+		FakeArgv args{"--camera-fov", " 1.5"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetFloat("camera-fov").has_value());
+	}
+	{
+		FakeArgv args{"--camera-fov", "1.5 "};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetFloat("camera-fov").has_value());
+	}
+	{
+		FakeArgv args{"--camera-fov", "1.5f"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetFloat("camera-fov").has_value());
+	}
+
+	float x, y;
+	EXPECT_FALSE(CommandLine::ParseVec2(" 1,2", x, y));
+	EXPECT_FALSE(CommandLine::ParseVec2("1,2 ", x, y));
+}
+
+TEST(CommandLineTest, HasFlagIsTrueForValuedOptionsToo)
+{
+	// Consistency: an option provided with a value still counts as "provided",
+	// regardless of which syntax was used.
+	{
+		FakeArgv args{"--width", "1920"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_TRUE(cmd.HasFlag("width"));
+	}
+	{
+		FakeArgv args{"--width=1920"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_TRUE(cmd.HasFlag("width"));
+	}
+}
+
+TEST(CommandLineTest, ScreenshotOptionIsNoLongerRecognized)
+{
+	// --screenshot was removed from this PR (never implemented capture).
+	// It must be reported as unknown rather than silently accepted.
+	FakeArgv args{"--screenshot", "repro.png"};
+	CommandLine cmd(args.argc(), args.data());
+
+	EXPECT_FALSE(cmd.HasFlag("screenshot"));
+	EXPECT_FALSE(cmd.GetString("screenshot").has_value());
+	const auto& unknown = cmd.GetUnknownArguments();
+	ASSERT_EQ(unknown.size(), 2u);
+	EXPECT_EQ(unknown[0], "--screenshot");
+	EXPECT_EQ(unknown[1], "repro.png");
 }

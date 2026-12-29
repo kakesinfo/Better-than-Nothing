@@ -76,6 +76,7 @@ namespace BetterThanNothing
 	{
 		Platform*	   platform;
 		EBufferingMode bufferingMode = EBufferingMode::Double;
+		bool		   enableValidation = true;
 	};
 
 	struct TextureBindingUpdate

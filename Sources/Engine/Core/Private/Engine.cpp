@@ -55,9 +55,19 @@ namespace BetterThanNothing
 		bool windowFullscreen = false;
 
 		if (const auto w = cmdLine.GetInt("width"))
-			windowWidth = *w;
+		{
+			if (*w > 0)
+				windowWidth = *w;
+			else
+				Logger::Log<WARNING>("Invalid --width value {} (expected > 0), using default {}", *w, windowWidth);
+		}
 		if (const auto h = cmdLine.GetInt("height"))
-			windowHeight = *h;
+		{
+			if (*h > 0)
+				windowHeight = *h;
+			else
+				Logger::Log<WARNING>("Invalid --height value {} (expected > 0), using default {}", *h, windowHeight);
+		}
 		if (cmdLine.HasFlag("fullscreen"))
 			windowFullscreen = true;
 
@@ -93,12 +103,27 @@ namespace BetterThanNothing
 		if (cmdLine.HasFlag("no-light-tiling"))
 			settings.enableLightTiling = false;
 
-		// --- Validation layers ---
-		// Note: validation is enabled by default in InstanceCreateInfo.
-		// The --validation flag is accepted for explicit opt-in/documentation.
-		// To disable: modify RenderingDevice::Create call below.
+		// --- VSync ---
+		// Triple buffering (mailbox) when enabled, immediate mode (tearing, minimal
+		// latency) when disabled.
+		EBufferingMode bufferingMode = EBufferingMode::Triple;
+		if (const auto vsync = cmdLine.GetBool("vsync"))
+			bufferingMode = *vsync ? EBufferingMode::Triple : EBufferingMode::Immediate;
 
-		m_renderingDevice = RenderingDevice::Create({m_platform.get(), EBufferingMode::Triple});
+		// --- Validation layers ---
+		// Default: enabled in Debug builds, disabled in Release. Both can be
+		// overridden explicitly from the command line.
+#ifdef NDEBUG
+		bool enableValidation = false;
+#else
+		bool enableValidation = true;
+#endif
+		if (cmdLine.HasFlag("validation"))
+			enableValidation = true;
+		if (cmdLine.HasFlag("no-validation"))
+			enableValidation = false;
+
+		m_renderingDevice = RenderingDevice::Create({m_platform.get(), bufferingMode, enableValidation});
 		m_resourceManager = ResourceManager::Create(m_renderingDevice.get());
 
 #ifndef NDEBUG
@@ -139,12 +164,16 @@ namespace BetterThanNothing
 
 		m_platform->ShowWindow();
 
-		// --- Screenshot / benchmark mode ---
-		const auto screenshotPath = m_cmdLine.GetString("screenshot");
-		const auto framesOpt = m_cmdLine.GetInt("frames");
-		const int maxFrames = framesOpt.value_or(-1);
+		// --- Benchmark mode: render a fixed number of frames then exit ---
+		int maxFrames = 0; // 0 = unlimited
+		if (const auto framesOpt = m_cmdLine.GetInt("frames"))
+		{
+			if (*framesOpt > 0)
+				maxFrames = *framesOpt;
+			else
+				Logger::Log<WARNING>("Invalid --frames value {} (expected > 0), ignoring", *framesOpt);
+		}
 		int frameCount = 0;
-		const bool benchmarkMode = screenshotPath.has_value() || maxFrames > 0;
 
 		while (m_platform->IsRunning() && !shouldClose)
 		{
@@ -181,15 +210,11 @@ namespace BetterThanNothing
 
 			Metrics::EndRecording();
 
-			// --- Benchmark / screenshot frame counting ---
-			if (benchmarkMode)
+			// --- Benchmark frame counting ---
+			if (maxFrames > 0 && ++frameCount >= maxFrames)
 			{
-				++frameCount;
-				if (maxFrames > 0 && frameCount >= maxFrames)
-				{
-					Logger::Log<INFO>("Rendered {} frames, exiting (--frames {})", frameCount, maxFrames);
-					shouldClose = true;
-				}
+				Logger::Log<INFO>("Rendered {} frames, exiting (--frames {})", frameCount, maxFrames);
+				shouldClose = true;
 			}
 
 			const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - currentTime);

@@ -61,7 +61,12 @@ namespace BetterThanNothing
 		{
 			// --camera-fov
 			if (const auto fov = m_cmdLine->GetFloat("camera-fov"))
-				cameraFov = *fov;
+			{
+				if (*fov > 0.0f && *fov < 180.0f)
+					cameraFov = *fov;
+				else
+					Logger::Log<WARNING>("Invalid --camera-fov value {} (expected in (0, 180)), using default {}", *fov, cameraFov);
+			}
 
 			// --camera-position x,y,z
 			if (const auto posStr = m_cmdLine->GetString("camera-position"))
@@ -90,17 +95,32 @@ namespace BetterThanNothing
 
 			// --camera-aperture
 			if (const auto aperture = m_cmdLine->GetFloat("camera-aperture"))
-				cameraAperture = *aperture;
+			{
+				if (*aperture > 0.0f)
+					cameraAperture = *aperture;
+				else
+					Logger::Log<WARNING>("Invalid --camera-aperture value {} (expected > 0), using default {}", *aperture, cameraAperture);
+			}
 
 			// --camera-shutter
 			if (const auto shutter = m_cmdLine->GetFloat("camera-shutter"))
-				cameraShutter = *shutter;
+			{
+				if (*shutter > 0.0f)
+					cameraShutter = *shutter;
+				else
+					Logger::Log<WARNING>("Invalid --camera-shutter value {} (expected > 0), using default {}", *shutter, cameraShutter);
+			}
 
 			// --camera-iso
 			if (const auto iso = m_cmdLine->GetFloat("camera-iso"))
-				cameraIso = *iso;
+			{
+				if (*iso > 0.0f)
+					cameraIso = *iso;
+				else
+					Logger::Log<WARNING>("Invalid --camera-iso value {} (expected > 0), using default {}", *iso, cameraIso);
+			}
 
-			// --camera-exposure (EV compensation)
+			// --camera-exposure (EV compensation, any finite value is valid)
 			if (const auto ev = m_cmdLine->GetFloat("camera-exposure"))
 				cameraEvComp = *ev;
 		}
