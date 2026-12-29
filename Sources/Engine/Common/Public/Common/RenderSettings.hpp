@@ -70,6 +70,10 @@ namespace BetterThanNothing
 		float fsrSharpness = 0.70f;
 
 		bool enableRTShadows = true;
+		// Opt-in per-light ray-traced shadows (v1): casts one shadow ray per
+		// tile-list light against the TLAS and multiplies the light radiance by
+		// the visibility. Default OFF: costs one ray per light per pixel.
+		bool enableRTLightShadows = false;
 		bool enableScreenSpaceShadows = true;
 		bool enableClouds = true;
 		bool enableLightTiling = true;

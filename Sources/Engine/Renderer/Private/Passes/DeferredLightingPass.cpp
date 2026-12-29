@@ -18,6 +18,7 @@
 
 #include "DeferredLightingPass.hpp"
 
+#include <Renderer/RenderSettings.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
@@ -31,6 +32,18 @@ namespace BetterThanNothing
 			return;
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
+
+		// Bind the TLAS for opt-in per-light RT shadow rays (binding 17).
+		// Always written: VK_NULL_HANDLE when the feature is off or the TLAS is
+		// invalid, so validation layers see a written descriptor. The shader
+		// gates tracing behind the RTLightShadowsEnabled flag and never
+		// dereferences the null binding.
+		if (renderingDevice->IsRayQuerySupported())
+		{
+			const auto& settings = RenderSettings::Get();
+			const Handle tlasHandle = (settings.enableRTLightShadows && ctx.topLevelAS.IsValid()) ? ctx.topLevelAS : Handle{};
+			renderingDevice->UpdateDescriptorAccelerationStructure(ctx.deferredLightingDescriptorSet, 17, tlasHandle);
+		}
 
 		renderingDevice->TransitionTexture(ctx.gbufferAlbedo, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.gbufferNormal, ImageLayout::ShaderReadOnly);

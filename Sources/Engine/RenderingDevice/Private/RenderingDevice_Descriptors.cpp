@@ -283,13 +283,23 @@ namespace BetterThanNothing
 
 	void RenderingDevice::UpdateDescriptorAccelerationStructure(const Handle& setHandle, const uint32_t binding, const Handle& tlasHandle)
 	{
-		const RenderingApi::DescriptorSet*		   descSet = GetDescriptorSet(setHandle);
-		const RenderingApi::AccelerationStructure* tlas = GetAccelerationStructure(tlasHandle);
+		const RenderingApi::DescriptorSet* descSet = GetDescriptorSet(setHandle);
+
+		// Write VK_NULL_HANDLE when the TLAS handle is invalid so the descriptor
+		// is always considered "written" by validation layers. Shaders must gate
+		// any actual ray-query tracing behind a flag that is only set when a
+		// valid TLAS was bound, so the null descriptor is never dereferenced.
+		VkAccelerationStructureKHR asHandle = VK_NULL_HANDLE;
+		if (tlasHandle.IsValid() && m_self->accelerationStructures.Has(tlasHandle))
+			asHandle = m_self->accelerationStructures.Get(tlasHandle)->handle;
+
+		if (asHandle == VK_NULL_HANDLE && !m_self->device->IsNullDescriptorSupported())
+			return;
 
 		VkWriteDescriptorSetAccelerationStructureKHR asInfo{};
 		asInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
 		asInfo.accelerationStructureCount = 1;
-		asInfo.pAccelerationStructures = &tlas->handle;
+		asInfo.pAccelerationStructures = &asHandle;
 
 		VkWriteDescriptorSet write{};
 		write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;

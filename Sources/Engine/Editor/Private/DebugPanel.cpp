@@ -237,6 +237,9 @@ namespace BetterThanNothing
 					ImGui::Checkbox("RT Shadows", &settings.enableRTShadows);
 					if (settings.enableRTShadows)
 						ImGui::SliderFloat("Sun Radius", &settings.sunAngularRadius, 0.0f, 0.06f, "%.3f");
+					ImGui::Checkbox("RT Light Shadows (point/spot)", &settings.enableRTLightShadows);
+					if (settings.enableRTLightShadows)
+						ImGui::TextDisabled("One shadow ray per tile-list light per pixel.");
 				}
 				else
 				{

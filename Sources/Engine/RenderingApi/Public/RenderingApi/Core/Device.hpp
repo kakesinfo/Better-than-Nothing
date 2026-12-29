@@ -93,6 +93,7 @@ namespace BetterThanNothing::RenderingApi
 		[[nodiscard]] VkFormat FindDepthFormat() const;
 		[[nodiscard]] bool	   IsSupportedFormatFeature(VkFormat format, VkFormatFeatureFlags features) const;
 		[[nodiscard]] static bool HasRequiredRayQueryExtensions(const std::vector<VkExtensionProperties>& availableExtensions);
+		[[nodiscard]] static bool HasRobustness2Extension(const std::vector<VkExtensionProperties>& availableExtensions);
 
 	private:
 		bool								  CheckDeviceExtensionSupport(VkPhysicalDevice device) const noexcept;
@@ -115,6 +116,7 @@ namespace BetterThanNothing::RenderingApi
 		[[nodiscard]] uint32_t				  GetMaxTexture3DSize() const;
 		[[nodiscard]] uint32_t				  GetMaxTextureCubeSize() const;
 		[[nodiscard]] bool					  IsRayQuerySupported() const;
+		[[nodiscard]] bool					  IsNullDescriptorSupported() const;
 		[[nodiscard]] uint32_t				  GetMinAccelerationStructureScratchOffsetAlignment() const;
 		[[nodiscard]] bool					  HasAccelerationStructureFunctions() const;
 		[[nodiscard]] VkDeviceAddress		  GetBufferDeviceAddress(VkBuffer buffer) const;
@@ -141,6 +143,7 @@ namespace BetterThanNothing::RenderingApi
 		uint32_t			  m_maxTexture3DSize = 0;
 		uint32_t			  m_maxTextureCubeSize = 0;
 		bool				  m_rayQuerySupported = false;
+		bool				  m_nullDescriptorSupported = false;
 		uint32_t			  m_minAccelerationStructureScratchOffsetAlignment = 256;
 
 		PFN_vkCreateAccelerationStructureKHR		   m_vkCreateAccelerationStructureKHR = nullptr;

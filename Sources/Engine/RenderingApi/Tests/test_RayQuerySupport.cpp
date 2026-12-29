@@ -55,3 +55,20 @@ TEST(RayQuerySupport, ReturnsFalseForEmptyExtensionList)
 	const std::vector<VkExtensionProperties> empty;
 	EXPECT_FALSE(Device::HasRequiredRayQueryExtensions(empty));
 }
+
+TEST(Robustness2Support, DetectsExtensionPresence)
+{
+	const std::vector<VkExtensionProperties> withRobustness2 = {
+		MakeExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
+		MakeExtension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME),
+	};
+	EXPECT_TRUE(Device::HasRobustness2Extension(withRobustness2));
+
+	const std::vector<VkExtensionProperties> withoutRobustness2 = {
+		MakeExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
+	};
+	EXPECT_FALSE(Device::HasRobustness2Extension(withoutRobustness2));
+
+	const std::vector<VkExtensionProperties> empty;
+	EXPECT_FALSE(Device::HasRobustness2Extension(empty));
+}

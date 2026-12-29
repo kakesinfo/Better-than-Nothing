@@ -14,6 +14,7 @@ TEST(RenderSettingsTest, ReturnsSameSingletonInstanceWithExpectedDefaults)
 	EXPECT_EQ(a.aoMode, EAOMode::RTAO);
 	EXPECT_TRUE(a.enableTAA);
 	EXPECT_TRUE(a.enableRTShadows);
+	EXPECT_FALSE(a.enableRTLightShadows);
 	EXPECT_TRUE(a.enableScreenSpaceShadows);
 	EXPECT_TRUE(a.enableClouds);
 	EXPECT_TRUE(a.enableProceduralGrass);

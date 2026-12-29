@@ -115,6 +115,20 @@ namespace BetterThanNothing::RenderingApi
 					m_minAccelerationStructureScratchOffsetAlignment = asProps.minAccelerationStructureScratchOffsetAlignment;
 			}
 		}
+
+		if (HasRobustness2Extension(availableExtensions))
+		{
+			VkPhysicalDeviceRobustness2FeaturesEXT robustness2Features{};
+			robustness2Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
+
+			VkPhysicalDeviceFeatures2 features2{};
+			features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+			features2.pNext = &robustness2Features;
+			vkGetPhysicalDeviceFeatures2(m_physicalDevice, &features2);
+
+			if (robustness2Features.nullDescriptor == VK_TRUE)
+				m_nullDescriptorSupported = true;
+		}
 	}
 
 	void Device::CreateLogicalDevice()
@@ -166,16 +180,29 @@ namespace BetterThanNothing::RenderingApi
 		rqFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
 		rqFeatures.rayQuery = VK_TRUE;
 
+		VkPhysicalDeviceRobustness2FeaturesEXT robustness2Features{};
+		robustness2Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
+		robustness2Features.nullDescriptor = VK_TRUE;
+
 		std::vector<const char*> enabledExtensions = m_createInfo.deviceExtensions;
+		void**					 pNextTail = &sync2Features.pNext;
 		if (m_rayQuerySupported)
 		{
 			enabledExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 			enabledExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
 			enabledExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 
-			sync2Features.pNext = &bdaFeatures;
+			*pNextTail = &bdaFeatures;
 			bdaFeatures.pNext = &asFeatures;
 			asFeatures.pNext = &rqFeatures;
+			pNextTail = &rqFeatures.pNext;
+		}
+
+		if (m_nullDescriptorSupported)
+		{
+			enabledExtensions.push_back(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+			*pNextTail = &robustness2Features;
+			pNextTail = &robustness2Features.pNext;
 		}
 
 		VkPhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures{};
@@ -222,6 +249,11 @@ namespace BetterThanNothing::RenderingApi
 		{
 			Logger::Log<INFO>("Vulkan hardware ray query: not supported");
 		}
+
+		if (m_nullDescriptorSupported)
+			Logger::Log<SUCCESS>("Vulkan nullDescriptor (VK_EXT_robustness2): ok");
+		else
+			Logger::Log<INFO>("Vulkan nullDescriptor (VK_EXT_robustness2): not supported");
 	}
 
 	std::unique_ptr<Queue> Device::CreateGraphicsQueue() const
@@ -334,6 +366,17 @@ namespace BetterThanNothing::RenderingApi
 		}
 
 		return hasAS && hasRQ && hasDeferredHostOps;
+	}
+
+	bool Device::HasRobustness2Extension(const std::vector<VkExtensionProperties>& availableExtensions)
+	{
+		for (const auto& ext : availableExtensions)
+		{
+			if (std::strcmp(ext.extensionName, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) == 0)
+				return true;
+		}
+
+		return false;
 	}
 
 	bool Device::CheckDeviceExtensionSupport(VkPhysicalDevice device) const noexcept
@@ -571,6 +614,11 @@ namespace BetterThanNothing::RenderingApi
 	bool Device::IsRayQuerySupported() const
 	{
 		return m_rayQuerySupported;
+	}
+
+	bool Device::IsNullDescriptorSupported() const
+	{
+		return m_nullDescriptorSupported;
 	}
 
 	uint32_t Device::GetMinAccelerationStructureScratchOffsetAlignment() const
