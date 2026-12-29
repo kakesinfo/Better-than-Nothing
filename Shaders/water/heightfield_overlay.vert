@@ -23,7 +23,12 @@ void main()
     int x = int(inGrid.x + 0.5);
     int z = int(inGrid.y + 0.5);
     int verticesPerSide = int(heightfield.grid.w + 0.5);
-    float height = heights[z * verticesPerSide + x];
+    int heightIndex = z * verticesPerSide + x;
+    float height = 0.0;
+    if (x >= 0 && z >= 0 && x < verticesPerSide && z < verticesPerSide
+        && heightIndex >= 0 && heightIndex < heights.length()) {
+        height = heights[heightIndex];
+    }
     vec3 worldPos = vec3(
         heightfield.grid.x + inGrid.x * heightfield.grid.z,
         heightfield.water.x + height,
