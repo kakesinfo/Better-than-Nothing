@@ -18,8 +18,6 @@ namespace BetterThanNothing
 {
 	namespace
 	{
-		constexpr float kPi = 3.14159265358979f;
-
 		float SmoothFade(const float t)
 		{
 			return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
@@ -111,26 +109,6 @@ namespace BetterThanNothing
 			return Lerp(nxy0, nxy1, w); // ~[-1, 1]
 		}
 
-		// Tileable Perlin FBM: octaves wrap at period * 2^octave cells.
-		float PerlinFbmTileable(std::mt19937& rng, const float x, const float y, const float z,
-								const int basePeriod, const int octaves, const float gain = 0.5f)
-		{
-			float sum = 0.0f;
-			float amp = 1.0f;
-			float freq = 1.0f;
-			float norm = 0.0f;
-			for (int o = 0; o < octaves; ++o)
-			{
-				const int	 period = basePeriod * (1 << o);
-				PerlinLattice lattice(period, rng);
-				sum += amp * PerlinTileable(lattice, x * freq, y * freq, z * freq);
-				norm += amp;
-				amp *= gain;
-				freq *= 2.0f;
-			}
-			return sum / norm; // ~[-1, 1]
-		}
-
 		// ---------------------------------------------------------------------------
 		// Tileable 3D Worley (cellular) noise.
 		// Feature points live on a wrapping grid of `cells` cells per axis.
@@ -193,26 +171,6 @@ namespace BetterThanNothing
 			return std::sqrt(minDist); // [0, ~1.7]
 		}
 
-		// Tileable Worley FBM: sums octaves with increasing cell counts.
-		float WorleyFbmTileable(std::mt19937& rng, const float x, const float y, const float z,
-								const int baseCells, const int octaves, const float gain = 0.5f)
-		{
-			float sum = 0.0f;
-			float amp = 1.0f;
-			float freq = 1.0f;
-			float norm = 0.0f;
-			for (int o = 0; o < octaves; ++o)
-			{
-				const int	 cells = baseCells * (1 << o);
-				WorleyLattice lattice(cells, rng);
-				sum += amp * WorleyTileable(lattice, x * freq, y * freq, z * freq);
-				norm += amp;
-				amp *= gain;
-				freq *= 2.0f;
-			}
-			return sum / norm;
-		}
-
 		uint8_t ToByte(const float v)
 		{
 			return static_cast<uint8_t>(std::clamp(v * 255.0f + 0.5f, 0.0f, 255.0f));
@@ -270,34 +228,31 @@ namespace BetterThanNothing
 	{
 		std::mt19937 rng(0xC10D5EEDu);
 
-		// Pre-build lattices (shared across all voxels for speed).
-		// R: Perlin FBM — base period 4, 4 octaves (4/8/16/32 cells across the volume)
-		// G: Worley FBM low — base 4 cells, 3 octaves (4/8/16)
-		// B: Worley FBM high — base 8 cells, 3 octaves (8/16/32)
-		// A: Worley billow — base 8 cells, single octave, inverted
-		struct OctaveLattices
-		{
-			std::vector<PerlinLattice>  perlin;
-			std::vector<WorleyLattice>  worley;
-		};
-
-		// Build Perlin octaves for channel R
+		// Build Perlin octaves for channel R.
+		// NYQUIST CONSTRAINT: max lattice period must stay <= size/2 to avoid
+		// sampling at exact integer lattice coordinates (where Perlin = 0).
+		// For size=32: periods 4/8/16 (3 octaves). Period 32 would alias to zero.
 		std::vector<PerlinLattice> perlinOctaves;
-		for (int o = 0; o < 4; ++o)
+		for (int o = 0; o < 3; ++o)
 			perlinOctaves.emplace_back(4 << o, rng);
 
-		// Build Worley octaves for channel G (low freq)
+		// Build Worley octaves for channel G (low freq): cells 4/8/16
 		std::vector<WorleyLattice> worleyLowOctaves;
 		for (int o = 0; o < 3; ++o)
 			worleyLowOctaves.emplace_back(4 << o, rng);
 
-		// Build Worley octaves for channel B (high freq)
+		// Build Worley octaves for channel B (high freq): cells 6/12/24.
+		// Base 6 (not 8) keeps the highest octave at 24 cells < 32 voxels,
+		// staying below Nyquist. Base 8 would hit 32 cells = 1 cell/voxel.
 		std::vector<WorleyLattice> worleyHighOctaves;
 		for (int o = 0; o < 3; ++o)
-			worleyHighOctaves.emplace_back(8 << o, rng);
+			worleyHighOctaves.emplace_back(6 << o, rng);
 
-		// Build Worley for channel A (billow, single octave)
+		// Build Worley for channel A (billow, single octave, 8 cells)
 		WorleyLattice worleyBillow(8, rng);
+
+		if (size == 0)
+			return {};
 
 		std::vector<uint8_t> data(static_cast<size_t>(size) * size * size * 4);
 
@@ -307,16 +262,17 @@ namespace BetterThanNothing
 			for (uint32_t y = 0; y < size; ++y)
 				for (uint32_t x = 0; x < size; ++x)
 				{
-					// Normalized coordinates in [0, 1)
-					const float u = static_cast<float>(x) * invSize;
-					const float v = static_cast<float>(y) * invSize;
-					const float w = static_cast<float>(z) * invSize;
+					// Sample at voxel CENTERS (x+0.5) to avoid exact integer
+					// lattice coordinates where Perlin noise is identically zero.
+					const float u = (static_cast<float>(x) + 0.5f) * invSize;
+					const float v = (static_cast<float>(y) + 0.5f) * invSize;
+					const float w = (static_cast<float>(z) + 0.5f) * invSize;
 
-					// R: Perlin FBM (4 octaves, base period 4)
+					// R: Perlin FBM (3 octaves, periods 4/8/16 — Nyquist-safe for size>=32)
 					float perlinSum = 0.0f;
 					float perlinAmp = 1.0f;
 					float perlinNorm = 0.0f;
-					for (int o = 0; o < 4; ++o)
+					for (int o = 0; o < 3; ++o)
 					{
 						const float freq = static_cast<float>(1 << o);
 						perlinSum += perlinAmp * PerlinTileable(perlinOctaves[o], u * freq * 4.0f, v * freq * 4.0f, w * freq * 4.0f);
@@ -326,7 +282,7 @@ namespace BetterThanNothing
 					const float perlin = perlinSum / perlinNorm; // ~[-1, 1]
 					const float r = std::clamp(perlin * 0.5f + 0.5f, 0.0f, 1.0f);
 
-					// G: Worley FBM low (3 octaves, base 4 cells)
+					// G: Worley FBM low (3 octaves, cells 4/8/16)
 					float worleyLowSum = 0.0f;
 					float worleyLowAmp = 1.0f;
 					float worleyLowNorm = 0.0f;
@@ -340,21 +296,21 @@ namespace BetterThanNothing
 					const float worleyLow = worleyLowSum / worleyLowNorm;
 					const float g = std::clamp(1.0f - worleyLow, 0.0f, 1.0f); // invert: bright cell centers
 
-					// B: Worley FBM high (3 octaves, base 8 cells)
+					// B: Worley FBM high (3 octaves, cells 6/12/24 — below Nyquist)
 					float worleyHighSum = 0.0f;
 					float worleyHighAmp = 1.0f;
 					float worleyHighNorm = 0.0f;
 					for (int o = 0; o < 3; ++o)
 					{
 						const float freq = static_cast<float>(1 << o);
-						worleyHighSum += worleyHighAmp * WorleyTileable(worleyHighOctaves[o], u * freq * 8.0f, v * freq * 8.0f, w * freq * 8.0f);
+						worleyHighSum += worleyHighAmp * WorleyTileable(worleyHighOctaves[o], u * freq * 6.0f, v * freq * 6.0f, w * freq * 6.0f);
 						worleyHighNorm += worleyHighAmp;
 						worleyHighAmp *= 0.5f;
 					}
 					const float worleyHigh = worleyHighSum / worleyHighNorm;
 					const float b = std::clamp(1.0f - worleyHigh, 0.0f, 1.0f);
 
-					// A: Worley billow (single octave, base 8, inverted then re-inverted for billow)
+					// A: Worley billow (single octave, 8 cells)
 					const float worleyB = WorleyTileable(worleyBillow, u * 8.0f, v * 8.0f, w * 8.0f);
 					const float billow = std::clamp(1.0f - std::abs(worleyB * 2.0f - 1.0f), 0.0f, 1.0f);
 
@@ -373,6 +329,9 @@ namespace BetterThanNothing
 
 	std::vector<uint8_t> CloudNoiseGenerator::GenerateCoverageMap(const uint32_t size)
 	{
+		if (size == 0)
+			return {};
+
 		std::vector<uint8_t> data(static_cast<size_t>(size) * size * 4);
 
 		const float invSize = 1.0f / static_cast<float>(size);

@@ -20,6 +20,7 @@
 
 #include "RenderPass.hpp"
 #include "RenderingDevice/Handle.hpp"
+#include <Common/RenderSettings.hpp>
 #include <Common/ResourceId.hpp>
 #include <Data/Graphics/WaterViewData.hpp>
 #include <Math/Matrix4.hpp>
@@ -250,7 +251,9 @@ namespace BetterThanNothing
 		// Weather preset transition state (issue #51): when a preset is selected,
 		// the renderer lerps atmosphere + cloud parameters toward the preset
 		// targets each frame. m_weatherTransitionActive tracks whether a
-		// transition is in progress.
-		bool m_weatherTransitionActive = false;
+		// transition is in progress; m_lastWeatherPreset enables early-out
+		// when already converged on the current preset.
+		bool			 m_weatherTransitionActive = false;
+		EWeatherPreset m_lastWeatherPreset = EWeatherPreset::Custom;
 	};
 }

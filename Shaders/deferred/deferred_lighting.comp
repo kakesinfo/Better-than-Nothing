@@ -401,15 +401,26 @@ vec3 SamplePrefilteredEnv(vec3 R, float roughness)
 
 // Cloud shadow transmittance (issue #51): uses the shared cloud_common.glsl
 // sampling code so ground shadows always match the rendered clouds.
-// Projects the fragment position along the sun direction to the cloud layer
-// base, then evaluates the same coverage + base-shape noise as the sky raymarch.
+// Projects the fragment position along the sun direction to a representative
+// cloud-body altitude (mid-layer, where the bulk of density sits), then
+// evaluates the same coverage + base-shape noise as the sky raymarch.
 float SampleCloudShadowTransmittance(vec3 worldPos, vec3 sunDir, float time)
 {
-    if ((globalUniforms.flags & (1u << 6)) == 0u || sunDir.y <= 0.02 || globalUniforms.cloudShadowStrength <= 0.001)
+    // Match sky_render.comp early-out: no clouds when coverage is negligible.
+    // Without this, the coverage map alone (map.r > 0.5) would cast phantom
+    // shadows on a cloudless sky.
+    if ((globalUniforms.flags & (1u << 6)) == 0u || sunDir.y <= 0.02
+        || globalUniforms.cloudShadowStrength <= 0.001
+        || globalUniforms.cloudCoverage <= 0.01)
         return 1.0;
 
     float layerBottom = globalUniforms.cloudLayerBottomM;
-    float tCloud = (layerBottom - worldPos.y) / max(sunDir.y, 0.05);
+    float layerTop = globalUniforms.cloudLayerTopM;
+    // Project to a representative cloud-core altitude (~35% up the layer)
+    // where the bulk of density sits, so the 3D noise Y-slice aligns with
+    // the visible clouds overhead instead of sampling the empty layer base.
+    float shadowAltitude = mix(layerBottom, layerTop, 0.35);
+    float tCloud = (shadowAltitude - worldPos.y) / max(sunDir.y, 0.05);
     if (tCloud <= 0.0)
         return 1.0;
 

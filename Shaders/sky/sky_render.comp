@@ -211,19 +211,30 @@ void main() {
                 );
 
                 if (sigmaT > 1e-6) {
-                    // 2-tap directional sun shadow march inside the cloud volume
-                    float hDummy;
+                    // 2-tap directional sun shadow march using the lightweight
+                    // shadow tap (single 3D fetch, reuses coverage from the
+                    // primary sample — issue #51 perf optimization).
+                    // Compute shared parameters once for both taps.
+                    vec4 coverageMap = SampleCloudCoverageMap(cloudCoverageTex, posWorld.xz,
+                        globalUniforms.time, globalUniforms.cloudSpeed,
+                        globalUniforms.cloudCoverageMapScale);
+                    float localCoverage = clamp(globalUniforms.cloudCoverage
+                        + (coverageMap.r - 0.5) * CLOUD_COVERAGE_MAP_BIAS
+                        * globalUniforms.cloudCoverageContrast, 0.0, 0.98);
+                    float coverageThreshold = 1.0 - localCoverage;
+                    float heightProfile = CloudHeightProfile(hFrac, coverageMap.g);
+
                     float shadowOpticalDepth = (
-                        SampleCloudDensity(cloudNoise3DTex, cloudCoverageTex, posWorld + sunDir * 140.0, windOffset,
-                            globalUniforms.time, globalUniforms.cloudSpeed, globalUniforms.cloudCoverage,
+                        SampleCloudDensityShadowTap(cloudNoise3DTex,
+                            posWorld + sunDir * CLOUD_SHADOW_TAP_NEAR, windOffset,
+                            globalUniforms.cloudNoiseScale, coverageThreshold,
                             globalUniforms.cloudDensity, layerBottom, layerTop,
-                            globalUniforms.cloudCoverageMapScale, globalUniforms.cloudCoverageContrast,
-                            globalUniforms.cloudNoiseScale, globalUniforms.cloudDetailStrength, hDummy) * 140.0 +
-                        SampleCloudDensity(cloudNoise3DTex, cloudCoverageTex, posWorld + sunDir * 420.0, windOffset,
-                            globalUniforms.time, globalUniforms.cloudSpeed, globalUniforms.cloudCoverage,
+                            heightProfile) * CLOUD_SHADOW_TAP_NEAR +
+                        SampleCloudDensityShadowTap(cloudNoise3DTex,
+                            posWorld + sunDir * CLOUD_SHADOW_TAP_FAR, windOffset,
+                            globalUniforms.cloudNoiseScale, coverageThreshold,
                             globalUniforms.cloudDensity, layerBottom, layerTop,
-                            globalUniforms.cloudCoverageMapScale, globalUniforms.cloudCoverageContrast,
-                            globalUniforms.cloudNoiseScale, globalUniforms.cloudDetailStrength, hDummy) * 280.0
+                            heightProfile) * (CLOUD_SHADOW_TAP_FAR - CLOUD_SHADOW_TAP_NEAR)
                     );
 
                     // 3-octave multi-scattering + Beer-Powder (issue #51, item 3)

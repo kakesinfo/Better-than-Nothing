@@ -265,6 +265,11 @@ namespace BetterThanNothing
 		if (desc.width == 0 || desc.height == 0 || desc.depth == 0)
 			throw std::runtime_error("Invalid texture dimensions");
 
+		// Vulkan VUID-VkImageCreateInfo-samples-02257: 3D images must have
+		// VK_SAMPLE_COUNT_1_BIT. Guard against accidental MSAA 3D requests.
+		if (desc.depth > 1 && desc.useMsaa)
+			throw std::runtime_error("3D textures do not support MSAA (VUID-VkImageCreateInfo-samples-02257)");
+
 		const VkFormat			   vkFormat = Internal_ToVkFormat(desc.format, m_self.get());
 		const VkSampleCountFlagBits samples = desc.useMsaa ? m_self->device->GetMaxMsaaSamples() : VK_SAMPLE_COUNT_1_BIT;
 		const Handle			   handle = m_self->textures.Allocate();

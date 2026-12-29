@@ -1313,6 +1313,7 @@ namespace BetterThanNothing
 		if (preset == EWeatherPreset::Custom)
 		{
 			m_weatherTransitionActive = false;
+			m_lastWeatherPreset = EWeatherPreset::Custom;
 			return;
 		}
 
@@ -1322,8 +1323,13 @@ namespace BetterThanNothing
 
 		const auto& target = kWeatherPresets[idx];
 
+		// Early-out: if we already converged on this preset last frame, skip
+		// entirely. This prevents per-frame LUT rebuilds from tiny residual
+		// lerp deltas after the transition has visually completed.
+		if (!m_weatherTransitionActive && m_lastWeatherPreset == preset)
+			return;
+
 		// Exponential smoothing toward the target: frame-rate independent.
-		// blend = 1 - exp(-speed * dt) gives ~63% convergence after 1/speed seconds.
 		const float speed = std::max(settings.weatherTransitionSpeed, 0.01f);
 		const float blend = 1.0f - std::exp(-speed * deltaTime);
 
@@ -1346,16 +1352,50 @@ namespace BetterThanNothing
 		lerpTo(settings.skyLuminanceNits, target.skyLuminanceNits);
 		lerpTo(settings.irradianceIntensity, target.irradianceIntensity);
 
-		// Check if the transition has converged (all values within epsilon).
-		constexpr float kEpsilon = 0.001f;
+		// Check convergence across ALL 14 lerped parameters.
+		// Use tighter epsilons matching the LUT dirty-flag thresholds so we
+		// don't snap while the LUTs would still detect a change.
 		const bool converged =
-			std::abs(settings.atmosphereMieAnisotropy - target.atmosphereMieAnisotropy) < kEpsilon &&
-			std::abs(settings.atmosphereDensityScale - target.atmosphereDensityScale) < kEpsilon &&
-			std::abs(settings.cloudCoverage - target.cloudCoverage) < kEpsilon &&
-			std::abs(settings.cloudDensity - target.cloudDensity) < kEpsilon &&
-			std::abs(settings.cloudLayerBottomM - target.cloudLayerBottomM) < 0.5f &&
-			std::abs(settings.cloudLayerTopM - target.cloudLayerTopM) < 0.5f;
-		m_weatherTransitionActive = !converged;
+			std::abs(settings.atmosphereMieAnisotropy - target.atmosphereMieAnisotropy) < 1e-4f &&
+			std::abs(settings.atmosphereDensityScale - target.atmosphereDensityScale) < 1e-4f &&
+			std::abs(settings.atmosphereMultiScatteringFactor - target.atmosphereMultiScatteringFactor) < 1e-4f &&
+			std::abs(settings.cloudCoverage - target.cloudCoverage) < 1e-4f &&
+			std::abs(settings.cloudDensity - target.cloudDensity) < 1e-4f &&
+			std::abs(settings.cloudLayerBottomM - target.cloudLayerBottomM) < 0.01f &&
+			std::abs(settings.cloudLayerTopM - target.cloudLayerTopM) < 0.01f &&
+			std::abs(settings.cloudAmbientIntensity - target.cloudAmbientIntensity) < 1e-4f &&
+			std::abs(settings.cloudAmbientOcclusion - target.cloudAmbientOcclusion) < 1e-4f &&
+			std::abs(settings.cloudCoverageContrast - target.cloudCoverageContrast) < 1e-4f &&
+			std::abs(settings.cloudDetailStrength - target.cloudDetailStrength) < 1e-4f &&
+			std::abs(settings.cloudShadowStrength - target.cloudShadowStrength) < 1e-4f &&
+			std::abs(settings.skyLuminanceNits - target.skyLuminanceNits) < 1e-2f &&
+			std::abs(settings.irradianceIntensity - target.irradianceIntensity) < 1e-4f;
+
+		if (converged)
+		{
+			// Snap all values exactly to target to eliminate residual lerp
+			// deltas that would otherwise trigger LUT rebuilds every frame.
+			settings.atmosphereMieAnisotropy = target.atmosphereMieAnisotropy;
+			settings.atmosphereDensityScale = target.atmosphereDensityScale;
+			settings.atmosphereMultiScatteringFactor = target.atmosphereMultiScatteringFactor;
+			settings.cloudCoverage = target.cloudCoverage;
+			settings.cloudDensity = target.cloudDensity;
+			settings.cloudLayerBottomM = target.cloudLayerBottomM;
+			settings.cloudLayerTopM = target.cloudLayerTopM;
+			settings.cloudAmbientIntensity = target.cloudAmbientIntensity;
+			settings.cloudAmbientOcclusion = target.cloudAmbientOcclusion;
+			settings.cloudCoverageContrast = target.cloudCoverageContrast;
+			settings.cloudDetailStrength = target.cloudDetailStrength;
+			settings.cloudShadowStrength = target.cloudShadowStrength;
+			settings.skyLuminanceNits = target.skyLuminanceNits;
+			settings.irradianceIntensity = target.irradianceIntensity;
+			m_weatherTransitionActive = false;
+		}
+		else
+		{
+			m_weatherTransitionActive = true;
+		}
+		m_lastWeatherPreset = preset;
 	}
 
 	void Renderer::AddPass(std::unique_ptr<IRenderPass> pass)

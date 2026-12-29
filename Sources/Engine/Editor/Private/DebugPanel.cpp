@@ -238,14 +238,27 @@ namespace BetterThanNothing
 				ImGui::Checkbox("Volumetric Clouds", &settings.enableClouds);
 				if (settings.enableClouds)
 				{
+					// When a weather preset is active, manual sliders would fight
+					// the preset transition system. Disable them and show a hint.
+					const bool presetActive = settings.weatherPreset != EWeatherPreset::Custom;
+					if (presetActive)
+					{
+						ImGui::TextDisabled("Preset active — switch to Custom for manual control.");
+						ImGui::BeginDisabled(true);
+					}
+
 					ImGui::SliderFloat("Coverage", &settings.cloudCoverage, 0.0f, 0.92f, "%.2f");
 					ImGui::SliderFloat("Cloud Density", &settings.cloudDensity, 0.1f, 2.5f, "%.2f");
 					ImGui::SliderFloat("Cloud Speed", &settings.cloudSpeed, 0.0f, 4.0f, "%.2f");
 					ImGui::SliderFloat("Ground Shadow", &settings.cloudShadowStrength, 0.0f, 1.0f, "%.2f");
 
 					ImGui::SeparatorText("Cloud Layer (weather-driven)");
-					ImGui::SliderFloat("Layer Bottom", &settings.cloudLayerBottomM, 200.0f, 3000.0f, "%.0f m");
-					ImGui::SliderFloat("Layer Top", &settings.cloudLayerTopM, 1000.0f, 6000.0f, "%.0f m");
+					// Clamp so bottom < top always (prevents silent cloud disable
+					// when sliders cross each other).
+					if (ImGui::SliderFloat("Layer Bottom", &settings.cloudLayerBottomM, 200.0f, 3000.0f, "%.0f m"))
+						settings.cloudLayerTopM = std::max(settings.cloudLayerTopM, settings.cloudLayerBottomM + 100.0f);
+					if (ImGui::SliderFloat("Layer Top", &settings.cloudLayerTopM, 1000.0f, 6000.0f, "%.0f m"))
+						settings.cloudLayerBottomM = std::min(settings.cloudLayerBottomM, settings.cloudLayerTopM - 100.0f);
 
 					ImGui::SeparatorText("Coverage Map & Noise (issue #51)");
 					ImGui::SliderFloat("Coverage Map Scale", &settings.cloudCoverageMapScale, 0.00001f, 0.0005f, "%.6f", ImGuiSliderFlags_Logarithmic);
@@ -256,6 +269,9 @@ namespace BetterThanNothing
 					ImGui::SeparatorText("Sky-Lit Ambient (issue #51)");
 					ImGui::SliderFloat("Ambient Intensity", &settings.cloudAmbientIntensity, 0.0f, 3.0f, "%.2f");
 					ImGui::SliderFloat("Ambient Occlusion", &settings.cloudAmbientOcclusion, 0.0f, 2.0f, "%.2f");
+
+					if (presetActive)
+						ImGui::EndDisabled();
 				}
 
 				ImGui::EndTabItem();
