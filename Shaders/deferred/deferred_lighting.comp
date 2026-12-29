@@ -330,10 +330,10 @@ vec2 Hash22(vec2 p)
 }
 
 // F2-F1 voronoi edge distance: ~0 on cell boundaries, larger inside cells.
-// Cell points drift on small circles so the cells evolve like a real surface.
-// The drift is driven by the local wave phase (not a global timer) so the
-// caustic web pulses at the same rhythm as the surface waves.
-float VoronoiEdgeDist(vec2 p, float phase)
+// Each cell point drifts on a phase determined strictly by its cell id and
+// time (never the query fragment position), preventing edge tearing across
+// cell boundaries while orbital advection couples the pattern to surface waves.
+float VoronoiEdgeDist(vec2 p, float time, float phaseRate)
 {
     vec2 ip = floor(p);
     vec2 fp = fract(p);
@@ -344,11 +344,12 @@ float VoronoiEdgeDist(vec2 p, float phase)
         for (int x = -1; x <= 1; ++x)
         {
             vec2 g = vec2(float(x), float(y));
-            vec2 o = Hash22(ip + g);
+            vec2 cellId = ip + g;
+            vec2 o = Hash22(cellId);
+            float cellPhase = time * phaseRate + dot(cellId, vec2(0.37, 0.23));
             // Small animated drift around the hashed position keeps the cells
-            // irregular. Confining the points to a central circle would make
-            // every cell the same rounded shape — visible as a regular grid.
-            o += 0.18 * vec2(sin(phase + 6.2831 * o.x), cos(phase + 6.2831 * o.y));
+            // irregular without depending on the querying fragment's position.
+            o += 0.18 * vec2(sin(cellPhase + 6.2831 * o.x), cos(cellPhase + 6.2831 * o.y));
             o = clamp(o, vec2(0.02), vec2(0.98));
             vec2 r = g + o - fp;
             float d = dot(r, r);
@@ -359,12 +360,11 @@ float VoronoiEdgeDist(vec2 p, float phase)
     return sqrt(d2) - sqrt(d1);
 }
 
-float SampleCausticPattern(vec2 p, float slowPhase, float fastPhase, float time)
+float SampleCausticPattern(vec2 p, float time)
 {
-    // Large cells evolve with the swell phase, small cells with the chop
-    // phase; a slow residual scroll prevents the pattern from locking up.
-    float e1 = VoronoiEdgeDist(p * 0.9 + vec2(time * 0.05, time * 0.03), slowPhase * 0.5);
-    float e2 = VoronoiEdgeDist(p * 1.9 - vec2(time * 0.04, time * 0.02) + vec2(17.3, 9.1), fastPhase * 0.5);
+    // Two scales with independent per-cell drift rates and slow advection.
+    float e1 = VoronoiEdgeDist(p * 0.9 + vec2(time * 0.05, time * 0.03), time, 0.85);
+    float e2 = VoronoiEdgeDist(p * 1.9 - vec2(time * 0.04, time * 0.02) + vec2(17.3, 9.1), time, 1.45);
     float c1 = pow(clamp(1.0 - e1 * 2.2, 0.0, 1.0), 3.0);
     float c2 = pow(clamp(1.0 - e2 * 2.6, 0.0, 1.0), 3.0);
     return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.9;
@@ -567,7 +567,7 @@ void main()
             float waveAmpScale = WaveShoalingScale(waterDepth, globalUniforms.waterWaveScale);
             vec2 orbital = GerstnerOrbital(entryXZ, globalUniforms.time, waveAmpScale, waterDepth, length(worldPos - globalUniforms.cameraPosition), slowPhase, fastPhase);
             vec2 causticPos = (entryXZ + orbital * 3.0) * 2.0;
-            float causticPattern = SampleCausticPattern(causticPos, slowPhase, fastPhase, globalUniforms.time);
+            float causticPattern = SampleCausticPattern(causticPos, globalUniforms.time);
 
             // Fade in just below the surface and out again in deep water.
             causticPattern *= smoothstep(0.0, 0.4, waterDepth) * (1.0 - smoothstep(4.0, 12.0, waterDepth));
