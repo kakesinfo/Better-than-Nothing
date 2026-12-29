@@ -83,6 +83,11 @@ TEST(WaterReflectionPassTest, ClipPlanesKeepOppositeWaterHalfSpaces)
 	EXPECT_LT(Vector4::Dot(above.plane, belowPoint), 0.0f);
 	EXPECT_LT(Vector4::Dot(below.plane, abovePoint), 0.0f);
 	EXPECT_GT(Vector4::Dot(below.plane, belowPoint), 0.0f);
+	// Shoreline overlap bias (0.05 m) retains wave troughs/crests near the plane.
+	EXPECT_GT(Vector4::Dot(above.plane, Vector4(0.0f, waterLevel - 0.02f, 0.0f, 1.0f)), 0.0f);
+	EXPECT_LT(Vector4::Dot(above.plane, Vector4(0.0f, waterLevel - 0.10f, 0.0f, 1.0f)), 0.0f);
+	EXPECT_GT(Vector4::Dot(below.plane, Vector4(0.0f, waterLevel + 0.02f, 0.0f, 1.0f)), 0.0f);
+	EXPECT_LT(Vector4::Dot(below.plane, Vector4(0.0f, waterLevel + 0.10f, 0.0f, 1.0f)), 0.0f);
 	EXPECT_FLOAT_EQ(above.params.GetX(), 1.0f);
 	EXPECT_FLOAT_EQ(below.params.GetX(), 1.0f);
 }

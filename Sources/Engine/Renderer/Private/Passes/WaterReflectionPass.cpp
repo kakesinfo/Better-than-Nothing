@@ -47,8 +47,14 @@ namespace BetterThanNothing
 
 	WaterClipData WaterReflectionPass::MakeClipPlane(const float waterLevel, const bool keepAboveWater) noexcept
 	{
+		// Small overlap bias prevents Gerstner troughs (reflection) and crests
+		// (refraction, matching water.frag's +0.05 tolerance) from clipping
+		// shoreline geometry bands.
+		constexpr float kWaterClipBias = 0.05f;
 		WaterClipData clip{};
-		clip.plane = keepAboveWater ? Vector4(0.0f, 1.0f, 0.0f, -waterLevel) : Vector4(0.0f, -1.0f, 0.0f, waterLevel);
+		clip.plane = keepAboveWater
+			? Vector4(0.0f, 1.0f, 0.0f, -(waterLevel - kWaterClipBias))
+			: Vector4(0.0f, -1.0f, 0.0f, waterLevel + kWaterClipBias);
 		clip.params = Vector4(1.0f, 0.0f, 0.0f, 0.0f);
 		return clip;
 	}
