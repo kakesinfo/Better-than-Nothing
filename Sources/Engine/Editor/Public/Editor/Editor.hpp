@@ -97,6 +97,7 @@ namespace BetterThanNothing
 
 	private:
 		void BuildDefaultDockLayout(ImGuiID dockspaceId);
+		void RenderMainMenuBar();
 
 		Platform*							m_platform;
 		RenderingDevice*					m_renderingDevice;

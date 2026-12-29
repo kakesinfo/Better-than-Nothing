@@ -24,6 +24,7 @@
 #include "Editor/UiTheme.hpp"
 #include "Platform/Platform.hpp"
 #include "RenderingApi/Core/CommandBuffer.hpp"
+#include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <RenderingApi/Core/Device.hpp>
 #include <RenderingApi/Core/Instance.hpp>
@@ -32,6 +33,7 @@
 #include <RenderingDevice/RenderingDevice.hpp>
 
 #include <SDL3/SDL.h>
+#include <cstdio>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imgui_impl_sdl3.h>
@@ -184,11 +186,63 @@ namespace BetterThanNothing
 		m_defaultLayoutBuilt = true;
 	}
 
+	void Editor::RenderMainMenuBar()
+	{
+		if (!ImGui::BeginMainMenuBar())
+			return;
+
+		const auto& palette = UiTheme::GetPalette();
+
+		if (ImGui::BeginMenu("File"))
+		{
+			if (ImGui::MenuItem("Exit", "Esc"))
+			{
+				// Exit is handled by the engine's Escape key check in Engine::Run.
+				// This menu item is informational — the actual exit happens via
+				// the platform event loop when Escape is pressed.
+			}
+			ImGui::EndMenu();
+		}
+
+		if (ImGui::BeginMenu("View"))
+		{
+			for (const auto& panel : m_panels)
+				ImGui::MenuItem(panel->GetName().c_str(), nullptr, panel->GetOpenPtr());
+			ImGui::EndMenu();
+		}
+
+		// Right-aligned FPS badge (reference: Barista renderMainMenuBar)
+		const auto& metrics = Metrics::GetLastFrameMetrics();
+		char fpsText[24];
+		std::snprintf(fpsText, sizeof(fpsText), "%d FPS", metrics.fps);
+
+		const ImVec4 fpsColor = metrics.fps >= 55 ? palette.Success
+			: metrics.fps >= 30 ? palette.Amber
+			: palette.Danger;
+
+		if (const UiTheme::ThemeFonts& fonts = UiTheme::GetFonts(); fonts.Small)
+			ImGui::PushFont(fonts.Small);
+
+		const float badgeW = ImGui::CalcTextSize(fpsText).x + 16.0f;
+		const float barW = ImGui::GetWindowWidth();
+		ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 12.0f, barW - badgeW - 10.0f));
+
+		UiTheme::Badge(fpsText, fpsColor);
+
+		if (UiTheme::GetFonts().Small)
+			ImGui::PopFont();
+
+		ImGui::EndMainMenuBar();
+	}
+
 	void Editor::RenderPanels(Scene* scene)
 	{
 		ImGui_ImplVulkan_NewFrame();
 		ImGui_ImplSDL3_NewFrame();
 		ImGui::NewFrame();
+
+		// --- Top menu bar (issue #60, reference: Barista debug_overlay) ---
+		RenderMainMenuBar();
 
 		// --- Fullscreen dockspace (issue #60 B1) ---
 		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace");

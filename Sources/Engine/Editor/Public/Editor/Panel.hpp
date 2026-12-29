@@ -34,6 +34,7 @@ namespace BetterThanNothing
 
 		void							 SetOpen(const bool isOpen) { m_isOpen = isOpen; }
 		[[nodiscard]] bool				 IsOpen() const { return m_isOpen; }
+		[[nodiscard]] bool*				 GetOpenPtr() { return &m_isOpen; }
 		[[nodiscard]] const std::string& GetName() const { return m_name; }
 
 	private:
