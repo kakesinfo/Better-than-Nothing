@@ -37,23 +37,38 @@ namespace BetterThanNothing
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
 
 		// --- Issue #60 C2: register the offscreen viewport texture with ImGui ---
-		// When the viewport path is active, the scene was rendered to an
-		// offscreen target by PostProcessPass. Register its image view with
-		// the ImGui Vulkan backend so the Viewport panel can display it.
+		// Only re-register when the viewport target handle changes (resize),
+		// not every frame — AddTexture allocates a descriptor set from the
+		// pool on each call and would exhaust it within seconds.
 		if (ctx.editorViewportActive && ctx.editorViewportTarget.IsValid() && ctx.linearClampSampler.IsValid())
 		{
-			RenderingApi::Texture* viewportTexture = renderingDevice->GetTexture(ctx.editorViewportTarget);
-			RenderingApi::Sampler* viewportSampler = renderingDevice->GetSampler(ctx.linearClampSampler);
-
-			if (viewportTexture && viewportTexture->defaultView != VK_NULL_HANDLE && viewportSampler && viewportSampler->value != VK_NULL_HANDLE)
+			if (ctx.editorViewportTarget != m_cachedViewportTarget)
 			{
-				const VkDescriptorSet descriptorSet = ImGui_ImplVulkan_AddTexture(
-					viewportSampler->value,
-					viewportTexture->defaultView,
-					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-				);
+				// Release the previous descriptor set before registering the new one
+				if (m_cachedDescriptorSet != VK_NULL_HANDLE)
+				{
+					ImGui_ImplVulkan_RemoveTexture(m_cachedDescriptorSet);
+					m_cachedDescriptorSet = VK_NULL_HANDLE;
+				}
+
+				RenderingApi::Texture* viewportTexture = renderingDevice->GetTexture(ctx.editorViewportTarget);
+				RenderingApi::Sampler* viewportSampler = renderingDevice->GetSampler(ctx.linearClampSampler);
+
+				if (viewportTexture && viewportTexture->defaultView != VK_NULL_HANDLE && viewportSampler && viewportSampler->value != VK_NULL_HANDLE)
+				{
+					m_cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(
+						viewportSampler->value,
+						viewportTexture->defaultView,
+						VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+					);
+					m_cachedViewportTarget = ctx.editorViewportTarget;
+				}
+			}
+
+			if (m_cachedDescriptorSet != VK_NULL_HANDLE)
+			{
 				ctx.editor->SetViewportTexture(
-					static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(descriptorSet)),
+					static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_cachedDescriptorSet)),
 					ctx.editorViewportWidth,
 					ctx.editorViewportHeight
 				);
@@ -61,6 +76,12 @@ namespace BetterThanNothing
 		}
 		else
 		{
+			if (m_cachedDescriptorSet != VK_NULL_HANDLE)
+			{
+				ImGui_ImplVulkan_RemoveTexture(m_cachedDescriptorSet);
+				m_cachedDescriptorSet = VK_NULL_HANDLE;
+			}
+			m_cachedViewportTarget = {};
 			ctx.editor->SetViewportTexture(ImTextureID_Invalid, 0, 0);
 		}
 
