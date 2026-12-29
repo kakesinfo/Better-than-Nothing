@@ -80,6 +80,9 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterUnderwaterFogDensity;
     float waterSpecularAAStrength;
     float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
 } globalUniforms;
 
 #include "Shaders/water/water_body_common.glsl"
@@ -294,18 +297,6 @@ vec3 WaterAbsorptionCoeff() {
         vec3(0.57931021, 0.42118128, 0.53279578),
         vec3(1.04003143, 1.06107048, 1.48565491),
         vec3(0.30, 0.75, 1.60)
-    );
-}
-
-vec3 WaterScatterAlbedo() {
-    return WaterPresetValue(
-        vec3(0.04, 0.18, 0.17),
-        vec3(0.00087495, 0.03031969, 0.25873884),
-        vec3(0.00422925, 0.06050365, 0.29374373),
-        vec3(0.10223881, 0.49189048, 0.80009996),
-        vec3(0.40031016, 0.86737271, 0.96636376),
-        vec3(0.66760350, 0.94486123, 0.97756868),
-        vec3(0.10, 0.08, 0.04)
     );
 }
 
