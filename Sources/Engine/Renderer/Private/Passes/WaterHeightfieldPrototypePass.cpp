@@ -78,6 +78,9 @@ namespace BetterThanNothing
 
 		RenderingDevice* device = ctx.renderingDevice;
 		ResourceManager* resourceManager = ctx.resourceManager;
+		// Vertex/index creation otherwise submits and waits once per buffer in
+		// the middle of the frame. Batch all initialization uploads together.
+		RenderingDevice::UploadBatchScope uploadBatch(device);
 		m_renderingDevice = device;
 
 		const std::array<DescriptorBindingDesc, 2> bindings = {{
