@@ -54,10 +54,10 @@ namespace BetterThanNothing
 	// A single captured log entry (for in-editor log panel display).
 	struct LogEntry
 	{
-		uint8_t		 level = INFO;
-		std::string  timestamp;
-		std::string  source;
-		std::string  message;
+		uint8_t		level = INFO;
+		std::string timestamp;
+		std::string source;
+		std::string message;
 	};
 
 	class Logger
@@ -88,8 +88,8 @@ namespace BetterThanNothing
 		static void Print_Linux(uint8_t level, const std::string& levelStr, const std::source_location& location, std::string_view message);
 		static void Print(uint8_t level, const std::source_location& location, std::string_view message);
 
-		static uint8_t	  s_currentLogLevel;
-		static std::mutex s_printMutex;
+		static uint8_t	   s_currentLogLevel;
+		static std::mutex  s_printMutex;
 		static LogCallback s_logCallback;
 	};
 }

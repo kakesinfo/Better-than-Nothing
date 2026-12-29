@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include <RenderingDevice/Handle.hpp>
 #include <imgui.h>
 
 namespace BetterThanNothing
@@ -54,9 +55,12 @@ namespace BetterThanNothing
 
 		// --- Viewport offscreen rendering (issue #60 C) ---
 
-		// Called by EditorPass each frame with the ImGui texture ID of the
-		// offscreen scene render, or ImTextureID_Invalid to disable the viewport.
-		void SetViewportTexture(ImTextureID textureId, uint32_t width, uint32_t height);
+		// Called by EditorPass each frame with the offscreen scene render
+		// target and sampler handles. The Editor registers the texture with
+		// the ImGui Vulkan backend internally (AddTexture/RemoveTexture),
+		// caching the descriptor set and deferring destruction until the GPU
+		// is done with in-flight frames. Pass invalid handles to clear.
+		void RegisterViewportTexture(const Handle& textureHandle, const Handle& samplerHandle, uint32_t width, uint32_t height);
 
 		// Size of the offscreen scene texture currently registered.
 		[[nodiscard]] std::pair<uint32_t, uint32_t> GetViewportTextureSize() const
@@ -98,6 +102,7 @@ namespace BetterThanNothing
 	private:
 		void BuildDefaultDockLayout(ImGuiID dockspaceId);
 		void RenderMainMenuBar();
+		void ProcessRetiredDescriptorSets();
 
 		Platform*							m_platform;
 		RenderingDevice*					m_renderingDevice;
@@ -106,12 +111,12 @@ namespace BetterThanNothing
 
 		// Viewport state (issue #60 C)
 		ImTextureID m_viewportTextureId = ImTextureID_Invalid;
-		uint32_t	 m_viewportTextureWidth = 0;
-		uint32_t	 m_viewportTextureHeight = 0;
-		uint32_t	 m_requestedViewportWidth = 0;
-		uint32_t	 m_requestedViewportHeight = 0;
-		bool		 m_viewportHovered = false;
-		bool		 m_viewportFocused = false;
-		bool		 m_defaultLayoutBuilt = false;
+		uint32_t	m_viewportTextureWidth = 0;
+		uint32_t	m_viewportTextureHeight = 0;
+		uint32_t	m_requestedViewportWidth = 0;
+		uint32_t	m_requestedViewportHeight = 0;
+		bool		m_viewportHovered = false;
+		bool		m_viewportFocused = false;
+		bool		m_defaultLayoutBuilt = false;
 	};
 }

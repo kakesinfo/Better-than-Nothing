@@ -19,12 +19,8 @@
 #include "EditorPass.hpp"
 
 #include <Editor/Editor.hpp>
-#include <RenderingApi/Resources/Sampler.hpp>
-#include <RenderingApi/Resources/Texture.hpp>
 #include <RenderingDevice/RenderPassDescription.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
-#include <imgui.h>
-#include <imgui_impl_vulkan.h>
 
 namespace BetterThanNothing
 {
@@ -35,66 +31,18 @@ namespace BetterThanNothing
 			return;
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
-		const uint64_t	 maxFramesInFlight = renderingDevice->GetMaxFramesInFlight();
-		++m_frameCounter;
 
-		// Free retired descriptor sets that are old enough — the GPU has
-		// guaranteed finished with them after maxFramesInFlight+1 frames.
-		while (!m_retiredSets.empty() && m_frameCounter > m_retiredSets.front().retireFrame + maxFramesInFlight + 1)
-		{
-			ImGui_ImplVulkan_RemoveTexture(m_retiredSets.front().set);
-			m_retiredSets.pop_front();
-		}
-
-		// --- Issue #60 C2: register the offscreen viewport texture with ImGui ---
-		// Only re-register when the viewport target handle changes (resize),
-		// not every frame — AddTexture allocates a descriptor set from the
-		// pool on each call and would exhaust it within seconds.
+		// --- Issue #60 C2: register the offscreen viewport texture ---
+		// The Editor handles ImGui_ImplVulkan_AddTexture/RemoveTexture
+		// internally, including descriptor set caching and deferred
+		// destruction. We just forward the raw engine handles.
 		if (ctx.editorViewportActive && ctx.editorViewportTarget.IsValid() && ctx.linearClampSampler.IsValid())
 		{
-			if (ctx.editorViewportTarget != m_cachedViewportTarget)
-			{
-				// Retire the previous descriptor set — it cannot be freed
-				// immediately as in-flight command buffers may still reference
-				// it. It will be freed after enough frames have elapsed.
-				if (m_cachedDescriptorSet != VK_NULL_HANDLE)
-				{
-					m_retiredSets.push_back({m_cachedDescriptorSet, m_frameCounter});
-					m_cachedDescriptorSet = VK_NULL_HANDLE;
-				}
-
-				RenderingApi::Texture* viewportTexture = renderingDevice->GetTexture(ctx.editorViewportTarget);
-				RenderingApi::Sampler* viewportSampler = renderingDevice->GetSampler(ctx.linearClampSampler);
-
-				if (viewportTexture && viewportTexture->defaultView != VK_NULL_HANDLE && viewportSampler && viewportSampler->value != VK_NULL_HANDLE)
-				{
-					m_cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(
-						viewportSampler->value,
-						viewportTexture->defaultView,
-						VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-					);
-					m_cachedViewportTarget = ctx.editorViewportTarget;
-				}
-			}
-
-			if (m_cachedDescriptorSet != VK_NULL_HANDLE)
-			{
-				ctx.editor->SetViewportTexture(
-					static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_cachedDescriptorSet)),
-					ctx.editorViewportWidth,
-					ctx.editorViewportHeight
-				);
-			}
+			ctx.editor->RegisterViewportTexture(ctx.editorViewportTarget, ctx.linearClampSampler, ctx.editorViewportWidth, ctx.editorViewportHeight);
 		}
 		else
 		{
-			if (m_cachedDescriptorSet != VK_NULL_HANDLE)
-			{
-				m_retiredSets.push_back({m_cachedDescriptorSet, m_frameCounter});
-				m_cachedDescriptorSet = VK_NULL_HANDLE;
-			}
-			m_cachedViewportTarget = {};
-			ctx.editor->SetViewportTexture(ImTextureID_Invalid, 0, 0);
+			ctx.editor->RegisterViewportTexture(Handle{}, Handle{}, 0, 0);
 		}
 
 		ctx.editor->RenderPanels(ctx.scene);

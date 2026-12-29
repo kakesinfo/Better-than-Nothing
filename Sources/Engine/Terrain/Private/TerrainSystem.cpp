@@ -33,10 +33,7 @@ namespace BetterThanNothing
 {
 	std::array<std::string, 8> TerrainSystem::s_textureOverrides{};
 
-	TerrainSystem::TerrainSystem(const TerrainConfig& config)
-		: m_config(config), m_generator(config)
-	{
-	}
+	TerrainSystem::TerrainSystem(const TerrainConfig& config) : m_config(config), m_generator(config) {}
 
 	void TerrainSystem::mapTexture(const TerrainTextureType type, const std::string& texturePath)
 	{
@@ -112,7 +109,7 @@ namespace BetterThanNothing
 		// rebuild policy rather than independently mutating these values.
 		RenderSettings::Get().waterLevel = m_config.waterLevel;
 
-		SceneObject waterSystemObject = scene->CreateObject("WaterSystem");
+		SceneObject			  waterSystemObject = scene->CreateObject("WaterSystem");
 		WaterSystemComponent& waterSystem = waterSystemObject.AddComponent<WaterSystemComponent>();
 		constexpr std::size_t maxWaterBodies = MAX_WATER_BODIES;
 		if (m_config.waterBasins.size() > maxWaterBodies)
@@ -123,23 +120,21 @@ namespace BetterThanNothing
 			if (waterSystem.bodies.size() >= maxWaterBodies)
 				break;
 			const float minRadius = std::max(std::min(basin.radiusX, basin.radiusZ), 1.0f);
-			waterSystem.bodies.push_back(WaterBodyDescriptor{
-				.centerX = basin.centerX,
-				.centerZ = basin.centerZ,
-				.radiusX = std::max(basin.radiusX, 1e-3f),
-				.radiusZ = std::max(basin.radiusZ, 1e-3f),
-				.waterLevel = m_config.waterLevel,
-				.depth = basin.depth,
-				.blendMargin = basin.blendMargin,
-				.outerRadius = 1.0f + basin.blendMargin / minRadius,
-			});
+			waterSystem.bodies.push_back(
+				WaterBodyDescriptor{
+					.centerX = basin.centerX,
+					.centerZ = basin.centerZ,
+					.radiusX = std::max(basin.radiusX, 1e-3f),
+					.radiusZ = std::max(basin.radiusZ, 1e-3f),
+					.waterLevel = m_config.waterLevel,
+					.depth = basin.depth,
+					.blendMargin = basin.blendMargin,
+					.outerRadius = 1.0f + basin.blendMargin / minRadius,
+				}
+			);
 		}
-		waterSystem.sampleHeight = [generator = m_generator](const float x, const float z) {
-			return generator.SampleHeight(x, z);
-		};
-		waterSystem.sampleWaterDepth = [generator = m_generator](const float x, const float z) {
-			return generator.SampleWaterDepth(x, z);
-		};
+		waterSystem.sampleHeight = [generator = m_generator](const float x, const float z) { return generator.SampleHeight(x, z); };
+		waterSystem.sampleWaterDepth = [generator = m_generator](const float x, const float z) { return generator.SampleWaterDepth(x, z); };
 
 		std::vector<std::string> pathsToPreloadSRGB;
 		std::vector<std::string> pathsToPreloadLinear;
@@ -157,7 +152,7 @@ namespace BetterThanNothing
 			}
 		}
 		if (!pathsToPreloadSRGB.empty())
-			rm->PreloadTexturesParallel(pathsToPreloadSRGB, 1024, true);  // sRGB color
+			rm->PreloadTexturesParallel(pathsToPreloadSRGB, 1024, true); // sRGB color
 		if (!pathsToPreloadLinear.empty())
 			rm->PreloadTexturesParallel(pathsToPreloadLinear, 1024, false); // Linear data
 
@@ -172,9 +167,9 @@ namespace BetterThanNothing
 		for (size_t i = 0; i < m_config.layers.size(); ++i)
 		{
 			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
-			matInfo.albedoTextures[i] = loadOrDefault(albedoPath, rm->GetDefaultTexture(), true);	// sRGB
-			matInfo.normalTextures[i] = loadOrDefault(m_config.layers[i].normalPath, rm->GetDefaultNormalTexture(), false);	// Linear
-			matInfo.roughnessTextures[i] = loadOrDefault(m_config.layers[i].roughnessPath, rm->GetDefaultMetallicRoughnessTexture(), false);	// Linear
+			matInfo.albedoTextures[i] = loadOrDefault(albedoPath, rm->GetDefaultTexture(), true);							// sRGB
+			matInfo.normalTextures[i] = loadOrDefault(m_config.layers[i].normalPath, rm->GetDefaultNormalTexture(), false); // Linear
+			matInfo.roughnessTextures[i] = loadOrDefault(m_config.layers[i].roughnessPath, rm->GetDefaultMetallicRoughnessTexture(), false); // Linear
 		}
 
 		const ResourceId terrainMatId = rm->CreateTerrainMaterial(matInfo);
@@ -191,9 +186,9 @@ namespace BetterThanNothing
 				const MeshData terrainMesh = m_generator.GenerateChunkMesh(cx, cz);
 				if (!terrainMesh.vertices.empty() && !terrainMesh.indices.empty())
 				{
-					SceneObject		obj = scene->CreateObject("TerrainChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+					SceneObject obj = scene->CreateObject("TerrainChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
 					scene->SetParent(obj.GetEntity(), terrainGroup.GetEntity());
-					MeshComponent&	mc = obj.AddComponent<MeshComponent>();
+					MeshComponent& mc = obj.AddComponent<MeshComponent>();
 					mc.meshId = rm->CreateMesh(terrainMesh);
 					mc.materialId = terrainMatId;
 				}
@@ -201,7 +196,7 @@ namespace BetterThanNothing
 				const MeshData grassMesh = m_generator.GenerateGrassChunkMesh(cx, cz);
 				if (!grassMesh.vertices.empty() && !grassMesh.indices.empty())
 				{
-					SceneObject	   grassObj = scene->CreateObject("GrassChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+					SceneObject grassObj = scene->CreateObject("GrassChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
 					scene->SetParent(grassObj.GetEntity(), grassGroup.GetEntity());
 					MeshComponent& mc = grassObj.AddComponent<MeshComponent>();
 					mc.meshId = rm->CreateMesh(grassMesh);
@@ -211,7 +206,7 @@ namespace BetterThanNothing
 				const MeshData waterMesh = m_generator.GenerateWaterChunkMesh(cx, cz);
 				if (!waterMesh.vertices.empty() && !waterMesh.indices.empty())
 				{
-					SceneObject	   waterObj = scene->CreateObject("WaterChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+					SceneObject waterObj = scene->CreateObject("WaterChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
 					scene->SetParent(waterObj.GetEntity(), waterGroup.GetEntity());
 					MeshComponent& mc = waterObj.AddComponent<MeshComponent>();
 					mc.meshId = rm->CreateMesh(waterMesh);
@@ -240,9 +235,8 @@ namespace BetterThanNothing
 		// Group all tree instances under a single parent folder in the
 		// hierarchy instead of polluting the scene root with one entry per tree.
 		const std::string folderName = std::filesystem::path(config.modelPath).parent_path().filename().string();
-		const std::string groupName = folderName.empty()
-			? "Trees (" + std::to_string(positions.size()) + ")"
-			: folderName + " (" + std::to_string(positions.size()) + ")";
+		const std::string groupName =
+			folderName.empty() ? "Trees (" + std::to_string(positions.size()) + ")" : folderName + " (" + std::to_string(positions.size()) + ")";
 		SceneObject group = scene->CreateObject(groupName);
 
 		for (const Vector3& pos : positions)

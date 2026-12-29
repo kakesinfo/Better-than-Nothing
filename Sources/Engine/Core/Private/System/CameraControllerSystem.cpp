@@ -41,7 +41,7 @@ namespace BetterThanNothing
 		// In release builds (no editor), editorViewportActive is always false
 		// and camera input works as before.
 		const auto& settings = RenderSettings::Get();
-		const bool inputGateClosed = settings.editorViewportActive && !settings.editorViewportHovered && !settings.editorViewportFocused;
+		const bool	inputGateClosed = settings.editorViewportActive && !settings.editorViewportHovered && !settings.editorViewportFocused;
 
 		for (const entt::entity entity : view)
 		{

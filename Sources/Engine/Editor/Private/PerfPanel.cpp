@@ -67,7 +67,7 @@ namespace BetterThanNothing
 		std::snprintf(drawsValue, sizeof(drawsValue), "%u", m_cachedMetrics.drawCalls);
 		std::snprintf(lightsValue, sizeof(lightsValue), "%u", m_cachedMetrics.pointLights);
 
-		const float cardWidth = (ImGui::GetContentRegionAvail().x - 20.0f) / 3.0f;
+		const float	 cardWidth = (ImGui::GetContentRegionAvail().x - 20.0f) / 3.0f;
 		const ImVec2 cardSize = ImVec2(cardWidth, 60.0f);
 
 		UiTheme::MetricCard("FPS", fpsValue, palette.Accent, cardSize);
@@ -93,12 +93,7 @@ namespace BetterThanNothing
 
 		// 60 FPS reference line
 		const float lineY = pos.y + size.y * (1.0f - 60.0f / scaleMax);
-		ImGui::GetWindowDrawList()->AddLine(
-			ImVec2(pos.x, lineY),
-			ImVec2(pos.x + size.x, lineY),
-			IM_COL32(34, 197, 94, 100),
-			1.0f
-		);
+		ImGui::GetWindowDrawList()->AddLine(ImVec2(pos.x, lineY), ImVec2(pos.x + size.x, lineY), IM_COL32(34, 197, 94, 100), 1.0f);
 
 		ImGui::Spacing();
 
@@ -108,8 +103,8 @@ namespace BetterThanNothing
 		ImGui::Text("Frame Time: %.3f ms", m_cachedMetrics.frameTime);
 		ImGui::Text("Draw Calls: %u (culled: %u)", m_cachedMetrics.drawCalls, m_cachedMetrics.culledDrawCalls);
 		ImGui::Text("Culled Lights: %u", m_cachedMetrics.culledLights);
-		ImGui::TextDisabled("Vertices: %u | Total draws: %llu",
-			m_cachedMetrics.verticesRendered,
-			static_cast<unsigned long long>(m_cachedMetrics.totalDrawCalls));
+		ImGui::TextDisabled(
+			"Vertices: %u | Total draws: %llu", m_cachedMetrics.verticesRendered, static_cast<unsigned long long>(m_cachedMetrics.totalDrawCalls)
+		);
 	}
 }

@@ -75,7 +75,7 @@ namespace BetterThanNothing
 
 		bool rtSupported = false;
 
-		bool enableTAA = true;
+		bool  enableTAA = true;
 		float taaBlendFactor = 0.1f;
 
 		// Native RCAS sharpening (FidelityFX formula, without the Windows-only FSR upscaler backend)
@@ -92,13 +92,13 @@ namespace BetterThanNothing
 		bool enableLightTiling = true;
 		// Max point lights uploaded per frame (nearest-to-camera selection).
 		// GPU buffers are allocated up to 8192; raise this to trade FPS for light count.
-		int   maxPointLights = 1000;
+		int maxPointLights = 1000;
 
 		// Exclude very heavy meshes (e.g. merged candle meshes with millions of
 		// triangles) from the ray-tracing TLAS: their BLAS build cost and memory
 		// footprint dominate without visible benefit for shadows/AO.
 		bool excludeHeavyMeshesFromRT = true;
-		int  rtHeavyMeshTriangleThreshold = 1000000;
+		int	 rtHeavyMeshTriangleThreshold = 1000000;
 
 		// Emissive materials & bloom post-process
 		bool  enableBloom = true;
@@ -149,7 +149,7 @@ namespace BetterThanNothing
 		// When a preset is selected (not Custom), the Renderer lerps the
 		// atmosphere + cloud parameters toward the preset targets each frame.
 		EWeatherPreset weatherPreset = EWeatherPreset::Custom;
-		float          weatherTransitionSpeed = 0.5f; // 1/s — higher = faster transitions
+		float		   weatherTransitionSpeed = 0.5f; // 1/s — higher = faster transitions
 
 		bool  enableProceduralGrass = true;
 		float grassWindStrength = 1.0f;

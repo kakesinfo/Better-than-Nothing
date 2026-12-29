@@ -24,9 +24,7 @@
 
 namespace BetterThanNothing
 {
-	ViewportPanel::ViewportPanel(Editor* editor) : Panel("Viewport"), m_editor(editor)
-	{
-	}
+	ViewportPanel::ViewportPanel(Editor* editor) : Panel("Viewport"), m_editor(editor) {}
 
 	void ViewportPanel::OnRender(Scene* scene)
 	{
@@ -38,7 +36,7 @@ namespace BetterThanNothing
 		// Top accent line (issue #60 A2)
 		UiTheme::DrawWindowTopAccent();
 
-		const ImVec2 contentSize = ImGui::GetContentRegionAvail();
+		const ImVec2   contentSize = ImGui::GetContentRegionAvail();
 		const uint32_t width = static_cast<uint32_t>(contentSize.x > 0.0f ? contentSize.x : 0.0f);
 		const uint32_t height = static_cast<uint32_t>(contentSize.y > 0.0f ? contentSize.y : 0.0f);
 

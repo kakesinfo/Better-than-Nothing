@@ -30,24 +30,24 @@ namespace BetterThanNothing::UiTheme
 	struct Palette
 	{
 		// Backgrounds
-		ImVec4 BgBase;		 // #0E1219 — dark navy, app background
-		ImVec4 BgSurface;	 // #161C26 — slightly lighter navy, cards / panels
-		ImVec4 BgElevated;	 // #1E2735 — frames, buttons, inputs
-		ImVec4 BgHover;		 // #283446 — hover state
-		ImVec4 BgActive;	 // #324157 — active / pressed state
+		ImVec4 BgBase;	   // #0E1219 — dark navy, app background
+		ImVec4 BgSurface;  // #161C26 — slightly lighter navy, cards / panels
+		ImVec4 BgElevated; // #1E2735 — frames, buttons, inputs
+		ImVec4 BgHover;	   // #283446 — hover state
+		ImVec4 BgActive;   // #324157 — active / pressed state
 
 		// Accent
-		ImVec4 Accent;		  // #38BDF8 — portal cyan, primary accent
-		ImVec4 AccentHover;	  // #5AC8FA
-		ImVec4 AccentActive;	  // #0EA5E9
+		ImVec4 Accent;		 // #38BDF8 — portal cyan, primary accent
+		ImVec4 AccentHover;	 // #5AC8FA
+		ImVec4 AccentActive; // #0EA5E9
 
 		// Semantic
-		ImVec4 Amber;		  // #F59E0B
-		ImVec4 AmberSoft;	  // 16% alpha variant
-		ImVec4 Success;		  // #22C55E
-		ImVec4 SuccessSoft;	  // 16% alpha variant
-		ImVec4 Danger;		  // #EF4444
-		ImVec4 DangerSoft;	  // 16% alpha variant
+		ImVec4 Amber;		// #F59E0B
+		ImVec4 AmberSoft;	// 16% alpha variant
+		ImVec4 Success;		// #22C55E
+		ImVec4 SuccessSoft; // 16% alpha variant
+		ImVec4 Danger;		// #EF4444
+		ImVec4 DangerSoft;	// 16% alpha variant
 
 		// Text
 		ImVec4 TextPrimary;	  // #F1F5F9
@@ -55,7 +55,7 @@ namespace BetterThanNothing::UiTheme
 		ImVec4 TextMuted;	  // #64748B
 
 		// Border
-		ImVec4 Border;		  // subtle 1px border color
+		ImVec4 Border; // subtle 1px border color
 	};
 
 	[[nodiscard]] const Palette& GetPalette();
@@ -66,10 +66,10 @@ namespace BetterThanNothing::UiTheme
 
 	struct ThemeFonts
 	{
-		ImFont* Body = nullptr;		// 15.5px — default UI text
-		ImFont* Heading = nullptr;	// 19px   — section titles
-		ImFont* Small = nullptr;	// 13px   — captions, labels
-		ImFont* Mono = nullptr;		// 14px   — code, metrics
+		ImFont* Body = nullptr;	   // 15.5px — default UI text
+		ImFont* Heading = nullptr; // 19px   — section titles
+		ImFont* Small = nullptr;   // 13px   — captions, labels
+		ImFont* Mono = nullptr;	   // 14px   — code, metrics
 	};
 
 	[[nodiscard]] const ThemeFonts& GetFonts();
@@ -138,19 +138,12 @@ namespace BetterThanNothing::UiTheme
 	bool LabelToggle(const char* label, bool* value, float labelWidth = 180.0f);
 
 	// Renders a label on the left column and a slider on the right.
-	bool LabelSliderFloat(const char* label, float* value, float min, float max,
-		const char* format = "%.2f", float labelWidth = 180.0f,
-		ImGuiSliderFlags flags = 0);
-	bool LabelSliderInt(const char* label, int* value, int min, int max,
-		const char* format = "%d", float labelWidth = 180.0f,
-		ImGuiSliderFlags flags = 0);
+	bool LabelSliderFloat(const char* label, float* value, float min, float max, const char* format = "%.2f", float labelWidth = 180.0f, ImGuiSliderFlags flags = 0);
+	bool LabelSliderInt(const char* label, int* value, int min, int max, const char* format = "%d", float labelWidth = 180.0f, ImGuiSliderFlags flags = 0);
 
 	// Renders a label on the left column and a combo box on the right.
-	bool LabelCombo(const char* label, int* currentItem, const char* const items[],
-		int itemsCount, float labelWidth = 180.0f);
+	bool LabelCombo(const char* label, int* currentItem, const char* const items[], int itemsCount, float labelWidth = 180.0f);
 
 	// Renders a label on the left column and a drag float on the right.
-	bool LabelDragFloat(const char* label, float* value, float speed = 1.0f,
-		float min = 0.0f, float max = 0.0f, const char* format = "%.2f",
-		float labelWidth = 180.0f);
+	bool LabelDragFloat(const char* label, float* value, float speed = 1.0f, float min = 0.0f, float max = 0.0f, const char* format = "%.2f", float labelWidth = 180.0f);
 }

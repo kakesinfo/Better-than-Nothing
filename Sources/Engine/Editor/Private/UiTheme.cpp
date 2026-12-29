@@ -33,45 +33,51 @@ namespace BetterThanNothing::UiTheme
 	{
 		inline ImVec4 HexToImVec4(const char* hex, const float alpha = 1.0f)
 		{
-			unsigned int r = 0, g = 0, b = 0;
-			std::sscanf(hex, "%02x%02x%02x", &r, &g, &b);
+			// Parse "RRGGBB" hex string without sscanf
+			auto hexDigit = [](const char c) -> uint32_t {
+				if (c >= '0' && c <= '9')
+					return static_cast<uint32_t>(c - '0');
+				if (c >= 'a' && c <= 'f')
+					return static_cast<uint32_t>(c - 'a' + 10);
+				if (c >= 'A' && c <= 'F')
+					return static_cast<uint32_t>(c - 'A' + 10);
+				return 0;
+			};
+			const uint32_t r = (hexDigit(hex[0]) << 4) | hexDigit(hex[1]);
+			const uint32_t g = (hexDigit(hex[2]) << 4) | hexDigit(hex[3]);
+			const uint32_t b = (hexDigit(hex[4]) << 4) | hexDigit(hex[5]);
 			return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, alpha);
 		}
 
 		constexpr ImU32 ImVec4ToU32(const ImVec4& v)
 		{
-			return IM_COL32(
-				static_cast<int>(v.x * 255.0f),
-				static_cast<int>(v.y * 255.0f),
-				static_cast<int>(v.z * 255.0f),
-				static_cast<int>(v.w * 255.0f)
-			);
+			return IM_COL32(static_cast<int>(v.x * 255.0f), static_cast<int>(v.y * 255.0f), static_cast<int>(v.z * 255.0f), static_cast<int>(v.w * 255.0f));
 		}
 
 		Palette g_palette = {
 			// Backgrounds
-			HexToImVec4("0E1219"),						// BgBase
-			HexToImVec4("161C26"),						// BgSurface
-			HexToImVec4("1E2735"),						// BgElevated
-			HexToImVec4("283446"),						// BgHover
-			HexToImVec4("324157"),						// BgActive
+			HexToImVec4("0E1219"), // BgBase
+			HexToImVec4("161C26"), // BgSurface
+			HexToImVec4("1E2735"), // BgElevated
+			HexToImVec4("283446"), // BgHover
+			HexToImVec4("324157"), // BgActive
 			// Accent
-			HexToImVec4("38BDF8"),						// Accent
-			HexToImVec4("5AC8FA"),						// AccentHover
-			HexToImVec4("0EA5E9"),						// AccentActive
+			HexToImVec4("38BDF8"), // Accent
+			HexToImVec4("5AC8FA"), // AccentHover
+			HexToImVec4("0EA5E9"), // AccentActive
 			// Semantic
-			HexToImVec4("F59E0B"),						// Amber
-			HexToImVec4("F59E0B", 0.16f),				// AmberSoft
-			HexToImVec4("22C55E"),						// Success
-			HexToImVec4("22C55E", 0.16f),				// SuccessSoft
-			HexToImVec4("EF4444"),						// Danger
-			HexToImVec4("EF4444", 0.16f),				// DangerSoft
+			HexToImVec4("F59E0B"),		  // Amber
+			HexToImVec4("F59E0B", 0.16f), // AmberSoft
+			HexToImVec4("22C55E"),		  // Success
+			HexToImVec4("22C55E", 0.16f), // SuccessSoft
+			HexToImVec4("EF4444"),		  // Danger
+			HexToImVec4("EF4444", 0.16f), // DangerSoft
 			// Text
-			HexToImVec4("F1F5F9"),						// TextPrimary
-			HexToImVec4("94A3B8"),						// TextSecondary
-			HexToImVec4("64748B"),						// TextMuted
+			HexToImVec4("F1F5F9"), // TextPrimary
+			HexToImVec4("94A3B8"), // TextSecondary
+			HexToImVec4("64748B"), // TextMuted
 			// Border
-			HexToImVec4("283446"),						// Border
+			HexToImVec4("283446"), // Border
 		};
 
 		ThemeFonts g_fonts{};
@@ -86,7 +92,7 @@ namespace BetterThanNothing::UiTheme
 		// NOTE: ImGui's AddFontFromFileTTF asserts (instead of returning
 		// nullptr) when the file does not exist, so we must check file
 		// existence ourselves before calling it.
-		ImFont* LoadFirstAvailableFont(ImGuiIO& io, const char* const* candidates, const int count, const float sizePixels)
+		ImFont* LoadFirstAvailableFont(ImGuiIO& io, const char* const* candidates, const int count, const float sizePixels, const ImFontConfig& config)
 		{
 			for (int i = 0; i < count; ++i)
 			{
@@ -94,7 +100,7 @@ namespace BetterThanNothing::UiTheme
 				if (FILE* f = std::fopen(candidates[i], "rb"))
 				{
 					std::fclose(f);
-					if (ImFont* font = io.Fonts->AddFontFromFileTTF(candidates[i], sizePixels))
+					if (ImFont* font = io.Fonts->AddFontFromFileTTF(candidates[i], sizePixels, &config))
 						return font;
 				}
 			}
@@ -114,11 +120,11 @@ namespace BetterThanNothing::UiTheme
 
 	void ApplyTheme(const float dpiScale)
 	{
-		const float scale = ClampDpiScale(dpiScale);
+		const float	   scale = ClampDpiScale(dpiScale);
 		const Palette& p = g_palette;
 
 		ImGuiStyle& style = ImGui::GetStyle();
-		ImVec4* colors = style.Colors;
+		ImVec4*		colors = style.Colors;
 
 		// --- Text ---
 		colors[ImGuiCol_Text] = p.TextPrimary;
@@ -255,7 +261,7 @@ namespace BetterThanNothing::UiTheme
 	void LoadFonts(const float dpiScale)
 	{
 		const float scale = ClampDpiScale(dpiScale);
-		ImGuiIO& io = ImGui::GetIO();
+		ImGuiIO&	io = ImGui::GetIO();
 		io.Fonts->Clear();
 
 		const float bodySize = 15.5f * scale;
@@ -321,7 +327,7 @@ namespace BetterThanNothing::UiTheme
 		config.OversampleV = 2;
 
 		// Body font (also becomes the default)
-		g_fonts.Body = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), bodySize);
+		g_fonts.Body = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), bodySize, config);
 		if (!g_fonts.Body)
 		{
 			// Last resort: embed the default vector font
@@ -335,17 +341,17 @@ namespace BetterThanNothing::UiTheme
 		}
 
 		// Heading font (same family, larger size)
-		g_fonts.Heading = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), headingSize);
+		g_fonts.Heading = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), headingSize, config);
 		if (!g_fonts.Heading)
 			g_fonts.Heading = g_fonts.Body;
 
 		// Small font (same family, smaller size)
-		g_fonts.Small = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), smallSize);
+		g_fonts.Small = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), smallSize, config);
 		if (!g_fonts.Small)
 			g_fonts.Small = g_fonts.Body;
 
 		// Mono font
-		g_fonts.Mono = LoadFirstAvailableFont(io, kMonoCandidates, IM_ARRAYSIZE(kMonoCandidates), monoSize);
+		g_fonts.Mono = LoadFirstAvailableFont(io, kMonoCandidates, IM_ARRAYSIZE(kMonoCandidates), monoSize, config);
 		if (!g_fonts.Mono)
 			g_fonts.Mono = g_fonts.Body;
 	}
@@ -360,7 +366,7 @@ namespace BetterThanNothing::UiTheme
 			return false;
 
 		const Palette& p = g_palette;
-		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		ImDrawList*	   drawList = ImGui::GetWindowDrawList();
 
 		const float height = ImGui::GetFrameHeight() * 0.85f;
 		const float width = height * 1.7f;
@@ -387,9 +393,7 @@ namespace BetterThanNothing::UiTheme
 		const bool changed = clicked;
 
 		// Track
-		const ImU32 trackColor = *value
-			? (hovered ? ImVec4ToU32(p.AccentHover) : ImVec4ToU32(p.Accent))
-			: (hovered ? ImVec4ToU32(p.BgHover) : ImVec4ToU32(p.BgElevated));
+		const ImU32 trackColor = *value ? (hovered ? ImVec4ToU32(p.AccentHover) : ImVec4ToU32(p.Accent)) : (hovered ? ImVec4ToU32(p.BgHover) : ImVec4ToU32(p.BgElevated));
 		drawList->AddRectFilled(toggleMin, toggleMax, trackColor, radius);
 
 		// Border
@@ -397,8 +401,8 @@ namespace BetterThanNothing::UiTheme
 		drawList->AddRect(toggleMin, toggleMax, borderColor, radius, 0, 1.0f);
 
 		// Knob
-		const float knobRadius = (height - 4.0f) * 0.5f;
-		const float knobX = *value ? toggleMax.x - height * 0.5f : toggleMin.x + height * 0.5f;
+		const float	 knobRadius = (height - 4.0f) * 0.5f;
+		const float	 knobX = *value ? toggleMax.x - height * 0.5f : toggleMin.x + height * 0.5f;
 		const ImVec2 knobCenter = ImVec2(knobX, cursorPos.y + height * 0.5f);
 		drawList->AddCircleFilled(knobCenter, knobRadius, IM_COL32(255, 255, 255, 255));
 
@@ -456,11 +460,11 @@ namespace BetterThanNothing::UiTheme
 	void Badge(const char* label, const ImVec4& color)
 	{
 		const Palette& p = g_palette;
-		ImDrawList* drawList = ImGui::GetWindowDrawList();
-		const ImVec2 textSize = ImGui::CalcTextSize(label);
-		const float paddingX = 8.0f;
-		const float paddingY = 3.0f;
-		const ImVec2 badgeSize = ImVec2(textSize.x + paddingX * 2.0f, textSize.y + paddingY * 2.0f);
+		ImDrawList*	   drawList = ImGui::GetWindowDrawList();
+		const ImVec2   textSize = ImGui::CalcTextSize(label);
+		const float	   paddingX = 8.0f;
+		const float	   paddingY = 3.0f;
+		const ImVec2   badgeSize = ImVec2(textSize.x + paddingX * 2.0f, textSize.y + paddingY * 2.0f);
 
 		const ImVec2 pos = ImGui::GetCursorScreenPos();
 		const ImVec2 badgeMax = ImVec2(pos.x + badgeSize.x, pos.y + badgeSize.y);
@@ -480,7 +484,7 @@ namespace BetterThanNothing::UiTheme
 	void BadgeAuto(const char* label, const float value, const float goodThreshold, const float warnThreshold, const bool higherIsBetter)
 	{
 		const Palette& p = g_palette;
-		ImVec4 color;
+		ImVec4		   color;
 		if (higherIsBetter)
 		{
 			if (value >= goodThreshold)
@@ -505,12 +509,9 @@ namespace BetterThanNothing::UiTheme
 	void MetricCard(const char* label, const char* value, const ImVec4& accentColor, const ImVec2& size)
 	{
 		const Palette& p = g_palette;
-		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		ImDrawList*	   drawList = ImGui::GetWindowDrawList();
 
-		const ImVec2 cardSize = ImVec2(
-			size.x > 0.0f ? size.x : 140.0f,
-			size.y > 0.0f ? size.y : 64.0f
-		);
+		const ImVec2 cardSize = ImVec2(size.x > 0.0f ? size.x : 140.0f, size.y > 0.0f ? size.y : 64.0f);
 
 		const ImVec2 pos = ImGui::GetCursorScreenPos();
 		const ImVec2 cardMax = ImVec2(pos.x + cardSize.x, pos.y + cardSize.y);
@@ -527,22 +528,14 @@ namespace BetterThanNothing::UiTheme
 		if (fonts.Heading)
 			ImGui::PushFont(fonts.Heading);
 		const ImVec2 valueSize = ImGui::CalcTextSize(value);
-		drawList->AddText(
-			ImVec2(pos.x + 12.0f, pos.y + (cardSize.y - valueSize.y) * 0.5f - 6.0f),
-			ImVec4ToU32(p.TextPrimary),
-			value
-		);
+		drawList->AddText(ImVec2(pos.x + 12.0f, pos.y + (cardSize.y - valueSize.y) * 0.5f - 6.0f), ImVec4ToU32(p.TextPrimary), value);
 		if (fonts.Heading)
 			ImGui::PopFont();
 
 		// Label (small, muted)
 		if (fonts.Small)
 			ImGui::PushFont(fonts.Small);
-		drawList->AddText(
-			ImVec2(pos.x + 12.0f, pos.y + cardSize.y - 18.0f),
-			ImVec4ToU32(p.TextMuted),
-			label
-		);
+		drawList->AddText(ImVec2(pos.x + 12.0f, pos.y + cardSize.y - 18.0f), ImVec4ToU32(p.TextMuted), label);
 		if (fonts.Small)
 			ImGui::PopFont();
 
@@ -552,13 +545,10 @@ namespace BetterThanNothing::UiTheme
 	void ModernProgressBar(const float fraction, const ImVec2& size, const char* overlay)
 	{
 		const Palette& p = g_palette;
-		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		ImDrawList*	   drawList = ImGui::GetWindowDrawList();
 
 		const ImVec2 pos = ImGui::GetCursorScreenPos();
-		const ImVec2 barSize = ImVec2(
-			size.x < 0.0f ? ImGui::GetContentRegionAvail().x : size.x,
-			size.y > 0.0f ? size.y : ImGui::GetFrameHeight()
-		);
+		const ImVec2 barSize = ImVec2(size.x < 0.0f ? ImGui::GetContentRegionAvail().x : size.x, size.y > 0.0f ? size.y : ImGui::GetFrameHeight());
 		const ImVec2 barMax = ImVec2(pos.x + barSize.x, pos.y + barSize.y);
 
 		// Track
@@ -570,13 +560,7 @@ namespace BetterThanNothing::UiTheme
 		if (clampedFraction > 0.0f)
 		{
 			const ImVec2 fillMax = ImVec2(pos.x + barSize.x * clampedFraction, barMax.y);
-			drawList->AddRectFilledMultiColor(
-				pos, fillMax,
-				ImVec4ToU32(p.AccentActive),
-				ImVec4ToU32(p.Accent),
-				ImVec4ToU32(p.AccentHover),
-				ImVec4ToU32(p.Accent)
-			);
+			drawList->AddRectFilledMultiColor(pos, fillMax, ImVec4ToU32(p.AccentActive), ImVec4ToU32(p.Accent), ImVec4ToU32(p.AccentHover), ImVec4ToU32(p.Accent));
 		}
 
 		// Percentage label
@@ -588,18 +572,14 @@ namespace BetterThanNothing::UiTheme
 		}
 
 		const ImVec2 textSize = ImGui::CalcTextSize(overlay);
-		drawList->AddText(
-			ImVec2(pos.x + (barSize.x - textSize.x) * 0.5f, pos.y + (barSize.y - textSize.y) * 0.5f),
-			ImVec4ToU32(p.TextPrimary),
-			overlay
-		);
+		drawList->AddText(ImVec2(pos.x + (barSize.x - textSize.x) * 0.5f, pos.y + (barSize.y - textSize.y) * 0.5f), ImVec4ToU32(p.TextPrimary), overlay);
 
 		ImGui::Dummy(barSize);
 	}
 
 	void SectionHeader(const char* label)
 	{
-		const Palette& p = g_palette;
+		const Palette&	  p = g_palette;
 		const ThemeFonts& fonts = g_fonts;
 
 		if (fonts.Small)
@@ -614,13 +594,8 @@ namespace BetterThanNothing::UiTheme
 
 		// 1px hairline
 		const ImVec2 pos = ImGui::GetCursorScreenPos();
-		const float width = ImGui::GetContentRegionAvail().x;
-		ImGui::GetWindowDrawList()->AddLine(
-			pos,
-			ImVec2(pos.x + width, pos.y),
-			ImVec4ToU32(p.Border),
-			1.0f
-		);
+		const float	 width = ImGui::GetContentRegionAvail().x;
+		ImGui::GetWindowDrawList()->AddLine(pos, ImVec2(pos.x + width, pos.y), ImVec4ToU32(p.Border), 1.0f);
 		ImGui::Dummy(ImVec2(width, 4.0f));
 	}
 
@@ -646,7 +621,7 @@ namespace BetterThanNothing::UiTheme
 	void ErrorBanner(const char* title, const char* message, const char* details)
 	{
 		const Palette& p = g_palette;
-		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		ImDrawList*	   drawList = ImGui::GetWindowDrawList();
 
 		// Split draw channels so the background renders behind the content
 		drawList->ChannelsSplit(2);
@@ -698,18 +673,11 @@ namespace BetterThanNothing::UiTheme
 	void DrawWindowTopAccent()
 	{
 		const Palette& p = g_palette;
-		ImDrawList* drawList = ImGui::GetWindowDrawList();
-		const ImVec2 winPos = ImGui::GetWindowPos();
-		const ImVec2 winSize = ImGui::GetWindowSize();
+		ImDrawList*	   drawList = ImGui::GetWindowDrawList();
+		const ImVec2   winPos = ImGui::GetWindowPos();
+		const ImVec2   winSize = ImGui::GetWindowSize();
 
-		drawList->AddRectFilledMultiColor(
-			ImVec2(winPos.x, winPos.y),
-			ImVec2(winPos.x + winSize.x, winPos.y + 2.0f),
-			ImVec4ToU32(p.AccentActive),
-			ImVec4ToU32(p.Accent),
-			ImVec4ToU32(p.Accent),
-			ImVec4ToU32(p.AccentActive)
-		);
+		drawList->AddRectFilledMultiColor(ImVec2(winPos.x, winPos.y), ImVec2(winPos.x + winSize.x, winPos.y + 2.0f), ImVec4ToU32(p.AccentActive), ImVec4ToU32(p.Accent), ImVec4ToU32(p.Accent), ImVec4ToU32(p.AccentActive));
 	}
 
 	// ---------------------------------------------------------------------------
@@ -726,8 +694,7 @@ namespace BetterThanNothing::UiTheme
 		return changed;
 	}
 
-	bool LabelSliderFloat(const char* label, float* value, const float min, const float max,
-		const char* format, const float labelWidth, const ImGuiSliderFlags flags)
+	bool LabelSliderFloat(const char* label, float* value, const float min, const float max, const char* format, const float labelWidth, const ImGuiSliderFlags flags)
 	{
 		ImGui::PushID(value);
 		ImGui::TextUnformatted(label);
@@ -738,8 +705,7 @@ namespace BetterThanNothing::UiTheme
 		return changed;
 	}
 
-	bool LabelSliderInt(const char* label, int* value, const int min, const int max,
-		const char* format, const float labelWidth, const ImGuiSliderFlags flags)
+	bool LabelSliderInt(const char* label, int* value, const int min, const int max, const char* format, const float labelWidth, const ImGuiSliderFlags flags)
 	{
 		ImGui::PushID(value);
 		ImGui::TextUnformatted(label);
@@ -750,8 +716,7 @@ namespace BetterThanNothing::UiTheme
 		return changed;
 	}
 
-	bool LabelCombo(const char* label, int* currentItem, const char* const items[],
-		const int itemsCount, const float labelWidth)
+	bool LabelCombo(const char* label, int* currentItem, const char* const items[], const int itemsCount, const float labelWidth)
 	{
 		ImGui::PushID(currentItem);
 		ImGui::TextUnformatted(label);
@@ -762,8 +727,7 @@ namespace BetterThanNothing::UiTheme
 		return changed;
 	}
 
-	bool LabelDragFloat(const char* label, float* value, const float speed,
-		const float min, const float max, const char* format, const float labelWidth)
+	bool LabelDragFloat(const char* label, float* value, const float speed, const float min, const float max, const char* format, const float labelWidth)
 	{
 		ImGui::PushID(value);
 		ImGui::TextUnformatted(label);

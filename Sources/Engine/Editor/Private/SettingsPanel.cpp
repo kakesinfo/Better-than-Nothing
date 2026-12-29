@@ -29,9 +29,7 @@
 
 namespace BetterThanNothing
 {
-	SettingsPanel::SettingsPanel() : Panel("Settings")
-	{
-	}
+	SettingsPanel::SettingsPanel() : Panel("Settings") {}
 
 	void SettingsPanel::OnRender(Scene* scene)
 	{
@@ -44,7 +42,7 @@ namespace BetterThanNothing
 			m_updateTimer = 0.0f;
 		}
 
-		auto& settings = RenderSettings::Get();
+		auto&		settings = RenderSettings::Get();
 		const auto& palette = UiTheme::GetPalette();
 
 		UiTheme::DrawWindowTopAccent();
@@ -62,10 +60,19 @@ namespace BetterThanNothing
 		// --- Debug View ---
 		UiTheme::SectionHeader("DEBUG VIEW");
 		static constexpr const char* kDebugViewNames[] = {
-			"Final", "Albedo", "Octahedral Normal", "Metallic", "Roughness",
-			"Motion Vectors", "RT Shadows (FFX)", "Ambient Occlusion",
-			"Diffuse Irradiance", "Depth", "Screen Space Shadows (Bend)",
-			"Cloud Transmittance", "Light Tile Heatmap",
+			"Final",
+			"Albedo",
+			"Octahedral Normal",
+			"Metallic",
+			"Roughness",
+			"Motion Vectors",
+			"RT Shadows (FFX)",
+			"Ambient Occlusion",
+			"Diffuse Irradiance",
+			"Depth",
+			"Screen Space Shadows (Bend)",
+			"Cloud Transmittance",
+			"Light Tile Heatmap",
 		};
 		int debugViewIdx = static_cast<int>(settings.debugView);
 		if (UiTheme::LabelCombo("View Mode", &debugViewIdx, kDebugViewNames, IM_ARRAYSIZE(kDebugViewNames)))
@@ -75,10 +82,14 @@ namespace BetterThanNothing
 		UiTheme::SectionHeader("PERFORMANCE");
 		static constexpr const char* kFpsLabels[] = {"VSync Only", "30 FPS", "60 FPS", "90 FPS", "120 FPS"};
 		static constexpr int		 kFpsValues[] = {0, 30, 60, 90, 120};
-		int fpsIdx = 2;
+		int							 fpsIdx = 2;
 		for (int i = 0; i < IM_ARRAYSIZE(kFpsValues); ++i)
 		{
-			if (settings.targetFps == kFpsValues[i]) { fpsIdx = i; break; }
+			if (settings.targetFps == kFpsValues[i])
+			{
+				fpsIdx = i;
+				break;
+			}
 		}
 		if (UiTheme::LabelCombo("FPS Limit", &fpsIdx, kFpsLabels, IM_ARRAYSIZE(kFpsLabels)))
 			settings.targetFps = kFpsValues[fpsIdx];
@@ -86,7 +97,7 @@ namespace BetterThanNothing
 		// --- Post-Processing ---
 		UiTheme::SectionHeader("POST-PROCESSING");
 		static constexpr const char* kToneMapNames[] = {"AgX", "ACES", "Reinhard"};
-		int toneMapIdx = static_cast<int>(settings.toneMapMode);
+		int							 toneMapIdx = static_cast<int>(settings.toneMapMode);
 		if (UiTheme::LabelCombo("Tone Map", &toneMapIdx, kToneMapNames, IM_ARRAYSIZE(kToneMapNames)))
 			settings.toneMapMode = static_cast<EToneMapMode>(toneMapIdx);
 
@@ -146,7 +157,7 @@ namespace BetterThanNothing
 		// --- Ambient Occlusion ---
 		UiTheme::SectionHeader("AMBIENT OCCLUSION");
 		static constexpr const char* kAoModeNames[] = {"Off", "GTAO (Screen-Space)", "RTAO (Ray Query)"};
-		int aoModeIdx = static_cast<int>(settings.aoMode);
+		int							 aoModeIdx = static_cast<int>(settings.aoMode);
 		if (UiTheme::LabelCombo("AO Mode", &aoModeIdx, kAoModeNames, settings.rtSupported ? 3 : 2))
 			settings.aoMode = static_cast<EAOMode>(aoModeIdx);
 		if (settings.aoMode != EAOMode::Off)

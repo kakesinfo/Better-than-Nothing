@@ -28,9 +28,7 @@
 
 namespace BetterThanNothing
 {
-	ScenePanel::ScenePanel() : Panel("Scene Panel")
-	{
-	}
+	ScenePanel::ScenePanel() : Panel("Scene Panel") {}
 
 	void ScenePanel::DrawEntityNode(Scene* scene, const entt::entity entity)
 	{

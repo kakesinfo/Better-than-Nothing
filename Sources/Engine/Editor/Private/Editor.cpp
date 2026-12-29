@@ -30,23 +30,47 @@
 #include <RenderingApi/Core/Instance.hpp>
 #include <RenderingApi/Core/Queue.hpp>
 #include <RenderingApi/Core/SwapChain.hpp>
+#include <RenderingApi/Resources/Sampler.hpp>
+#include <RenderingApi/Resources/Texture.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
 
 #include <SDL3/SDL.h>
 #include <cstdio>
+#include <deque>
 #include <imgui.h>
-#include <imgui_internal.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
+#include <imgui_internal.h>
 #include <vulkan/vulkan.h>
 
 namespace BetterThanNothing
 {
 	struct EditorInternals
 	{
-		VkDescriptorPool imguiPool = VK_NULL_HANDLE;
+		VkDescriptorPool				 imguiPool = VK_NULL_HANDLE;
 		VkPipelineRenderingCreateInfoKHR pipelineInfo = {};
-		std::vector<VkFormat> formats;
+		std::vector<VkFormat>			 formats;
+
+		// ImGui viewport texture descriptor set cache (issue #60 C2).
+		// ImGui_ImplVulkan_AddTexture allocates a descriptor set from the
+		// pool on each call — calling it every frame would exhaust the pool
+		// (maxSets=1000) within seconds. We only re-register when the
+		// underlying viewport target handle changes (i.e. on resize).
+		Handle			cachedViewportTarget{};
+		VkDescriptorSet cachedDescriptorSet = VK_NULL_HANDLE;
+
+		// Deferred descriptor set destruction. When the viewport target is
+		// recreated (resize), the old ImGui descriptor set cannot be freed
+		// immediately — it may still be referenced by command buffers from
+		// in-flight frames. We queue retired sets and free them only after
+		// maxFramesInFlight + 1 frames have elapsed.
+		struct RetiredDescriptorSet
+		{
+			VkDescriptorSet set;
+			uint64_t		retireFrame;
+		};
+		std::deque<RetiredDescriptorSet> retiredSets;
+		uint64_t						 frameCounter = 0;
 	};
 
 	Editor::Editor(Platform* platform, RenderingDevice* renderingDevice) : m_platform(platform), m_renderingDevice(renderingDevice)
@@ -159,11 +183,66 @@ namespace BetterThanNothing
 		return std::make_unique<Editor>(platform, renderingDevice);
 	}
 
-	void Editor::SetViewportTexture(const ImTextureID textureId, const uint32_t width, const uint32_t height)
+	void Editor::RegisterViewportTexture(const Handle& textureHandle, const Handle& samplerHandle, const uint32_t width, const uint32_t height)
 	{
-		m_viewportTextureId = textureId;
-		m_viewportTextureWidth = width;
-		m_viewportTextureHeight = height;
+		// Invalid handles → clear the viewport texture
+		if (!textureHandle.IsValid() || !samplerHandle.IsValid())
+		{
+			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
+			{
+				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
+				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
+			}
+			m_internals->cachedViewportTarget = {};
+			m_viewportTextureId = ImTextureID_Invalid;
+			m_viewportTextureWidth = 0;
+			m_viewportTextureHeight = 0;
+			return;
+		}
+
+		// Only re-register when the target handle changes (resize), not every
+		// frame — AddTexture allocates a descriptor set from the pool on each
+		// call and would exhaust it within seconds.
+		if (textureHandle != m_internals->cachedViewportTarget)
+		{
+			// Retire the previous descriptor set — it cannot be freed
+			// immediately as in-flight command buffers may still reference it.
+			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
+			{
+				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
+				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
+			}
+
+			RenderingApi::Texture* texture = m_renderingDevice->GetTexture(textureHandle);
+			RenderingApi::Sampler* sampler = m_renderingDevice->GetSampler(samplerHandle);
+
+			if (texture && texture->defaultView != VK_NULL_HANDLE && sampler && sampler->value != VK_NULL_HANDLE)
+			{
+				m_internals->cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(sampler->value, texture->defaultView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+				m_internals->cachedViewportTarget = textureHandle;
+			}
+		}
+
+		if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
+		{
+			m_viewportTextureId = static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_internals->cachedDescriptorSet));
+			m_viewportTextureWidth = width;
+			m_viewportTextureHeight = height;
+		}
+	}
+
+	void Editor::ProcessRetiredDescriptorSets()
+	{
+		++m_internals->frameCounter;
+		const uint64_t maxFramesInFlight = m_renderingDevice->GetMaxFramesInFlight();
+
+		// Free retired descriptor sets that are old enough — the GPU has
+		// guaranteed finished with them after maxFramesInFlight+1 frames.
+		while (!m_internals->retiredSets.empty() && m_internals->frameCounter > m_internals->retiredSets.front().retireFrame + maxFramesInFlight + 1)
+		{
+			ImGui_ImplVulkan_RemoveTexture(m_internals->retiredSets.front().set);
+			m_internals->retiredSets.pop_front();
+		}
 	}
 
 	void Editor::BuildDefaultDockLayout(const ImGuiID dockspaceId)
@@ -215,12 +294,10 @@ namespace BetterThanNothing
 
 		// Right-aligned FPS badge (reference: Barista renderMainMenuBar)
 		const auto& metrics = Metrics::GetLastFrameMetrics();
-		char fpsText[24];
+		char		fpsText[24];
 		std::snprintf(fpsText, sizeof(fpsText), "%d FPS", metrics.fps);
 
-		const ImVec4 fpsColor = metrics.fps >= 55 ? palette.Success
-			: metrics.fps >= 30 ? palette.Amber
-			: palette.Danger;
+		const ImVec4 fpsColor = metrics.fps >= 55 ? palette.Success : metrics.fps >= 30 ? palette.Amber : palette.Danger;
 
 		if (const UiTheme::ThemeFonts& fonts = UiTheme::GetFonts(); fonts.Small)
 			ImGui::PushFont(fonts.Small);
@@ -242,6 +319,9 @@ namespace BetterThanNothing
 		ImGui_ImplVulkan_NewFrame();
 		ImGui_ImplSDL3_NewFrame();
 		ImGui::NewFrame();
+
+		// Free retired ImGui descriptor sets whose GPU usage has completed
+		ProcessRetiredDescriptorSets();
 
 		// --- Top menu bar (issue #60, reference: Barista debug_overlay) ---
 		RenderMainMenuBar();

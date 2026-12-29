@@ -107,56 +107,56 @@ namespace BetterThanNothing
 		void DestroyCloudTextures();
 		void ApplyWeatherPreset(float deltaTime);
 
-		void	 BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
-		bool	 BuildAccelerationStructures(Scene* scene, uint32_t frameIndex);
+		void BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
+		bool BuildAccelerationStructures(Scene* scene, uint32_t frameIndex);
 
-		RenderingDevice*			m_renderingDevice = nullptr;
-		ResourceManager*			m_resourceManager = nullptr;
-		Editor*						m_editor = nullptr;
+		RenderingDevice*			  m_renderingDevice = nullptr;
+		ResourceManager*			  m_resourceManager = nullptr;
+		Editor*						  m_editor = nullptr;
 		std::unique_ptr<RenderSystem> m_renderSystem;
-		std::unique_ptr<LightSystem> m_lightSystem;
+		std::unique_ptr<LightSystem>  m_lightSystem;
 
 		std::vector<std::unique_ptr<IRenderPass>> m_passes;
 
-		Handle	 m_colorTarget{};
-		Handle	 m_depthTarget{};
-		Handle	 m_gbufferAlbedo{};
-		Handle	 m_gbufferNormal{};
-		Handle	 m_gbufferMaterial{};
-		Handle	 m_gbufferMotion{};
-		Handle	 m_gbufferEmissive{};
-		Handle	 m_prevDepthTarget{};
-		Handle	 m_prevNormalTarget{};
-		Handle	 m_hdrColor{};
+		Handle m_colorTarget{};
+		Handle m_depthTarget{};
+		Handle m_gbufferAlbedo{};
+		Handle m_gbufferNormal{};
+		Handle m_gbufferMaterial{};
+		Handle m_gbufferMotion{};
+		Handle m_gbufferEmissive{};
+		Handle m_prevDepthTarget{};
+		Handle m_prevNormalTarget{};
+		Handle m_hdrColor{};
 		// Dedicated volumetric cloud target (issue #52 phase 1 foundations,
 		// issue #63): RGBA16F, RGB = pre-exposed in-scatter, A = transmittance.
-		Handle	 m_cloudTarget{};
-		Handle	 m_waterSceneColorCopy{};
-		Handle	 m_waterDepthCopy{};
-		Handle	 m_waterUnderwaterColor{};
-		Handle	 m_waterUnderwaterDepth{};
-		WaterOffscreenTargets m_waterReflectionTargets{};
-		WaterOffscreenTargets m_waterRefractionTargets{};
-		Handle	 m_waterFoamCurrent{};
-		Handle	 m_waterFoamHistory{};
-		ResourceId m_waterFoamTextureId = InvalidResourceId;
-		Handle	 m_waterFoamTexture{};
-		Handle	 m_taaHistory[2]{};
-		Handle	 m_rcasResolved{};
+		Handle					   m_cloudTarget{};
+		Handle					   m_waterSceneColorCopy{};
+		Handle					   m_waterDepthCopy{};
+		Handle					   m_waterUnderwaterColor{};
+		Handle					   m_waterUnderwaterDepth{};
+		WaterOffscreenTargets	   m_waterReflectionTargets{};
+		WaterOffscreenTargets	   m_waterRefractionTargets{};
+		Handle					   m_waterFoamCurrent{};
+		Handle					   m_waterFoamHistory{};
+		ResourceId				   m_waterFoamTextureId = InvalidResourceId;
+		Handle					   m_waterFoamTexture{};
+		Handle					   m_taaHistory[2]{};
+		Handle					   m_rcasResolved{};
 		FfxShadowDenoiserResources m_rtShadowDenoiser{};
-		Handle					 m_sssOutput{};
-		AODenoiserResources		 m_aoDenoiser{};
-		Handle	 m_aoRaw{};
-		Handle	 m_aoDenoised{};
-		Handle	 m_transmittanceLUT{};
-		Handle	 m_multiScatteringLUT{};
-		Handle	 m_skyViewLUT{};
-		Handle	 m_irradianceLUT{};
-		Handle	 m_groundIrradianceLUT{};
-		Handle	 m_prefilteredEnvLUT{};
-		Handle	 m_brdfLUT{};
-		Handle	 m_cloudCoverageTex{};
-		Handle	 m_cloudNoise3DTex{};
+		Handle					   m_sssOutput{};
+		AODenoiserResources		   m_aoDenoiser{};
+		Handle					   m_aoRaw{};
+		Handle					   m_aoDenoised{};
+		Handle					   m_transmittanceLUT{};
+		Handle					   m_multiScatteringLUT{};
+		Handle					   m_skyViewLUT{};
+		Handle					   m_irradianceLUT{};
+		Handle					   m_groundIrradianceLUT{};
+		Handle					   m_prefilteredEnvLUT{};
+		Handle					   m_brdfLUT{};
+		Handle					   m_cloudCoverageTex{};
+		Handle					   m_cloudNoise3DTex{};
 
 		// Editor viewport offscreen target (issue #60 C, debug builds only).
 		// Receives the final tonemapped scene when the editor is active;
@@ -172,55 +172,65 @@ namespace BetterThanNothing
 		uint32_t m_renderWidth = 0;
 		uint32_t m_renderHeight = 0;
 		bool	 m_editorViewportActive = false;
-		uint32_t m_temporalReadIndex = 0;
-		uint64_t m_lastSwapChainGeneration = 0;
-		Matrix4	 m_prevUnjitteredViewProj = Matrix4::Identity;
-		Matrix4	 m_denoiserProjection = Matrix4::Identity;
-		Matrix4	 m_denoiserInverseProjection = Matrix4::Identity;
-		Matrix4	 m_denoiserInverseViewProj = Matrix4::Identity;
-		Matrix4	 m_denoiserPreviousView = Matrix4::Identity;
-		Matrix4	 m_denoiserCurrentView = Matrix4::Identity;
-		Vector3	 m_denoiserCameraPosition{};
-		bool	 m_resetShadowHistory = true;
-		uint32_t m_frameIndex = 0;
-		Matrix4	 m_waterReflectionViewProj = Matrix4::Identity;
-		Matrix4	 m_waterReflectionProjection = Matrix4::Identity;
-		Matrix4	 m_waterReflectionInverseProjection = Matrix4::Identity;
-		Matrix4	 m_waterReflectionInverseViewProj = Matrix4::Identity;
-		Vector3	 m_waterReflectionCameraPosition{};
-		bool	 m_waterReflectionEnabled = false;
-		bool	 m_waterRefractionEnabled = false;
-		bool	 m_waterFoamTargetsNeedClear = true;
-		bool	 m_waterFoamHistoryValid = false;
-		bool	 m_hasPreviousCameraPosition = false;
-		Vector3	 m_previousCameraPosition{};
 
-		std::vector<Handle>					m_globalUniformBuffer;
-		std::vector<Handle>					m_globalDescriptorSets;
-		std::vector<Handle>					m_waterReflectionUniformBuffers;
-		std::vector<Handle>					m_waterRefractionUniformBuffers;
-		std::vector<Handle>					m_waterReflectionGlobalDescriptorSets;
-		std::vector<Handle>					m_waterRefractionGlobalDescriptorSets;
-		std::array<std::vector<Handle>, 3>	m_waterClipBuffers; // main, reflection, refraction
-		std::vector<Handle>					m_waterViewBuffers;
-		std::vector<Handle>					m_pointLightBuffer;
-		std::vector<Handle>					m_pointLightDescriptorSets;
-		std::vector<Handle>					m_deferredDescriptorSets;
-		std::vector<Handle>					m_waterReflectionDeferredDescriptorSets;
-		std::vector<Handle>					m_waterReflectionSkyDescriptorSets;
-		std::vector<Handle>					m_waterRefractionDeferredDescriptorSets;
-		std::vector<Handle>					m_tileLightCountBuffers;
-		std::vector<Handle>					m_tileLightIndexBuffers;
-		uint32_t							m_lightTileCountX = 0;
-		uint32_t							m_lightTileCountY = 0;
-		std::vector<Handle>					m_bloomTargetsA;
-		std::vector<Handle>					m_bloomTargetsB;
-		std::vector<Handle>					m_bloomPrefilterDescriptorSets;
-		std::vector<Handle>					m_bloomBlurHDescriptorSets;
-		std::vector<Handle>					m_bloomBlurVDescriptorSets;
-		std::vector<Handle>					m_taaDescriptorSets[2];
-		std::vector<Handle>					m_tonemapDescriptorSets[2];
-		std::vector<Handle>					m_rcasDescriptorSets[2];
+		// Resize debounce (issue #60): during an interactive viewport drag,
+		// the requested size changes every frame. Recreating all render
+		// targets each frame causes GPU pipeline stalls (WaitIdle). We
+		// debounce by only applying size changes that have been stable for
+		// kResizeDebounceFrames consecutive frames.
+		static constexpr uint32_t kResizeDebounceFrames = 3;
+		uint32_t				  m_pendingRenderWidth = 0;
+		uint32_t				  m_pendingRenderHeight = 0;
+		uint32_t				  m_resizeStableFrames = 0;
+		uint32_t				  m_temporalReadIndex = 0;
+		uint64_t				  m_lastSwapChainGeneration = 0;
+		Matrix4					  m_prevUnjitteredViewProj = Matrix4::Identity;
+		Matrix4					  m_denoiserProjection = Matrix4::Identity;
+		Matrix4					  m_denoiserInverseProjection = Matrix4::Identity;
+		Matrix4					  m_denoiserInverseViewProj = Matrix4::Identity;
+		Matrix4					  m_denoiserPreviousView = Matrix4::Identity;
+		Matrix4					  m_denoiserCurrentView = Matrix4::Identity;
+		Vector3					  m_denoiserCameraPosition{};
+		bool					  m_resetShadowHistory = true;
+		uint32_t				  m_frameIndex = 0;
+		Matrix4					  m_waterReflectionViewProj = Matrix4::Identity;
+		Matrix4					  m_waterReflectionProjection = Matrix4::Identity;
+		Matrix4					  m_waterReflectionInverseProjection = Matrix4::Identity;
+		Matrix4					  m_waterReflectionInverseViewProj = Matrix4::Identity;
+		Vector3					  m_waterReflectionCameraPosition{};
+		bool					  m_waterReflectionEnabled = false;
+		bool					  m_waterRefractionEnabled = false;
+		bool					  m_waterFoamTargetsNeedClear = true;
+		bool					  m_waterFoamHistoryValid = false;
+		bool					  m_hasPreviousCameraPosition = false;
+		Vector3					  m_previousCameraPosition{};
+
+		std::vector<Handle>				   m_globalUniformBuffer;
+		std::vector<Handle>				   m_globalDescriptorSets;
+		std::vector<Handle>				   m_waterReflectionUniformBuffers;
+		std::vector<Handle>				   m_waterRefractionUniformBuffers;
+		std::vector<Handle>				   m_waterReflectionGlobalDescriptorSets;
+		std::vector<Handle>				   m_waterRefractionGlobalDescriptorSets;
+		std::array<std::vector<Handle>, 3> m_waterClipBuffers; // main, reflection, refraction
+		std::vector<Handle>				   m_waterViewBuffers;
+		std::vector<Handle>				   m_pointLightBuffer;
+		std::vector<Handle>				   m_pointLightDescriptorSets;
+		std::vector<Handle>				   m_deferredDescriptorSets;
+		std::vector<Handle>				   m_waterReflectionDeferredDescriptorSets;
+		std::vector<Handle>				   m_waterReflectionSkyDescriptorSets;
+		std::vector<Handle>				   m_waterRefractionDeferredDescriptorSets;
+		std::vector<Handle>				   m_tileLightCountBuffers;
+		std::vector<Handle>				   m_tileLightIndexBuffers;
+		uint32_t						   m_lightTileCountX = 0;
+		uint32_t						   m_lightTileCountY = 0;
+		std::vector<Handle>				   m_bloomTargetsA;
+		std::vector<Handle>				   m_bloomTargetsB;
+		std::vector<Handle>				   m_bloomPrefilterDescriptorSets;
+		std::vector<Handle>				   m_bloomBlurHDescriptorSets;
+		std::vector<Handle>				   m_bloomBlurVDescriptorSets;
+		std::vector<Handle>				   m_taaDescriptorSets[2];
+		std::vector<Handle>				   m_tonemapDescriptorSets[2];
+		std::vector<Handle>				   m_rcasDescriptorSets[2];
 		struct FfxShadowDescriptorSets
 		{
 			std::vector<Handle> prepare;
@@ -228,44 +238,44 @@ namespace BetterThanNothing
 			std::vector<Handle> filter[3];
 		};
 
-		std::vector<Handle>					m_rtShadowTraceDescriptorSets;
-		FfxShadowDescriptorSets				m_rtShadowDescriptors{};
+		std::vector<Handle>		m_rtShadowTraceDescriptorSets;
+		FfxShadowDescriptorSets m_rtShadowDescriptors{};
 		// AO continuous denoiser: one temporal set + one set per A-Trous step,
 		// per frame in flight (descriptor updates are immediate, so dispatches
 		// sharing a command buffer must not share a set with different resources).
-		std::vector<Handle>					m_aoDenoiseTemporalDescriptorSets;
-		std::vector<Handle>					m_aoDenoiseFilterDescriptorSets[3];
-		std::vector<Handle>					m_sssDescriptorSets;
-		std::vector<Handle>					m_rtaoDescriptorSets;
-		std::vector<Handle>					m_gtaoDescriptorSets;
-		Handle								m_skyBrdfDescriptorSet{};
-		Handle								m_skyTransmittanceDescriptorSet{};
-		Handle								m_skyMultiScatteringDescriptorSet{};
-		Handle								m_skyViewDescriptorSet{};
-		Handle								m_skyIrradianceDescriptorSet{};
-		Handle								m_skyGroundIrradianceDescriptorSet{};
-		Handle								m_skyPrefilterDescriptorSet{};
-		Handle								m_forwardIblDescriptorSet{};
-		std::vector<Handle>					m_skyRenderDescriptorSets;
-		std::vector<Handle>					m_cloudRaymarchDescriptorSets;
-		std::vector<Handle>					m_cloudCompositeDescriptorSets;
-		std::vector<Handle>					m_waterDescriptorSets;
-		std::vector<Handle>					m_waterUnderwaterCompositeDescriptorSets;
-		Vector3								m_lightDirection{0.0f, -1.0f, 0.0f};
-		Handle								m_computeNearestSampler{};
-		Handle								m_linearClampSampler{};
-		Handle								m_waterFoamSampler{};
-		Handle								m_pointBorderWhiteSampler{};
-		Handle								m_skyViewSampler{};
-		Handle								m_cloudCoverageSampler{};
-		Handle								m_cloudNoise3DSampler{};
+		std::vector<Handle> m_aoDenoiseTemporalDescriptorSets;
+		std::vector<Handle> m_aoDenoiseFilterDescriptorSets[3];
+		std::vector<Handle> m_sssDescriptorSets;
+		std::vector<Handle> m_rtaoDescriptorSets;
+		std::vector<Handle> m_gtaoDescriptorSets;
+		Handle				m_skyBrdfDescriptorSet{};
+		Handle				m_skyTransmittanceDescriptorSet{};
+		Handle				m_skyMultiScatteringDescriptorSet{};
+		Handle				m_skyViewDescriptorSet{};
+		Handle				m_skyIrradianceDescriptorSet{};
+		Handle				m_skyGroundIrradianceDescriptorSet{};
+		Handle				m_skyPrefilterDescriptorSet{};
+		Handle				m_forwardIblDescriptorSet{};
+		std::vector<Handle> m_skyRenderDescriptorSets;
+		std::vector<Handle> m_cloudRaymarchDescriptorSets;
+		std::vector<Handle> m_cloudCompositeDescriptorSets;
+		std::vector<Handle> m_waterDescriptorSets;
+		std::vector<Handle> m_waterUnderwaterCompositeDescriptorSets;
+		Vector3				m_lightDirection{0.0f, -1.0f, 0.0f};
+		Handle				m_computeNearestSampler{};
+		Handle				m_linearClampSampler{};
+		Handle				m_waterFoamSampler{};
+		Handle				m_pointBorderWhiteSampler{};
+		Handle				m_skyViewSampler{};
+		Handle				m_cloudCoverageSampler{};
+		Handle				m_cloudNoise3DSampler{};
 
-		bool								  m_rtSupported = false;
+		bool								   m_rtSupported = false;
 		std::unordered_map<ResourceId, Handle> m_blasCache;
-		std::vector<Handle>					  m_tlasHandles;
-		std::vector<Handle>					  m_tlasScratchBuffers;
-		std::vector<Handle>					  m_tlasInstanceBuffers;
-		std::vector<TlasInstanceDesc>		  m_tlasInstancesScratch;
+		std::vector<Handle>					   m_tlasHandles;
+		std::vector<Handle>					   m_tlasScratchBuffers;
+		std::vector<Handle>					   m_tlasInstanceBuffers;
+		std::vector<TlasInstanceDesc>		   m_tlasInstancesScratch;
 
 		std::chrono::steady_clock::time_point m_startTime = std::chrono::steady_clock::now();
 		float								  m_lastFrameElapsedSeconds = 0.0f;
@@ -275,7 +285,7 @@ namespace BetterThanNothing
 		// targets each frame. m_weatherTransitionActive tracks whether a
 		// transition is in progress; m_lastWeatherPreset enables early-out
 		// when already converged on the current preset.
-		bool			 m_weatherTransitionActive = false;
+		bool		   m_weatherTransitionActive = false;
 		EWeatherPreset m_lastWeatherPreset = EWeatherPreset::Custom;
 	};
 }

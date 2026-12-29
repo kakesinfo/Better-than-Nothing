@@ -1,5 +1,5 @@
 /*
-*	Better than Nothing
+ *	Better than Nothing
  *	Copyright (C) 2026 kakesinfo
  *
  *	This program is free software: you can redistribute it and/or modify
@@ -35,7 +35,7 @@ namespace BetterThanNothing
 		void OnRender(Scene* scene) override;
 
 	private:
-		static constexpr int		   kHistorySize = 100;
+		static constexpr int			kHistorySize = 100;
 		std::array<float, kHistorySize> m_fpsHistory{};
 		int								m_historyOffset = 0;
 		float							m_updateTimer = 0.0f;

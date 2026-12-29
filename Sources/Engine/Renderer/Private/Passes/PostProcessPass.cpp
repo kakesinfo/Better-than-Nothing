@@ -30,7 +30,8 @@ namespace BetterThanNothing
 {
 	void PostProcessPass::Execute(RenderPassContext& ctx)
 	{
-		if (!ctx.hdrColor.IsValid() || !ctx.taaResolved.IsValid() || !ctx.taaDescriptorSet.IsValid() || !ctx.tonemapDescriptorSet.IsValid() || !ctx.linearClampSampler.IsValid())
+		if (!ctx.hdrColor.IsValid() || !ctx.taaResolved.IsValid() || !ctx.taaDescriptorSet.IsValid() || !ctx.tonemapDescriptorSet.IsValid() ||
+			!ctx.linearClampSampler.IsValid())
 			return;
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
@@ -66,8 +67,8 @@ namespace BetterThanNothing
 
 		// Bloom: prefilter + separable blur at half resolution; the result is
 		// added to the HDR image in the tonemap shader (flag-gated).
-		if (settings.enableBloom && ctx.bloomTargetA.IsValid() && ctx.bloomTargetB.IsValid() &&
-			ctx.bloomPrefilterDescriptorSet.IsValid() && ctx.bloomBlurHDescriptorSet.IsValid() && ctx.bloomBlurVDescriptorSet.IsValid())
+		if (settings.enableBloom && ctx.bloomTargetA.IsValid() && ctx.bloomTargetB.IsValid() && ctx.bloomPrefilterDescriptorSet.IsValid() &&
+			ctx.bloomBlurHDescriptorSet.IsValid() && ctx.bloomBlurVDescriptorSet.IsValid())
 		{
 			const PipelineResourceCache* prefilterPipeline = ctx.resourceManager->GetPipelineData("PostProcess::BloomPrefilter");
 			const PipelineResourceCache* blurPipeline = ctx.resourceManager->GetPipelineData("PostProcess::BloomBlur");
@@ -122,11 +123,12 @@ namespace BetterThanNothing
 			}
 		}
 
-		Handle toneMapSource = ctx.taaResolved;
+		Handle	   toneMapSource = ctx.taaResolved;
 		const bool underwaterScatteringActive = ctx.waterCameraCoverage > 0.001f && settings.waterUnderwaterFogDensity > 0.001f;
 		// Skip RCAS while underwater scattering is active so we do not sharpen
 		// underwater noise immediately before tonemap applies forward-scatter blur.
-		if (!underwaterScatteringActive && settings.fsrEnableSharpening && settings.debugView == EDebugViewMode::Final && ctx.rcasResolved.IsValid() && ctx.rcasDescriptorSet.IsValid())
+		if (!underwaterScatteringActive && settings.fsrEnableSharpening && settings.debugView == EDebugViewMode::Final && ctx.rcasResolved.IsValid() &&
+			ctx.rcasDescriptorSet.IsValid())
 		{
 			renderingDevice->TransitionTexture(ctx.rcasResolved, ImageLayout::General);
 
@@ -151,8 +153,8 @@ namespace BetterThanNothing
 		// EditorPass then composites the dockspace UI (including the viewport
 		// image) to the swapchain. Release builds keep the direct path.
 		ColorAttachmentDesc outputAttachment{};
-		uint32_t outputWidth = ctx.viewportWidth;
-		uint32_t outputHeight = ctx.viewportHeight;
+		uint32_t			outputWidth = ctx.viewportWidth;
+		uint32_t			outputHeight = ctx.viewportHeight;
 
 		if (ctx.editorViewportActive && ctx.editorViewportTarget.IsValid())
 		{
@@ -162,9 +164,7 @@ namespace BetterThanNothing
 			outputAttachment.storeOp = StoreOp::Store;
 			outputWidth = ctx.editorViewportWidth;
 			outputHeight = ctx.editorViewportHeight;
-
-			// Ensure the target is in the right layout for rendering
-			renderingDevice->TransitionTexture(ctx.editorViewportTarget, ImageLayout::ColorAttachment);
+			// BeginRenderPass transitions the target to ColorAttachment layout.
 		}
 		else
 		{

@@ -1,5 +1,5 @@
 /*
-*	Better than Nothing
+ *	Better than Nothing
  *	Copyright (C) 2026 kakesinfo
  *
  *	This program is free software: you can redistribute it and/or modify

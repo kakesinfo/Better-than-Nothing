@@ -16,8 +16,8 @@
  * 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <Common/EKey.hpp>
 #include <Common/CommandLine.hpp>
+#include <Common/EKey.hpp>
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
@@ -52,14 +52,12 @@
 
 namespace BetterThanNothing
 {
-	Engine::Engine(IEngineApplication* application, const CommandLine& cmdLine)
-		: m_application(application)
-		, m_cmdLine(cmdLine)
+	Engine::Engine(IEngineApplication* application, const CommandLine& cmdLine) : m_application(application), m_cmdLine(cmdLine)
 	{
 		// --- Window settings from command line ---
 		int32_t windowWidth = 1280;
 		int32_t windowHeight = 720;
-		bool windowFullscreen = false;
+		bool	windowFullscreen = false;
 
 		if (const auto w = cmdLine.GetInt("width"))
 		{

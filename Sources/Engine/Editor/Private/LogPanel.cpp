@@ -25,9 +25,7 @@ namespace BetterThanNothing
 {
 	LogPanel::LogPanel() : Panel("Log")
 	{
-		Logger::SetLogCallback([this](const LogEntry& entry) {
-			OnLogEntry(entry);
-		});
+		Logger::SetLogCallback([this](const LogEntry& entry) { OnLogEntry(entry); });
 	}
 
 	LogPanel::~LogPanel()
@@ -85,8 +83,7 @@ namespace BetterThanNothing
 		}
 
 		// --- Log entries ---
-		if (ImGui::BeginChild("##log_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None,
-			ImGuiWindowFlags_HorizontalScrollbar))
+		if (ImGui::BeginChild("##log_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar))
 		{
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 1.0f));
 
@@ -96,27 +93,55 @@ namespace BetterThanNothing
 				bool visible = false;
 				switch (entry.level)
 				{
-					case DEBUG:	   visible = m_showDebug;	break;
-					case INFO:	   visible = m_showInfo;	break;
-					case SUCCESS: visible = m_showSuccess;	break;
-					case WARNING: visible = m_showWarning;	break;
-					case ERROR:	   visible = m_showError;	break;
-					default:	   visible = true;			break;
+					case DEBUG:
+						visible = m_showDebug;
+						break;
+					case INFO:
+						visible = m_showInfo;
+						break;
+					case SUCCESS:
+						visible = m_showSuccess;
+						break;
+					case WARNING:
+						visible = m_showWarning;
+						break;
+					case ERROR:
+						visible = m_showError;
+						break;
+					default:
+						visible = true;
+						break;
 				}
 				if (!visible)
 					continue;
 
 				// Level color
-				ImVec4 color = palette.TextSecondary;
+				ImVec4		color = palette.TextSecondary;
 				const char* levelTag = "     ";
 				switch (entry.level)
 				{
-					case DEBUG:	   color = palette.TextMuted;	 levelTag = "DBG"; break;
-					case INFO:	   color = palette.TextPrimary; levelTag = "INF"; break;
-					case SUCCESS: color = palette.Success;	 levelTag = "OK "; break;
-					case WARNING: color = palette.Amber;	 levelTag = "WRN"; break;
-					case ERROR:	   color = palette.Danger;	 levelTag = "ERR"; break;
-					default: break;
+					case DEBUG:
+						color = palette.TextMuted;
+						levelTag = "DBG";
+						break;
+					case INFO:
+						color = palette.TextPrimary;
+						levelTag = "INF";
+						break;
+					case SUCCESS:
+						color = palette.Success;
+						levelTag = "OK ";
+						break;
+					case WARNING:
+						color = palette.Amber;
+						levelTag = "WRN";
+						break;
+					case ERROR:
+						color = palette.Danger;
+						levelTag = "ERR";
+						break;
+					default:
+						break;
 				}
 
 				ImGui::PushStyleColor(ImGuiCol_Text, color);

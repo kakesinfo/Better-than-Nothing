@@ -50,10 +50,10 @@ namespace BetterThanNothing
 	// stays continuous: input is R16F, every other target is RG16F (mean+variance).
 	struct AODenoiserResources
 	{
-		Handle input{}; // Raw continuous AO written by the RTAO/GTAO passes (R16F)
-		Handle output{}; // Final denoised AO sampled by deferred lighting (RG16F)
+		Handle input{};		 // Raw continuous AO written by the RTAO/GTAO passes (R16F)
+		Handle output{};	 // Final denoised AO sampled by deferred lighting (RG16F)
 		Handle scratch[2]{}; // Ping-pong mean+variance targets for the A-Trous passes (RG16F)
-		Handle history{}; // Temporal mean+variance history (RG16F)
+		Handle history{};	 // Temporal mean+variance history (RG16F)
 		Handle temporalDescriptorSet{};
 		Handle filterDescriptorSets[3]{}; // One set per A-Trous step (1, 2, 4)
 	};
@@ -63,20 +63,20 @@ namespace BetterThanNothing
 	// the main deferred pass still has to run after the reflection pass.
 	struct WaterOffscreenTargets
 	{
-		Handle color{};
-		Handle depth{};
-		Handle gbufferAlbedo{};
-		Handle gbufferNormal{};
-		Handle gbufferMaterial{};
-		Handle gbufferMotion{};
-		Handle gbufferEmissive{};
+		Handle	 color{};
+		Handle	 depth{};
+		Handle	 gbufferAlbedo{};
+		Handle	 gbufferNormal{};
+		Handle	 gbufferMaterial{};
+		Handle	 gbufferMotion{};
+		Handle	 gbufferEmissive{};
 		uint32_t width = 0;
 		uint32_t height = 0;
 
 		[[nodiscard]] bool IsValid() const noexcept
 		{
-			return color.IsValid() && depth.IsValid() && gbufferAlbedo.IsValid() && gbufferNormal.IsValid() &&
-				gbufferMaterial.IsValid() && gbufferMotion.IsValid() && gbufferEmissive.IsValid() && width > 0 && height > 0;
+			return color.IsValid() && depth.IsValid() && gbufferAlbedo.IsValid() && gbufferNormal.IsValid() && gbufferMaterial.IsValid() &&
+				   gbufferMotion.IsValid() && gbufferEmissive.IsValid() && width > 0 && height > 0;
 		}
 	};
 
@@ -92,70 +92,70 @@ namespace BetterThanNothing
 		uint32_t swapChainImageIndex = 0;
 		uint32_t viewportWidth = 0;
 		uint32_t viewportHeight = 0;
-		float deltaTime = 0.0f;
-		float elapsedTime = 0.0f;
+		float	 deltaTime = 0.0f;
+		float	 elapsedTime = 0.0f;
 		bool	 useMsaa = false;
 
-		Handle colorTarget{};
-		Handle depthTarget{};
-		Handle gbufferAlbedo{};
-		Handle gbufferNormal{};
-		Handle gbufferMaterial{};
-		Handle gbufferMotion{};
-		Handle gbufferEmissive{};
-		Handle prevDepthTarget{};
-		Handle prevNormalTarget{};
-		Handle hdrColor{};
-		Handle waterSceneColorCopy{};
-		Handle waterDepthCopy{};
-		Handle waterUnderwaterColor{};
-		Handle waterUnderwaterDepth{};
-		WaterOffscreenTargets waterReflectionTargets{};
-		Handle waterReflectionGlobalDescriptorSet{};
-		Handle waterReflectionDeferredDescriptorSet{};
-		Handle waterReflectionSkyDescriptorSet{};
-		Matrix4 waterReflectionViewProj = Matrix4::Identity;
-		Matrix4 waterReflectionProjection = Matrix4::Identity;
-		Matrix4 waterReflectionInverseProjection = Matrix4::Identity;
-		Matrix4 waterReflectionInverseViewProj = Matrix4::Identity;
-		Vector3 waterReflectionCameraPosition{};
-		DrawStream* waterReflectionStream = nullptr;
-		DrawStream* waterReflectionTransparentStream = nullptr;
-		bool waterReflectionEnabled = false;
-		WaterOffscreenTargets waterRefractionTargets{};
-		Handle waterRefractionGlobalDescriptorSet{};
-		Handle waterRefractionDeferredDescriptorSet{};
-		DrawStream* waterRefractionStream = nullptr;
-		DrawStream* waterRefractionTransparentStream = nullptr;
-		bool waterRefractionEnabled = false;
-		Handle waterFoamCurrent{};
-		Handle waterFoamHistory{};
-		bool waterFoamTargetsNeedClear = false;
-		DrawStream* waterFoamStream = nullptr;
-		bool waterFoamWritten = false;
-		Handle taaHistoryRead{};
-		Handle taaResolved{};
+		Handle					   colorTarget{};
+		Handle					   depthTarget{};
+		Handle					   gbufferAlbedo{};
+		Handle					   gbufferNormal{};
+		Handle					   gbufferMaterial{};
+		Handle					   gbufferMotion{};
+		Handle					   gbufferEmissive{};
+		Handle					   prevDepthTarget{};
+		Handle					   prevNormalTarget{};
+		Handle					   hdrColor{};
+		Handle					   waterSceneColorCopy{};
+		Handle					   waterDepthCopy{};
+		Handle					   waterUnderwaterColor{};
+		Handle					   waterUnderwaterDepth{};
+		WaterOffscreenTargets	   waterReflectionTargets{};
+		Handle					   waterReflectionGlobalDescriptorSet{};
+		Handle					   waterReflectionDeferredDescriptorSet{};
+		Handle					   waterReflectionSkyDescriptorSet{};
+		Matrix4					   waterReflectionViewProj = Matrix4::Identity;
+		Matrix4					   waterReflectionProjection = Matrix4::Identity;
+		Matrix4					   waterReflectionInverseProjection = Matrix4::Identity;
+		Matrix4					   waterReflectionInverseViewProj = Matrix4::Identity;
+		Vector3					   waterReflectionCameraPosition{};
+		DrawStream*				   waterReflectionStream = nullptr;
+		DrawStream*				   waterReflectionTransparentStream = nullptr;
+		bool					   waterReflectionEnabled = false;
+		WaterOffscreenTargets	   waterRefractionTargets{};
+		Handle					   waterRefractionGlobalDescriptorSet{};
+		Handle					   waterRefractionDeferredDescriptorSet{};
+		DrawStream*				   waterRefractionStream = nullptr;
+		DrawStream*				   waterRefractionTransparentStream = nullptr;
+		bool					   waterRefractionEnabled = false;
+		Handle					   waterFoamCurrent{};
+		Handle					   waterFoamHistory{};
+		bool					   waterFoamTargetsNeedClear = false;
+		DrawStream*				   waterFoamStream = nullptr;
+		bool					   waterFoamWritten = false;
+		Handle					   taaHistoryRead{};
+		Handle					   taaResolved{};
 		FfxShadowDenoiserResources rtShadowDenoiser{};
-		Handle					 sssOutput{};
-		AODenoiserResources		 aoDenoiser{};
-		Handle aoRaw{};
-		Handle aoDenoised{};
-		Handle topLevelAS{};
-		Handle transmittanceLUT{};
-		Handle multiScatteringLUT{};
-		Handle skyViewLUT{};
-		Handle irradianceLUT{};
-		Handle groundIrradianceLUT{};
-		Handle prefilteredEnvLUT{};
-		Handle brdfLUT{};
-		Handle globalDescriptorSet{};
-		Handle deferredLightingDescriptorSet{};
-		Handle waterDescriptorSet{};
-		Handle waterUnderwaterCompositeDescriptorSet{};
-		Handle tileLightCountBuffer{};
-		bool   lightTilingEnabled = false;
-		uint32_t lightTileCountX = 0;
-		uint32_t lightTileCountY = 0;
+		Handle					   sssOutput{};
+		AODenoiserResources		   aoDenoiser{};
+		Handle					   aoRaw{};
+		Handle					   aoDenoised{};
+		Handle					   topLevelAS{};
+		Handle					   transmittanceLUT{};
+		Handle					   multiScatteringLUT{};
+		Handle					   skyViewLUT{};
+		Handle					   irradianceLUT{};
+		Handle					   groundIrradianceLUT{};
+		Handle					   prefilteredEnvLUT{};
+		Handle					   brdfLUT{};
+		Handle					   globalDescriptorSet{};
+		Handle					   deferredLightingDescriptorSet{};
+		Handle					   waterDescriptorSet{};
+		Handle					   waterUnderwaterCompositeDescriptorSet{};
+		Handle					   tileLightCountBuffer{};
+		bool					   lightTilingEnabled = false;
+		uint32_t				   lightTileCountX = 0;
+		uint32_t				   lightTileCountY = 0;
 
 		// Bloom (half-res ping-pong targets + one descriptor set per blur step)
 		Handle bloomTargetA{};
@@ -203,12 +203,12 @@ namespace BetterThanNothing
 		Matrix4 inverseViewProj = Matrix4::Identity;
 		Matrix4 previousView = Matrix4::Identity;
 		Vector3 cameraPosition{};
-		float waterCameraCoverage = 0.0f;
+		float	waterCameraCoverage = 0.0f;
 		Vector3 lightDirection{0.0f, -1.0f, 0.0f};
 		bool	resetShadowHistory = false;
 		// Offscreen water views reuse the already-built atmosphere LUTs. Only
 		// the main camera may dirty/rebuild those shared resources.
-		bool	skipAtmosphereLutUpdates = false;
+		bool skipAtmosphereLutUpdates = false;
 
 		DrawStream* opaqueStream = nullptr;
 		DrawStream* transparentStream = nullptr;
@@ -217,8 +217,7 @@ namespace BetterThanNothing
 		DrawStream* waterUnderwaterStream = nullptr;
 	};
 
-	[[nodiscard]] inline bool ShouldExecuteWaterOffscreenView(const bool enabled,
-		const DrawStream* mainWaterStream, const DrawStream* offscreenStream) noexcept
+	[[nodiscard]] inline bool ShouldExecuteWaterOffscreenView(const bool enabled, const DrawStream* mainWaterStream, const DrawStream* offscreenStream) noexcept
 	{
 		// No main-view water means nobody can sample the offscreen result. An
 		// empty offscreen stream still runs once to clear/initialize its targets.

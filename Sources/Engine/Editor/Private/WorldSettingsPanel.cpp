@@ -30,9 +30,7 @@
 
 namespace BetterThanNothing
 {
-	WorldSettingsPanel::WorldSettingsPanel() : Panel("World Settings")
-	{
-	}
+	WorldSettingsPanel::WorldSettingsPanel() : Panel("World Settings") {}
 
 	void WorldSettingsPanel::OnRender(Scene* scene)
 	{
@@ -61,13 +59,9 @@ namespace BetterThanNothing
 				sunChanged |= UiTheme::LabelSliderFloat("Azimuth", &azimuthDeg, 0.0f, 360.0f, "%.1f deg");
 				if (sunChanged)
 				{
-					const float	  elevRad = elevationDeg * kDegToRad;
-					const float	  azimRad = azimuthDeg * kDegToRad;
-					const Vector3 newSunDir(
-						std::cos(elevRad) * std::cos(azimRad),
-						std::sin(elevRad),
-						std::cos(elevRad) * std::sin(azimRad)
-					);
+					const float elevRad = elevationDeg * kDegToRad;
+					const float azimRad = azimuthDeg * kDegToRad;
+					const Vector3 newSunDir(std::cos(elevRad) * std::cos(azimRad), std::sin(elevRad), std::cos(elevRad) * std::sin(azimRad));
 					dirLight.direction = (newSunDir * -1.0f).Normalized();
 				}
 			}
@@ -93,10 +87,8 @@ namespace BetterThanNothing
 
 		// --- Weather Presets ---
 		UiTheme::SectionHeader("WEATHER PRESETS");
-		static constexpr const char* kWeatherPresetNames[] = {
-			"Custom", "Clear", "Partly Cloudy", "Overcast", "Rain", "Fog"
-		};
-		int weatherIdx = static_cast<int>(settings.weatherPreset);
+		static constexpr const char* kWeatherPresetNames[] = {"Custom", "Clear", "Partly Cloudy", "Overcast", "Rain", "Fog"};
+		int							 weatherIdx = static_cast<int>(settings.weatherPreset);
 		if (UiTheme::LabelCombo("Preset", &weatherIdx, kWeatherPresetNames, IM_ARRAYSIZE(kWeatherPresetNames)))
 			settings.weatherPreset = static_cast<EWeatherPreset>(weatherIdx);
 		if (settings.weatherPreset != EWeatherPreset::Custom)
@@ -178,12 +170,9 @@ namespace BetterThanNothing
 		UiTheme::LabelSliderFloat("Underwater Fog", &settings.waterUnderwaterFogDensity, 0.0f, 0.5f, "%.3f");
 		UiTheme::LabelSliderFloat("Specular AA", &settings.waterSpecularAAStrength, 0.0f, 3.0f, "%.2f");
 
-		static constexpr const char* kWaterPresetNames[] = {
-			"Clear lake", "Jerlov I", "Jerlov IA", "Jerlov IB",
-			"Jerlov II", "Jerlov III", "Humic lake"
-		};
-		int waterPresetIdx = std::clamp(
-			static_cast<int>(std::lround(settings.waterMurkiness * 6.0f)), 0, 6);
+		static constexpr const char* kWaterPresetNames[] = {"Clear lake", "Jerlov I",	"Jerlov IA", "Jerlov IB",
+															"Jerlov II",  "Jerlov III", "Humic lake"};
+		int							 waterPresetIdx = std::clamp(static_cast<int>(std::lround(settings.waterMurkiness * 6.0f)), 0, 6);
 		if (UiTheme::LabelCombo("Optical Preset", &waterPresetIdx, kWaterPresetNames, IM_ARRAYSIZE(kWaterPresetNames)))
 			settings.waterMurkiness = static_cast<float>(waterPresetIdx) / 6.0f;
 		UiTheme::LabelSliderFloat("Preset Blend", &settings.waterMurkiness, 0.0f, 1.0f, "%.3f");
