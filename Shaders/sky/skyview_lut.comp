@@ -114,6 +114,35 @@ float MiePhase(float cosTheta, float g) {
     return num / denom;
 }
 
+// Directional modulation of the isotropic multiple-scattering term (issue #43).
+// Restores the Earth-shadow cue and twilight forward/back asymmetry that the
+// isotropic Hillaire MS LUT misses (Bruneton 2008 fig. 6/7): the Earth's
+// shadow inside the atmosphere, correct twilight brightness distribution, and
+// brighter multiple scattering near the sun/horizon.
+// NOTE: artistic approximation, not derived from the radiative transfer
+// equation — the coefficients are empirical and not energy-renormalized.
+// Keep in sync with the copy in deferred_lighting.comp.
+float DirectionalMSModulation(float cosViewSun, vec3 sunTrans, float viewZenith) {
+    // Forward-scattering peak around the sun, dimmer anti-solar.
+    float fwd = max(cosViewSun, 0.0);
+    float back = max(-cosViewSun, 0.0);
+    float fwd2 = fwd * fwd;
+    float back2 = back * back;
+    float forwardLobe = 1.0 + 0.6 * fwd2 * fwd2 - 0.45 * back2;
+
+    // Earth-shadow: second-order scattering needs two sun-lit segments.
+    // Smoothstep keeps the factor at 1.0 in full daylight (sunLum >= 0.5) and
+    // only attenuates at twilight, unlike a plain sunLum^2 which darkened the
+    // MS term even at noon.
+    float sunLum = dot(sunTrans, vec3(0.2126, 0.7152, 0.0722));
+    float shadowFactor = mix(0.35, 1.0, smoothstep(0.05, 0.5, sunLum));
+
+    // Horizon path-length enhancement for grazing views.
+    float horizonBoost = 1.0 + 0.35 * (1.0 - viewZenith) * (1.0 - viewZenith);
+
+    return forwardLobe * shadowFactor * horizonBoost;
+}
+
 void main() {
     ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(outSkyViewLUT);
@@ -192,7 +221,12 @@ void main() {
         float muS = dot(up, sunDir);
         float planetShadow = (RayIntersectSphere(samplePos, sunDir, GROUND_RADIUS_KM) >= 0.0) ? 0.0 : 1.0;
         vec3 sunTrans = GetTransmittance(sampleR, muS) * planetShadow;
-        vec3 psiMS = GetMultiScattering(altKm, muS) * msFactor;
+
+        // Directional MS modulation (issue #43): restores Earth-shadow and
+        // twilight forward/back asymmetry missing from the isotropic MS LUT.
+        float viewZenith = abs(dot(up, rayDir));
+        float dirMod = DirectionalMSModulation(cosTheta, sunTrans, viewZenith);
+        vec3 psiMS = GetMultiScattering(altKm, muS) * msFactor * dirMod;
 
         vec3 singleScat = (rayleighScat * rayleighPh + mieScat * miePh) * sunTrans;
         vec3 multiScat = (rayleighScat + mieScat) * psiMS;

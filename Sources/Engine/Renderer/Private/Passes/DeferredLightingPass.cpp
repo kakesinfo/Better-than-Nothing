@@ -60,6 +60,8 @@ namespace BetterThanNothing
 			renderingDevice->TransitionTexture(ctx.aoDenoised, ImageLayout::ShaderReadOnly);
 		if (ctx.transmittanceLUT.IsValid())
 			renderingDevice->TransitionTexture(ctx.transmittanceLUT, ImageLayout::ShaderReadOnly);
+		if (ctx.multiScatteringLUT.IsValid())
+			renderingDevice->TransitionTexture(ctx.multiScatteringLUT, ImageLayout::ShaderReadOnly);
 		if (ctx.irradianceLUT.IsValid())
 			renderingDevice->TransitionTexture(ctx.irradianceLUT, ImageLayout::ShaderReadOnly);
 		if (ctx.prefilteredEnvLUT.IsValid())

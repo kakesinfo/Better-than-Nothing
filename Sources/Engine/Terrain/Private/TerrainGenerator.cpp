@@ -39,7 +39,11 @@ namespace BetterThanNothing
 		const float hills = FBM2D(wx * freq, wz * freq, 5, 2.04f, 0.48f, m_config.seed);
 		const float detail = FBM2D(worldX * freq * 3.8f, worldZ * freq * 3.8f, 3, 2.1f, 0.45f, m_config.seed + 311u);
 		const float radialDist = std::sqrt(worldX * worldX + worldZ * worldZ);
-		const float ringMask = QuinticSmoothstep(std::clamp((radialDist - 55.0f) / (128.0f - 55.0f), 0.0f, 1.0f));
+		// Mountain ring scaled for the 2km x 2km terrain (issue #43): hills and
+		// the Sponza plateau occupy the inner ~150m, ridges build up between
+		// 150m and 700m, then stay at full strength out to the terrain edge.
+		// Distant peaks are what make the Bruneton aerial perspective visible.
+		const float ringMask = QuinticSmoothstep(std::clamp((radialDist - 150.0f) / (700.0f - 150.0f), 0.0f, 1.0f));
 		const float ridges = RidgedFBM2D(wx * freq * 0.72f, wz * freq * 0.72f, 4, 2.05f, 0.5f, m_config.seed + 733u);
 
 		float height = hills * m_config.hillAmplitude + detail * 1.15f + ringMask * ridges * m_config.mountainAmplitude;
@@ -295,13 +299,33 @@ namespace BetterThanNothing
 		const float				  originZ = static_cast<float>(chunkZ) * m_config.chunkSize;
 		const TerrainFlattenZone& sponza = m_config.sponzaPlateau;
 
+		// Distance-based grass density falloff (issue #43): the 2km x 2km
+		// terrain has 16x more chunks than the original 256m layout. Generating
+		// full-density grass in every chunk would produce 10M+ blades. Grass is
+		// only visible within grassFadeDistance (~85m) of the camera anyway, so
+		// we keep full density near the origin (where the camera starts) and
+		// fade to zero beyond ~600m. Distant chunks keep only the terrain mesh.
+		const float chunkCenterX = originX + m_config.chunkSize * 0.5f;
+		const float chunkCenterZ = originZ + m_config.chunkSize * 0.5f;
+		const float chunkDist = std::sqrt(chunkCenterX * chunkCenterX + chunkCenterZ * chunkCenterZ);
+		constexpr float GRASS_FULL_DENSITY_RADIUS = 250.0f;
+		constexpr float GRASS_ZERO_DENSITY_RADIUS = 600.0f;
+		const float densityFactor = 1.0f - std::clamp(
+			(chunkDist - GRASS_FULL_DENSITY_RADIUS) / (GRASS_ZERO_DENSITY_RADIUS - GRASS_FULL_DENSITY_RADIUS),
+			0.0f, 1.0f);
+		if (densityFactor <= 0.01f)
+			return mesh;
+		const uint32_t tuftsThisChunk = static_cast<uint32_t>(static_cast<float>(TUFTS_PER_CHUNK) * densityFactor);
+		if (tuftsThisChunk == 0u)
+			return mesh;
+
 		const uint32_t chunkSeed = Hash2D(chunkX, chunkZ, m_config.seed + 9001u);
 		SeededRng	   rng(chunkSeed);
 
-		mesh.vertices.reserve(TUFTS_PER_CHUNK * BLADES_PER_TUFT * 5u);
-		mesh.indices.reserve(TUFTS_PER_CHUNK * BLADES_PER_TUFT * 9u);
+		mesh.vertices.reserve(static_cast<size_t>(tuftsThisChunk) * BLADES_PER_TUFT * 5u);
+		mesh.indices.reserve(static_cast<size_t>(tuftsThisChunk) * BLADES_PER_TUFT * 9u);
 
-		for (uint32_t t = 0; t < TUFTS_PER_CHUNK; ++t)
+		for (uint32_t t = 0; t < tuftsThisChunk; ++t)
 		{
 			const float tuftX = originX + rng.NextRange(0.0f, m_config.chunkSize);
 			const float tuftZ = originZ + rng.NextRange(0.0f, m_config.chunkSize);

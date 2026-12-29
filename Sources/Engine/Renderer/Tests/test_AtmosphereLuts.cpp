@@ -26,6 +26,12 @@ TEST(AtmosphereLutsTest, SpecsMatchHillaireAndIblRequirements)
 	EXPECT_EQ(irradiance.height, 32u);
 	EXPECT_EQ(irradiance.format, TextureFormat::R16G16B16A16_SFLOAT);
 
+	// Bruneton E table (issue #43): 1D LUT over sun zenith, 64 entries.
+	const auto groundIrradiance = Renderer::GetGroundIrradianceLutSpec();
+	EXPECT_EQ(groundIrradiance.width, 64u);
+	EXPECT_EQ(groundIrradiance.height, 1u);
+	EXPECT_EQ(groundIrradiance.format, TextureFormat::R16G16B16A16_SFLOAT);
+
 	const auto prefiltered = Renderer::GetPrefilteredEnvLutSpec();
 	EXPECT_EQ(prefiltered.width, 128u);
 	EXPECT_EQ(prefiltered.height, 320u);

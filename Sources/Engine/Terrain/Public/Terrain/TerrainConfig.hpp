@@ -55,15 +55,15 @@ namespace BetterThanNothing
 	struct TerrainConfig
 	{
 		uint32_t seed = 4207u;
-		int32_t	 chunkMinX = -4;
-		int32_t	 chunkMaxX = 3;
-		int32_t	 chunkMinZ = -4;
-		int32_t	 chunkMaxZ = 3;
-		float	 chunkSize = 32.0f;
+		int32_t	 chunkMinX = -16;
+		int32_t	 chunkMaxX = 15;
+		int32_t	 chunkMinZ = -16;
+		int32_t	 chunkMaxZ = 15;
+		float	 chunkSize = 64.0f;
 		uint32_t quadsPerChunk = 32u;
 		float	 waterLevel = -1.60f;
 		float	 hillAmplitude = 9.5f;
-		float	 mountainAmplitude = 22.0f;
+		float	 mountainAmplitude = 60.0f;
 		float	 hillFrequency = 0.015f;
 
 		TerrainFlattenZone					sponzaPlateau{};
@@ -74,15 +74,15 @@ namespace BetterThanNothing
 		{
 			TerrainConfig cfg{};
 			cfg.seed = 4207u;
-			cfg.chunkMinX = -4;
-			cfg.chunkMaxX = 3;
-			cfg.chunkMinZ = -4;
-			cfg.chunkMaxZ = 3;
-			cfg.chunkSize = 32.0f;
+			cfg.chunkMinX = -16;
+			cfg.chunkMaxX = 15;
+			cfg.chunkMinZ = -16;
+			cfg.chunkMaxZ = 15;
+			cfg.chunkSize = 64.0f;
 			cfg.quadsPerChunk = 32u;
 			cfg.waterLevel = -1.60f;
 			cfg.hillAmplitude = 9.5f;
-			cfg.mountainAmplitude = 22.0f;
+			cfg.mountainAmplitude = 60.0f;
 			cfg.hillFrequency = 0.015f;
 
 			cfg.sponzaPlateau = {
@@ -94,11 +94,14 @@ namespace BetterThanNothing
 				.blendMargin = 13.0f,
 			};
 
+			// Distant lakes sit in the rolling-hills band (radial ~290-360m,
+			// ringMask < 0.35) rather than the full-mountain zone, with wide
+			// blend margins so shores stay gentle instead of crater-like.
 			cfg.waterBasins = {
 				{.centerX = 48.0f, .centerZ = -20.0f, .radiusX = 28.0f, .radiusZ = 22.0f, .depth = 4.8f, .blendMargin = 10.0f},
-				{.centerX = -46.0f, .centerZ = 24.0f, .radiusX = 25.0f, .radiusZ = 21.0f, .depth = 4.4f, .blendMargin = 10.0f},
-				{.centerX = -10.0f, .centerZ = -42.0f, .radiusX = 26.0f, .radiusZ = 16.0f, .depth = 4.0f, .blendMargin = 10.0f},
-				{.centerX = 36.0f, .centerZ = 38.0f, .radiusX = 22.0f, .radiusZ = 19.0f, .depth = 3.9f, .blendMargin = 10.0f},
+				{.centerX = -230.0f, .centerZ = 170.0f, .radiusX = 90.0f, .radiusZ = 70.0f, .depth = 5.0f, .blendMargin = 30.0f},
+				{.centerX = 280.0f, .centerZ = -210.0f, .radiusX = 110.0f, .radiusZ = 85.0f, .depth = 6.0f, .blendMargin = 35.0f},
+				{.centerX = -280.0f, .centerZ = -230.0f, .radiusX = 130.0f, .radiusZ = 100.0f, .depth = 7.0f, .blendMargin = 40.0f},
 			};
 
 			// 0: Sand/Shore (Ground049A), 1: Grass (Grass002), 2: Dirt (Ground071), 3: Mossy Rock (Ground086), 4: Gravel (Ground108)
@@ -118,8 +121,8 @@ namespace BetterThanNothing
 
 	struct TreeScatterConfig
 	{
-		uint32_t	targetCount = 95u;
-		float		minSpacing = 8.5f;
+		uint32_t	targetCount = 400u;
+		float		minSpacing = 12.0f;
 		float		exclusionMinX = -23.5f;
 		float		exclusionMaxX = 22.5f;
 		float		exclusionMinZ = -16.5f;

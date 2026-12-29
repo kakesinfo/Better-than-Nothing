@@ -15,7 +15,7 @@ TEST(TerrainConfigTest, SponzaLandscapeDefaultsAreConsistent)
 	EXPECT_EQ(cfg.layers[6].albedoPath, ".assets/Grass003_8K-JPG/Grass003_8K-JPG_Color.jpg");
 	EXPECT_EQ(cfg.layers[7].albedoPath, ".assets/Grass004_8K-JPG/Grass004_8K-JPG_Color.jpg");
 	EXPECT_EQ(cfg.quadsPerChunk, 32u);
-	EXPECT_FLOAT_EQ(cfg.chunkSize, 32.0f);
+	EXPECT_FLOAT_EQ(cfg.chunkSize, 64.0f);
 	for (const auto& layer : cfg.layers)
 	{
 		EXPECT_FALSE(layer.albedoPath.empty());
@@ -24,8 +24,8 @@ TEST(TerrainConfigTest, SponzaLandscapeDefaultsAreConsistent)
 	}
 
 	const TreeScatterConfig treeCfg{};
-	EXPECT_EQ(treeCfg.targetCount, 95u);
-	EXPECT_FLOAT_EQ(treeCfg.minSpacing, 8.5f);
+	EXPECT_EQ(treeCfg.targetCount, 400u);
+	EXPECT_FLOAT_EQ(treeCfg.minSpacing, 12.0f);
 	EXPECT_LT(treeCfg.exclusionMinX, treeCfg.exclusionMaxX);
 	EXPECT_LT(treeCfg.exclusionMinZ, treeCfg.exclusionMaxZ);
 }

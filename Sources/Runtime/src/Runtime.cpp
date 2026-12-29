@@ -46,7 +46,7 @@ namespace BetterThanNothing
 		// --- Camera setup: default values, overridable via command-line ---
 		float cameraFov = 55.0f;
 		float cameraNear = 0.1f;
-		float cameraFar = 1000.0f;
+		float cameraFar = 4000.0f;
 
 		Vector3 cameraPosition(44.0f, 16.0f, 34.0f);
 		float cameraYaw = 42.0f;
