@@ -23,6 +23,25 @@ TEST(WaterPassTest, ShouldExecuteRequiresNonEmptyStreamAndValidTargets)
 	EXPECT_FALSE(WaterPass::ShouldExecute(&stream, validHandle, validHandle, invalidHandle));
 }
 
+TEST(WaterPassTest, OffscreenViewsRequireMainWaterButRetainTargetInitialization)
+{
+	DrawStream mainWater;
+	DrawStream offscreen;
+	EXPECT_FALSE(ShouldExecuteWaterOffscreenView(true, &mainWater, &offscreen));
+
+	DrawPacket packet{};
+	offscreen.Draw(packet);
+	EXPECT_FALSE(ShouldExecuteWaterOffscreenView(true, &mainWater, &offscreen));
+	mainWater.Draw(packet);
+	EXPECT_TRUE(ShouldExecuteWaterOffscreenView(true, &mainWater, &offscreen));
+
+	DrawStream emptyOffscreen;
+	EXPECT_TRUE(ShouldExecuteWaterOffscreenView(true, &mainWater, &emptyOffscreen));
+	EXPECT_FALSE(ShouldExecuteWaterOffscreenView(false, &mainWater, &offscreen));
+	EXPECT_FALSE(ShouldExecuteWaterOffscreenView(true, &mainWater, nullptr));
+	EXPECT_FALSE(ShouldExecuteWaterOffscreenView(true, nullptr, &offscreen));
+}
+
 TEST(WaterReflectionPassTest, ReflectsCameraAcrossWaterPlane)
 {
 	constexpr float waterLevel = -1.6f;

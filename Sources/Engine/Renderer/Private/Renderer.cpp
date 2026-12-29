@@ -2164,8 +2164,9 @@ namespace BetterThanNothing
 		*GetWaterClipBuffer(1, frameIndex) = WaterClipData{};
 		*GetWaterClipBuffer(2, frameIndex) = WaterClipData{};
 
-		m_waterReflectionEnabled = settings.enableWaterPlanarReflection && waterCamera.coverage < 0.999f &&
-			m_waterReflectionTargets.IsValid() && m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
+		const bool waterDebugAllowed = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
+		m_waterReflectionEnabled = waterDebugAllowed && settings.enableWaterPlanarReflection && settings.waterPlanarReflectionStrength > 0.001f &&
+			waterCamera.coverage < 0.999f && m_waterReflectionTargets.IsValid() && m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
 		Frustum waterReflectionFrustum = Frustum::FromViewProjection(unjitteredViewProj);
 		WaterViewData waterView{};
 		waterView.params = Vector4(0.0f, 0.0f, static_cast<float>(std::max(1u, m_waterRefractionTargets.width)),
@@ -2218,8 +2219,8 @@ namespace BetterThanNothing
 			m_waterReflectionCameraPosition = camera->GetPosition();
 		}
 
-		m_waterRefractionEnabled = settings.enableWaterRefractionTarget && waterCamera.coverage < 0.999f &&
-			m_waterRefractionTargets.IsValid() && m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
+		m_waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
+			waterCamera.coverage < 0.999f && m_waterRefractionTargets.IsValid() && m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
 		if (m_waterRefractionEnabled)
 		{
 			// Same camera as the main view, but independent uniforms allow the

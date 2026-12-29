@@ -199,6 +199,14 @@ namespace BetterThanNothing
 		DrawStream* waterUnderwaterStream = nullptr;
 	};
 
+	[[nodiscard]] inline bool ShouldExecuteWaterOffscreenView(const bool enabled,
+		const DrawStream* mainWaterStream, const DrawStream* offscreenStream) noexcept
+	{
+		// No main-view water means nobody can sample the offscreen result. An
+		// empty offscreen stream still runs once to clear/initialize its targets.
+		return enabled && mainWaterStream != nullptr && !mainWaterStream->Empty() && offscreenStream != nullptr;
+	}
+
 	class IRenderPass
 	{
 	public:

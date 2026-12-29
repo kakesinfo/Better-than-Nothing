@@ -25,7 +25,8 @@ namespace BetterThanNothing
 {
 	void WaterRefractionPass::Execute(RenderPassContext& ctx)
 	{
-		if (!ctx.waterRefractionEnabled || !ctx.waterRefractionStream || !ctx.waterRefractionTargets.IsValid() ||
+		if (!ShouldExecuteWaterOffscreenView(ctx.waterRefractionEnabled, ctx.waterStream, ctx.waterRefractionStream) ||
+			!ctx.waterRefractionTargets.IsValid() ||
 			!ctx.waterRefractionGlobalDescriptorSet.IsValid() || !ctx.waterRefractionDeferredDescriptorSet.IsValid())
 		{
 			return;

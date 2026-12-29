@@ -55,7 +55,8 @@ namespace BetterThanNothing
 
 	void WaterReflectionPass::Execute(RenderPassContext& ctx)
 	{
-		if (!ctx.waterReflectionEnabled || !ctx.waterReflectionStream || !ctx.waterReflectionTargets.IsValid() ||
+		if (!ShouldExecuteWaterOffscreenView(ctx.waterReflectionEnabled, ctx.waterStream, ctx.waterReflectionStream) ||
+			!ctx.waterReflectionTargets.IsValid() ||
 			!ctx.waterReflectionGlobalDescriptorSet.IsValid() || !ctx.waterReflectionDeferredDescriptorSet.IsValid() ||
 			!ctx.waterReflectionSkyDescriptorSet.IsValid())
 		{
