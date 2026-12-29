@@ -213,3 +213,18 @@ TEST(WaterHeightfieldSimulationTest, CflLimitAndSubstepCapPreventInstability)
 	EXPECT_FLOAT_EQ(simulation.GetAccumulator(), 0.0f);
 	EXPECT_TRUE(std::all_of(simulation.GetHeights().begin(), simulation.GetHeights().end(), [](float h) { return std::isfinite(h); }));
 }
+
+TEST(WaterHeightfieldSimulationTest, ResetClearsAllHistoryBeforeReenable)
+{
+	WaterHeightfieldSimulation simulation{};
+	simulation.Reset(Vector2(0.0f, 0.0f), 0.5f);
+	simulation.ApplyImpulse(Vector2(0.0f, 0.0f), 2.0f);
+	simulation.Step(WaterHeightfieldSimulation::kFixedDeltaTime);
+	ASSERT_TRUE(std::any_of(simulation.GetVelocities().begin(), simulation.GetVelocities().end(), [](float v) { return v != 0.0f; }));
+
+	simulation.Reset(Vector2(0.25f, -0.25f), 0.5f);
+	EXPECT_TRUE(simulation.IsInitialized());
+	EXPECT_TRUE(std::all_of(simulation.GetHeights().begin(), simulation.GetHeights().end(), [](float h) { return h == 0.0f; }));
+	EXPECT_TRUE(std::all_of(simulation.GetVelocities().begin(), simulation.GetVelocities().end(), [](float v) { return v == 0.0f; }));
+	EXPECT_FLOAT_EQ(simulation.GetAccumulator(), 0.0f);
+}

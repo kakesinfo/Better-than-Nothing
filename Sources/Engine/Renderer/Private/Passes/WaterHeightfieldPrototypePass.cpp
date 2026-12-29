@@ -172,9 +172,8 @@ namespace BetterThanNothing
 		if (!settings.enableWaterHeightfieldPrototype)
 		{
 			// Disabled frames do not touch the device, allocate resources, or record
-			// commands. Drop simulation history so re-enabling starts from rest.
-			if (m_wasEnabled)
-				m_simulation = WaterHeightfieldSimulation{};
+			// commands. Clearing m_wasEnabled forces Reset before the next active
+			// frame, so retaining this private history cannot leak into it.
 			m_wasEnabled = false;
 			return;
 		}
