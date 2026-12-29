@@ -30,6 +30,7 @@ namespace BetterThanNothing::RenderingApi
 		VkImageView			  defaultView = VK_NULL_HANDLE;
 		std::uint32_t		  width = 0;
 		std::uint32_t		  height = 0;
+		std::uint32_t		  depth = 1;
 		std::uint8_t		  mipLevels = 1;
 		VkFormat			  format = VK_FORMAT_UNDEFINED;
 		VkImageAspectFlags	  aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;

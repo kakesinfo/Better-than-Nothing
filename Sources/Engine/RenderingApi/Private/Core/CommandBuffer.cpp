@@ -252,7 +252,7 @@ namespace BetterThanNothing::RenderingApi
 		TransitionImageLayout2(image, aspectMask, mipLevels, oldLayout, newLayout);
 	}
 
-	void CommandBuffer::CopyBufferToImage(VkBuffer buffer, VkImage image, const uint32_t width, const uint32_t height, const uint64_t offset)
+	void CommandBuffer::CopyBufferToImage(VkBuffer buffer, VkImage image, const uint32_t width, const uint32_t height, const uint32_t depth, const uint64_t offset)
 	{
 		VkBufferImageCopy region{};
 		region.bufferOffset = offset;
@@ -265,7 +265,7 @@ namespace BetterThanNothing::RenderingApi
 		region.imageSubresource.layerCount = 1;
 
 		region.imageOffset = {0, 0, 0};
-		region.imageExtent = {width, height, 1};
+		region.imageExtent = {width, height, depth};
 
 		vkCmdCopyBufferToImage(m_commandBuffer, buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 	}

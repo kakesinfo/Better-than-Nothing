@@ -54,6 +54,19 @@ namespace BetterThanNothing
 		RTAO = 2
 	};
 
+	// Weather presets (issue #51): named states that jointly drive atmosphere
+	// (Mie anisotropy, density) and clouds (coverage, layer altitude, ambient).
+	// Transitions are smoothly lerped over time in the Renderer.
+	enum class EWeatherPreset : uint32_t
+	{
+		Custom = 0,
+		Clear = 1,
+		PartlyCloudy = 2,
+		Overcast = 3,
+		Rain = 4,
+		Fog = 5
+	};
+
 	struct RenderSettingsData
 	{
 		EDebugViewMode debugView = EDebugViewMode::Final;
@@ -110,6 +123,22 @@ namespace BetterThanNothing
 		float cloudDensity = 1.0f;
 		float cloudSpeed = 1.0f;
 		float cloudShadowStrength = 0.65f;
+
+		// Volumetric clouds — weather-driven layer & coverage map (issue #51)
+		float cloudLayerBottomM = 1350.0f;
+		float cloudLayerTopM = 3450.0f;
+		float cloudCoverageMapScale = 0.00008f;
+		float cloudCoverageContrast = 1.0f;
+		float cloudNoiseScale = 0.00034f;
+		float cloudAmbientIntensity = 1.0f;
+		float cloudAmbientOcclusion = 0.8f;
+		float cloudDetailStrength = 0.28f;
+
+		// Weather preset system: named states with smooth transitions.
+		// When a preset is selected (not Custom), the Renderer lerps the
+		// atmosphere + cloud parameters toward the preset targets each frame.
+		EWeatherPreset weatherPreset = EWeatherPreset::Custom;
+		float          weatherTransitionSpeed = 0.5f; // 1/s — higher = faster transitions
 
 		bool  enableProceduralGrass = true;
 		float grassWindStrength = 1.0f;
