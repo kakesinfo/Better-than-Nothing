@@ -78,10 +78,10 @@ namespace BetterThanNothing::WaterWaves
 	[[nodiscard]] inline float BreakingFactor(const float depth, const float ampScale) noexcept
 	{
 		const float steepness = 0.27f * std::max(ampScale, 0.0f);
-		const float iribarren = 0.08f / std::sqrt(std::max(steepness, 0.01f));
 		const float breaking = Smoothstep(0.35f, 0.70f, steepness) * (1.0f - Smoothstep(0.60f, 2.40f, std::max(depth, 0.0f)));
-		const float plunging = Smoothstep(0.50f, 1.50f, iribarren);
-		return std::clamp(breaking * (0.65f + 0.35f * plunging), 0.0f, 1.0f);
+		// The former Iribarren/plunging term was always zero whenever breaking
+		// was nonzero. Keep the effective model explicit without changing output.
+		return std::clamp(breaking * 0.65f, 0.0f, 1.0f);
 	}
 
 	[[nodiscard]] inline float LimitedSteepness(const float baseSteepness, const float depth, const float ampScale) noexcept

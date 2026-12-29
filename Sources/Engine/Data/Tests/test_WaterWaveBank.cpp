@@ -1,5 +1,6 @@
 #include <Data/Graphics/WaterWaveBank.hpp>
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <cmath>
 
 using namespace BetterThanNothing;
@@ -46,6 +47,25 @@ TEST(WaterWaveBankTest, CpuHorizontalDisplacementMatchesIndependentDeepWaterEval
 	const WaterWaves::Displacement2D micro = WaterWaves::HorizontalDisplacement(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Micro);
 	EXPECT_NEAR(micro.x, -0.00073665f, 1e-6f);
 	EXPECT_NEAR(micro.z, -0.00391609f, 1e-6f);
+}
+
+TEST(WaterWaveBankTest, BreakingFactorMatchesPreviousEffectiveModel)
+{
+	for (const float depth : {0.0f, 0.1f, 0.35f, 0.6f, 1.0f, 2.4f, 3.0f})
+	{
+		for (const float ampScale : {0.0f, 0.1f, 0.35f, 0.5f, 1.0f, 1.3f, 2.0f, 2.5f, 5.0f})
+		{
+			const float steepness = 0.27f * std::max(ampScale, 0.0f);
+			const float iribarren = 0.08f / std::sqrt(std::max(steepness, 0.01f));
+			const float breaking = WaterWaves::Smoothstep(0.35f, 0.70f, steepness)
+				* (1.0f - WaterWaves::Smoothstep(0.60f, 2.40f, std::max(depth, 0.0f)));
+			const float plunging = WaterWaves::Smoothstep(0.50f, 1.50f, iribarren);
+			const float previous = std::clamp(breaking * (0.65f + 0.35f * plunging), 0.0f, 1.0f);
+			EXPECT_FLOAT_EQ(WaterWaves::BreakingFactor(depth, ampScale), previous);
+			if (breaking > 0.0f)
+				EXPECT_FLOAT_EQ(plunging, 0.0f);
+		}
+	}
 }
 
 TEST(WaterWaveBankTest, DepthBelowShoalingStartDoesNotInventWaveAmplitude)

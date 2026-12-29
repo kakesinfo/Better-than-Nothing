@@ -62,10 +62,10 @@ float WaveShoalingScale(float depth, float waveScale) {
 
 float WaveBreakingFactor(float depth, float ampScale) {
     float steepness = 0.27 * max(ampScale, 0.0);
-    float iribarren = 0.08 / sqrt(max(steepness, 0.01));
     float breaking = smoothstep(0.35, 0.70, steepness) * (1.0 - smoothstep(0.60, 2.40, max(depth, 0.0)));
-    float plunging = smoothstep(0.50, 1.50, iribarren);
-    return clamp(breaking * mix(0.65, 1.0, plunging), 0.0, 1.0);
+    // The former Iribarren/plunging term was always zero whenever breaking
+    // was nonzero. Keep the effective model explicit without changing output.
+    return clamp(breaking * 0.65, 0.0, 1.0);
 }
 
 float LimitedWaveSteepness(float baseSteepness, float depth, float ampScale) {
