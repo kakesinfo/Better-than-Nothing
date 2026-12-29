@@ -188,8 +188,11 @@ namespace BetterThanNothing
 		// Dedicated volumetric cloud raymarch into the cloud target (RGBA16F:
 		// RGB = pre-exposed in-scatter, A = transmittance), composited later by
 		// CloudCompositePass after deferred lighting. Main view only: offscreen
-		// water contexts carry no cloud target and skip this dispatch.
-		if (settings.enableClouds && ctx.cloudTarget.IsValid() && ctx.cloudRaymarchDescriptorSet.IsValid() && groupX > 0u && groupY > 0u)
+		// water contexts carry no cloud target and skip this dispatch. The CPU
+		// gate mirrors the shader early-out conditions (debug view, coverage) so
+		// we don't pay full-screen dispatches that would only early-out per pixel.
+		const bool cloudViewActive = settings.enableClouds && settings.debugView == EDebugViewMode::Final && settings.cloudCoverage > 0.01f;
+		if (cloudViewActive && ctx.cloudTarget.IsValid() && ctx.cloudRaymarchDescriptorSet.IsValid() && groupX > 0u && groupY > 0u)
 		{
 			renderingDevice->TransitionTexture(ctx.depthTarget, ImageLayout::ShaderReadOnly);
 			renderingDevice->TransitionTexture(ctx.cloudTarget, ImageLayout::General);

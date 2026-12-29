@@ -2,9 +2,10 @@
 #define CLOUD_COMMON_GLSL
 
 // Shared volumetric cloud sampling code (issue #51).
-// Included by both sky_render.comp (cloud raymarch) and deferred_lighting.comp
-// (cloud shadow transmittance) so rendered clouds and their ground shadows
-// always match — the two implementations can no longer drift apart.
+// Included by Shaders/clouds/cloud_raymarch.comp (cloud raymarch) and
+// deferred_lighting.comp (ground cloud shadow transmittance) so rendered
+// clouds and their ground shadows always match — the two implementations
+// can no longer drift apart.
 //
 // Requires the caller to declare:
 //   - layout(set = 0, binding = 0) uniform GlobalUniformBuffer { ... } globalUniforms;
@@ -297,36 +298,45 @@ float SampleCloudSunShadowOpticalDepth(
 // Sun light transmittance through the cloud volume.
 // Wrenninge art-directable multi-scattering octaves (issue #52, phase 3 —
 // Hillaire Eq. 19-20): octave i uses scattering weight a^i, extinction scale
-// b^i (keep a <= b for energy conservation) and phase scale c^i (c < 1 widens
-// the multiply-scattered lobe). Powder term evaluated per octave.
-// The phase is folded in here (per octave); callers must NOT apply it again.
+// b^i (a is clamped to <= b for energy conservation) and a phase function
+// whose anisotropy is scaled by c^i (g -> 0 widens the lobe toward isotropy).
+// The per-octave phases are precomputed once per ray by the caller and passed
+// in octavePhases — scaling the phase VALUE instead would only attenuate
+// amplitude (making c redundant with a), not widen the lobe (review fix).
+// Powder term evaluated per octave.
+//
+// The phase-free octave sum is rescaled to preserve the legacy clamp semantics
+// (the sum was clamped at 1.35 before the phase was applied) so default
+// parameters reproduce the previous look exactly.
 // ---------------------------------------------------------------------------
 
 float CloudSunLightEnergy(
     float shadowOpticalDepth,
     float sigmaT,
     float cosTheta,
-    float basePhase,
+    float octavePhases[CLOUD_MS_OCTAVES],
     float a,
-    float b,
-    float c
+    float b
 ) {
+    const float safeA = min(a, b); // energy conservation: scattering decay <= extinction decay
     float energy = 0.0;
+    float phaseFreeSum = 0.0;
     float weight = 1.0;
     float extinctionScale = 1.0;
-    float phase = basePhase;
     const float powderMix = clamp(-cosTheta * 0.5 + 0.5, 0.0, 1.0);
     for (int i = 0; i < CLOUD_MS_OCTAVES; ++i) {
         const float beer = exp(-shadowOpticalDepth * extinctionScale);
         const float powder = 1.0 - CLOUD_POWDER_STRENGTH * exp(-sigmaT * CLOUD_POWDER_SCALE * 2.0 * extinctionScale);
-        energy += weight * phase * beer * mix(1.0, powder, powderMix);
-        weight *= a;
+        const float term = beer * mix(1.0, powder, powderMix);
+        energy += weight * octavePhases[i] * term;
+        phaseFreeSum += weight * term;
+        weight *= safeA;
         extinctionScale *= b;
-        phase *= c;
     }
-    // Generous safety clamp against fireflies; artistic range is governed by
-    // the octave coefficients above.
-    return clamp(energy, 0.0, 8.0);
+    // Legacy clamp: the phase-free sum was clamped at 1.35 before the phase
+    // was applied. Rescale so defaults match the previous look exactly.
+    const float clampedSum = min(phaseFreeSum, 1.35);
+    return phaseFreeSum > 1e-6 ? min(energy * (clampedSum / phaseFreeSum), 8.0) : 0.0;
 }
 
 // ---------------------------------------------------------------------------

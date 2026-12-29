@@ -62,6 +62,12 @@ namespace BetterThanNothing
 		refraction.gbufferEmissive = ctx.waterRefractionTargets.gbufferEmissive;
 		refraction.prevDepthTarget = {};
 		refraction.prevNormalTarget = {};
+		// Defensive (review nit): no sky/cloud pass runs in the refraction
+		// context today, but invalidate the inherited cloud handles so a future
+		// sky/cloud pass added here cannot touch the main view's cloud target.
+		refraction.cloudTarget = {};
+		refraction.cloudRaymarchDescriptorSet = {};
+		refraction.cloudCompositeDescriptorSet = {};
 		refraction.globalDescriptorSet = ctx.waterRefractionGlobalDescriptorSet;
 		refraction.deferredLightingDescriptorSet = ctx.waterRefractionDeferredDescriptorSet;
 		refraction.opaqueStream = ctx.waterRefractionStream;
