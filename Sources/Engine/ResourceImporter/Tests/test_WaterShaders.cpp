@@ -124,6 +124,8 @@ TEST(WaterShadersTest, UnderwaterVisibilityUsesLocalFacingInsteadOfGlobalRayY)
 	EXPECT_NE(source.find("float facingWidth = max(fwidth(facing), 1e-5);"), std::string::npos);
 	EXPECT_NE(source.find("float underside = smoothstep(0.0, facingWidth, facing);"), std::string::npos);
 	EXPECT_NE(source.find("hitCoverage * occlusion * underside"), std::string::npos);
+	EXPECT_NE(source.find("underside < 0.5"), std::string::npos);
+	EXPECT_NE(source.find("refrIsAboveWater"), std::string::npos);
 	EXPECT_EQ(source.find("rayDir.y <= 0.001"), std::string::npos);
 
 	const std::size_t derivative = source.find("fwidth(facing)");

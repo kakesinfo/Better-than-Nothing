@@ -310,7 +310,9 @@ void main() {
         occlusion = smoothstep(dist - 0.3, dist + 0.3, sceneDist);
     }
     float belowAlpha = clamp(hitCoverage * occlusion * underside, 0.0, 1.0);
-    if (belowAlpha <= 0.001)
+    // Reject low-alpha grazing silhouette edges so they cannot write to the
+    // blend-less underwater depth buffer and occlude valid waves behind them.
+    if (belowAlpha <= 0.001 || underside < 0.5)
         discard;
 
     float fresnel = FresnelDielectric(cosI, WATER_IOR, 1.0);
@@ -334,7 +336,13 @@ void main() {
     // --- Snell's window: refracted above-water scene -----------------------
     vec3 windowColor = murkColor;
     if (sinT2 < 1.0) {
+        bool refrIsAboveWater = false;
         if (hasRefrUV) {
+            float refrDepth = textureLod(depthTex, refrUV, 0.0).r;
+            refrIsAboveWater = (refrDepth >= 0.99999)
+                || (ReconstructWorldPos(refrUV, refrDepth).y > waterY - 0.05);
+        }
+        if (refrIsAboveWater) {
             windowColor = SampleSceneColorFiltered(refrUV, refrUVDx, refrUVDy) * invExposure;
         } else {
             windowColor = SamplePrefilteredEnv(refrDir, 0.06) * globalUniforms.irradianceIntensity;
