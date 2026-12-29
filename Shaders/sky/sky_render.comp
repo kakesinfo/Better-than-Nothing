@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Hillaire (EGSR 2020) Skybox + Nubis-Style Raymarched Volumetric Cumulus Clouds
 // - Samples Hillaire Sky-View LUT + physical limb-darkened solar disk
@@ -67,53 +68,13 @@ layout(set = 1, binding = 2) uniform sampler2D transmittanceLUT;
 layout(set = 1, binding = 3, rgba16f) uniform writeonly image2D outHdrColor;
 layout(set = 1, binding = 4, rg16f) uniform writeonly image2D outMotionVec;
 
-const float PI = 3.14159265359;
-const float GROUND_RADIUS_KM = 6360.0;
-const float ATMOSPHERE_RADIUS_KM = 6460.0;
+#include "Shaders/sky/atmosphere_common.glsl"
+
 const uint FLAG_VOLUMETRIC_CLOUDS_ENABLED = 1u << 6;
 
 const float CLOUD_BOTTOM_M = 1350.0;
 const float CLOUD_TOP_M = 3450.0;
 const float CLOUD_THICKNESS_M = CLOUD_TOP_M - CLOUD_BOTTOM_M;
-
-float SafeSqrt(float x) {
-    return sqrt(max(x, 0.0));
-}
-
-float DistanceToTopAtmosphereBoundary(float r, float mu) {
-    float discriminant = r * r * (mu * mu - 1.0) + ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM;
-    return max(0.0, -r * mu + SafeSqrt(discriminant));
-}
-
-vec2 TransmittanceUV(float r, float mu) {
-    float H = SafeSqrt(ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float rho = SafeSqrt(r * r - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float d = DistanceToTopAtmosphereBoundary(r, mu);
-    float d_min = ATMOSPHERE_RADIUS_KM - r;
-    float d_max = rho + H;
-    return clamp(vec2((d - d_min) / max(d_max - d_min, 1e-6), rho / H), vec2(0.0), vec2(1.0));
-}
-
-float RayIntersectSphere(vec3 ro, vec3 rd, float radius) {
-    float b = dot(ro, rd);
-    float c = dot(ro, ro) - radius * radius;
-    if (c > 0.0 && b > 0.0)
-        return -1.0;
-    float discr = b * b - c;
-    if (discr < 0.0)
-        return -1.0;
-    if (discr > b * b)
-        return (-b + sqrt(discr));
-    return -b - sqrt(discr);
-}
-
-vec2 DirectionToSkyViewUV(vec3 dir) {
-    float azimuth = atan(dir.z, dir.x);
-    float u = azimuth / (2.0 * PI) + 0.5;
-    float elevation = asin(clamp(dir.y, -1.0, 1.0));
-    float v = 0.5 + 0.5 * sign(elevation) * sqrt(abs(elevation) / (PI * 0.5));
-    return vec2(u, clamp(v, 0.001, 0.999));
-}
 
 // Interleaved Gradient Noise + Golden Ratio temporal animation (converges smoothly with TAA)
 float InterleavedGradientNoise(ivec2 pixel, uint frameIdx) {
