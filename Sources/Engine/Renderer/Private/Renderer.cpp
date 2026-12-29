@@ -54,6 +54,7 @@
 #include <ResourceManager/ResourceManager.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
 #include <Renderer/System/LightSystem.hpp>
+#include <Renderer/System/RenderSystem.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
@@ -749,17 +750,9 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		m_opaqueDrawStream = std::make_unique<DrawStream>();
-		m_transparentDrawStream = std::make_unique<DrawStream>();
-		m_transparentBeforeWaterDrawStream = std::make_unique<DrawStream>();
-		m_waterDrawStream = std::make_unique<DrawStream>();
-		m_underwaterDrawStream = std::make_unique<DrawStream>();
-		m_waterReflectionDrawStream = std::make_unique<DrawStream>();
-		m_waterReflectionTransparentDrawStream = std::make_unique<DrawStream>();
-		m_waterRefractionDrawStream = std::make_unique<DrawStream>();
-		m_waterRefractionTransparentDrawStream = std::make_unique<DrawStream>();
-		m_waterFoamDrawStream = std::make_unique<DrawStream>();
-
+		// Draw streams and mesh/TLAS collection live in the RenderSystem; the
+		// renderer consumes the streams for pass execution.
+		m_renderSystem = std::make_unique<RenderSystem>(m_resourceManager);
 		m_lightSystem = std::make_unique<LightSystem>();
 
 		m_waterFoamTextureId = m_resourceManager->LoadTexture("Assets/Textures/Water/foam_photo.png", 1024, false);
@@ -1804,19 +1797,19 @@ namespace BetterThanNothing
 		ctx.waterReflectionInverseProjection = m_waterReflectionInverseProjection;
 		ctx.waterReflectionInverseViewProj = m_waterReflectionInverseViewProj;
 		ctx.waterReflectionCameraPosition = m_waterReflectionCameraPosition;
-		ctx.waterReflectionStream = m_waterReflectionDrawStream.get();
-		ctx.waterReflectionTransparentStream = m_waterReflectionTransparentDrawStream.get();
+		ctx.waterReflectionStream = m_renderSystem->GetWaterReflectionStream();
+		ctx.waterReflectionTransparentStream = m_renderSystem->GetWaterReflectionTransparentStream();
 		ctx.waterReflectionEnabled = m_waterReflectionEnabled;
 		ctx.waterRefractionTargets = m_waterRefractionTargets;
 		ctx.waterRefractionGlobalDescriptorSet = m_waterRefractionGlobalDescriptorSets.size() > frameIndex ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
 		ctx.waterRefractionDeferredDescriptorSet = m_waterRefractionDeferredDescriptorSets.size() > frameIndex ? m_waterRefractionDeferredDescriptorSets[frameIndex] : Handle{};
-		ctx.waterRefractionStream = m_waterRefractionDrawStream.get();
-		ctx.waterRefractionTransparentStream = m_waterRefractionTransparentDrawStream.get();
+		ctx.waterRefractionStream = m_renderSystem->GetWaterRefractionStream();
+		ctx.waterRefractionTransparentStream = m_renderSystem->GetWaterRefractionTransparentStream();
 		ctx.waterRefractionEnabled = m_waterRefractionEnabled;
 		ctx.waterFoamCurrent = m_waterFoamCurrent;
 		ctx.waterFoamHistory = m_waterFoamHistory;
 		ctx.waterFoamTargetsNeedClear = m_waterFoamTargetsNeedClear;
-		ctx.waterFoamStream = m_waterFoamDrawStream.get();
+		ctx.waterFoamStream = m_renderSystem->GetWaterFoamStream();
 		ctx.taaHistoryRead = m_taaHistory[readIdx];
 		ctx.taaResolved = m_taaHistory[writeIdx];
 		ctx.rtShadowDenoiser = m_rtShadowDenoiser;
@@ -1887,11 +1880,11 @@ namespace BetterThanNothing
 		ctx.waterCameraCoverage = GetWaterClipBuffer(0, frameIndex)->camera.GetX();
 		ctx.resetShadowHistory = m_resetShadowHistory;
 		ctx.lightDirection = m_lightDirection;
-		ctx.opaqueStream = m_opaqueDrawStream.get();
-		ctx.transparentStream = m_transparentDrawStream.get();
-		ctx.transparentBeforeWaterStream = m_transparentBeforeWaterDrawStream.get();
-		ctx.waterStream = m_waterDrawStream.get();
-		ctx.waterUnderwaterStream = m_underwaterDrawStream.get();
+		ctx.opaqueStream = m_renderSystem->GetOpaqueStream();
+		ctx.transparentStream = m_renderSystem->GetTransparentStream();
+		ctx.transparentBeforeWaterStream = m_renderSystem->GetTransparentBeforeWaterStream();
+		ctx.waterStream = m_renderSystem->GetWaterStream();
+		ctx.waterUnderwaterStream = m_renderSystem->GetUnderwaterStream();
 
 		for (const auto& pass : m_passes)
 			pass->Execute(ctx);
@@ -1920,38 +1913,23 @@ namespace BetterThanNothing
 		if (!needTlas)
 			return false;
 
+		// RenderSystem collects and filters the TLAS instances (grass/water/alpha/
+		// heavy-mesh rules); the renderer keeps the GPU work: BLAS cache lookups,
+		// BLAS creation and the TLAS build itself.
+		m_renderSystem->CollectTlasInstances(*scene);
+		const auto& instances = m_renderSystem->GetTlasInstances();
+		if (instances.empty())
+			return false;
+
 		m_tlasInstancesScratch.clear();
-
-		const auto& registry = scene->GetRegistry();
-		const auto	meshView = scene->GetView<TransformComponent, MeshComponent>();
-		for (auto [entity, transform, meshComp] : meshView.each())
+		for (const TlasInstanceInput& input : instances)
 		{
-			if (meshComp.meshId == InvalidResourceId)
-				continue;
-
-			const bool isGrass = registry.all_of<GrassChunkComponent>(entity);
-			if (!ShouldIncludeInAccelerationStructure(isGrass) || registry.all_of<WaterChunkComponent>(entity))
-				continue;
-
-			if (meshComp.materialId != InvalidResourceId)
-			{
-				const MaterialResourceCache* material = m_resourceManager->GetMaterialData(meshComp.materialId);
-				if (material && material->alphaMode == EAlphaMode::Blend)
-					continue;
-			}
-
-			const MeshResourceCache* meshData = m_resourceManager->GetMeshData(meshComp.meshId);
-			if (!meshData || !meshData->vertexBuffer.IsValid() || !meshData->indexBuffer.IsValid() || meshData->indexCount == 0)
-				continue;
-
-			// Skip very heavy meshes (e.g. the 19.5M-triangle merged candle mesh): building
-			// and storing their BLAS dominates the RT cost without visible benefit.
-			if (settings.excludeHeavyMeshesFromRT &&
-				meshData->indexCount / 3u > static_cast<uint32_t>(std::max(settings.rtHeavyMeshTriangleThreshold, 0)))
+			const MeshResourceCache* meshData = m_resourceManager->GetMeshData(input.meshId);
+			if (!meshData)
 				continue;
 
 			Handle blasHandle{};
-			if (const auto it = m_blasCache.find(meshComp.meshId); it != m_blasCache.end())
+			if (const auto it = m_blasCache.find(input.meshId); it != m_blasCache.end())
 			{
 				blasHandle = it->second;
 			}
@@ -1964,13 +1942,13 @@ namespace BetterThanNothing
 					meshData->indexBuffer,
 					meshData->indexCount
 				);
-				m_blasCache[meshComp.meshId] = blasHandle;
+				m_blasCache[input.meshId] = blasHandle;
 			}
 
 			if (!blasHandle.IsValid())
 				continue;
 
-			const glm::mat4& m = transform.worldMatrix.Value();
+			const glm::mat4& m = input.worldMatrix.Value();
 			TlasInstanceDesc inst{};
 			inst.blasHandle = blasHandle;
 			inst.instanceCustomIndex = static_cast<uint32_t>(m_tlasInstancesScratch.size());
@@ -2172,7 +2150,7 @@ namespace BetterThanNothing
 		const bool waterDebugAllowed = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
 		m_waterReflectionEnabled = waterDebugAllowed && settings.enableWaterPlanarReflection && settings.waterPlanarReflectionStrength > 0.001f &&
 			waterCamera.coverage < 0.999f && m_waterReflectionTargets.IsValid() && m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
-		Frustum waterReflectionFrustum = Frustum::FromViewProjection(unjitteredViewProj);
+		Matrix4 waterReflectionCullViewProj = unjitteredViewProj;
 		WaterViewData waterView{};
 		waterView.params = Vector4(0.0f, 0.0f, static_cast<float>(std::max(1u, m_waterRefractionTargets.width)),
 			static_cast<float>(std::max(1u, m_waterRefractionTargets.height)));
@@ -2189,7 +2167,7 @@ namespace BetterThanNothing
 			m_waterReflectionInverseProjection = m_waterReflectionProjection.Inverted();
 			m_waterReflectionInverseViewProj = m_waterReflectionViewProj.Inverted();
 			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera->worldPosition, settings.waterLevel);
-			waterReflectionFrustum = Frustum::FromViewProjection(projMatrix * reflectedView);
+			waterReflectionCullViewProj = projMatrix * reflectedView;
 
 			const auto reflectionUniform = GetWaterReflectionUniformBuffer(frameIndex);
 			*reflectionUniform = *globalUniform;
@@ -2276,221 +2254,34 @@ namespace BetterThanNothing
 
 		Metrics::SetCameraCoordinates(camera->worldPosition.GetX(), camera->worldPosition.GetY(), camera->worldPosition.GetZ());
 
-		const auto meshView = scene->GetView<TransformComponent, MeshComponent>();
-		const auto estimatedCount = static_cast<uint32_t>(meshView.size_hint());
-		m_opaqueDrawStream->Reset(estimatedCount);
-		m_transparentDrawStream->Reset(estimatedCount / 4);
-		m_transparentBeforeWaterDrawStream->Reset(estimatedCount / 4);
-		m_waterDrawStream->Reset(estimatedCount / 8);
-		m_underwaterDrawStream->Reset(estimatedCount / 8);
-		m_waterReflectionDrawStream->Reset(estimatedCount);
-		m_waterReflectionTransparentDrawStream->Reset(estimatedCount / 4);
-		m_waterRefractionDrawStream->Reset(estimatedCount);
-		m_waterRefractionTransparentDrawStream->Reset(estimatedCount / 4);
-		m_waterFoamDrawStream->Reset(estimatedCount / 8);
-
-		const Handle  globalSetHandle = m_globalDescriptorSets[frameIndex];
-		const Handle  reflectionGlobalSetHandle = m_waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
-		const Handle  refractionGlobalSetHandle = m_waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
-		const Handle  pointLightSetHandle = m_pointLightDescriptorSets[frameIndex];
-		const Vector3 cameraPos = camera->worldPosition;
-
 		// Bind the TLAS to the forward PointLights set for opt-in per-light RT
 		// shadow rays. Always written: VK_NULL_HANDLE when the feature is off
 		// or the TLAS is invalid, so validation layers see a written descriptor.
 		// The shader gates tracing behind the RTLightShadowsEnabled flag.
+		const Handle pointLightSetHandle = m_pointLightDescriptorSets[frameIndex];
 		if (pointLightSetHandle.IsValid() && m_renderingDevice->IsRayQuerySupported())
 		{
 			const Handle tlasHandle = (tlasValid && settings.enableRTLightShadows) ? m_tlasHandles[frameIndex] : Handle{};
 			m_renderingDevice->UpdateDescriptorAccelerationStructure(pointLightSetHandle, 3, tlasHandle);
 		}
 
-		for (auto [entity, transform, meshComp] : meshView.each())
-		{
-			if (meshComp.meshId == InvalidResourceId)
-				continue;
-
-			const MeshResourceCache* meshData = m_resourceManager->GetMeshData(meshComp.meshId);
-			if (!meshData)
-				continue;
-
-			// Cull the main and mirrored views independently: geometry behind the
-			// main camera can still be visible in a lake reflection.
-			const bool inMainView = frustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-			const bool inReflectionView = m_waterReflectionEnabled &&
-				waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-			if (!inMainView && !inReflectionView)
-			{
-				Metrics::AddCulledDrawCall();
-				continue;
-			}
-
-			if (scene->GetRegistry().all_of<WaterChunkComponent>(entity))
-			{
-				const PipelineResourceCache* waterPipe = m_resourceManager->GetPipelineData("Water::Surface");
-				if (!waterPipe)
-					continue;
-				DrawPacket					 packet{};
-				packet.pipeline = waterPipe->pipeline;
-				packet.pipelineLayoutName = waterPipe->layoutName;
-				packet.vertexBuffer = meshData->vertexBuffer;
-				packet.indexBuffer = meshData->indexBuffer;
-				packet.indexCount = meshData->indexCount;
-				packet.descriptorSets[0] = globalSetHandle;
-				packet.descriptorSets[1] = m_waterDescriptorSets[frameIndex];
-				packet.descriptorSetCount = 2;
-				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
-				packet.distanceToCamera = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
-				if (inMainView)
-				{
-					m_waterDrawStream->Draw(packet);
-					const PipelineResourceCache* underwaterPipe = m_resourceManager->GetPipelineData("Water::Underwater");
-					if (underwaterPipe)
-					{
-						DrawPacket underwaterPacket = packet;
-						underwaterPacket.pipeline = underwaterPipe->pipeline;
-						underwaterPacket.pipelineLayoutName = underwaterPipe->layoutName;
-						m_underwaterDrawStream->Draw(underwaterPacket);
-					}
-					const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData("Water::Foam");
-					if (foamPipe)
-					{
-						DrawPacket foamPacket = packet;
-						foamPacket.pipeline = foamPipe->pipeline;
-						foamPacket.pipelineLayoutName = foamPipe->layoutName;
-						m_waterFoamDrawStream->Draw(foamPacket);
-					}
-				}
-				continue;
-			}
-
-			if (scene->GetRegistry().all_of<GrassChunkComponent>(entity))
-			{
-				if (!settings.enableProceduralGrass)
-					continue;
-				const PipelineResourceCache* grassPipe = m_resourceManager->GetPipelineData("GBuffer::Grass");
-				DrawPacket					 packet{};
-				packet.pipeline = grassPipe->pipeline;
-				packet.pipelineLayoutName = grassPipe->layoutName;
-				packet.vertexBuffer = meshData->vertexBuffer;
-				packet.indexBuffer = meshData->indexBuffer;
-				packet.indexCount = meshData->indexCount;
-				packet.descriptorSets[0] = globalSetHandle;
-				packet.descriptorSetCount = 1;
-				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
-				packet.distanceToCamera = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
-				if (inMainView)
-					m_opaqueDrawStream->Draw(packet);
-				if (inReflectionView)
-				{
-					DrawPacket reflectionPacket = packet;
-					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
-					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
-					m_waterReflectionDrawStream->Draw(reflectionPacket);
-				}
-				if (inMainView && m_waterRefractionEnabled)
-				{
-					DrawPacket refractionPacket = packet;
-					refractionPacket.descriptorSets[0] = refractionGlobalSetHandle;
-					m_waterRefractionDrawStream->Draw(refractionPacket);
-				}
-				continue;
-			}
-
-			// Resolve Material (lazy fallback to default material if entity only set textureId)
-			ResourceId materialId = meshComp.materialId;
-			if (materialId == InvalidResourceId)
-			{
-				MaterialCreateInfo fallbackMat{};
-				fallbackMat.diffuseTextureId = meshComp.textureId;
-				materialId = m_resourceManager->CreateMaterial(fallbackMat);
-				meshComp.materialId = materialId;
-			}
-
-			const MaterialResourceCache* material = m_resourceManager->GetMaterialData(materialId);
-			const PipelineResourceCache* pipeline = m_resourceManager->GetPipelineData(material->pipelineName);
-
-			const float distance = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
-			const bool	isTransparent = (material->alphaMode == EAlphaMode::Blend);
-
-			DrawPacket packet{};
-			packet.pipeline = pipeline->pipeline;
-			packet.pipelineLayoutName = pipeline->layoutName;
-			packet.vertexBuffer = meshData->vertexBuffer;
-			packet.indexBuffer = meshData->indexBuffer;
-			packet.indexCount = meshData->indexCount;
-			packet.descriptorSets[0] = globalSetHandle;
-			packet.descriptorSets[1] = material->descriptorSetHandle;
-			if (pipeline->layoutName == "GBuffer::Terrain")
-			{
-				packet.descriptorSetCount = 2;
-			}
-			else if (pipeline->layoutName == "Forward::PBR")
-			{
-				packet.descriptorSets[2] = pointLightSetHandle;
-				packet.descriptorSets[3] = m_forwardIblDescriptorSet;
-				packet.descriptorSetCount = 4;
-			}
-			else
-			{
-				packet.descriptorSets[2] = pointLightSetHandle;
-				packet.descriptorSetCount = 3;
-			}
-			packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
-			packet.distanceToCamera = distance;
-			packet.sortBackToFront = isTransparent;
-
-			if (isTransparent)
-			{
-				if (inMainView)
-				{
-					const WaterBoundsY bounds = ComputeWorldBoundsY(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-					const bool cameraAboveWater = waterCamera.coverage < 0.5f;
-					if (ShouldRenderTransparentBeforeWater(bounds, cameraAboveWater, settings.waterLevel))
-						m_transparentBeforeWaterDrawStream->Draw(packet);
-					else
-						m_transparentDrawStream->Draw(packet);
-				}
-				if (inReflectionView)
-				{
-					DrawPacket reflectionPacket = packet;
-					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
-					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
-					reflectionPacket.sortBackToFront = true;
-					m_waterReflectionTransparentDrawStream->Draw(reflectionPacket);
-				}
-				if (inMainView && m_waterRefractionEnabled)
-				{
-					DrawPacket refractionPacket = packet;
-					refractionPacket.descriptorSets[0] = refractionGlobalSetHandle;
-					refractionPacket.sortBackToFront = true;
-					m_waterRefractionTransparentDrawStream->Draw(refractionPacket);
-				}
-			}
-			else
-			{
-				if (inMainView)
-					m_opaqueDrawStream->Draw(packet);
-				if (inReflectionView)
-				{
-					DrawPacket reflectionPacket = packet;
-					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
-					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
-					reflectionPacket.sortBackToFront = false;
-					m_waterReflectionDrawStream->Draw(reflectionPacket);
-				}
-				if (inMainView && m_waterRefractionEnabled)
-				{
-					DrawPacket refractionPacket = packet;
-					refractionPacket.descriptorSets[0] = refractionGlobalSetHandle;
-					refractionPacket.sortBackToFront = false;
-					m_waterRefractionDrawStream->Draw(refractionPacket);
-				}
-			}
-
-			if (inMainView)
-				Metrics::AddDrawCall(meshData->vertexCount);
-		}
+		// RenderSystem collects the draw packets (mesh filtering + frustum culling)
+		// into its streams; the renderer consumes them for pass execution.
+		RenderViewContext viewContext{};
+		viewContext.mainViewProj = viewProj;
+		viewContext.reflectionViewProj = waterReflectionCullViewProj;
+		viewContext.reflectionEnabled = m_waterReflectionEnabled;
+		viewContext.refractionEnabled = m_waterRefractionEnabled;
+		viewContext.cameraPosition = camera->worldPosition;
+		viewContext.reflectionCameraPosition = m_waterReflectionCameraPosition;
+		viewContext.waterCameraCoverage = waterCamera.coverage;
+		viewContext.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
+		viewContext.reflectionGlobalDescriptorSet = m_waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
+		viewContext.refractionGlobalDescriptorSet = m_waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
+		viewContext.pointLightDescriptorSet = pointLightSetHandle;
+		viewContext.waterDescriptorSet = m_waterDescriptorSets[frameIndex];
+		viewContext.forwardIblDescriptorSet = m_forwardIblDescriptorSet;
+		m_renderSystem->BuildDrawStreams(*scene, viewContext);
 	}
 
 	void Renderer::CreateGlobalUniformBuffers()

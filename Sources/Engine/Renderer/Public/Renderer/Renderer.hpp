@@ -37,8 +37,8 @@ namespace BetterThanNothing
 	class RenderingDevice;
 	class Scene;
 	class Editor;
-	class DrawStream;
 	class LightSystem;
+	class RenderSystem;
 	struct GlobalUniformData;
 	struct TlasInstanceDesc;
 
@@ -73,7 +73,6 @@ namespace BetterThanNothing
 		[[nodiscard]] static AtmosphereLutSpec GetIrradianceLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetPrefilteredEnvLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetBrdfLutSpec();
-		[[nodiscard]] static bool			   ShouldIncludeInAccelerationStructure(bool isGrassChunk) noexcept { return !isGrassChunk; }
 
 		void AddPass(std::unique_ptr<IRenderPass> pass);
 		void RenderFrame(Scene* scene);
@@ -105,16 +104,7 @@ namespace BetterThanNothing
 		RenderingDevice*			m_renderingDevice = nullptr;
 		ResourceManager*			m_resourceManager = nullptr;
 		Editor*						m_editor = nullptr;
-		std::unique_ptr<DrawStream> m_opaqueDrawStream;
-		std::unique_ptr<DrawStream> m_transparentDrawStream;
-		std::unique_ptr<DrawStream> m_transparentBeforeWaterDrawStream;
-		std::unique_ptr<DrawStream> m_waterDrawStream;
-		std::unique_ptr<DrawStream> m_underwaterDrawStream;
-		std::unique_ptr<DrawStream> m_waterReflectionDrawStream;
-		std::unique_ptr<DrawStream> m_waterReflectionTransparentDrawStream;
-		std::unique_ptr<DrawStream> m_waterRefractionDrawStream;
-		std::unique_ptr<DrawStream> m_waterRefractionTransparentDrawStream;
-		std::unique_ptr<DrawStream> m_waterFoamDrawStream;
+		std::unique_ptr<RenderSystem> m_renderSystem;
 		std::unique_ptr<LightSystem> m_lightSystem;
 
 		std::vector<std::unique_ptr<IRenderPass>> m_passes;
