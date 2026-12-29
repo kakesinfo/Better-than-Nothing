@@ -218,6 +218,22 @@ namespace BetterThanNothing
 				ImGui::SliderFloat("Multi-Scatter", &settings.atmosphereMultiScatteringFactor, 0.0f, 2.0f, "%.2f");
 				ImGui::SliderFloat("Atmo Density", &settings.atmosphereDensityScale, 0.1f, 3.0f, "%.2f");
 
+				ImGui::SeparatorText("Weather Presets (issue #51)");
+				{
+					static constexpr const char* kWeatherPresetNames[] = {
+						"Custom", "Clear", "Partly Cloudy", "Overcast", "Rain", "Fog"
+					};
+					int weatherIdx = static_cast<int>(settings.weatherPreset);
+					if (ImGui::Combo("Weather Preset", &weatherIdx, kWeatherPresetNames, IM_ARRAYSIZE(kWeatherPresetNames)))
+						settings.weatherPreset = static_cast<EWeatherPreset>(weatherIdx);
+					if (settings.weatherPreset != EWeatherPreset::Custom)
+					{
+						ImGui::SliderFloat("Transition Speed", &settings.weatherTransitionSpeed, 0.1f, 3.0f, "%.2f /s");
+						ImGui::TextDisabled("Parameters lerp toward preset targets each frame.");
+						ImGui::TextDisabled("Switch to Custom for manual control.");
+					}
+				}
+
 				ImGui::SeparatorText("Volumetric Clouds");
 				ImGui::Checkbox("Volumetric Clouds", &settings.enableClouds);
 				if (settings.enableClouds)
@@ -226,6 +242,20 @@ namespace BetterThanNothing
 					ImGui::SliderFloat("Cloud Density", &settings.cloudDensity, 0.1f, 2.5f, "%.2f");
 					ImGui::SliderFloat("Cloud Speed", &settings.cloudSpeed, 0.0f, 4.0f, "%.2f");
 					ImGui::SliderFloat("Ground Shadow", &settings.cloudShadowStrength, 0.0f, 1.0f, "%.2f");
+
+					ImGui::SeparatorText("Cloud Layer (weather-driven)");
+					ImGui::SliderFloat("Layer Bottom", &settings.cloudLayerBottomM, 200.0f, 3000.0f, "%.0f m");
+					ImGui::SliderFloat("Layer Top", &settings.cloudLayerTopM, 1000.0f, 6000.0f, "%.0f m");
+
+					ImGui::SeparatorText("Coverage Map & Noise (issue #51)");
+					ImGui::SliderFloat("Coverage Map Scale", &settings.cloudCoverageMapScale, 0.00001f, 0.0005f, "%.6f", ImGuiSliderFlags_Logarithmic);
+					ImGui::SliderFloat("Coverage Contrast", &settings.cloudCoverageContrast, 0.0f, 3.0f, "%.2f");
+					ImGui::SliderFloat("Noise Scale", &settings.cloudNoiseScale, 0.0001f, 0.001f, "%.6f", ImGuiSliderFlags_Logarithmic);
+					ImGui::SliderFloat("Detail Strength", &settings.cloudDetailStrength, 0.0f, 0.6f, "%.2f");
+
+					ImGui::SeparatorText("Sky-Lit Ambient (issue #51)");
+					ImGui::SliderFloat("Ambient Intensity", &settings.cloudAmbientIntensity, 0.0f, 3.0f, "%.2f");
+					ImGui::SliderFloat("Ambient Occlusion", &settings.cloudAmbientOcclusion, 0.0f, 2.0f, "%.2f");
 				}
 
 				ImGui::EndTabItem();

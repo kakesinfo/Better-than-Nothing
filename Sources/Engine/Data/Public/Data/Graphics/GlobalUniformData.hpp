@@ -121,6 +121,16 @@ namespace BetterThanNothing
 		float waterWindSpeed = 0.5f;
 		float waterFoamPersistence = 0.85f;
 		float waterFoamLifetime = 2.5f;
+
+		// Volumetric clouds — weather-driven layer geometry & coverage map (issue #51)
+		float cloudLayerBottomM = 1350.0f;
+		float cloudLayerTopM = 3450.0f;
+		float cloudCoverageMapScale = 0.00008f;
+		float cloudCoverageContrast = 1.0f;
+		float cloudNoiseScale = 0.00034f;
+		float cloudAmbientIntensity = 1.0f;
+		float cloudAmbientOcclusion = 0.8f;
+		float cloudDetailStrength = 0.28f;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -179,5 +189,13 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, waterWindSpeed) == 596);
 	static_assert(offsetof(GlobalUniformData, waterFoamPersistence) == 600);
 	static_assert(offsetof(GlobalUniformData, waterFoamLifetime) == 604);
-	static_assert(sizeof(GlobalUniformData) == 608);
+	static_assert(offsetof(GlobalUniformData, cloudLayerBottomM) == 608);
+	static_assert(offsetof(GlobalUniformData, cloudLayerTopM) == 612);
+	static_assert(offsetof(GlobalUniformData, cloudCoverageMapScale) == 616);
+	static_assert(offsetof(GlobalUniformData, cloudCoverageContrast) == 620);
+	static_assert(offsetof(GlobalUniformData, cloudNoiseScale) == 624);
+	static_assert(offsetof(GlobalUniformData, cloudAmbientIntensity) == 628);
+	static_assert(offsetof(GlobalUniformData, cloudAmbientOcclusion) == 632);
+	static_assert(offsetof(GlobalUniformData, cloudDetailStrength) == 636);
+	static_assert(sizeof(GlobalUniformData) == 640);
 }

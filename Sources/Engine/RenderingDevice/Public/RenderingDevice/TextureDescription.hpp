@@ -30,6 +30,7 @@ namespace BetterThanNothing
 		size_t		  dataSize = 0;
 		uint32_t	  width = 1;
 		uint32_t	  height = 1;
+		uint32_t	  depth = 1;
 		uint32_t	  channels = 4;
 		TextureFormat format = TextureFormat::R8G8B8A8_UNORM;
 		bool		  generateMipmaps = true;
@@ -39,6 +40,7 @@ namespace BetterThanNothing
 	{
 		uint32_t		  width = 1;
 		uint32_t		  height = 1;
+		uint32_t		  depth = 1; // > 1 creates a 3D texture (VK_IMAGE_TYPE_3D)
 		TextureFormat	  format = TextureFormat::R8G8B8A8_UNORM;
 		TextureUsageFlags usage = TextureUsageFlags::Sampled;
 		bool			  useMsaa = false;

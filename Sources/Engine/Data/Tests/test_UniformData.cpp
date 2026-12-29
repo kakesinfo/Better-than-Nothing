@@ -10,7 +10,7 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(DynamicUniformData, model) == 0);
 	static_assert(offsetof(DynamicUniformData, prevModel) == 64);
 
-	static_assert(sizeof(GlobalUniformData) == 608);
+	static_assert(sizeof(GlobalUniformData) == 640);
 	static_assert(offsetof(GlobalUniformData, viewProj) == 128);
 	static_assert(offsetof(GlobalUniformData, invViewProj) == 192);
 	static_assert(offsetof(GlobalUniformData, unjitteredViewProj) == 256);
@@ -34,6 +34,14 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(GlobalUniformData, bloomIntensity) == 564);
 	static_assert(offsetof(GlobalUniformData, waterFoamPersistence) == 600);
 	static_assert(offsetof(GlobalUniformData, waterFoamLifetime) == 604);
+	static_assert(offsetof(GlobalUniformData, cloudLayerBottomM) == 608);
+	static_assert(offsetof(GlobalUniformData, cloudLayerTopM) == 612);
+	static_assert(offsetof(GlobalUniformData, cloudCoverageMapScale) == 616);
+	static_assert(offsetof(GlobalUniformData, cloudCoverageContrast) == 620);
+	static_assert(offsetof(GlobalUniformData, cloudNoiseScale) == 624);
+	static_assert(offsetof(GlobalUniformData, cloudAmbientIntensity) == 628);
+	static_assert(offsetof(GlobalUniformData, cloudAmbientOcclusion) == 632);
+	static_assert(offsetof(GlobalUniformData, cloudDetailStrength) == 636);
 
 	SUCCEED();
 }

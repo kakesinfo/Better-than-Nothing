@@ -21,6 +21,7 @@
 #include "Renderer/LightSelection.hpp"
 #include "Renderer/WaterCoverage.hpp"
 #include "Renderer/WaterTransparentRouting.hpp"
+#include "Renderer/CloudNoiseGenerator.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
 #include "Passes/FfxShadowDenoiser.hpp"
@@ -59,6 +60,7 @@
 #include <Scene/SceneObject_Components.hpp>
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace BetterThanNothing
 {
@@ -284,7 +286,7 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 19> deferredBindings = {{
+		const std::array<DescriptorBindingDesc, 21> deferredBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -304,6 +306,8 @@ namespace BetterThanNothing
 			{.binding = 16, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 17, .type = DescriptorType::AccelerationStructure, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 18, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 19, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 20, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("DeferredLighting", deferredBindings);
 
@@ -615,12 +619,14 @@ namespace BetterThanNothing
 		});
 		m_resourceManager->CreateComputePipeline("Sky::PrefilterEnv", m_resourceManager->LoadShader("Shaders/sky/prefilter_env.comp"), "Sky::PrefilterEnv");
 
-		const std::array<DescriptorBindingDesc, 5> skyRenderBindings = {{
+		const std::array<DescriptorBindingDesc, 7> skyRenderBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 3, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 4, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 5, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 6, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Sky::Render", skyRenderBindings);
 		m_renderingDevice->CreatePipelineLayout("Sky::Render", [&](PipelineLayoutBlueprint* blueprint) {
@@ -786,6 +792,7 @@ namespace BetterThanNothing
 		CreatePointLightBuffers();
 		CreatePointLightDescriptorSets();
 		CreateAtmosphereLuts();
+		CreateCloudTextures();
 		EnsureRenderTargets();
 
 		AddPass(std::make_unique<GBufferPass>());
@@ -840,6 +847,7 @@ namespace BetterThanNothing
 		}
 
 		DestroyAtmosphereLuts();
+		DestroyCloudTextures();
 		DestroyRenderTargets();
 
 		for (const Handle& handle : m_globalDescriptorSets)
@@ -1074,6 +1082,35 @@ namespace BetterThanNothing
 		return desc;
 	}
 
+	SamplerDescription Renderer::MakeCloudCoverageSamplerDesc()
+	{
+		// Tileable 2D coverage map: bilinear filtering + Repeat wrap on both axes.
+		SamplerDescription desc{};
+		desc.magFilter = SamplerFilter::Linear;
+		desc.minFilter = SamplerFilter::Linear;
+		desc.mipmapMode = SamplerMipmapMode::Linear;
+		desc.addressModeU = SamplerAddressMode::Repeat;
+		desc.addressModeV = SamplerAddressMode::Repeat;
+		desc.addressModeW = SamplerAddressMode::Repeat;
+		desc.anisotropyEnable = false;
+		return desc;
+	}
+
+	SamplerDescription Renderer::MakeCloudNoise3DSamplerDesc()
+	{
+		// Tileable 3D Perlin-Worley volume: hardware trilinear filtering +
+		// Repeat wrap on all three axes (issue #51, item 2).
+		SamplerDescription desc{};
+		desc.magFilter = SamplerFilter::Linear;
+		desc.minFilter = SamplerFilter::Linear;
+		desc.mipmapMode = SamplerMipmapMode::Linear;
+		desc.addressModeU = SamplerAddressMode::Repeat;
+		desc.addressModeV = SamplerAddressMode::Repeat;
+		desc.addressModeW = SamplerAddressMode::Repeat;
+		desc.anisotropyEnable = false;
+		return desc;
+	}
+
 	AtmosphereLutSpec Renderer::GetTransmittanceLutSpec() { return {256, 64, TextureFormat::R16G16B16A16_SFLOAT}; }
 	AtmosphereLutSpec Renderer::GetMultiScatteringLutSpec() { return {32, 32, TextureFormat::R16G16B16A16_SFLOAT}; }
 	AtmosphereLutSpec Renderer::GetSkyViewLutSpec() { return {192, 108, TextureFormat::R16G16B16A16_SFLOAT}; }
@@ -1173,6 +1210,152 @@ namespace BetterThanNothing
 		destroyIfValid(m_groundIrradianceLUT);
 		destroyIfValid(m_prefilteredEnvLUT);
 		destroyIfValid(m_brdfLUT);
+	}
+
+	void Renderer::CreateCloudTextures()
+	{
+		// Samplers: trilinear + Repeat wrap for both the 2D coverage map and
+		// the 3D Perlin-Worley noise volume (issue #51).
+		m_cloudCoverageSampler = m_renderingDevice->GetOrCreateTextureSampler(MakeCloudCoverageSamplerDesc());
+		m_cloudNoise3DSampler = m_renderingDevice->GetOrCreateTextureSampler(MakeCloudNoise3DSamplerDesc());
+
+		// 2D coverage / weather map (256×256 RGBA8, tileable FBM).
+		// R = coverage, G = cloud-type bias, B = erosion bias.
+		{
+			const auto data = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize);
+			TextureFromDataDescription desc{};
+			desc.data = data.data();
+			desc.dataSize = data.size();
+			desc.width = CloudNoiseGenerator::kCoverageSize;
+			desc.height = CloudNoiseGenerator::kCoverageSize;
+			desc.depth = 1;
+			desc.channels = 4;
+			desc.format = TextureFormat::R8G8B8A8_UNORM;
+			desc.generateMipmaps = false; // sampled with textureLod(..., 0.0)
+			m_cloudCoverageTex = m_renderingDevice->CreateTextureFromData(desc);
+		}
+
+		// 3D Perlin-Worley noise volume (32³ RGBA8, tileable).
+		// R = Perlin FBM, G = Worley low, B = Worley high, A = Worley billow.
+		{
+			const auto data = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize);
+			TextureFromDataDescription desc{};
+			desc.data = data.data();
+			desc.dataSize = data.size();
+			desc.width = CloudNoiseGenerator::kNoise3DSize;
+			desc.height = CloudNoiseGenerator::kNoise3DSize;
+			desc.depth = CloudNoiseGenerator::kNoise3DSize;
+			desc.channels = 4;
+			desc.format = TextureFormat::R8G8B8A8_UNORM;
+			desc.generateMipmaps = false; // 3D textures skip blit-based mipmaps
+			m_cloudNoise3DTex = m_renderingDevice->CreateTextureFromData(desc);
+		}
+	}
+
+	void Renderer::DestroyCloudTextures()
+	{
+		auto destroyIfValid = [&](Handle& handle) {
+			if (handle.IsValid())
+			{
+				m_renderingDevice->DestroyTexture(handle);
+				handle = {};
+			}
+		};
+		destroyIfValid(m_cloudCoverageTex);
+		destroyIfValid(m_cloudNoise3DTex);
+	}
+
+	// Weather preset targets (issue #51, item 4). Each preset jointly drives
+	// atmosphere (Mie anisotropy, density) and clouds (coverage, layer altitude,
+	// ambient, coverage contrast). Values are lerped toward these targets each
+	// frame when a preset is active.
+	namespace
+	{
+		struct WeatherPresetTargets
+		{
+			float atmosphereMieAnisotropy;
+			float atmosphereDensityScale;
+			float atmosphereMultiScatteringFactor;
+			float cloudCoverage;
+			float cloudDensity;
+			float cloudLayerBottomM;
+			float cloudLayerTopM;
+			float cloudAmbientIntensity;
+			float cloudAmbientOcclusion;
+			float cloudCoverageContrast;
+			float cloudDetailStrength;
+			float cloudShadowStrength;
+			float skyLuminanceNits;
+			float irradianceIntensity;
+		};
+
+		constexpr WeatherPresetTargets kWeatherPresets[] = {
+			// Custom (unused — manual control)
+			{0.80f, 1.00f, 1.00f, 0.52f, 1.00f, 1350.0f, 3450.0f, 1.00f, 0.80f, 1.00f, 0.28f, 0.65f, 4000.0f, 1.00f},
+			// Clear: crisp blue sky, few small clouds, high sun
+			{0.80f, 0.85f, 1.00f, 0.15f, 0.80f, 1800.0f, 3200.0f, 1.10f, 0.60f, 0.80f, 0.22f, 0.40f, 4500.0f, 1.10f},
+			// Partly Cloudy: classic cumulus fields
+			{0.80f, 1.00f, 1.00f, 0.52f, 1.00f, 1350.0f, 3450.0f, 1.00f, 0.80f, 1.00f, 0.28f, 0.65f, 4000.0f, 1.00f},
+			// Overcast: thick uniform grey cover, low layer
+			{0.60f, 1.40f, 1.20f, 0.92f, 1.60f, 800.0f, 2400.0f, 0.70f, 1.20f, 0.60f, 0.35f, 0.85f, 2500.0f, 0.80f},
+			// Rain: dark low clouds, high density, strong shadows
+			{0.50f, 1.80f, 1.40f, 0.95f, 2.00f, 500.0f, 2000.0f, 0.50f, 1.50f, 0.40f, 0.40f, 0.95f, 1800.0f, 0.60f},
+			// Fog: very high atmospheric density, no clouds visible, muted light
+			{0.30f, 3.00f, 1.50f, 0.00f, 1.00f, 1350.0f, 3450.0f, 0.80f, 0.50f, 1.00f, 0.28f, 0.00f, 3000.0f, 0.70f},
+		};
+	}
+
+	void Renderer::ApplyWeatherPreset(const float deltaTime)
+	{
+		auto& settings = RenderSettings::Get();
+
+		const auto preset = settings.weatherPreset;
+		if (preset == EWeatherPreset::Custom)
+		{
+			m_weatherTransitionActive = false;
+			return;
+		}
+
+		const int	 idx = static_cast<int>(preset);
+		if (idx < 0 || idx >= static_cast<int>(std::size(kWeatherPresets)))
+			return;
+
+		const auto& target = kWeatherPresets[idx];
+
+		// Exponential smoothing toward the target: frame-rate independent.
+		// blend = 1 - exp(-speed * dt) gives ~63% convergence after 1/speed seconds.
+		const float speed = std::max(settings.weatherTransitionSpeed, 0.01f);
+		const float blend = 1.0f - std::exp(-speed * deltaTime);
+
+		auto lerpTo = [blend](float& current, const float targetValue) {
+			current += (targetValue - current) * blend;
+		};
+
+		lerpTo(settings.atmosphereMieAnisotropy, target.atmosphereMieAnisotropy);
+		lerpTo(settings.atmosphereDensityScale, target.atmosphereDensityScale);
+		lerpTo(settings.atmosphereMultiScatteringFactor, target.atmosphereMultiScatteringFactor);
+		lerpTo(settings.cloudCoverage, target.cloudCoverage);
+		lerpTo(settings.cloudDensity, target.cloudDensity);
+		lerpTo(settings.cloudLayerBottomM, target.cloudLayerBottomM);
+		lerpTo(settings.cloudLayerTopM, target.cloudLayerTopM);
+		lerpTo(settings.cloudAmbientIntensity, target.cloudAmbientIntensity);
+		lerpTo(settings.cloudAmbientOcclusion, target.cloudAmbientOcclusion);
+		lerpTo(settings.cloudCoverageContrast, target.cloudCoverageContrast);
+		lerpTo(settings.cloudDetailStrength, target.cloudDetailStrength);
+		lerpTo(settings.cloudShadowStrength, target.cloudShadowStrength);
+		lerpTo(settings.skyLuminanceNits, target.skyLuminanceNits);
+		lerpTo(settings.irradianceIntensity, target.irradianceIntensity);
+
+		// Check if the transition has converged (all values within epsilon).
+		constexpr float kEpsilon = 0.001f;
+		const bool converged =
+			std::abs(settings.atmosphereMieAnisotropy - target.atmosphereMieAnisotropy) < kEpsilon &&
+			std::abs(settings.atmosphereDensityScale - target.atmosphereDensityScale) < kEpsilon &&
+			std::abs(settings.cloudCoverage - target.cloudCoverage) < kEpsilon &&
+			std::abs(settings.cloudDensity - target.cloudDensity) < kEpsilon &&
+			std::abs(settings.cloudLayerBottomM - target.cloudLayerBottomM) < 0.5f &&
+			std::abs(settings.cloudLayerTopM - target.cloudLayerTopM) < 0.5f;
+		m_weatherTransitionActive = !converged;
 	}
 
 	void Renderer::AddPass(std::unique_ptr<IRenderPass> pass)
@@ -1348,6 +1531,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_multiScatteringLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 		}
 
 		if (m_waterReflectionDeferredDescriptorSets.size() != frameCount)
@@ -1378,6 +1563,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_multiScatteringLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, reflectionTargets.gbufferEmissive, m_computeNearestSampler);
@@ -1388,6 +1575,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 2, m_transmittanceLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(skySet, 3, reflectionTargets.color);
 			m_renderingDevice->UpdateDescriptorStorageImage(skySet, 4, reflectionTargets.gbufferMotion);
+			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 5, m_cloudCoverageTex, m_cloudCoverageSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 6, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 		}
 
 		if (m_waterRefractionDeferredDescriptorSets.size() != frameCount)
@@ -1414,6 +1603,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_multiScatteringLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, refractionTargets.gbufferEmissive, m_computeNearestSampler);
@@ -1649,6 +1840,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_transmittanceLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 3, m_hdrColor);
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 4, m_gbufferMotion);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 5, m_cloudCoverageTex, m_cloudCoverageSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 6, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 		}
 
 		if (m_waterDescriptorSets.size() != frameCount)
@@ -2016,6 +2209,17 @@ namespace BetterThanNothing
 	void Renderer::BuildDrawStreams(Scene* scene, const uint32_t frameIndex, const bool tlasValid)
 	{
 		const float	  aspectRatio = m_renderingDevice->GetAspectRatio();
+
+		// Compute deltaTime early so weather preset transitions can be applied
+		// before any settings are read (issue #51).
+		const float elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
+		const float deltaTime = (m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds)
+									? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f)
+									: (1.0f / 60.0f);
+		m_lastFrameElapsedSeconds = elapsedTime;
+
+		ApplyWeatherPreset(deltaTime);
+
 		// The camera is a scene entity; CameraSystem caches its view state every frame.
 		const SceneObject	   cameraObject = scene->GetCamera();
 		const CameraComponent* camera = &cameraObject.GetComponent<CameraComponent>();
@@ -2089,12 +2293,6 @@ namespace BetterThanNothing
 		globalUniform->screenHeight = swapH;
 		globalUniform->debugView = static_cast<uint32_t>(settings.debugView);
 		globalUniform->toneMapMode = static_cast<uint32_t>(settings.toneMapMode);
-
-		const float elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
-		const float deltaTime = (m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds)
-									? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f)
-									: (1.0f / 60.0f);
-		m_lastFrameElapsedSeconds = elapsedTime;
 
 		const WaterSystemComponent* waterSystem = nullptr;
 		const auto waterSystemView = scene->GetView<WaterSystemComponent>();
@@ -2171,6 +2369,14 @@ namespace BetterThanNothing
 		globalUniform->cloudDensity = settings.cloudDensity;
 		globalUniform->cloudSpeed = settings.cloudSpeed;
 		globalUniform->cloudShadowStrength = settings.cloudShadowStrength;
+		globalUniform->cloudLayerBottomM = settings.cloudLayerBottomM;
+		globalUniform->cloudLayerTopM = settings.cloudLayerTopM;
+		globalUniform->cloudCoverageMapScale = settings.cloudCoverageMapScale;
+		globalUniform->cloudCoverageContrast = settings.cloudCoverageContrast;
+		globalUniform->cloudNoiseScale = settings.cloudNoiseScale;
+		globalUniform->cloudAmbientIntensity = settings.cloudAmbientIntensity;
+		globalUniform->cloudAmbientOcclusion = settings.cloudAmbientOcclusion;
+		globalUniform->cloudDetailStrength = settings.cloudDetailStrength;
 
 		// Main view never clips geometry. Offscreen water views use independent
 		// clip UBOs because all passes are recorded before the frame is submitted.

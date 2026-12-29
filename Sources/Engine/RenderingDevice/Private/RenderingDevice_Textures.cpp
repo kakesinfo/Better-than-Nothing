@@ -112,7 +112,7 @@ namespace BetterThanNothing
 
 		VkImageCreateInfo imageInfo{};
 		imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-		imageInfo.imageType = VK_IMAGE_TYPE_2D;
+		imageInfo.imageType = (desc.depth > 1) ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
 		imageInfo.extent = {desc.width, desc.height, desc.depth};
 		imageInfo.mipLevels = desc.mipLevels;
 		imageInfo.arrayLayers = 1;
@@ -133,6 +133,7 @@ namespace BetterThanNothing
 
 		texture->width = desc.width;
 		texture->height = desc.height;
+		texture->depth = desc.depth;
 		texture->mipLevels = desc.mipLevels;
 		texture->format = desc.format;
 		texture->samples = desc.samples;
@@ -149,7 +150,7 @@ namespace BetterThanNothing
 		VkImageViewCreateInfo createInfo{};
 		createInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
 		createInfo.image = texture->value;
-		createInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+		createInfo.viewType = (texture->depth > 1) ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
 		createInfo.format = texture->format;
 
 		createInfo.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
@@ -183,7 +184,7 @@ namespace BetterThanNothing
 		RenderingApi::CommandBuffer* commandBuffer = m_self->uploadCommandBuffer.get();
 
 		commandBuffer->TransitionImageLayout2(texture->value, texture->aspectMask, texture->mipLevels, desc.oldLayout, desc.newLayout);
-		commandBuffer->CopyBufferToImage(m_self->stagingBuffer->GetBuffer(), texture->value, texture->width, texture->height, offset);
+		commandBuffer->CopyBufferToImage(m_self->stagingBuffer->GetBuffer(), texture->value, texture->width, texture->height, texture->depth, offset);
 
 		if (!generateMipmaps || texture->mipLevels <= 1)
 		{
@@ -261,7 +262,7 @@ namespace BetterThanNothing
 
 	Handle RenderingDevice::CreateTexture(const TextureCreateInfo& desc)
 	{
-		if (desc.width == 0 || desc.height == 0)
+		if (desc.width == 0 || desc.height == 0 || desc.depth == 0)
 			throw std::runtime_error("Invalid texture dimensions");
 
 		const VkFormat			   vkFormat = Internal_ToVkFormat(desc.format, m_self.get());
@@ -274,7 +275,7 @@ namespace BetterThanNothing
 			imageDesc.destination = handle;
 			imageDesc.width = desc.width;
 			imageDesc.height = desc.height;
-			imageDesc.depth = 1;
+			imageDesc.depth = desc.depth;
 			imageDesc.mipLevels = desc.mipLevels > 0 ? desc.mipLevels : 1;
 			imageDesc.format = vkFormat;
 			imageDesc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -336,16 +337,18 @@ namespace BetterThanNothing
 
 	Handle RenderingDevice::CreateTextureFromData(const TextureFromDataDescription& desc)
 	{
-		if (desc.data == nullptr || desc.dataSize == 0 || desc.width == 0 || desc.height == 0)
+		if (desc.data == nullptr || desc.dataSize == 0 || desc.width == 0 || desc.height == 0 || desc.depth == 0)
 			throw std::runtime_error("Invalid texture data description");
 
 		const VkFormat	   format = Internal_ToVkFormat(desc.format, m_self.get());
+		const bool		   is3D = desc.depth > 1;
 
 		// Check if this is a block-compressed format (BC7, etc.)
-		// Compressed formats cannot use blit-based mipmap generation
+		// Compressed formats cannot use blit-based mipmap generation.
+		// 3D textures also skip blit-based mipmaps (2D-only code path).
 		const bool isCompressedFormat = (format == VK_FORMAT_BC7_UNORM_BLOCK || format == VK_FORMAT_BC7_SRGB_BLOCK);
 
-		const bool		   canGenerateMipmaps = desc.generateMipmaps && !isCompressedFormat &&
+		const bool		   canGenerateMipmaps = desc.generateMipmaps && !is3D && !isCompressedFormat &&
 											   m_self->device->IsSupportedFormatFeature(format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
 		const std::uint8_t mipLevels = canGenerateMipmaps ? Internal_CalculateMipLevels(desc.width, desc.height) : 1;
 
@@ -357,7 +360,7 @@ namespace BetterThanNothing
 			imageDesc.destination = handle;
 			imageDesc.width = desc.width;
 			imageDesc.height = desc.height;
-			imageDesc.depth = 1;
+			imageDesc.depth = desc.depth;
 			imageDesc.mipLevels = mipLevels;
 			imageDesc.format = format;
 			imageDesc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;

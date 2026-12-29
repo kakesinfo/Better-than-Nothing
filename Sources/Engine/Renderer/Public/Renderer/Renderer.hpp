@@ -66,6 +66,8 @@ namespace BetterThanNothing
 		[[nodiscard]] static uint32_t			ComputeRTShadowTileCount(uint32_t width, uint32_t height);
 		[[nodiscard]] static SamplerDescription MakePointBorderWhiteSamplerDesc();
 		[[nodiscard]] static SamplerDescription MakeSkyViewSamplerDesc();
+		[[nodiscard]] static SamplerDescription MakeCloudCoverageSamplerDesc();
+		[[nodiscard]] static SamplerDescription MakeCloudNoise3DSamplerDesc();
 
 		[[nodiscard]] static AtmosphereLutSpec GetTransmittanceLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetMultiScatteringLutSpec();
@@ -98,6 +100,9 @@ namespace BetterThanNothing
 		void DestroyRenderTargets();
 		void CreateAtmosphereLuts();
 		void DestroyAtmosphereLuts();
+		void CreateCloudTextures();
+		void DestroyCloudTextures();
+		void ApplyWeatherPreset(float deltaTime);
 
 		void	 BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
 		bool	 BuildAccelerationStructures(Scene* scene, uint32_t frameIndex);
@@ -144,6 +149,8 @@ namespace BetterThanNothing
 		Handle	 m_groundIrradianceLUT{};
 		Handle	 m_prefilteredEnvLUT{};
 		Handle	 m_brdfLUT{};
+		Handle	 m_cloudCoverageTex{};
+		Handle	 m_cloudNoise3DTex{};
 		uint32_t m_temporalReadIndex = 0;
 		uint64_t m_lastSwapChainGeneration = 0;
 		Matrix4	 m_prevUnjitteredViewProj = Matrix4::Identity;
@@ -227,6 +234,8 @@ namespace BetterThanNothing
 		Handle								m_waterFoamSampler{};
 		Handle								m_pointBorderWhiteSampler{};
 		Handle								m_skyViewSampler{};
+		Handle								m_cloudCoverageSampler{};
+		Handle								m_cloudNoise3DSampler{};
 
 		bool								  m_rtSupported = false;
 		std::unordered_map<ResourceId, Handle> m_blasCache;
@@ -237,5 +246,11 @@ namespace BetterThanNothing
 
 		std::chrono::steady_clock::time_point m_startTime = std::chrono::steady_clock::now();
 		float								  m_lastFrameElapsedSeconds = 0.0f;
+
+		// Weather preset transition state (issue #51): when a preset is selected,
+		// the renderer lerps atmosphere + cloud parameters toward the preset
+		// targets each frame. m_weatherTransitionActive tracks whether a
+		// transition is in progress.
+		bool m_weatherTransitionActive = false;
 	};
 }
