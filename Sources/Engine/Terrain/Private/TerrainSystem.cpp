@@ -179,6 +179,11 @@ namespace BetterThanNothing
 
 		const ResourceId terrainMatId = rm->CreateTerrainMaterial(matInfo);
 
+		// Group chunks under parent folders to keep the scene hierarchy clean
+		SceneObject terrainGroup = scene->CreateObject("Terrain");
+		SceneObject grassGroup = scene->CreateObject("Grass");
+		SceneObject waterGroup = scene->CreateObject("Water");
+
 		for (int32_t cz = m_config.chunkMinZ; cz <= m_config.chunkMaxZ; ++cz)
 		{
 			for (int32_t cx = m_config.chunkMinX; cx <= m_config.chunkMaxX; ++cx)
@@ -187,6 +192,7 @@ namespace BetterThanNothing
 				if (!terrainMesh.vertices.empty() && !terrainMesh.indices.empty())
 				{
 					SceneObject		obj = scene->CreateObject("TerrainChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+					scene->SetParent(obj.GetEntity(), terrainGroup.GetEntity());
 					MeshComponent&	mc = obj.AddComponent<MeshComponent>();
 					mc.meshId = rm->CreateMesh(terrainMesh);
 					mc.materialId = terrainMatId;
@@ -196,6 +202,7 @@ namespace BetterThanNothing
 				if (!grassMesh.vertices.empty() && !grassMesh.indices.empty())
 				{
 					SceneObject	   grassObj = scene->CreateObject("GrassChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+					scene->SetParent(grassObj.GetEntity(), grassGroup.GetEntity());
 					MeshComponent& mc = grassObj.AddComponent<MeshComponent>();
 					mc.meshId = rm->CreateMesh(grassMesh);
 					grassObj.AddComponent<GrassChunkComponent>();
@@ -205,6 +212,7 @@ namespace BetterThanNothing
 				if (!waterMesh.vertices.empty() && !waterMesh.indices.empty())
 				{
 					SceneObject	   waterObj = scene->CreateObject("WaterChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+					scene->SetParent(waterObj.GetEntity(), waterGroup.GetEntity());
 					MeshComponent& mc = waterObj.AddComponent<MeshComponent>();
 					mc.meshId = rm->CreateMesh(waterMesh);
 					waterObj.AddComponent<WaterChunkComponent>();
