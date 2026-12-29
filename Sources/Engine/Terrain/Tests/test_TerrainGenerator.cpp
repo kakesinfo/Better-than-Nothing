@@ -79,6 +79,26 @@ TEST(TerrainGeneratorTest, WaterDepthIsZeroOutsideGeneratedChunks)
 	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(-1000.0f, 1000.0f), 0.0f);
 }
 
+TEST(TerrainGeneratorTest, WaterFlowVelocityBlendsOpposingGradientsThroughZero)
+{
+	const Vector2 fallback = Vector2(0.85f, 0.52f).Normalized();
+	const Vector2 flat = ComputeWaterFlowVelocity(Vector2::Zero);
+	EXPECT_NEAR(flat.GetX(), fallback.GetX() * 0.15f, 1e-6f);
+	EXPECT_NEAR(flat.GetY(), fallback.GetY() * 0.15f, 1e-6f);
+
+	const Vector2 steep = ComputeWaterFlowVelocity(Vector2(2.0f, 0.0f));
+	EXPECT_NEAR(steep.GetX(), -1.0f, 1e-6f);
+	EXPECT_NEAR(steep.GetY(), 0.0f, 1e-6f);
+
+	// At the blend midpoint, downhill exactly opposes the fallback direction.
+	const Vector2 midpoint = ComputeWaterFlowVelocity(fallback * 0.0055f);
+	EXPECT_NEAR(midpoint.GetX(), 0.0f, 1e-6f);
+	EXPECT_NEAR(midpoint.GetY(), 0.0f, 1e-6f);
+	const Vector2 before = ComputeWaterFlowVelocity(fallback * 0.0054f);
+	const Vector2 after = ComputeWaterFlowVelocity(fallback * 0.0056f);
+	EXPECT_LT(Vector2::Distance(before, after), 0.011f);
+}
+
 TEST(TerrainGeneratorTest, GrassChunkExcludesSponzaAndUnderwater)
 {
 	const TerrainGenerator gen;

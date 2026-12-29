@@ -206,6 +206,17 @@ namespace BetterThanNothing
 		return mesh;
 	}
 
+	Vector2 ComputeWaterFlowVelocity(const Vector2& gradient) noexcept
+	{
+		const float gradLen = gradient.Magnitude();
+		const float flowSpeed = std::clamp(gradLen * 2.0f, 0.15f, 1.0f);
+		const Vector2 fallback = Vector2(0.85f, 0.52f).Normalized();
+		const float blend = std::clamp((gradLen - 0.001f) / 0.009f, 0.0f, 1.0f);
+		const float downhillWeight = blend * blend * (3.0f - 2.0f * blend);
+		const Vector2 downhill = -gradient.Normalized();
+		return Vector2::Lerp(fallback * flowSpeed, downhill * flowSpeed, downhillWeight);
+	}
+
 	MeshData TerrainGenerator::GenerateWaterChunkMesh(const int32_t chunkX, const int32_t chunkZ) const
 	{
 		MeshData	   mesh{};
@@ -245,16 +256,15 @@ namespace BetterThanNothing
 					const float		hU = SampleHeight(wx, wz + eps);
 					const Vector2	gradient((hR - hL) / (2.0f * eps), (hU - hD) / (2.0f * eps));
 
-					const float		gradLen = gradient.Magnitude();
-					// Flat lake beds keep a gentle drift along the primary Gerstner wave direction.
-					const Vector2	flowDir = gradLen > 1e-5f ? -gradient.Normalized() : Vector2(0.85f, 0.52f).Normalized();
-					const float		flowSpeed = std::clamp(gradLen * 2.0f, 0.15f, 1.0f);
+					// Flat beds retain the gentle fallback drift; stronger slopes retain
+					// downhill flow. The velocity blend cannot flip 180 degrees at zero.
+					const Vector2 flowVelocity = ComputeWaterFlowVelocity(gradient);
 
 					VertexData v{};
 					v.position = Vector3(wx, waterY, wz);
 					v.normal = Vector3(0.0f, 1.0f, 0.0f);
 					v.uv = Vector2(wx * 0.1f, wz * 0.1f);
-					v.color = Vector3(std::max(0.0f, waterY - terrainH), flowDir.GetX() * flowSpeed, flowDir.GetY() * flowSpeed);
+					v.color = Vector3(std::max(0.0f, waterY - terrainH), flowVelocity.GetX(), flowVelocity.GetY());
 					mesh.vertices.push_back(v);
 				};
 

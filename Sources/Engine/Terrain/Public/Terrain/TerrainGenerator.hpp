@@ -19,6 +19,7 @@
 #pragma once
 
 #include <Data/Graphics/MeshData.hpp>
+#include <Math/Vector2.hpp>
 #include <Math/Vector3.hpp>
 #include <Terrain/TerrainConfig.hpp>
 #include <array>
@@ -50,4 +51,8 @@ namespace BetterThanNothing
 	private:
 		TerrainConfig m_config;
 	};
+
+	// Baked water velocity (mesh color.yz). Blending velocities rather than
+	// normalized directions keeps opposing gradients continuous through zero.
+	[[nodiscard]] Vector2 ComputeWaterFlowVelocity(const Vector2& gradient) noexcept;
 }
