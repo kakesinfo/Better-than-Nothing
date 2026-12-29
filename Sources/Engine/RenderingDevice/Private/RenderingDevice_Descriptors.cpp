@@ -293,6 +293,9 @@ namespace BetterThanNothing
 		if (tlasHandle.IsValid() && m_self->accelerationStructures.Has(tlasHandle))
 			asHandle = m_self->accelerationStructures.Get(tlasHandle)->handle;
 
+		if (asHandle == VK_NULL_HANDLE && !m_self->device->IsNullDescriptorSupported())
+			return;
+
 		VkWriteDescriptorSetAccelerationStructureKHR asInfo{};
 		asInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
 		asInfo.accelerationStructureCount = 1;
