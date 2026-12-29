@@ -35,6 +35,16 @@ namespace BetterThanNothing
 			return;
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
+		const uint64_t	 maxFramesInFlight = renderingDevice->GetMaxFramesInFlight();
+		++m_frameCounter;
+
+		// Free retired descriptor sets that are old enough — the GPU has
+		// guaranteed finished with them after maxFramesInFlight+1 frames.
+		while (!m_retiredSets.empty() && m_frameCounter > m_retiredSets.front().retireFrame + maxFramesInFlight + 1)
+		{
+			ImGui_ImplVulkan_RemoveTexture(m_retiredSets.front().set);
+			m_retiredSets.pop_front();
+		}
 
 		// --- Issue #60 C2: register the offscreen viewport texture with ImGui ---
 		// Only re-register when the viewport target handle changes (resize),
@@ -44,10 +54,12 @@ namespace BetterThanNothing
 		{
 			if (ctx.editorViewportTarget != m_cachedViewportTarget)
 			{
-				// Release the previous descriptor set before registering the new one
+				// Retire the previous descriptor set — it cannot be freed
+				// immediately as in-flight command buffers may still reference
+				// it. It will be freed after enough frames have elapsed.
 				if (m_cachedDescriptorSet != VK_NULL_HANDLE)
 				{
-					ImGui_ImplVulkan_RemoveTexture(m_cachedDescriptorSet);
+					m_retiredSets.push_back({m_cachedDescriptorSet, m_frameCounter});
 					m_cachedDescriptorSet = VK_NULL_HANDLE;
 				}
 
@@ -78,7 +90,7 @@ namespace BetterThanNothing
 		{
 			if (m_cachedDescriptorSet != VK_NULL_HANDLE)
 			{
-				ImGui_ImplVulkan_RemoveTexture(m_cachedDescriptorSet);
+				m_retiredSets.push_back({m_cachedDescriptorSet, m_frameCounter});
 				m_cachedDescriptorSet = VK_NULL_HANDLE;
 			}
 			m_cachedViewportTarget = {};
