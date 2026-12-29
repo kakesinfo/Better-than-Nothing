@@ -105,6 +105,11 @@ namespace BetterThanNothing
 		// Use LoadOp::Clear to avoid sampling undefined swapchain content.
 		// Otherwise keep LoadOp::Load (release-style direct rendering path
 		// where the scene is already on the swapchain).
+		// NOTE: Always use the swapchain extent here — ctx.viewportWidth/Height
+		// reflect the editor viewport dimensions when active, but this pass
+		// renders to the swapchain which has its own extent.
+		const auto [swapWidth, swapHeight] = renderingDevice->GetSwapChainExtent();
+
 		ColorAttachmentDesc colorAttachment{};
 		colorAttachment.useSwapChainImage = true;
 		colorAttachment.swapChainImageIndex = ctx.swapChainImageIndex;
@@ -114,8 +119,8 @@ namespace BetterThanNothing
 
 		RenderPassDescriptor passDesc{};
 		passDesc.colorAttachments = {colorAttachment};
-		passDesc.width = ctx.viewportWidth;
-		passDesc.height = ctx.viewportHeight;
+		passDesc.width = swapWidth;
+		passDesc.height = swapHeight;
 
 		renderingDevice->BeginRenderPass(passDesc);
 		ctx.editor->RenderDrawData();

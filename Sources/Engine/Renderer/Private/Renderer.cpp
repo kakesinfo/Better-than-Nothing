@@ -1463,6 +1463,15 @@ namespace BetterThanNothing
 			m_waterUnderwaterColor.IsValid() && m_waterUnderwaterDepth.IsValid() && m_waterFoamCurrent.IsValid() && m_waterFoamHistory.IsValid())
 			return;
 
+		// When render dimensions change (editor viewport resize), in-flight
+		// command buffers may still reference the old targets and their
+		// descriptor sets. Wait for the GPU to finish before destroying them
+		// to avoid use-after-free validation errors. This stalls the pipeline
+		// for one frame during resize, which is acceptable for a user-initiated
+		// action.
+		if (dimensionsChanged && m_depthTarget.IsValid())
+			m_renderingDevice->WaitIdle();
+
 		DestroyRenderTargets();
 
 		if (width == 0 || height == 0)
