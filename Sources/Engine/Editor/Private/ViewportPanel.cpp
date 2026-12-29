@@ -56,43 +56,12 @@ namespace BetterThanNothing
 			const auto [texWidth, texHeight] = m_editor->GetViewportTextureSize();
 			if (texWidth > 0 && texHeight > 0)
 			{
-				// Draw the offscreen scene render, scaled to fit the content region
-				// while preserving aspect ratio.
-				const float texAspect = static_cast<float>(texWidth) / static_cast<float>(texHeight);
-				const float contentAspect = contentSize.x / contentSize.y;
-
-				ImVec2 drawSize = contentSize;
-				ImVec2 uv0 = ImVec2(0.0f, 0.0f);
-				ImVec2 uv1 = ImVec2(1.0f, 1.0f);
-
-				if (texAspect > contentAspect)
-				{
-					// Texture is wider — fit to width, crop top/bottom
-					drawSize.y = contentSize.x / texAspect;
-					const float crop = (1.0f - drawSize.y / contentSize.y) * 0.5f;
-					uv0.y = crop;
-					uv1.y = 1.0f - crop;
-					drawSize.y = contentSize.y;
-				}
-				else if (texAspect < contentAspect)
-				{
-					// Texture is taller — fit to height, crop left/right
-					drawSize.x = contentSize.y * texAspect;
-					const float crop = (1.0f - drawSize.x / contentSize.x) * 0.5f;
-					uv0.x = crop;
-					uv1.x = 1.0f - crop;
-					drawSize.x = contentSize.x;
-				}
-
-				// Center the image in the content region
-				const ImVec2 cursorPos = ImGui::GetCursorScreenPos();
-				const ImVec2 offset = ImVec2(
-					(contentSize.x - drawSize.x) * 0.5f,
-					(contentSize.y - drawSize.y) * 0.5f
-				);
-				ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + offset.x, cursorPos.y + offset.y));
-
-				ImGui::Image(m_editor->GetViewportTextureId(), drawSize, uv0, uv1);
+				// The offscreen target is sized from this panel's content region
+				// (reported last frame), so the texture aspect ratio matches the
+				// content region by construction. Draw at full content size —
+				// any 1-frame mismatch during resize is a brief stretch, which
+				// is preferable to complex crop/letterbox logic.
+				ImGui::Image(m_editor->GetViewportTextureId(), contentSize);
 			}
 		}
 		else

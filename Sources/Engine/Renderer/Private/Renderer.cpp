@@ -2136,15 +2136,14 @@ namespace BetterThanNothing
 		if (!scene || !scene->HasCamera())
 			return;
 
-		const auto imageIndexOpt = m_renderingDevice->BeginFrame();
-		if (!imageIndexOpt)
-			return;
-
-		// --- Determine active render dimensions (issue #60 C3) ---
+		// --- Determine active render dimensions BEFORE BeginFrame (issue #60 C3) ---
 		// When the editor viewport is active, ALL render targets and the camera
 		// projection use the viewport's dimensions (not the swapchain extent) so
 		// the aspect ratio stays correct regardless of the docked viewport shape.
 		// Release builds always use the swapchain extent (zero overhead).
+		// IMPORTANT: dimension validation must happen BEFORE BeginFrame() —
+		// returning after BeginFrame() without EndFrame() would leave the
+		// frame fence unsignaled and deadlock the next frame.
 		uint32_t renderWidth = 0, renderHeight = 0;
 		m_editorViewportActive = false;
 
@@ -2172,6 +2171,10 @@ namespace BetterThanNothing
 		}
 
 		if (renderWidth == 0 || renderHeight == 0)
+			return; // Safe: BeginFrame() not yet called, no fence to leak
+
+		const auto imageIndexOpt = m_renderingDevice->BeginFrame();
+		if (!imageIndexOpt)
 			return;
 
 		EnsureRenderTargets(renderWidth, renderHeight);

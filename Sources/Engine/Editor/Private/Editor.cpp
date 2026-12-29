@@ -196,14 +196,15 @@ namespace BetterThanNothing
 
 		// Build the default layout on first run only (issue #60 B2).
 		// User layouts persist via imgui.ini — only apply the built-in default
-		// when no saved layout exists yet.
+		// when the dockspace node has no split configuration (fresh start with
+		// no saved layout). Do NOT call DockBuilderRemoveNode here: it would
+		// destroy a layout loaded from imgui.ini.
 		if (!m_defaultLayoutBuilt)
 		{
-			ImGui::DockBuilderRemoveNode(dockspaceId); // clear any implicit node
-			if (!ImGui::DockBuilderGetNode(dockspaceId))
+			const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceId);
+			if (node == nullptr || node->ChildNodes[0] == nullptr)
 				BuildDefaultDockLayout(dockspaceId);
-			else
-				m_defaultLayoutBuilt = true;
+			m_defaultLayoutBuilt = true;
 		}
 
 		// Reset per-frame viewport hover state; ViewportPanel re-reports it.

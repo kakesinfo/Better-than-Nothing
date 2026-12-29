@@ -178,6 +178,14 @@ namespace BetterThanNothing
 			return;
 		}
 
+		// Issue #60: when the editor viewport is active, the swapchain is
+		// cleared by EditorPass after this pass runs, so rendering here would
+		// be discarded. Skip the prototype overlay in editor mode — it writes
+		// directly to the swapchain and has not been ported to the offscreen
+		// viewport target yet.
+		if (ctx.editorViewportActive)
+			return;
+
 		if (!ctx.renderingDevice || !ctx.resourceManager || ctx.viewportWidth == 0 || ctx.viewportHeight == 0 ||
 			ctx.frameIndex >= ctx.renderingDevice->GetMaxFramesInFlight())
 			return;

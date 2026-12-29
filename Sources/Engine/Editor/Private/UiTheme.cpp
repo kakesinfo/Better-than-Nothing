@@ -31,7 +31,7 @@ namespace BetterThanNothing::UiTheme
 {
 	namespace
 	{
-		constexpr ImVec4 HexToImVec4(const char* hex, const float alpha = 1.0f)
+		inline ImVec4 HexToImVec4(const char* hex, const float alpha = 1.0f)
 		{
 			unsigned int r = 0, g = 0, b = 0;
 			std::sscanf(hex, "%02x%02x%02x", &r, &g, &b);
@@ -363,9 +363,10 @@ namespace BetterThanNothing::UiTheme
 		const float width = height * 1.7f;
 		const float radius = height * 0.5f;
 
-		// PushID ensures each toggle has a unique ID even when multiple
-		// toggles share the same label or are rendered in the same window.
-		ImGui::PushID(label ? label : "##toggle");
+		// PushID ensures each toggle has a unique ID. We use the value
+		// pointer as the ID seed — it's unique per bound variable even
+		// when multiple toggles share the same label.
+		ImGui::PushID(value);
 		ImGui::BeginGroup();
 
 		const ImVec2 cursorPos = ImGui::GetCursorScreenPos();
@@ -644,6 +645,10 @@ namespace BetterThanNothing::UiTheme
 		const Palette& p = g_palette;
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 
+		// Split draw channels so the background renders behind the content
+		drawList->ChannelsSplit(2);
+		drawList->ChannelsSetCurrent(1); // Content channel (foreground)
+
 		ImGui::BeginGroup();
 
 		const ImVec2 groupPos = ImGui::GetCursorScreenPos();
@@ -676,20 +681,15 @@ namespace BetterThanNothing::UiTheme
 
 		ImGui::EndGroup();
 
-		// Draw the red-tinted background behind the group
+		// Draw the red-tinted background on the background channel (behind content)
+		drawList->ChannelsSetCurrent(0);
 		const ImVec2 groupSize = ImGui::GetItemRectSize();
-		const ImVec2 groupMax = ImVec2(groupPos.x + groupSize.x + 16.0f, groupPos.y + groupSize.y + 12.0f);
-		drawList->AddRectFilled(
-			ImVec2(groupPos.x - 8.0f, groupPos.y - 6.0f),
-			groupMax,
-			ImVec4ToU32(p.DangerSoft)
-		);
-		drawList->AddRect(
-			ImVec2(groupPos.x - 8.0f, groupPos.y - 6.0f),
-			groupMax,
-			ImVec4ToU32(p.Danger),
-			0.0f, 0, 1.0f
-		);
+		const ImVec2 bgMin = ImVec2(groupPos.x - 8.0f, groupPos.y - 6.0f);
+		const ImVec2 bgMax = ImVec2(groupPos.x + groupSize.x + 8.0f, groupPos.y + groupSize.y + 6.0f);
+		drawList->AddRectFilled(bgMin, bgMax, ImVec4ToU32(p.DangerSoft));
+		drawList->AddRect(bgMin, bgMax, ImVec4ToU32(p.Danger), 0.0f, 0, 1.0f);
+
+		drawList->ChannelsMerge();
 	}
 
 	void DrawWindowTopAccent()

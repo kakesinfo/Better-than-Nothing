@@ -239,8 +239,11 @@ namespace BetterThanNothing
 
 		// Group all tree instances under a single parent folder in the
 		// hierarchy instead of polluting the scene root with one entry per tree.
-		const std::string groupName = std::filesystem::path(config.modelPath).parent_path().filename().string() + " (" + std::to_string(positions.size()) + ")";
-		SceneObject group = scene->CreateObject(groupName.empty() ? "Trees" : groupName);
+		const std::string folderName = std::filesystem::path(config.modelPath).parent_path().filename().string();
+		const std::string groupName = folderName.empty()
+			? "Trees (" + std::to_string(positions.size()) + ")"
+			: folderName + " (" + std::to_string(positions.size()) + ")";
+		SceneObject group = scene->CreateObject(groupName);
 
 		for (const Vector3& pos : positions)
 		{
