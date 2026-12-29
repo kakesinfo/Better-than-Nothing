@@ -2470,7 +2470,12 @@ namespace BetterThanNothing
 		}
 
 		const auto&	   settings = RenderSettings::Get();
-		const auto [swapW, swapH] = m_renderingDevice->GetSwapChainExtent();
+		// Issue #60 C3: use the active render dimensions (viewport when editor
+		// is active, swapchain otherwise) for TAA jitter and shader uniforms.
+		// Using the swapchain extent here while rendering to viewport-sized
+		// targets would misplace screen-space effects (clouds, sky, water).
+		const uint32_t swapW = m_renderWidth;
+		const uint32_t swapH = m_renderHeight;
 
 		const Matrix4& viewMatrix = camera->viewMatrix;
 		const Matrix4  projMatrix = camera->GetProjectionMatrix(aspectRatio);
@@ -2550,7 +2555,11 @@ namespace BetterThanNothing
 		flags |= GlobalRenderFlags::ShadowDenoiserEnabled;
 		if (settings.enableTAA)
 			flags |= GlobalRenderFlags::TAAEnabled;
-		if (m_frameIndex > 0u)
+		// HistoryValid must be cleared when render targets were recreated
+		// (viewport resize, swapchain change) or the sun moved — the TAA
+		// history buffers contain stale/undefined data in those cases, and
+		// reprojecting them causes ghosting and corruption.
+		if (m_frameIndex > 0u && !m_resetShadowHistory)
 			flags |= GlobalRenderFlags::HistoryValid;
 		if (settings.aoMode != EAOMode::Off)
 			flags |= GlobalRenderFlags::AOEnabled;
