@@ -275,9 +275,7 @@ vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3
     return EvaluatePBR(N, V, L, light.color * illuminanceLux, albedo, metallic, roughness, F0, energyCompensation);
 }
 
-vec3 WaterDownwellingTransmittance(vec3 worldPos) {
-    float localWaterLevel;
-    float coverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
+vec3 WaterDownwellingTransmittance(vec3 worldPos, float coverage, float localWaterLevel) {
     float depth = max(localWaterLevel - worldPos.y, 0.0);
     // One vertical downwelling path; dry fragments and local per-body levels
     // match the deferred path instead of using only the global water plane.
@@ -312,7 +310,9 @@ void main() {
     float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(globalUniforms.cameraPosition.y * 0.001, 0.0), 0.005);
     float camR = min(GROUND_RADIUS_KM + camAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
 
-    vec3 downwellingTransmittance = WaterDownwellingTransmittance(fragPosition);
+    float localWaterLevel;
+    float fragmentWaterCoverage = WaterCoverageAt(fragPosition.xz, fragPosition.y, globalUniforms.waterLevel, localWaterLevel);
+    vec3 downwellingTransmittance = WaterDownwellingTransmittance(fragPosition, fragmentWaterCoverage, localWaterLevel);
     vec3 LoNits = vec3(0.0);
     vec3 sunDir = normalize(-globalUniforms.lightDirection);
     float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
@@ -359,6 +359,21 @@ void main() {
 
     vec3 emissiveNits = material.emissiveFactor * globalUniforms.emissiveIntensity;
     vec3 indirectNits = (diffuseIndirect + specularIndirect) * downwellingTransmittance;
-    vec3 preExposedHdr = clamp((indirectNits + LoNits + emissiveNits) * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
+    vec3 hdrNits = indirectNits + LoNits + emissiveNits;
+    if (globalUniforms.waterUnderwaterFogDensity > 0.001
+        && waterClip.camera.x > 0.001
+        && fragmentWaterCoverage > 0.001) {
+        float viewLen = length(fragPosition - globalUniforms.cameraPosition);
+        float fogCoverage = clamp(waterClip.camera.x * fragmentWaterCoverage, 0.0, 1.0);
+        vec3 fogCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity * fogCoverage;
+        vec3 fogTrans = exp(-viewLen * fogCoeff);
+        vec3 zenithIrradianceLux = textureLod(irradianceLUT, DirectionToEquirectUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb * globalUniforms.irradianceIntensity;
+        vec3 sunIlluminanceLux = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
+        vec3 fogColor = WaterUnderwaterScatterColor(
+            zenithIrradianceLux, sunIlluminanceLux, sunDir.y,
+            max(localWaterLevel - globalUniforms.cameraPosition.y, 0.0));
+        hdrNits = hdrNits * fogTrans + fogColor * (1.0 - fogTrans);
+    }
+    vec3 preExposedHdr = clamp(hdrNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
     outColor = vec4(preExposedHdr, alpha);
 }

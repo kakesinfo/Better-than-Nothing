@@ -205,3 +205,16 @@ TEST(WaterShadersTest, TonemapUnderwaterVeilGatesSunAndDistance)
 	EXPECT_NE(source.find("sunHorizonFade"), std::string::npos);
 	EXPECT_NE(source.find("distFactor"), std::string::npos);
 }
+
+TEST(WaterShadersTest, ForwardMainShaderCompilesWithSharedUnderwaterFog)
+{
+	ResourceImporter importer;
+	const ImportedShader mainFrag = importer.ImportShader(AssetPath::Resolve("Shaders/main/main.frag"));
+	EXPECT_EQ(mainFrag.type, EShaderType::Fragment);
+	EXPECT_FALSE(mainFrag.spirv.empty());
+
+	std::ifstream input(AssetPath::Resolve("Shaders/main/main.frag"));
+	ASSERT_TRUE(input.good());
+	const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+	EXPECT_NE(source.find("WaterUnderwaterScatterColor("), std::string::npos);
+}
