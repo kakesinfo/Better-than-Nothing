@@ -301,6 +301,20 @@ vec4 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
     return vec4(0.0);
 }
 
+// Artistic screen-direction offsets must follow the camera, not world XZ.
+// These are view-space directions, not a claim of projective ray derivatives.
+vec2 WaterScreenDirectionXY(vec3 direction) {
+    return (globalUniforms.view * vec4(direction, 0.0)).xy;
+}
+
+vec2 WaterPlanarDirectionXY(vec3 N) {
+    // reflectedView = mainView * ReflectWorld; w=0 removes its translation.
+    vec3 reflectedN = vec3(N.x, -N.y, N.z);
+    vec2 viewXY = WaterScreenDirectionXY(reflectedN);
+    // MakeReflectionProjection flips clip X in the reflection target.
+    return vec2(-viewXY.x, viewXY.y);
+}
+
 // Projective planar reflection from the mirrored half-res target. Returns
 // vec4(color, blendMask); a zero mask preserves the environment/SSR fallback.
 vec4 SamplePlanarReflection(vec3 worldPos, vec3 N, float roughness) {
@@ -320,7 +334,7 @@ vec4 SamplePlanarReflection(vec3 worldPos, vec3 N, float roughness) {
 
     // Normal-driven distortion is strongest nearby and settles with distance,
     // avoiding a swimming mirror image at the horizon.
-    uv += N.xz * (0.028 / max(1.0, clipPos.w * 0.08));
+    uv += WaterPlanarDirectionXY(N) * (0.028 / max(1.0, clipPos.w * 0.08));
     uv = clamp(uv, vec2(0.001), vec2(0.999));
 
     vec2 texel = 1.0 / max(waterView.params.zw, vec2(1.0));
@@ -360,7 +374,7 @@ vec4 SampleRefractionTarget(vec3 worldPos, vec2 screenUV, vec3 N, float waterDep
     if (strength <= 0.001)
         return vec4(0.0);
 
-    vec2 offset = N.xz * (0.024 * min(waterDepth, 1.5)) / max(viewDist * 0.12, 1.0);
+    vec2 offset = WaterScreenDirectionXY(N) * (0.024 * min(waterDepth, 1.5)) / max(viewDist * 0.12, 1.0);
     vec2 uv = screenUV + offset;
     vec2 edge = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv);
     float edgeFade = edge.x * edge.y;
@@ -593,7 +607,7 @@ void main() {
 
     {
         // Above water: screen-space refraction (clamped to underwater pixels)
-        vec2 refractOffset = N.xz * (0.024 * min(waterDepth, 1.5)) / max(viewDist * 0.12, 1.0);
+        vec2 refractOffset = WaterScreenDirectionXY(N) * (0.024 * min(waterDepth, 1.5)) / max(viewDist * 0.12, 1.0);
         vec2 refractUV = clamp(screenUV + refractOffset, vec2(0.002), vec2(0.998));
         float refractDepth = textureLod(depthTex, refractUV, 0.0).r;
         if (refractDepth < gl_FragCoord.z) {
