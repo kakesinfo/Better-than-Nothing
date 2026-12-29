@@ -11,8 +11,9 @@
 //   Beer-Lambert absorption over the underwater path.
 // - Total internal reflection (past ~48.6 deg for IOR 1.333): the surface
 //   mirrors the submerged depths, heavily tinted toward the water murk.
-// Pixels looking down at the submerged scene are discarded: that geometry is
-// rendered by the deferred pass, which applies the underwater fog.
+// Pixels whose local surface faces away from the underwater camera are
+// discarded: that geometry is rendered by the deferred pass, which applies the
+// underwater fog. Local facing also admits wave troughs below eye level.
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -266,9 +267,10 @@ void main() {
     N = normalize(vec3(N.x + detailN.x, max(N.y, 0.35), N.z + detailN.z));
 
     // Compute all projected UV derivatives before any fragment-varying return.
-    // Shoreline, occlusion and looking-down pixels can therefore not invalidate
+    // Shoreline, occlusion and back-facing pixels can therefore not invalidate
     // dFdx/dFdy for neighboring pixels in the same 2x2 quad.
-    float cosI = clamp(dot(rayDir, N), 0.0, 1.0);
+    float facing = dot(rayDir, N);
+    float cosI = clamp(facing, 0.0, 1.0);
     float sinT2 = max(1.0 - cosI * cosI, 0.0) * WATER_IOR * WATER_IOR;
     vec3 refrDir = refract(rayDir, -N, WATER_IOR);
     bool validRefrDir = sinT2 < 1.0 && dot(refrDir, refrDir) > 1e-8;
@@ -290,11 +292,13 @@ void main() {
     bool hasReflUV = WorldToScreenUV(inWorldPos + reflDir * 10.0, reflUV);
     vec2 reflUVDx = dFdx(reflUV);
     vec2 reflUVDy = dFdy(reflUV);
+    float facingWidth = max(fwidth(facing), 1e-5);
+    float underside = smoothstep(0.0, facingWidth, facing);
 
     // Background fragments write neither color nor depth. In particular, an
     // early-out triangle must not occlude a valid water fragment behind it.
     // The fullscreen composite supplies the background where nothing was written.
-    if (dist <= 0.0001 || rayDir.y <= 0.001 || hitCoverage <= 0.001)
+    if (dist <= 0.0001 || hitCoverage <= 0.001)
         discard;
 
     // Depth is used only for occlusion, never as a terrain-height field.
@@ -305,7 +309,7 @@ void main() {
         float sceneDist = dot(scenePos - camPos, rayDir);
         occlusion = smoothstep(dist - 0.3, dist + 0.3, sceneDist);
     }
-    float belowAlpha = clamp(hitCoverage * occlusion, 0.0, 1.0);
+    float belowAlpha = clamp(hitCoverage * occlusion * underside, 0.0, 1.0);
     if (belowAlpha <= 0.001)
         discard;
 

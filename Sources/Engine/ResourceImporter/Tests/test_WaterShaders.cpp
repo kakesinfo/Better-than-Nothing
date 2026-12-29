@@ -102,6 +102,26 @@ TEST(WaterShadersTest, CausticsUseSnellEntryAndHoistInvariantWork)
 	EXPECT_EQ(orbital.find("WaterWavePhase(wave, xz, t, depth)"), std::string::npos);
 }
 
+TEST(WaterShadersTest, UnderwaterVisibilityUsesLocalFacingInsteadOfGlobalRayY)
+{
+	std::ifstream input(AssetPath::Resolve("Shaders/water/water_underwater.frag"));
+	ASSERT_TRUE(input.good());
+	const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+
+	EXPECT_NE(source.find("float facing = dot(rayDir, N);"), std::string::npos);
+	EXPECT_NE(source.find("float cosI = clamp(facing, 0.0, 1.0);"), std::string::npos);
+	EXPECT_NE(source.find("float facingWidth = max(fwidth(facing), 1e-5);"), std::string::npos);
+	EXPECT_NE(source.find("float underside = smoothstep(0.0, facingWidth, facing);"), std::string::npos);
+	EXPECT_NE(source.find("hitCoverage * occlusion * underside"), std::string::npos);
+	EXPECT_EQ(source.find("rayDir.y <= 0.001"), std::string::npos);
+
+	const std::size_t derivative = source.find("fwidth(facing)");
+	ASSERT_NE(derivative, std::string::npos);
+	const std::size_t visibilityDiscard = source.find("if (dist <= 0.0001", derivative);
+	ASSERT_NE(visibilityDiscard, std::string::npos);
+	EXPECT_LT(derivative, visibilityDiscard);
+}
+
 TEST(WaterShadersTest, PlanarReflectionPrecedesAndGatesSSR)
 {
 	std::ifstream input(AssetPath::Resolve("Shaders/water/water.frag"));
