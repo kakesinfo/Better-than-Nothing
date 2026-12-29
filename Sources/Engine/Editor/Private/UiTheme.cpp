@@ -230,12 +230,12 @@ namespace BetterThanNothing::UiTheme
 
 		// --- Style: generous spacing ---
 		style.WindowPadding = ImVec2(16.0f, 14.0f);
-		style.FramePadding = ImVec2(10.0f, 6.0f);
-		style.ItemSpacing = ImVec2(10.0f, 8.0f);
+		style.FramePadding = ImVec2(8.0f, 4.0f);
+		style.ItemSpacing = ImVec2(10.0f, 6.0f);
 		style.ItemInnerSpacing = ImVec2(8.0f, 6.0f);
 		style.IndentSpacing = 20.0f;
 		style.ScrollbarSize = 10.0f;
-		style.GrabMinSize = 10.0f;
+		style.GrabMinSize = 8.0f;
 
 		// --- Style: window appearance ---
 		style.WindowMenuButtonPosition = ImGuiDir_None;
@@ -359,8 +359,8 @@ namespace BetterThanNothing::UiTheme
 		const Palette& p = g_palette;
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-		const float height = ImGui::GetFrameHeight();
-		const float width = height * 1.8f;
+		const float height = ImGui::GetFrameHeight() * 0.85f;
+		const float width = height * 1.7f;
 		const float radius = height * 0.5f;
 
 		// PushID ensures each toggle has a unique ID even when multiple
