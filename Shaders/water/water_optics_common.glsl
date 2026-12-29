@@ -55,4 +55,15 @@ vec3 WaterScatterAlbedo() {
     );
 }
 
+// Shared underwater in-scatter color for both the deferred volume fog and the
+// underwater water-surface pass so TIR and submerged geometry meet seamlessly.
+// Attenuated by camera depth (not the far endpoint depth) so deep basins do
+// not black out the entire foreground water column.
+vec3 WaterUnderwaterScatterColor(vec3 skyIrradianceLux, vec3 sunIlluminanceLux, float sunY, float cameraDepth) {
+    vec3 scatterAlbedo = WaterScatterAlbedo();
+    vec3 columnTrans = exp(-max(cameraDepth, 0.0) * 0.5 * WaterAbsorptionCoeff());
+    return (scatterAlbedo * skyIrradianceLux * 0.09
+          + scatterAlbedo * sunIlluminanceLux * max(sunY, 0.0) * 0.0125) * columnTrans;
+}
+
 #endif

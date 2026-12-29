@@ -70,6 +70,16 @@ TEST(WaterShadersTest, OpticalPresetsAreSharedByEveryConsumer)
 	EXPECT_NE(source.find("vec3 WaterScatterAlbedo("), std::string::npos);
 	EXPECT_EQ(source.find("0.97756868"), std::string::npos);
 	EXPECT_EQ(source.find("0.96636376"), std::string::npos);
+	EXPECT_NE(source.find("vec3 WaterUnderwaterScatterColor("), std::string::npos);
+
+	for (const char* path : {"Shaders/deferred/deferred_lighting.comp", "Shaders/water/water_underwater.frag"})
+	{
+		SCOPED_TRACE(path);
+		std::ifstream consumer(AssetPath::Resolve(path));
+		ASSERT_TRUE(consumer.good());
+		const std::string consumerSrc((std::istreambuf_iterator<char>(consumer)), std::istreambuf_iterator<char>());
+		EXPECT_NE(consumerSrc.find("WaterUnderwaterScatterColor("), std::string::npos);
+	}
 }
 
 TEST(WaterShadersTest, CausticsUseSnellEntryAndHoistInvariantWork)

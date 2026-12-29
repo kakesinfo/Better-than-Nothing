@@ -326,9 +326,8 @@ void main() {
     vec3 sunIlluminanceLux = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
     vec3 skyIrradianceLux = textureLod(irradianceLUT, DirectionToEquirectUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb * globalUniforms.irradianceIntensity;
 
-    vec3 scatterAlbedo = WaterScatterAlbedo();
-    vec3 murkColor = scatterAlbedo * skyIrradianceLux * 0.09
-                   + scatterAlbedo * sunIlluminanceLux * max(sunDir.y, 0.0) * 0.0125;
+    vec3 murkColor = WaterUnderwaterScatterColor(
+        skyIrradianceLux, sunIlluminanceLux, sunDir.y, max(waterY - camPos.y, 0.0));
     vec3 absorptionCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity;
     vec3 pathTransmittance = exp(-dist * absorptionCoeff);
     float invExposure = 1.0 / max(globalUniforms.cameraExposure, 1e-8);

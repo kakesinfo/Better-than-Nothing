@@ -599,11 +599,14 @@ void main()
         const float fogCoverage = clamp(waterClip.camera.x * fragmentWaterCoverage, 0.0, 1.0);
         const vec3 fogCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity * fogCoverage;
         const vec3 fogTrans = exp(-viewLen * fogCoeff);
-        // Scatter tint uses the same optical preset as the water surface. Fog
-        // irradiance comes from the zenith, not the receiving surface normal:
-        // overhangs and downward faces must not turn the water volume black.
+        // Scatter tint uses the same helper and zenith/sun lighting as the
+        // underwater surface pass, attenuated by camera depth instead of the
+        // far endpoint so deep basins do not darken the foreground water column.
         const vec3 fogIrradiance = SampleIrradiance(vec3(0.0, 1.0, 0.0)) * globalUniforms.irradianceIntensity;
-        const vec3 fogColor = WaterScatterAlbedo() * fogIrradiance * downwellingTransmittance * 0.09;
+        const vec3 unshadowedSunIlluminance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
+        const vec3 fogColor = WaterUnderwaterScatterColor(
+            fogIrradiance, unshadowedSunIlluminance, sunL.y,
+            max(localWaterLevel - globalUniforms.cameraPosition.y, 0.0));
         hdrLuminance = hdrLuminance * fogTrans + fogColor * (1.0 - fogTrans);
     }
 
