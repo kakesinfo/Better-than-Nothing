@@ -105,8 +105,10 @@ namespace BetterThanNothing
 			if (event.type == SDL_EVENT_MOUSE_WHEEL && io.WantCaptureMouse)
 				return true;
 
-			const bool isKeyboardEvent = (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT);
-			if (isKeyboardEvent && io.WantCaptureKeyboard)
+			// Always forward key releases so a key pressed in the viewport cannot
+			// remain latched when it is released over an ImGui panel.
+			const bool isCapturedKeyboardInput = (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT);
+			if (isCapturedKeyboardInput && io.WantCaptureKeyboard)
 				return true;
 
 			return false;
