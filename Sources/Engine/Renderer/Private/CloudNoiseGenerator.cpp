@@ -226,6 +226,9 @@ namespace BetterThanNothing
 
 	std::vector<uint8_t> CloudNoiseGenerator::Generate3DNoise(const uint32_t size)
 	{
+		if (size == 0)
+			return {};
+
 		std::mt19937 rng(0xC10D5EEDu);
 
 		// Build Perlin octaves for channel R.
@@ -250,9 +253,6 @@ namespace BetterThanNothing
 
 		// Build Worley for channel A (billow, single octave, 8 cells)
 		WorleyLattice worleyBillow(8, rng);
-
-		if (size == 0)
-			return {};
 
 		std::vector<uint8_t> data(static_cast<size_t>(size) * size * size * 4);
 

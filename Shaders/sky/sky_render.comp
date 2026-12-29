@@ -192,6 +192,7 @@ void main() {
                 vec3 posWorld = globalUniforms.cameraPosition + rayDir * t;
 
                 float hFrac;
+                vec4 coverageMap;
                 float sigmaT = SampleCloudDensity(
                     cloudNoise3DTex,
                     cloudCoverageTex,
@@ -207,17 +208,16 @@ void main() {
                     globalUniforms.cloudCoverageContrast,
                     globalUniforms.cloudNoiseScale,
                     globalUniforms.cloudDetailStrength,
-                    hFrac
+                    hFrac,
+                    coverageMap
                 );
 
                 if (sigmaT > 1e-6) {
                     // 2-tap directional sun shadow march using the lightweight
                     // shadow tap (single 3D fetch, reuses coverage from the
                     // primary sample — issue #51 perf optimization).
-                    // Compute shared parameters once for both taps.
-                    vec4 coverageMap = SampleCloudCoverageMap(cloudCoverageTex, posWorld.xz,
-                        globalUniforms.time, globalUniforms.cloudSpeed,
-                        globalUniforms.cloudCoverageMapScale);
+                    // coverageMap is reused from SampleCloudDensity's out param
+                    // (avoids a redundant texture fetch).
                     float localCoverage = clamp(globalUniforms.cloudCoverage
                         + (coverageMap.r - 0.5) * CLOUD_COVERAGE_MAP_BIAS
                         * globalUniforms.cloudCoverageContrast, 0.0, 0.98);

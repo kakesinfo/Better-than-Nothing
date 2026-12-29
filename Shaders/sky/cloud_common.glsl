@@ -123,6 +123,8 @@ float CloudHeightProfile(float hFrac, float cloudTypeBias) {
 }
 
 // Full volumetric density at a world position. Used by the sky raymarch.
+// When the return value is > 0, outCoverageMap contains the coverage map
+// sample (valid for reuse by shadow taps — avoids a redundant texture fetch).
 float SampleCloudDensity(
     sampler3D noiseTex,
     sampler2D coverageTex,
@@ -138,15 +140,18 @@ float SampleCloudDensity(
     float coverageContrast,
     float noiseScale,
     float detailStrength,
-    out float outHeightFrac
+    out float outHeightFrac,
+    out vec4 outCoverageMap
 ) {
     float hFrac = CloudHeightFraction(worldPosM, layerBottomM, layerTopM);
     outHeightFrac = hFrac;
+    outCoverageMap = vec4(0.0);
     if (worldPosM.y <= layerBottomM || worldPosM.y >= layerTopM)
         return 0.0;
 
     // Coverage map: local cloud type bias + coverage threshold
     vec4 coverageMap = SampleCloudCoverageMap(coverageTex, worldPosM.xz, time, cloudSpeed, mapScale);
+    outCoverageMap = coverageMap;
     float cloudTypeBias = coverageMap.g;
     float heightProfile = CloudHeightProfile(hFrac, cloudTypeBias);
     if (heightProfile <= 0.001)

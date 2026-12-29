@@ -211,12 +211,26 @@ namespace BetterThanNothing
 				}
 
 				ImGui::SeparatorText("Hillaire Atmosphere & IBL");
+				// Weather presets drive: skyLuminanceNits, irradianceIntensity,
+				// atmosphereMieAnisotropy, atmosphereMultiScatteringFactor,
+				// atmosphereDensityScale. Disable those sliders when a preset
+				// is active to avoid fighting the transition system.
+				// (Altitude is NOT preset-driven and stays editable.)
+				const bool atmoPresetActive = settings.weatherPreset != EWeatherPreset::Custom;
+				if (atmoPresetActive)
+					ImGui::BeginDisabled(true);
 				ImGui::SliderFloat("Sky Luminance", &settings.skyLuminanceNits, 1000.0f, 15000.0f, "%.0f nits");
 				ImGui::SliderFloat("Irradiance Scale", &settings.irradianceIntensity, 0.0f, 3.0f, "%.2f");
+				if (atmoPresetActive)
+					ImGui::EndDisabled();
 				ImGui::SliderFloat("Altitude", &settings.atmosphereAltitudeKm, 0.01f, 80.0f, "%.2f km", ImGuiSliderFlags_Logarithmic);
+				if (atmoPresetActive)
+					ImGui::BeginDisabled(true);
 				ImGui::SliderFloat("Mie Anisotropy", &settings.atmosphereMieAnisotropy, 0.0f, 0.95f, "%.2f");
 				ImGui::SliderFloat("Multi-Scatter", &settings.atmosphereMultiScatteringFactor, 0.0f, 2.0f, "%.2f");
 				ImGui::SliderFloat("Atmo Density", &settings.atmosphereDensityScale, 0.1f, 3.0f, "%.2f");
+				if (atmoPresetActive)
+					ImGui::EndDisabled();
 
 				ImGui::SeparatorText("Weather Presets (issue #51)");
 				{
