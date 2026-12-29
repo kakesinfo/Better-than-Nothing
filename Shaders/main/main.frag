@@ -86,6 +86,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterFoamLifetime;
 } globalUniforms;
 
+#include "Shaders/sky/atmosphere_common.glsl"
 #include "Shaders/water/water_body_common.glsl"
 #include "Shaders/water/water_optics_common.glsl"
 
@@ -131,10 +132,6 @@ layout(set = 3, binding = 1) uniform sampler2D irradianceLUT;
 layout(set = 3, binding = 2) uniform sampler2D prefilteredEnvLUT;
 layout(set = 3, binding = 3) uniform sampler2D brdfLUT;
 
-const float PI = 3.14159265359;
-const float GROUND_RADIUS_KM = 6360.0;
-const float ATMOSPHERE_RADIUS_KM = 6460.0;
-
 // Exact screen-space Jacobian TBN for Vulkan
 vec3 PerturbNormal(vec3 N, vec3 pos, vec2 uv) {
     vec3 mapN = texture(normalSampler, uv).xyz * 2.0 - 1.0;
@@ -162,24 +159,6 @@ vec3 PerturbNormal(vec3 N, vec3 pos, vec2 uv) {
         return N;
 
     return normalize((T / tLen) * mapN.x + (B / bLen) * mapN.y + N * mapN.z);
-}
-
-float SafeSqrt(float x) {
-    return sqrt(max(x, 0.0));
-}
-
-float DistanceToTopAtmosphereBoundary(float r, float mu) {
-    float discriminant = r * r * (mu * mu - 1.0) + ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM;
-    return max(0.0, -r * mu + SafeSqrt(discriminant));
-}
-
-vec2 TransmittanceUV(float r, float mu) {
-    float H = SafeSqrt(ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float rho = SafeSqrt(r * r - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float d = DistanceToTopAtmosphereBoundary(r, mu);
-    float d_min = ATMOSPHERE_RADIUS_KM - r;
-    float d_max = rho + H;
-    return clamp(vec2((d - d_min) / max(d_max - d_min, 1e-6), rho / H), vec2(0.0), vec2(1.0));
 }
 
 vec2 DirectionToEquirectUV(vec3 dir) {

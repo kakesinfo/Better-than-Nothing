@@ -76,14 +76,6 @@ const float CLOUD_BOTTOM_M = 1350.0;
 const float CLOUD_TOP_M = 3450.0;
 const float CLOUD_THICKNESS_M = CLOUD_TOP_M - CLOUD_BOTTOM_M;
 
-vec2 DirectionToSkyViewUV(vec3 dir) {
-    float azimuth = atan(dir.z, dir.x);
-    float u = azimuth / (2.0 * PI) + 0.5;
-    float elevation = asin(clamp(dir.y, -1.0, 1.0));
-    float v = 0.5 + 0.5 * sign(elevation) * sqrt(abs(elevation) / (PI * 0.5));
-    return vec2(u, clamp(v, 0.001, 0.999));
-}
-
 // Interleaved Gradient Noise + Golden Ratio temporal animation (converges smoothly with TAA)
 float InterleavedGradientNoise(ivec2 pixel, uint frameIdx) {
     vec2 p = vec2(pixel) + float(frameIdx & 63u) * vec2(5.588238, 3.852941);

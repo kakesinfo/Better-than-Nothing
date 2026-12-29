@@ -113,32 +113,12 @@ layout(location = 5) in vec2 inFlowDir;
 
 layout(location = 0) out vec4 outColor;
 
-const float PI = 3.14159265359;
-const float GROUND_RADIUS_KM = 6360.0;
-const float ATMOSPHERE_RADIUS_KM = 6460.0;
 const float WATER_F0 = 0.02;
 
+#include "Shaders/sky/atmosphere_common.glsl"
 #include "wave_common.glsl"
 #include "water_body_common.glsl"
 #include "water_optics_common.glsl"
-
-float SafeSqrt(float x) {
-    return sqrt(max(x, 0.0));
-}
-
-float DistanceToTopAtmosphereBoundary(float r, float mu) {
-    float discriminant = r * r * (mu * mu - 1.0) + ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM;
-    return max(0.0, -r * mu + SafeSqrt(discriminant));
-}
-
-vec2 TransmittanceUV(float r, float mu) {
-    float H = SafeSqrt(ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float rho = SafeSqrt(r * r - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float d = DistanceToTopAtmosphereBoundary(r, mu);
-    float d_min = ATMOSPHERE_RADIUS_KM - r;
-    float d_max = rho + H;
-    return clamp(vec2((d - d_min) / max(d_max - d_min, 1e-6), rho / H), vec2(0.0), vec2(1.0));
-}
 
 vec2 DirectionToEquirectUV(vec3 dir) {
     float azimuth = atan(dir.z, dir.x);

@@ -56,6 +56,16 @@ float RayIntersectSphere(vec3 ro, vec3 rd, float radius) {
     return -b - sqrt(discr);
 }
 
+// Hillaire non-linear Sky-View LUT parameterization.
+// Maps a world-space direction to the [0,1]^2 UV used by skyview_lut.comp.
+vec2 DirectionToSkyViewUV(vec3 dir) {
+    float azimuth = atan(dir.z, dir.x);
+    float u = azimuth / (2.0 * PI) + 0.5;
+    float elevation = asin(clamp(dir.y, -1.0, 1.0));
+    float v = 0.5 + 0.5 * sign(elevation) * sqrt(abs(elevation) / (PI * 0.5));
+    return vec2(u, clamp(v, 0.001, 0.999));
+}
+
 // Bruneton/Hillaire non-linear transmittance LUT parameterization.
 // Maps (r, mu) to the [0,1]^2 UV used by transmittance_lut.comp.
 vec2 TransmittanceUV(float r, float mu) {
