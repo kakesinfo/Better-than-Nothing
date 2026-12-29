@@ -105,6 +105,22 @@ namespace BetterThanNothing
 			renderingDevice->ComputeBarrier();
 			renderingDevice->TransitionTexture(ctx.transmittanceLUT, ImageLayout::ShaderReadOnly);
 
+			// Ground-irradiance LUT (Bruneton E table, issue #43): first-order
+			// diffuse only, normalized units — a purely static LUT rebuilt here
+			// (not on sun movement). Computed BEFORE the MS LUT, which samples
+			// it for the ground-bounce term (acyclic Bruneton order).
+			if (ctx.groundIrradianceLUT.IsValid() && ctx.skyGroundIrradianceDescriptorSet.IsValid())
+			{
+				renderingDevice->TransitionTexture(ctx.groundIrradianceLUT, ImageLayout::General);
+				const PipelineResourceCache* groundIrrPipe = ctx.resourceManager->GetPipelineData("Sky::GroundIrradianceLUT");
+				renderingDevice->BindComputePipeline(groundIrrPipe->pipeline);
+				const std::array<Handle, 2> groundIrrSets = {ctx.globalDescriptorSet, ctx.skyGroundIrradianceDescriptorSet};
+				renderingDevice->BindComputeDescriptorSets("Sky::GroundIrradianceLUT", 0, groundIrrSets);
+				renderingDevice->Dispatch(1u, 1u, 1u);
+				renderingDevice->ComputeBarrier();
+				renderingDevice->TransitionTexture(ctx.groundIrradianceLUT, ImageLayout::ShaderReadOnly);
+			}
+
 			renderingDevice->TransitionTexture(ctx.multiScatteringLUT, ImageLayout::General);
 			const PipelineResourceCache* msPipe = ctx.resourceManager->GetPipelineData("Sky::MultiScatteringLUT");
 			renderingDevice->BindComputePipeline(msPipe->pipeline);
@@ -127,21 +143,6 @@ namespace BetterThanNothing
 			renderingDevice->Dispatch((192u + 7u) / 8u, (108u + 7u) / 8u, 1u);
 			renderingDevice->ComputeBarrier();
 			renderingDevice->TransitionTexture(ctx.skyViewLUT, ImageLayout::ShaderReadOnly);
-
-			// Ground-irradiance LUT (Bruneton E table, issue #43): depends on the
-			// transmittance + multiScattering LUTs (rebuilt above when static
-			// dirty) and on the sun direction (skyIblLutsDirty).
-			if (ctx.groundIrradianceLUT.IsValid() && ctx.skyGroundIrradianceDescriptorSet.IsValid())
-			{
-				renderingDevice->TransitionTexture(ctx.groundIrradianceLUT, ImageLayout::General);
-				const PipelineResourceCache* groundIrrPipe = ctx.resourceManager->GetPipelineData("Sky::GroundIrradianceLUT");
-				renderingDevice->BindComputePipeline(groundIrrPipe->pipeline);
-				const std::array<Handle, 2> groundIrrSets = {ctx.globalDescriptorSet, ctx.skyGroundIrradianceDescriptorSet};
-				renderingDevice->BindComputeDescriptorSets("Sky::GroundIrradianceLUT", 0, groundIrrSets);
-				renderingDevice->Dispatch(64u / 64u, 1u, 1u);
-				renderingDevice->ComputeBarrier();
-				renderingDevice->TransitionTexture(ctx.groundIrradianceLUT, ImageLayout::ShaderReadOnly);
-			}
 
 			renderingDevice->TransitionTexture(ctx.irradianceLUT, ImageLayout::General);
 			const PipelineResourceCache* irrPipe = ctx.resourceManager->GetPipelineData("Sky::IrradianceConvolve");

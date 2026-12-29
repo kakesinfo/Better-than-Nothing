@@ -115,8 +115,7 @@ layout(set = 1, binding = 10) uniform sampler2D transmittanceLUT;
 layout(set = 1, binding = 11) uniform sampler2D irradianceLUT;
 layout(set = 1, binding = 12) uniform sampler2D prefilteredEnvLUT;
 layout(set = 1, binding = 13) uniform sampler2D brdfLUT;
-layout(set = 1, binding = 18) uniform sampler2D skyViewLUT;
-layout(set = 1, binding = 19) uniform sampler2D multiScatteringLUT;
+layout(set = 1, binding = 18) uniform sampler2D multiScatteringLUT;
 
 const float PI = 3.14159265359;
 const float PLANET_RADIUS_KM = 6360.0;
@@ -294,9 +293,10 @@ vec3 SampleSunTransmittance(float viewHeightKm, float cosZenith)
 // ---------------------------------------------------------------------------
 // Aerial perspective & directional multiple scattering (issue #43)
 // Bruneton & Neyret (EGSR 2008) eq. 13/16-17, Hillaire (EGSR 2020) Sec. 5.5.
+// Reuses the file's existing PLANET_RADIUS_KM / ATMOSPHERE_RADIUS_KM constants
+// and SampleSunTransmittance() (identical mapping to TransmittanceUV).
 // ---------------------------------------------------------------------------
 
-const float GROUND_RADIUS_KM = 6360.0;
 const vec3 RAYLEIGH_SCATTERING = vec3(5.802e-3, 13.558e-3, 33.1e-3);
 const float RAYLEIGH_SCALE_HEIGHT = 8.0;
 const vec3 MIE_SCATTERING = vec3(3.996e-3);
@@ -304,9 +304,7 @@ const vec3 MIE_ABSORPTION = vec3(4.40e-3);
 const float MIE_SCALE_HEIGHT = 1.2;
 const vec3 OZONE_ABSORPTION = vec3(0.650e-3, 1.881e-3, 0.085e-3);
 
-float SafeSqrtAP(float x) { return sqrt(max(x, 0.0)); }
-
-float RayIntersectSphereAP(vec3 ro, vec3 rd, float radius)
+float RayIntersectSphere(vec3 ro, vec3 rd, float radius)
 {
     float b = dot(ro, rd);
     float c = dot(ro, ro) - radius * radius;
@@ -317,34 +315,18 @@ float RayIntersectSphereAP(vec3 ro, vec3 rd, float radius)
     return -b - sqrt(discr);
 }
 
-vec2 TransmittanceUVAP(float r, float mu)
+vec3 GetMultiScattering(float altitudeKm, float muS)
 {
-    float H = SafeSqrtAP(ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float rho = SafeSqrtAP(r * r - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float discriminant = r * r * (mu * mu - 1.0) + ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM;
-    float d = max(0.0, -r * mu + SafeSqrtAP(discriminant));
-    float dMin = ATMOSPHERE_RADIUS_KM - r;
-    float dMax = rho + H;
-    return clamp(vec2((d - dMin) / max(dMax - dMin, 1e-6), rho / H), vec2(0.0), vec2(1.0));
-}
-
-vec3 GetTransmittanceAP(float r, float mu)
-{
-    return textureLod(transmittanceLUT, TransmittanceUVAP(r, mu), 0.0).rgb;
-}
-
-vec3 GetMultiScatteringAP(float altitudeKm, float muS)
-{
-    vec2 uv = vec2(muS * 0.5 + 0.5, altitudeKm / (ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM));
+    vec2 uv = vec2(muS * 0.5 + 0.5, altitudeKm / (ATMOSPHERE_RADIUS_KM - PLANET_RADIUS_KM));
     return textureLod(multiScatteringLUT, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
 }
 
-float RayleighPhaseAP(float cosTheta)
+float RayleighPhase(float cosTheta)
 {
     return (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta);
 }
 
-float MiePhaseAP(float cosTheta, float g)
+float MiePhase(float cosTheta, float g)
 {
     float g2 = g * g;
     float num = 3.0 * (1.0 - g2) * (1.0 + cosTheta * cosTheta);
@@ -352,34 +334,44 @@ float MiePhaseAP(float cosTheta, float g)
     return num / denom;
 }
 
-void SampleMediumAP(float altitudeKm, float densityScale, out vec3 scattering, out vec3 extinction)
+// Outputs the Rayleigh/Mie scattering coefficients separately (they need
+// distinct phase weights) plus the total extinction — single exp() evaluation.
+void SampleMedium(float altitudeKm, float densityScale,
+                  out vec3 rayleighScat, out vec3 mieScat, out vec3 extinction)
 {
     float h = max(altitudeKm, 0.0);
     float rayleighDensity = exp(-h / RAYLEIGH_SCALE_HEIGHT) * densityScale;
     float mieDensity = exp(-h / MIE_SCALE_HEIGHT) * densityScale;
     float ozoneDensity = max(0.0, 1.0 - abs(h - 25.0) / 15.0) * densityScale;
 
-    vec3 rayleighScat = RAYLEIGH_SCATTERING * rayleighDensity;
-    vec3 mieScat = MIE_SCATTERING * mieDensity;
+    rayleighScat = RAYLEIGH_SCATTERING * rayleighDensity;
+    mieScat = MIE_SCATTERING * mieDensity;
     vec3 mieExt = (MIE_SCATTERING + MIE_ABSORPTION) * mieDensity;
     vec3 ozoneExt = OZONE_ABSORPTION * ozoneDensity;
 
-    scattering = rayleighScat + mieScat;
     extinction = rayleighScat + mieExt + ozoneExt;
 }
 
 // Directional modulation of the isotropic multiple-scattering term.
 // Restores the Earth-shadow cue and twilight forward/back asymmetry that the
 // isotropic Hillaire MS LUT misses (Bruneton 2008 fig. 6/7).
+// NOTE: artistic approximation, not derived from the radiative transfer
+// equation — the coefficients are empirical and not energy-renormalized.
 float DirectionalMSModulation(float cosViewSun, vec3 sunTrans, float viewZenith)
 {
     // Forward-scattering peak around the sun, dimmer anti-solar.
-    float forwardLobe = 1.0 + 0.6 * pow(max(cosViewSun, 0.0), 4.0)
-                            - 0.45 * pow(max(-cosViewSun, 0.0), 2.0);
+    float fwd = max(cosViewSun, 0.0);
+    float back = max(-cosViewSun, 0.0);
+    float fwd2 = fwd * fwd;
+    float back2 = back * back;
+    float forwardLobe = 1.0 + 0.6 * fwd2 * fwd2 - 0.45 * back2;
 
     // Earth-shadow: second-order scattering needs two sun-lit segments.
+    // Smoothstep keeps the factor at 1.0 in full daylight (sunLum >= 0.5) and
+    // only attenuates at twilight, unlike a plain sunLum^2 which darkened the
+    // MS term even at noon.
     float sunLum = dot(sunTrans, vec3(0.2126, 0.7152, 0.0722));
-    float shadowFactor = mix(0.35, 1.0, sunLum * sunLum);
+    float shadowFactor = mix(0.35, 1.0, smoothstep(0.05, 0.5, sunLum));
 
     // Horizon path-length enhancement for grazing views.
     float horizonBoost = 1.0 + 0.35 * (1.0 - viewZenith) * (1.0 - viewZenith);
@@ -388,11 +380,11 @@ float DirectionalMSModulation(float cosViewSun, vec3 sunTrans, float viewZenith)
 }
 
 // Per-pixel aerial perspective for opaque geometry.
-// Integrates inscattered sunlight along the view-ray segment [camera, worldPos]
+// Integrates inscattered sunlight along the view-ray segment [camera, fragment]
 // using the transmittance and multiple-scattering LUTs, following
 // Bruneton eq. 13/16-17: S(x,v,s) - T(x,xs)*S(xs,v,s).
 // Returns the transmittance along the segment and the inscattered radiance.
-void ComputeAerialPerspective(vec3 worldPos, vec3 viewDir, float viewDist,
+void ComputeAerialPerspective(vec3 viewDir, float viewDist,
                               out vec3 outTransmittance, out vec3 outInscatter)
 {
     float densityScale = max(globalUniforms.atmosphereDensityScale, 0.0);
@@ -400,7 +392,7 @@ void ComputeAerialPerspective(vec3 worldPos, vec3 viewDir, float viewDist,
     float mieAniso = clamp(globalUniforms.atmosphereMieAnisotropy, 0.0, 0.96);
 
     float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(globalUniforms.cameraPosition.y * 0.001, 0.0), 0.005);
-    float camR = min(GROUND_RADIUS_KM + camAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
+    float camR = min(PLANET_RADIUS_KM + camAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
     vec3 camPosPlanet = vec3(0.0, camR, 0.0);
     vec3 sunDir = normalize(-globalUniforms.lightDirection);
 
@@ -410,8 +402,8 @@ void ComputeAerialPerspective(vec3 worldPos, vec3 viewDir, float viewDist,
     float dt = segmentKm / float(AP_STEPS);
 
     float cosViewSun = dot(viewDir, sunDir);
-    float rayleighPh = RayleighPhaseAP(cosViewSun);
-    float miePh = MiePhaseAP(cosViewSun, mieAniso);
+    float rayleighPh = RayleighPhase(cosViewSun);
+    float miePh = MiePhase(cosViewSun, mieAniso);
     vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux;
 
     vec3 transmittance = vec3(1.0);
@@ -422,24 +414,21 @@ void ComputeAerialPerspective(vec3 worldPos, vec3 viewDir, float viewDist,
         float t = (float(i) + 0.5) * dt;
         vec3 samplePos = camPosPlanet + viewDir * t;
         float sampleR = length(samplePos);
-        float altKm = max(sampleR - GROUND_RADIUS_KM, 0.0);
+        float altKm = max(sampleR - PLANET_RADIUS_KM, 0.0);
 
-        vec3 scattering, extinction;
-        SampleMediumAP(altKm, densityScale, scattering, extinction);
+        vec3 rayleighScat, mieScat, extinction;
+        SampleMedium(altKm, densityScale, rayleighScat, mieScat, extinction);
 
         vec3 up = samplePos / max(sampleR, 1e-6);
         float muS = dot(up, sunDir);
-        float planetShadow = (RayIntersectSphereAP(samplePos, sunDir, GROUND_RADIUS_KM) >= 0.0) ? 0.0 : 1.0;
-        vec3 sunTrans = GetTransmittanceAP(sampleR, muS) * planetShadow;
+        float planetShadow = (RayIntersectSphere(samplePos, sunDir, PLANET_RADIUS_KM) >= 0.0) ? 0.0 : 1.0;
+        vec3 sunTrans = SampleSunTransmittance(sampleR, muS) * planetShadow;
 
         // Directional modulation of the isotropic MS term (twilight cues).
         float viewZenith = abs(dot(up, viewDir));
         float dirMod = DirectionalMSModulation(cosViewSun, sunTrans, viewZenith);
-        vec3 psiMS = GetMultiScatteringAP(altKm, muS) * msFactor * dirMod;
+        vec3 psiMS = GetMultiScattering(altKm, muS) * msFactor * dirMod;
 
-        // Split Rayleigh/Mie for correct phase weighting.
-        vec3 rayleighScat = RAYLEIGH_SCATTERING * exp(-altKm / RAYLEIGH_SCALE_HEIGHT) * densityScale;
-        vec3 mieScat = MIE_SCATTERING * exp(-altKm / MIE_SCALE_HEIGHT) * densityScale;
         vec3 singleScat = (rayleighScat * rayleighPh + mieScat * miePh) * sunTrans;
         vec3 multiScat = (rayleighScat + mieScat) * psiMS;
 
@@ -821,17 +810,21 @@ void main()
     // atmospheric transmittance along the view ray and add the inscattered
     // sunlight. Distant geometry now fades physically into the sky at all sun
     // angles (Bruneton eq. 13/16-17, Hillaire Sec. 5.5).
-    if (depth < 1.0)
+    // depth < 1.0 is guaranteed here (early return above). The smoothstep fade
+    // avoids a hard discontinuity circle at the near-distance cutoff, and the
+    // camera-water coverage weight disables AP when the camera is submerged
+    // (underwater fog above already handles that medium).
+    const float apDensityScale = max(globalUniforms.atmosphereDensityScale, 0.0);
+    const float apCameraWater = clamp(waterClip.camera.x, 0.0, 1.0);
+    if (apDensityScale > 1e-6 && apCameraWater < 0.999)
     {
-        vec3 viewDir = normalize(worldPos - globalUniforms.cameraPosition);
-        float viewDist = length(worldPos - globalUniforms.cameraPosition);
-
-        // Skip near-camera fragments where AP is negligible (< 50m).
-        if (viewDist > 50.0)
+        const float viewDist = length(worldPos - globalUniforms.cameraPosition);
+        const float apFade = smoothstep(5.0, 50.0, viewDist) * (1.0 - apCameraWater);
+        if (apFade > 0.001)
         {
             vec3 apTransmittance, apInscatter;
-            ComputeAerialPerspective(worldPos, viewDir, viewDist, apTransmittance, apInscatter);
-            hdrLuminance = hdrLuminance * apTransmittance + apInscatter;
+            ComputeAerialPerspective(-V, viewDist, apTransmittance, apInscatter);
+            hdrLuminance = mix(hdrLuminance, hdrLuminance * apTransmittance + apInscatter, apFade);
         }
     }
 

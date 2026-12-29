@@ -94,11 +94,14 @@ namespace BetterThanNothing
 				.blendMargin = 13.0f,
 			};
 
+			// Distant lakes sit in the rolling-hills band (radial ~290-360m,
+			// ringMask < 0.35) rather than the full-mountain zone, with wide
+			// blend margins so shores stay gentle instead of crater-like.
 			cfg.waterBasins = {
 				{.centerX = 48.0f, .centerZ = -20.0f, .radiusX = 28.0f, .radiusZ = 22.0f, .depth = 4.8f, .blendMargin = 10.0f},
-				{.centerX = -380.0f, .centerZ = 280.0f, .radiusX = 180.0f, .radiusZ = 140.0f, .depth = 8.0f, .blendMargin = 40.0f},
-				{.centerX = 520.0f, .centerZ = -450.0f, .radiusX = 220.0f, .radiusZ = 160.0f, .depth = 10.0f, .blendMargin = 50.0f},
-				{.centerX = -650.0f, .centerZ = -520.0f, .radiusX = 260.0f, .radiusZ = 200.0f, .depth = 12.0f, .blendMargin = 60.0f},
+				{.centerX = -230.0f, .centerZ = 170.0f, .radiusX = 90.0f, .radiusZ = 70.0f, .depth = 5.0f, .blendMargin = 30.0f},
+				{.centerX = 280.0f, .centerZ = -210.0f, .radiusX = 110.0f, .radiusZ = 85.0f, .depth = 6.0f, .blendMargin = 35.0f},
+				{.centerX = -280.0f, .centerZ = -230.0f, .radiusX = 130.0f, .radiusZ = 100.0f, .depth = 7.0f, .blendMargin = 40.0f},
 			};
 
 			// 0: Sand/Shore (Ground049A), 1: Grass (Grass002), 2: Dirt (Ground071), 3: Mossy Rock (Ground086), 4: Gravel (Ground108)

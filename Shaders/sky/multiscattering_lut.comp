@@ -45,6 +45,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 
 layout(set = 1, binding = 0) uniform sampler2D transmittanceLUT;
 layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D outMultiScatteringLUT;
+layout(set = 1, binding = 2) uniform sampler2D groundIrradianceLUT;
 
 const float PI = 3.14159265359;
 const float GROUND_RADIUS_KM = 6360.0;
@@ -82,6 +83,15 @@ vec2 TransmittanceUV(float r, float mu) {
 
 vec3 GetTransmittance(float r, float mu) {
     return textureLod(transmittanceLUT, TransmittanceUV(r, mu), 0.0).rgb;
+}
+
+// Total ground irradiance (direct sun + first-order diffuse sky) at the given
+// local sun zenith cosine, in normalized units (per unit solar irradiance).
+// Sampled from the E table (ground_irradiance_lut.comp), which is computed
+// before this pass — see issue #43.
+vec3 GetGroundIrradiance(float muS) {
+    float u = clamp(muS * 0.5 + 0.5, 0.0, 1.0);
+    return textureLod(groundIrradianceLUT, vec2(u, 0.5), 0.0).rgb;
 }
 
 float RayIntersectSphere(vec3 ro, vec3 rd, float radius) {
@@ -181,13 +191,19 @@ void main() {
                 throughput *= stepTrans;
             }
 
-            // Ground bounce contribution (Hillaire Section 5.5.2)
+            // Ground bounce contribution (issue #43): total ground irradiance
+            // (direct sun + first-order diffuse sky) from the E table, sampled
+            // at the LOCAL sun zenith of the hit point, reflected with the
+            // ground albedo. Replaces the previous direct-sun-only approximation
+            // (sunTrans * NdotL): at twilight the ground still reflects diffuse
+            // skylight, which the old term missed entirely. For direct sun the
+            // new term reduces exactly to the old one (E_direct = sunTrans*muS).
             if (tGround >= 0.0) {
                 vec3 hitPos = pos + rayDir * tGround;
                 vec3 hitNormal = normalize(hitPos);
-                float NdotL = max(dot(hitNormal, sunDir), 0.0);
-                vec3 sunTrans = GetTransmittance(GROUND_RADIUS_KM, dot(hitNormal, sunDir));
-                lum += throughput * sunTrans * (GROUND_ALBEDO / PI) * NdotL;
+                float localMuS = dot(hitNormal, sunDir);
+                vec3 groundIrr = GetGroundIrradiance(localMuS);
+                lum += throughput * groundIrr * (GROUND_ALBEDO / PI);
             }
 
             // Integral over sphere with dOmega = 4*PI * invSamples, multiplied by isotropic phase 1/(4*PI) -> cancels 4*PI!

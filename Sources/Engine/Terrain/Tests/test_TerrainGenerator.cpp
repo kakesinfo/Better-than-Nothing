@@ -116,3 +116,22 @@ TEST(TerrainGeneratorTest, GrassChunkExcludesSponzaAndUnderwater)
 		EXPECT_GE(basePos.GetY(), gen.GetConfig().waterLevel + 0.10f);
 	}
 }
+
+TEST(TerrainGeneratorTest, GrassChunkDensityFadesWithDistanceFromOrigin)
+{
+	const TerrainGenerator gen;
+	// Chunk (0, 0) center is ~45m from origin: inside the 250m full-density
+	// radius, so grass is generated.
+	const MeshData nearGrass = gen.GenerateGrassChunkMesh(0, 0);
+	EXPECT_FALSE(nearGrass.vertices.empty());
+
+	// Chunks whose center lies beyond the 600m zero-density radius return an
+	// empty mesh deterministically (early return before any terrain sampling).
+	// (15, 15) center ~1403m; (-16, -16) center ~1403m on the opposite corner.
+	const MeshData farGrassA = gen.GenerateGrassChunkMesh(15, 15);
+	EXPECT_TRUE(farGrassA.vertices.empty());
+	EXPECT_TRUE(farGrassA.indices.empty());
+	const MeshData farGrassB = gen.GenerateGrassChunkMesh(-16, -16);
+	EXPECT_TRUE(farGrassB.vertices.empty());
+	EXPECT_TRUE(farGrassB.indices.empty());
+}

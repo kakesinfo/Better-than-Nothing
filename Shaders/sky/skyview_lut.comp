@@ -119,15 +119,23 @@ float MiePhase(float cosTheta, float g) {
 // isotropic Hillaire MS LUT misses (Bruneton 2008 fig. 6/7): the Earth's
 // shadow inside the atmosphere, correct twilight brightness distribution, and
 // brighter multiple scattering near the sun/horizon.
+// NOTE: artistic approximation, not derived from the radiative transfer
+// equation — the coefficients are empirical and not energy-renormalized.
+// Keep in sync with the copy in deferred_lighting.comp.
 float DirectionalMSModulation(float cosViewSun, vec3 sunTrans, float viewZenith) {
     // Forward-scattering peak around the sun, dimmer anti-solar.
-    float forwardLobe = 1.0 + 0.6 * pow(max(cosViewSun, 0.0), 4.0)
-                            - 0.45 * pow(max(-cosViewSun, 0.0), 2.0);
+    float fwd = max(cosViewSun, 0.0);
+    float back = max(-cosViewSun, 0.0);
+    float fwd2 = fwd * fwd;
+    float back2 = back * back;
+    float forwardLobe = 1.0 + 0.6 * fwd2 * fwd2 - 0.45 * back2;
 
-    // Earth-shadow: second-order scattering needs two sun-lit segments,
-    // hence the squared falloff with sun transmittance luminance.
+    // Earth-shadow: second-order scattering needs two sun-lit segments.
+    // Smoothstep keeps the factor at 1.0 in full daylight (sunLum >= 0.5) and
+    // only attenuates at twilight, unlike a plain sunLum^2 which darkened the
+    // MS term even at noon.
     float sunLum = dot(sunTrans, vec3(0.2126, 0.7152, 0.0722));
-    float shadowFactor = mix(0.35, 1.0, sunLum * sunLum);
+    float shadowFactor = mix(0.35, 1.0, smoothstep(0.05, 0.5, sunLum));
 
     // Horizon path-length enhancement for grazing views.
     float horizonBoost = 1.0 + 0.35 * (1.0 - viewZenith) * (1.0 - viewZenith);
