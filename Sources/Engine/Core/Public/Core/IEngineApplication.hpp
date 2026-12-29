@@ -24,6 +24,7 @@ namespace BetterThanNothing
 {
 	class UpdateContext;
 	class Scene;
+	class CommandLine;
 
 	class IEngineApplication
 	{
@@ -33,6 +34,12 @@ namespace BetterThanNothing
 		virtual void OnEnable(Scene* scene) = 0;
 		virtual void OnUpdate(Scene* scene, float deltaTime) = 0;
 		virtual void OnDisable() = 0;
+
+		// Called by the Engine before OnEnable, gives the application access to command-line arguments.
+		virtual void SetCommandLine(const CommandLine* cmdLine) { m_cmdLine = cmdLine; }
+
+	protected:
+		const CommandLine* m_cmdLine = nullptr;
 	};
 
 	extern std::unique_ptr<IEngineApplication> CreateEngineApplication();

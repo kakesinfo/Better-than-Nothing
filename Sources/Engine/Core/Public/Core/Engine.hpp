@@ -28,11 +28,12 @@ namespace BetterThanNothing
 	class Editor;
 	class Renderer;
 	class Scene;
+	class CommandLine;
 
 	class Engine
 	{
 	public:
-		explicit Engine(IEngineApplication* application);
+		explicit Engine(IEngineApplication* application, const CommandLine& cmdLine);
 		~Engine();
 
 		Engine(const Engine&) = delete;
@@ -50,6 +51,7 @@ namespace BetterThanNothing
 		std::unique_ptr<Renderer>		 m_renderer;
 		std::unique_ptr<Scene>			 m_defaultScene;
 
-		IEngineApplication* m_application;
+		IEngineApplication*				 m_application;
+		const CommandLine&				 m_cmdLine;
 	};
 };

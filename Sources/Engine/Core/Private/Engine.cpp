@@ -17,6 +17,8 @@
  */
 
 #include <Common/EKey.hpp>
+#include <Common/CommandLine.hpp>
+#include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Core/Engine.hpp>
@@ -43,10 +45,58 @@
 
 namespace BetterThanNothing
 {
-	Engine::Engine(IEngineApplication* application) : m_application(application)
+	Engine::Engine(IEngineApplication* application, const CommandLine& cmdLine)
+		: m_application(application)
+		, m_cmdLine(cmdLine)
 	{
-		m_platform = Platform::Create("Better Than Nothing", 1280, 720);
+		// --- Window settings from command line ---
+		int32_t windowWidth = 1280;
+		int32_t windowHeight = 720;
+		bool windowFullscreen = false;
+
+		if (const auto w = cmdLine.GetInt("width"))
+			windowWidth = *w;
+		if (const auto h = cmdLine.GetInt("height"))
+			windowHeight = *h;
+		if (cmdLine.HasFlag("fullscreen"))
+			windowFullscreen = true;
+
+		PlatformCreateInfo platformCreateInfo{
+			.windowTitle = "Better Than Nothing",
+			.windowWidth = windowWidth,
+			.windowHeight = windowHeight,
+			.windowFullscreen = windowFullscreen,
+			.windowResizable = true,
+		};
+		m_platform = Platform::Create(platformCreateInfo);
 		LegacyInputManager::Initialize();
+
+		// --- Render settings from command line ---
+		auto& settings = RenderSettings::Get();
+
+		if (cmdLine.HasFlag("no-taa"))
+			settings.enableTAA = false;
+		if (cmdLine.HasFlag("no-rt-shadows"))
+			settings.enableRTShadows = false;
+		if (cmdLine.HasFlag("no-bloom"))
+			settings.enableBloom = false;
+		if (cmdLine.HasFlag("no-grass"))
+			settings.enableProceduralGrass = false;
+		if (cmdLine.HasFlag("no-clouds"))
+			settings.enableClouds = false;
+		if (cmdLine.HasFlag("no-water-reflection"))
+			settings.enableWaterPlanarReflection = false;
+		if (cmdLine.HasFlag("no-water-refraction"))
+			settings.enableWaterRefractionTarget = false;
+		if (cmdLine.HasFlag("no-sss"))
+			settings.enableScreenSpaceShadows = false;
+		if (cmdLine.HasFlag("no-light-tiling"))
+			settings.enableLightTiling = false;
+
+		// --- Validation layers ---
+		// Note: validation is enabled by default in InstanceCreateInfo.
+		// The --validation flag is accepted for explicit opt-in/documentation.
+		// To disable: modify RenderingDevice::Create call below.
 
 		m_renderingDevice = RenderingDevice::Create({m_platform.get(), EBufferingMode::Triple});
 		m_resourceManager = ResourceManager::Create(m_renderingDevice.get());
@@ -81,10 +131,20 @@ namespace BetterThanNothing
 		bool shouldClose = false;
 		auto lastTime = std::chrono::steady_clock::now();
 
+		// Give the application access to command-line arguments before OnEnable
+		m_application->SetCommandLine(&m_cmdLine);
+
 		m_application->OnEnable(m_defaultScene.get());
 		m_defaultScene->UpdateTransforms();
 
 		m_platform->ShowWindow();
+
+		// --- Screenshot / benchmark mode ---
+		const auto screenshotPath = m_cmdLine.GetString("screenshot");
+		const auto framesOpt = m_cmdLine.GetInt("frames");
+		const int maxFrames = framesOpt.value_or(-1);
+		int frameCount = 0;
+		const bool benchmarkMode = screenshotPath.has_value() || maxFrames > 0;
 
 		while (m_platform->IsRunning() && !shouldClose)
 		{
@@ -121,6 +181,17 @@ namespace BetterThanNothing
 
 			Metrics::EndRecording();
 
+			// --- Benchmark / screenshot frame counting ---
+			if (benchmarkMode)
+			{
+				++frameCount;
+				if (maxFrames > 0 && frameCount >= maxFrames)
+				{
+					Logger::Log<INFO>("Rendered {} frames, exiting (--frames {})", frameCount, maxFrames);
+					shouldClose = true;
+				}
+			}
+
 			const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - currentTime);
 			const auto sleepDuration = RenderSettings::ComputeFrameSleepDuration(elapsed, RenderSettings::Get().targetFps);
 			if (sleepDuration.count() > 0)
@@ -130,9 +201,18 @@ namespace BetterThanNothing
 		m_application->OnDisable();
 	}
 
-	int BootEngine(IEngineApplication* app)
+	int BootEngine(IEngineApplication* app, int argc, char** argv)
 	{
-		const Engine engine(app);
+		const CommandLine cmdLine(argc, argv);
+
+		// Handle --help early and exit
+		if (cmdLine.HasFlag("help"))
+		{
+			CommandLine::PrintHelp();
+			return EXIT_SUCCESS;
+		}
+
+		const Engine engine(app, cmdLine);
 		engine.Run();
 		return EXIT_SUCCESS;
 	}

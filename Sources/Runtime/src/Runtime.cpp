@@ -18,6 +18,7 @@
 
 #include "Runtime.hpp"
 
+#include <Common/CommandLine.hpp>
 #include <Common/Logger.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Platform/LegacyInputManager.hpp>
@@ -42,10 +43,72 @@ namespace BetterThanNothing
 {
 	void Runtime::OnEnable(Scene* scene)
 	{
-		scene->InitCamera(55.0f, 0.1f, 1000.0f);
-		scene->GetCamera()->SetPhysicalExposure(11.0f, 1.0f / 125.0f, 100.0f);
-		scene->GetCamera()->SetPosition(Vector3(44.0f, 16.0f, 34.0f));
-		scene->GetCamera()->Rotate(42.0f, -15.0f);
+		// --- Camera setup: default values, overridable via command-line ---
+		float cameraFov = 55.0f;
+		float cameraNear = 0.1f;
+		float cameraFar = 1000.0f;
+
+		Vector3 cameraPosition(44.0f, 16.0f, 34.0f);
+		float cameraYaw = 42.0f;
+		float cameraPitch = -15.0f;
+
+		float cameraAperture = 11.0f;
+		float cameraShutter = 1.0f / 125.0f;
+		float cameraIso = 100.0f;
+		float cameraEvComp = 0.0f;
+
+		if (m_cmdLine)
+		{
+			// --camera-fov
+			if (const auto fov = m_cmdLine->GetFloat("camera-fov"))
+				cameraFov = *fov;
+
+			// --camera-position x,y,z
+			if (const auto posStr = m_cmdLine->GetString("camera-position"))
+			{
+				float x, y, z;
+				if (CommandLine::ParseVec3(*posStr, x, y, z))
+					cameraPosition = Vector3(x, y, z);
+				else
+					Logger::Log<WARNING>("Invalid --camera-position format: '{}' (expected x,y,z)", *posStr);
+			}
+
+			// --camera-rotation yaw,pitch
+			if (const auto rotStr = m_cmdLine->GetString("camera-rotation"))
+			{
+				float yaw, pitch;
+				if (CommandLine::ParseVec2(*rotStr, yaw, pitch))
+				{
+					cameraYaw = yaw;
+					cameraPitch = pitch;
+				}
+				else
+				{
+					Logger::Log<WARNING>("Invalid --camera-rotation format: '{}' (expected yaw,pitch)", *rotStr);
+				}
+			}
+
+			// --camera-aperture
+			if (const auto aperture = m_cmdLine->GetFloat("camera-aperture"))
+				cameraAperture = *aperture;
+
+			// --camera-shutter
+			if (const auto shutter = m_cmdLine->GetFloat("camera-shutter"))
+				cameraShutter = *shutter;
+
+			// --camera-iso
+			if (const auto iso = m_cmdLine->GetFloat("camera-iso"))
+				cameraIso = *iso;
+
+			// --camera-exposure (EV compensation)
+			if (const auto ev = m_cmdLine->GetFloat("camera-exposure"))
+				cameraEvComp = *ev;
+		}
+
+		scene->InitCamera(cameraFov, cameraNear, cameraFar);
+		scene->GetCamera()->SetPhysicalExposure(cameraAperture, cameraShutter, cameraIso, cameraEvComp);
+		scene->GetCamera()->SetPosition(cameraPosition);
+		scene->GetCamera()->Rotate(cameraYaw, cameraPitch);
 
 		DirectionalLightData directionalLight{};
 		directionalLight.revDirection = Vector3(0.55f, -0.40f, 0.72f).Normalized();
@@ -114,23 +177,32 @@ namespace BetterThanNothing
 		// --- Light stress test (benchmarking only) -------------------------------
 		// Spawns N point lights in a dense grid inside the atrium (NO geometry), to
 		// A/B the tiled path vs the light BVH path at high light counts without the
-		// mesh cost polluting the measurement. Enable with an environment variable:
-		//   BTN_STRESS_LIGHTS=5000 ./Runtime
-		// Optional: BTN_STRESS_LIGHT_CD sets the per-light candela (default is
+		// mesh cost polluting the measurement. Enable with:
+		//   --stress-lights 5000
+		// Optional: --stress-light-cd sets the per-light candela (default is
 		// adaptive, ~30000/N clamped to [20, 3000], so the image stays readable).
 		// The grid spans ~40x40 m at y=3 m, centered on the atrium, so most lights
 		// stay inside the initial camera view. Clamped to the GPU buffer capacity.
-		const char* stressEnv = std::getenv("BTN_STRESS_LIGHTS");
-		const int   stressCount = stressEnv ? std::atoi(stressEnv) : 0;
+		int stressCount = 0;
+		float stressCandela = -1.0f; // negative = adaptive default
+
+		if (m_cmdLine)
+		{
+			if (const auto count = m_cmdLine->GetInt("stress-lights"))
+				stressCount = *count;
+			if (const auto cd = m_cmdLine->GetFloat("stress-light-cd"))
+				stressCandela = *cd;
+		}
+
 		if (stressCount > 0)
 		{
 			constexpr int kMaxStressLights = 16384; // GPU light buffer capacity
 			const int     clamped = std::min(stressCount, kMaxStressLights);
 			const int     side = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(clamped))));
 			const float   spacing = 40.0f / static_cast<float>(side);
-			const char*   cdEnv = std::getenv("BTN_STRESS_LIGHT_CD");
-			const float   candela = cdEnv ? static_cast<float>(std::atof(cdEnv))
-			                               : std::clamp(30000.0f / static_cast<float>(clamped), 20.0f, 3000.0f);
+			const float   candela = stressCandela >= 0.0f
+				? stressCandela
+				: std::clamp(30000.0f / static_cast<float>(clamped), 20.0f, 3000.0f);
 
 			int spawned = 0;
 			for (int iz = 0; iz < side && spawned < clamped; ++iz)
@@ -146,13 +218,12 @@ namespace BetterThanNothing
 					++spawned;
 				}
 			}
-			Logger::Log<WARNING>("Light stress test: spawned {} point lights (BTN_STRESS_LIGHTS={}{})",
+			Logger::Log<WARNING>("Light stress test: spawned {} point lights (--stress-lights {}{})",
 				spawned, stressCount, stressCount > kMaxStressLights ? " clamped to 16384" : "");
 		}
 
 		// Optional opt-in for automated captures; the normal user toggle is H.
-		const char* heightfieldEnv = std::getenv("BTN_WATER_HEIGHTFIELD");
-		if (heightfieldEnv && std::atoi(heightfieldEnv) != 0)
+		if (m_cmdLine && m_cmdLine->HasFlag("water-heightfield"))
 			RenderSettings::Get().enableWaterHeightfieldPrototype = true;
 	}
 
