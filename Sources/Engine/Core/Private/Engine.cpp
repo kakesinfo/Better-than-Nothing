@@ -26,6 +26,7 @@
 #include "Platform/Platform.hpp"
 
 #include <Core/IEngineApplication.hpp>
+#include <Core/System/CameraControllerSystem.hpp>
 #include <Editor/DebugPanel.hpp>
 #include <Editor/Editor.hpp>
 #include <Editor/PerfPanel.hpp>
@@ -34,10 +35,13 @@
 #include <Renderer/Renderer.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
 #include <ResourceManager/ResourceManager.hpp>
-#include <Scene/Camera.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
+#include <Scene/System/CameraSystem.hpp>
+#include <Scene/System/SystemManager.hpp>
+#include <Scene/System/TransformSystem.hpp>
+#include <Scene/System/UpdateSystem.hpp>
 #include <algorithm>
 #include <chrono>
 #include <format>
@@ -136,6 +140,15 @@ namespace BetterThanNothing
 		m_renderer = Renderer::Create(m_renderingDevice.get(), m_resourceManager.get(), m_editor.get());
 
 		m_defaultScene = Scene::Create(m_resourceManager.get());
+
+		// --- System layer: per-frame logic, run in registration order ---
+		// Input/camera control first, then entity callbacks, then transform
+		// propagation, then camera view state refresh (reads world matrices).
+		m_systemManager = std::make_unique<SystemManager>();
+		m_systemManager->AddSystem<CameraControllerSystem>();
+		m_systemManager->AddSystem<UpdateSystem>();
+		m_systemManager->AddSystem<TransformSystem>();
+		m_systemManager->AddSystem<CameraSystem>();
 	}
 
 	Engine::~Engine()
@@ -143,6 +156,7 @@ namespace BetterThanNothing
 		if (m_renderingDevice)
 			m_renderingDevice->WaitIdle();
 
+		m_systemManager.reset();
 		m_defaultScene.reset();
 		m_renderer.reset();
 		m_editor.reset();
@@ -160,7 +174,7 @@ namespace BetterThanNothing
 		m_application->SetCommandLine(&m_cmdLine);
 
 		m_application->OnEnable(m_defaultScene.get());
-		m_defaultScene->UpdateTransforms();
+		TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
 
 		m_platform->ShowWindow();
 
@@ -202,7 +216,7 @@ namespace BetterThanNothing
 				shouldClose = true;
 
 			m_application->OnUpdate(m_defaultScene.get(), deltaTime);
-			m_defaultScene->Update(deltaTime);
+			m_systemManager->Update(*m_defaultScene, deltaTime);
 
 			m_renderer->RenderFrame(m_defaultScene.get());
 

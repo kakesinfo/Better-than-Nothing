@@ -53,7 +53,6 @@
 #include <ResourceManager/PipelineBlueprint.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
-#include <Scene/Camera.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
@@ -2012,7 +2011,9 @@ namespace BetterThanNothing
 	void Renderer::BuildDrawStreams(Scene* scene, const uint32_t frameIndex, const bool tlasValid)
 	{
 		const float	  aspectRatio = m_renderingDevice->GetAspectRatio();
-		const Camera* camera = scene->GetCamera();
+		// The camera is a scene entity; CameraSystem caches its view state every frame.
+		const SceneObject	   cameraObject = scene->GetCamera();
+		const CameraComponent* camera = &cameraObject.GetComponent<CameraComponent>();
 
 		Vector3 dirLightDirection = Vector3(0.0f, -1.0f, 0.0f);
 		Vector3 dirLightColor = Vector3::One;
@@ -2028,14 +2029,14 @@ namespace BetterThanNothing
 		const auto&	   settings = RenderSettings::Get();
 		const auto [swapW, swapH] = m_renderingDevice->GetSwapChainExtent();
 
-		const Matrix4& viewMatrix = camera->GetViewMatrix();
+		const Matrix4& viewMatrix = camera->viewMatrix;
 		const Matrix4  projMatrix = camera->GetProjectionMatrix(aspectRatio);
 		const Matrix4  unjitteredViewProj = projMatrix * viewMatrix;
 
 		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
 		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
 		const Frustum  lightCullFrustum = Frustum::FromViewProjection(unjitteredViewProj);
-		const uint32_t pointLightCount = UploadLights(scene, frameIndex, lightCullFrustum, camera->GetPosition());
+		const uint32_t pointLightCount = UploadLights(scene, frameIndex, lightCullFrustum, camera->worldPosition);
 		Metrics::SetPointLightCount(pointLightCount);
 
 		m_denoiserPreviousView = m_denoiserCurrentView;
@@ -2043,7 +2044,7 @@ namespace BetterThanNothing
 		m_denoiserProjection = projMatrix;
 		m_denoiserInverseProjection = projMatrix.Inverted();
 		m_denoiserInverseViewProj = unjitteredViewProj.Inverted();
-		m_denoiserCameraPosition = camera->GetPosition();
+		m_denoiserCameraPosition = camera->worldPosition;
 		Matrix4		   jitteredProj = projMatrix;
 		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && swapW > 0 && swapH > 0)
 		{
@@ -2066,7 +2067,7 @@ namespace BetterThanNothing
 		globalUniform->sunAngularRadius = settings.sunAngularRadius;
 		globalUniform->lightColor = dirLightColor;
 		globalUniform->sunIlluminanceLux = dirLightIntensity;
-		globalUniform->cameraPosition = camera->GetPosition();
+		globalUniform->cameraPosition = camera->worldPosition;
 		globalUniform->cameraExposure = camera->GetExposure();
 		globalUniform->pointLightCount = pointLightCount;
 		globalUniform->tileCountX = m_lightTileCountX;
@@ -2092,7 +2093,7 @@ namespace BetterThanNothing
 		if (waterSystemView.begin() != waterSystemView.end())
 			waterSystem = &waterSystemView.get<WaterSystemComponent>(*waterSystemView.begin());
 		const WaterCameraEvaluation waterCamera = EvaluateWaterCameraCoverage(
-			camera->GetPosition(), elapsedTime, settings.waterLevel, settings.waterWaveScale,
+			camera->worldPosition, elapsedTime, settings.waterLevel, settings.waterWaveScale,
 			settings.waterSubmersionBlendWidth, waterSystem);
 		if (waterCamera.coverage > 0.001f)
 			m_waterFoamHistoryValid = false; // never accumulate half-submerged foam
@@ -2100,7 +2101,7 @@ namespace BetterThanNothing
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
 		if (sunMoved)
 			m_resetShadowHistory = true;
-		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, camera->GetPosition()) > 100.0f)
+		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, camera->worldPosition) > 100.0f)
 			m_waterFoamHistoryValid = false; // camera cut/teleport: do not reproject stale foam
 
 		uint32_t flags = 0u;
@@ -2188,7 +2189,7 @@ namespace BetterThanNothing
 			m_waterReflectionViewProj = m_waterReflectionProjection * reflectedView;
 			m_waterReflectionInverseProjection = m_waterReflectionProjection.Inverted();
 			m_waterReflectionInverseViewProj = m_waterReflectionViewProj.Inverted();
-			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera->GetPosition(), settings.waterLevel);
+			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera->worldPosition, settings.waterLevel);
 			waterReflectionFrustum = Frustum::FromViewProjection(projMatrix * reflectedView);
 
 			const auto reflectionUniform = GetWaterReflectionUniformBuffer(frameIndex);
@@ -2221,7 +2222,7 @@ namespace BetterThanNothing
 			m_waterReflectionProjection = Matrix4::Identity;
 			m_waterReflectionInverseProjection = Matrix4::Identity;
 			m_waterReflectionInverseViewProj = Matrix4::Identity;
-			m_waterReflectionCameraPosition = camera->GetPosition();
+			m_waterReflectionCameraPosition = camera->worldPosition;
 		}
 
 		m_waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
@@ -2274,7 +2275,7 @@ namespace BetterThanNothing
 		m_prevUnjitteredViewProj = unjitteredViewProj;
 		++m_frameIndex;
 
-		Metrics::SetCameraCoordinates(camera->GetPosition().GetX(), camera->GetPosition().GetY(), camera->GetPosition().GetZ());
+		Metrics::SetCameraCoordinates(camera->worldPosition.GetX(), camera->worldPosition.GetY(), camera->worldPosition.GetZ());
 
 		const auto meshView = scene->GetView<TransformComponent, MeshComponent>();
 		const auto estimatedCount = static_cast<uint32_t>(meshView.size_hint());
@@ -2293,7 +2294,7 @@ namespace BetterThanNothing
 		const Handle  reflectionGlobalSetHandle = m_waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
 		const Handle  refractionGlobalSetHandle = m_waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
 		const Handle  pointLightSetHandle = m_pointLightDescriptorSets[frameIndex];
-		const Vector3 cameraPos = camera->GetPosition();
+		const Vector3 cameraPos = camera->worldPosition;
 
 		// Bind the TLAS to the forward PointLights set for opt-in per-light RT
 		// shadow rays. Always written: VK_NULL_HANDLE when the feature is off

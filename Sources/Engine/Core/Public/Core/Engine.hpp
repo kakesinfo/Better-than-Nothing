@@ -28,6 +28,7 @@ namespace BetterThanNothing
 	class Editor;
 	class Renderer;
 	class Scene;
+	class SystemManager;
 	class CommandLine;
 
 	class Engine
@@ -50,6 +51,7 @@ namespace BetterThanNothing
 		std::unique_ptr<Editor>			 m_editor;
 		std::unique_ptr<Renderer>		 m_renderer;
 		std::unique_ptr<Scene>			 m_defaultScene;
+		std::unique_ptr<SystemManager>	 m_systemManager;
 
 		IEngineApplication*				 m_application;
 		const CommandLine&				 m_cmdLine;
