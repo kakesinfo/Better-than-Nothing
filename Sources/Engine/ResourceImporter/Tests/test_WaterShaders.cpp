@@ -70,6 +70,38 @@ TEST(WaterShadersTest, OpticalPresetsAreSharedByEveryConsumer)
 	EXPECT_NE(source.find("vec3 WaterScatterAlbedo("), std::string::npos);
 }
 
+TEST(WaterShadersTest, CausticsUseSnellEntryAndHoistInvariantWork)
+{
+	const auto readText = [](const char* path) {
+		std::ifstream input(AssetPath::Resolve(path));
+		EXPECT_TRUE(input.good()) << path;
+		return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+	};
+	const auto countOccurrences = [](const std::string& source, const std::string& needle) {
+		std::size_t count = 0;
+		for (std::size_t pos = source.find(needle); pos != std::string::npos; pos = source.find(needle, pos + needle.size()))
+			++count;
+		return count;
+	};
+
+	const std::string optics = readText("Shaders/water/water_optics_common.glsl");
+	EXPECT_NE(optics.find("refract(-sunL, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR)"), std::string::npos);
+	EXPECT_NE(optics.find("worldXZ - down.xz * (waterDepth / max(-down.y, 1e-4))"), std::string::npos);
+
+	const std::string deferred = readText("Shaders/deferred/deferred_lighting.comp");
+	EXPECT_NE(deferred.find("WaterCausticEntryXZ(worldPos.xz, waterDepth, sunL)"), std::string::npos);
+	EXPECT_EQ(deferred.find("worldPos.xz + sunL.xz * (waterDepth"), std::string::npos);
+	EXPECT_EQ(countOccurrences(deferred, "WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel)"), 1u);
+
+	const std::string waves = readText("Shaders/water/wave_common.glsl");
+	const std::size_t orbitalBegin = waves.find("vec2 GerstnerOrbital(");
+	ASSERT_NE(orbitalBegin, std::string::npos);
+	const std::string orbital = waves.substr(orbitalBegin);
+	EXPECT_EQ(countOccurrences(orbital, "WaterDomainWarp("), 1u);
+	EXPECT_NE(orbital.find("WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth)"), std::string::npos);
+	EXPECT_EQ(orbital.find("WaterWavePhase(wave, xz, t, depth)"), std::string::npos);
+}
+
 TEST(WaterShadersTest, PlanarReflectionPrecedesAndGatesSSR)
 {
 	std::ifstream input(AssetPath::Resolve("Shaders/water/water.frag"));

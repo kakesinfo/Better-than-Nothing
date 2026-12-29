@@ -1,8 +1,18 @@
 #ifndef WATER_OPTICS_COMMON_GLSL
 #define WATER_OPTICS_COMMON_GLSL
 
-// Shared optical preset tables for every water evaluator. This include only
-// removes duplicated source: it does not convert or redefine the preset units.
+const float WATER_IOR = 1.333;
+
+// Flat-interface air-to-water refraction for the caustic entry point. Wave-
+// normal refraction and along-ray depth integration remain separate model work.
+vec2 WaterCausticEntryXZ(vec2 worldXZ, float waterDepth, vec3 sunL) {
+    vec3 down = refract(-sunL, vec3(0.0, 1.0, 0.0), 1.0 / WATER_IOR);
+    return worldXZ - down.xz * (waterDepth / max(-down.y, 1e-4));
+}
+
+// Shared optical constants, helpers, and preset tables for every water
+// evaluator. The preset tables are moved verbatim: this include does not
+// convert or redefine their units.
 // waterMurkiness selects six equal intervals: clear lake (legacy), Jerlov
 // I, IA, IB, II, III, then humic lake (legacy) at 0, 1/6, ... 1.
 // Jerlov values are linear-sRGB beam-attenuation (sigma_t) and

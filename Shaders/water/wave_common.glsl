@@ -97,13 +97,17 @@ float WaterSteepness(WaterWave wave, vec2 xz, float t, float ampScale, float dep
     return LimitedWaveSteepness(wave.steepness * ampScale * lodFade * modulation, depth, ampScale);
 }
 
-float WaterWavePhase(WaterWave wave, vec2 xz, float t, float depth) {
+float WaterWavePhaseFromWarpedXZ(WaterWave wave, vec2 warpedXZ, float t, float depth) {
     float k = 2.0 * WATER_PI / wave.wavelength;
     float c = WavePhaseSpeed(k, depth);
-    vec2 warpedXZ = xz + WaterDomainWarp(xz, t);
     float phaseModulation = 0.18 * sin(t * 0.041 + wave.phase * 1.3)
                           + 0.09 * sin(t * 0.067 + wave.phase * 2.1);
     return k * (dot(wave.direction, warpedXZ) - c * t) + wave.phase + phaseModulation;
+}
+
+float WaterWavePhase(WaterWave wave, vec2 xz, float t, float depth) {
+    vec2 warpedXZ = xz + WaterDomainWarp(xz, t);
+    return WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth);
 }
 
 void EvaluateWaterWaves(
@@ -192,12 +196,13 @@ vec2 GerstnerOrbital(
     vec2 disp = vec2(0.0);
     macroPhase = 0.0;
     microPhase = 0.0;
+    vec2 warpedXZ = xz + WaterDomainWarp(xz, t);
     for (int i = 0; i < WATER_WAVE_COUNT; ++i) {
         WaterWave wave = GetWaterWave(i);
         float lodFade = WaterMicroWaveFade(i, viewDist);
         float steepness = WaterSteepness(wave, xz, t, ampScale, depth, lodFade);
         float k = 2.0 * WATER_PI / wave.wavelength;
-        float f = WaterWavePhase(wave, xz, t, depth);
+        float f = WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth);
         disp += wave.direction * ((steepness / k) * cos(f));
         if (IsMacroWaterWave(i))
             macroPhase += f;

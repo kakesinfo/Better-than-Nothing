@@ -105,7 +105,6 @@ layout(location = 0) out vec4 outColor;
 const float PI = 3.14159265359;
 const float GROUND_RADIUS_KM = 6360.0;
 const float ATMOSPHERE_RADIUS_KM = 6460.0;
-const float WATER_IOR = 1.333;
 const float WATER_F0 = 0.02;
 
 #include "wave_common.glsl"

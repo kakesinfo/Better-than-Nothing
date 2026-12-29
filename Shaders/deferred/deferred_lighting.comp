@@ -373,10 +373,8 @@ float SampleCausticPattern(vec2 p, float slowPhase, float fastPhase, float time)
 // Downwelling irradiance crosses the water column once on its way to the
 // submerged surface. This is the vertical-path approximation; view-path
 // absorption is applied separately by the water surface/underwater fog.
-vec3 WaterDownwellingTransmittance(vec3 worldPos)
+vec3 WaterDownwellingTransmittance(vec3 worldPos, float coverage, float localWaterLevel)
 {
-    float localWaterLevel;
-    float coverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
     float depth = max(localWaterLevel - worldPos.y, 0.0);
     vec3 transmittance = exp(-depth * WaterAbsorptionCoeff());
     return mix(vec3(1.0), transmittance, clamp(coverage, 0.0, 1.0));
@@ -486,7 +484,9 @@ void main()
     float sunHorizonFade = smoothstep(-0.04, 0.02, sunL.y);
     vec3 sunTrans = SampleSunTransmittance(viewHeightKm, sunL.y) * sunHorizonFade;
     vec3 sunRadiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * combinedShadow * cloudTransmittance;
-    vec3 downwellingTransmittance = WaterDownwellingTransmittance(worldPos);
+    float localWaterLevel;
+    float fragmentWaterCoverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
+    vec3 downwellingTransmittance = WaterDownwellingTransmittance(worldPos, fragmentWaterCoverage, localWaterLevel);
     // Only the directional sun is attenuated here. Point lights are added
     // below without this factor because they may be local submerged sources.
     vec3 Lo = EvaluatePBR(albedo, N, V, sunL, metallic, roughness, energyCompensation) * sunRadiance * downwellingTransmittance;
@@ -541,9 +541,6 @@ void main()
     vec3 emissive = textureLod(gbufferEmissiveTex, uv, 0.0).rgb * globalUniforms.emissiveIntensity;
     vec3 hdrLuminance = ambient + Lo + emissive;
 
-    float localWaterLevel;
-    float fragmentWaterCoverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
-
     // Underwater sun caustics: sunlight refracted through the animated water
     // surface focuses into a moving light pattern on submerged geometry. The
     // pattern is sampled on the XZ plane, projected along the sun direction,
@@ -555,11 +552,10 @@ void main()
         const float NdotL = max(dot(N, sunL), 0.0);
         if (waterDepth > 0.01 && waterDepth < 12.0 && sunL.y > 0.0 && NdotL > 0.0 && combinedShadow > 0.0)
         {
-            // Entry point of the sun ray at the surface: the light focused
-            // onto this fragment crossed the surface up-sun of it, offset by
-            // the horizontal sun direction over the water column
-            // (depth * tan(sun zenith angle)).
-            vec2 entryXZ = worldPos.xz + sunL.xz * (waterDepth / max(sunL.y, 0.2));
+            // Trace the sunlight back through a flat air/water interface.
+            // The shared helper applies Snell refraction before projecting the
+            // entry point over this fragment's water column.
+            vec2 entryXZ = WaterCausticEntryXZ(worldPos.xz, waterDepth, sunL);
 
             // The focal pattern rides the surface wave field: the shared
             // Gerstner bank advects it with the visible waves (orbital
