@@ -10,7 +10,7 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(DynamicUniformData, model) == 0);
 	static_assert(offsetof(DynamicUniformData, prevModel) == 64);
 
-	static_assert(sizeof(GlobalUniformData) == 576);
+	static_assert(sizeof(GlobalUniformData) == 608);
 	static_assert(offsetof(GlobalUniformData, viewProj) == 128);
 	static_assert(offsetof(GlobalUniformData, invViewProj) == 192);
 	static_assert(offsetof(GlobalUniformData, unjitteredViewProj) == 256);
@@ -32,6 +32,8 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(GlobalUniformData, tileSizePx) == 556);
 	static_assert(offsetof(GlobalUniformData, emissiveIntensity) == 560);
 	static_assert(offsetof(GlobalUniformData, bloomIntensity) == 564);
+	static_assert(offsetof(GlobalUniformData, waterFoamPersistence) == 600);
+	static_assert(offsetof(GlobalUniformData, waterFoamLifetime) == 604);
 
 	SUCCEED();
 }

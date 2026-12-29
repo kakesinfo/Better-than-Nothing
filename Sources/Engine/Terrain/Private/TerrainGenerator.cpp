@@ -71,6 +71,45 @@ namespace BetterThanNothing
 		return height;
 	}
 
+	float TerrainGenerator::SampleWaterDepth(const float worldX, const float worldZ) const
+	{
+		const uint32_t quads = std::max(m_config.quadsPerChunk, 1u);
+		const float step = m_config.chunkSize / static_cast<float>(quads);
+		if (step <= 0.0f || !std::isfinite(worldX) || !std::isfinite(worldZ))
+			return 0.0f;
+
+		// TerrainSystem generates only the configured inclusive chunk rectangle.
+		// Do not invent natural water outside the meshes that can actually render it.
+		const float minWorldX = static_cast<float>(m_config.chunkMinX) * m_config.chunkSize;
+		const float maxWorldX = static_cast<float>(m_config.chunkMaxX + 1) * m_config.chunkSize;
+		const float minWorldZ = static_cast<float>(m_config.chunkMinZ) * m_config.chunkSize;
+		const float maxWorldZ = static_cast<float>(m_config.chunkMaxZ + 1) * m_config.chunkSize;
+		if (worldX < minWorldX || worldX > maxWorldX || worldZ < minWorldZ || worldZ > maxWorldZ)
+			return 0.0f;
+
+		const float x0 = std::floor(worldX / step) * step;
+		const float z0 = std::floor(worldZ / step) * step;
+		const float x1 = x0 + step;
+		const float z1 = z0 + step;
+		const float u = std::clamp((worldX - x0) / step, 0.0f, 1.0f);
+		const float v = std::clamp((worldZ - z0) / step, 0.0f, 1.0f);
+
+		auto cornerDepth = [this](const float x, const float z) {
+			return std::max(m_config.waterLevel - SampleHeight(x, z), 0.0f);
+		};
+		const float d00 = cornerDepth(x0, z0);
+		const float d10 = cornerDepth(x1, z0);
+		const float d01 = cornerDepth(x0, z1);
+		const float d11 = cornerDepth(x1, z1);
+
+		// GenerateWaterChunkMesh emits (00, 01, 10) and (10, 01, 11).
+		// Reproduce its barycentric interpolation instead of sampling the analytic
+		// height at the camera, which can disagree inside a small depression.
+		if (u + v <= 1.0f)
+			return d00 * (1.0f - u - v) + d01 * v + d10 * u;
+		return d10 * (1.0f - v) + d01 * (1.0f - u) + d11 * (u + v - 1.0f);
+	}
+
 	Vector3 TerrainGenerator::SampleNormal(const float worldX, const float worldZ) const
 	{
 		constexpr float eps = 0.25f;
@@ -167,6 +206,17 @@ namespace BetterThanNothing
 		return mesh;
 	}
 
+	Vector2 ComputeWaterFlowVelocity(const Vector2& gradient) noexcept
+	{
+		const float gradLen = gradient.Magnitude();
+		const float flowSpeed = std::clamp(gradLen * 2.0f, 0.15f, 1.0f);
+		const Vector2 fallback = Vector2(0.85f, 0.52f).Normalized();
+		const float blend = std::clamp((gradLen - 0.001f) / 0.009f, 0.0f, 1.0f);
+		const float downhillWeight = blend * blend * (3.0f - 2.0f * blend);
+		const Vector2 downhill = -gradient.Normalized();
+		return Vector2::Lerp(fallback * flowSpeed, downhill * flowSpeed, downhillWeight);
+	}
+
 	MeshData TerrainGenerator::GenerateWaterChunkMesh(const int32_t chunkX, const int32_t chunkZ) const
 	{
 		MeshData	   mesh{};
@@ -197,11 +247,24 @@ namespace BetterThanNothing
 				const uint32_t baseIdx = static_cast<uint32_t>(mesh.vertices.size());
 
 				auto pushWaterVert = [&](const float wx, const float wz, const float terrainH) {
+					// Bake a flow map into color.yz: water flows downhill along -gradient,
+					// with speed scaled by the underwater terrain slope.
+					constexpr float eps = 0.5f;
+					const float		hL = SampleHeight(wx - eps, wz);
+					const float		hR = SampleHeight(wx + eps, wz);
+					const float		hD = SampleHeight(wx, wz - eps);
+					const float		hU = SampleHeight(wx, wz + eps);
+					const Vector2	gradient((hR - hL) / (2.0f * eps), (hU - hD) / (2.0f * eps));
+
+					// Flat beds retain the gentle fallback drift; stronger slopes retain
+					// downhill flow. The velocity blend cannot flip 180 degrees at zero.
+					const Vector2 flowVelocity = ComputeWaterFlowVelocity(gradient);
+
 					VertexData v{};
 					v.position = Vector3(wx, waterY, wz);
 					v.normal = Vector3(0.0f, 1.0f, 0.0f);
 					v.uv = Vector2(wx * 0.1f, wz * 0.1f);
-					v.color = Vector3(std::max(0.0f, waterY - terrainH), 0.0f, 0.0f);
+					v.color = Vector3(std::max(0.0f, waterY - terrainH), flowVelocity.GetX(), flowVelocity.GetY());
 					mesh.vertices.push_back(v);
 				};
 

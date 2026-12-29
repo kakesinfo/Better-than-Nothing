@@ -19,6 +19,7 @@
 #include "Runtime.hpp"
 
 #include <Common/Logger.hpp>
+#include <Common/RenderSettings.hpp>
 #include <Platform/LegacyInputManager.hpp>
 #include <Scene/Camera.hpp>
 #include <Scene/Scene.hpp>
@@ -148,10 +149,35 @@ namespace BetterThanNothing
 			Logger::Log<WARNING>("Light stress test: spawned {} point lights (BTN_STRESS_LIGHTS={}{})",
 				spawned, stressCount, stressCount > kMaxStressLights ? " clamped to 16384" : "");
 		}
+
+		// Optional opt-in for automated captures; the normal user toggle is H.
+		const char* heightfieldEnv = std::getenv("BTN_WATER_HEIGHTFIELD");
+		if (heightfieldEnv && std::atoi(heightfieldEnv) != 0)
+			RenderSettings::Get().enableWaterHeightfieldPrototype = true;
 	}
 
 	void Runtime::OnUpdate(Scene* scene, const float deltaTime)
 	{
+		auto& renderSettings = RenderSettings::Get();
+		if (LegacyInputManager::WasKeyPressedThisFrame(EKey::H))
+		{
+			renderSettings.enableWaterHeightfieldPrototype = !renderSettings.enableWaterHeightfieldPrototype;
+			Logger::Log<INFO>("Water heightfield prototype {}{}",
+				renderSettings.enableWaterHeightfieldPrototype ? "enabled" : "disabled",
+				renderSettings.enableWaterHeightfieldPrototype ? " (right mouse: impulse)" : "");
+		}
+		renderSettings.waterHeightfieldRightMousePressed = LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right);
+		renderSettings.waterHeightfieldRightMouseActive = LegacyInputManager::IsMouseButtonPressed(EMouseButton::Right);
+		const Vector2 mousePosition = LegacyInputManager::GetMousePosition();
+		renderSettings.waterHeightfieldMouseX = mousePosition.GetX();
+		renderSettings.waterHeightfieldMouseY = mousePosition.GetY();
+		if (renderSettings.waterHeightfieldRightMousePressed)
+		{
+			const Vector2 pressPosition = LegacyInputManager::GetMouseButtonPressPosition(EMouseButton::Right);
+			renderSettings.waterHeightfieldRightMousePressX = pressPosition.GetX();
+			renderSettings.waterHeightfieldRightMousePressY = pressPosition.GetY();
+		}
+
 		if (LegacyInputManager::IsMouseButtonPressed(EMouseButton::Left))
 		{
 			constexpr float rotateSpeed = 0.1f;
@@ -179,7 +205,13 @@ namespace BetterThanNothing
 		scene->GetCamera()->Move(deltaPos);
 	}
 
-	void Runtime::OnDisable() {}
+	void Runtime::OnDisable()
+	{
+		auto& renderSettings = RenderSettings::Get();
+		renderSettings.enableWaterHeightfieldPrototype = false;
+		renderSettings.waterHeightfieldRightMouseActive = false;
+		renderSettings.waterHeightfieldRightMousePressed = false;
+	}
 
 	std::unique_ptr<IEngineApplication> CreateEngineApplication()
 	{

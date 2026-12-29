@@ -58,6 +58,7 @@ namespace BetterThanNothing
 		void				SetWindowResized(bool resized);
 		[[nodiscard]] bool	IsWindowResized() const;
 		[[nodiscard]] auto	GetWindowSize() const -> std::pair<int32_t, int32_t>;
+		[[nodiscard]] auto	GetWindowLogicalSize() const -> std::pair<int32_t, int32_t>;
 		[[nodiscard]] void* GetWindow() const;
 		[[nodiscard]] bool	IsRunning() const;
 
@@ -70,7 +71,7 @@ namespace BetterThanNothing
 		void OnKeyEvent(int32_t key, EKeyAction action);
 		void OnMouseCursorEvent(float xPos, float yPos);
 		void OnMouseScrollEvent(float yOffset);
-		void OnMouseButtonEvent(int32_t button, EMouseButtonAction action);
+		void OnMouseButtonEvent(int32_t button, EMouseButtonAction action, float xPos, float yPos);
 
 	private:
 		const PlatformCreateInfo			  m_createInfo;

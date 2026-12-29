@@ -5,6 +5,15 @@
 
 using namespace BetterThanNothing;
 
+TEST(PipelineMrt, DepthFormatDefaultsToD32UnlessExplicitlyDisabled)
+{
+	PipelineDescription desc{};
+	EXPECT_EQ(desc.depthFormat, TextureFormat::D32_SFLOAT);
+
+	desc.depthFormat = TextureFormat::Undefined;
+	EXPECT_EQ(desc.depthFormat, TextureFormat::Undefined);
+}
+
 TEST(PipelineMrt, FallsBackToSingleColorFormatWhenColorFormatsEmpty)
 {
 	PipelineDescription desc{};

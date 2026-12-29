@@ -115,6 +115,37 @@ namespace BetterThanNothing
 		float waterLevel = -1.6f;
 		float waterWaveScale = 1.0f;
 		float waterFoamIntensity = 1.0f;
+		float waterCausticsIntensity = 2.5f;
+		float waterFlowStrength = 1.0f;
+		float waterDetailNormalStrength = 1.0f;
+		float waterSSRStrength = 1.0f;
+		float waterUnderwaterFogDensity = 0.12f;
+		float waterSpecularAAStrength = 1.0f;
+		// Six intervals: clear lake, Jerlov I/IA/IB/II/III, humic lake.
+		float waterMurkiness = 0.0f;
+		float waterWindSpeed = 0.5f;
+		bool  enableWaterPlanarReflection = true;
+		float waterPlanarReflectionStrength = 1.0f;
+		bool  enableWaterRefractionTarget = true;
+		float waterRefractionTargetStrength = 1.0f;
+		float waterFoamPersistence = 0.85f;
+		float waterFoamLifetime = 2.5f;
+		float waterSubmersionBlendWidth = 0.35f;
+
+		// Default-off visual prototype (H toggles, right mouse applies impulses).
+		// This is intentionally separate from the water surface and physics.
+		bool  enableWaterHeightfieldPrototype = false;
+		bool  waterHeightfieldRightMouseActive = false;
+		bool  waterHeightfieldRightMousePressed = false; // latched this-frame edge
+		float waterHeightfieldMouseX = 0.0f;
+		float waterHeightfieldMouseY = 0.0f;
+		float waterHeightfieldRightMousePressX = 0.0f;
+		float waterHeightfieldRightMousePressY = 0.0f;
+
+		// SDL mouse events use logical window coordinates; the swapchain may use
+		// a different physical pixel extent on HiDPI displays.
+		uint32_t windowLogicalWidth = 0u;
+		uint32_t windowLogicalHeight = 0u;
 
 		int targetFps = 0;
 		int sssDebugMode = 0;

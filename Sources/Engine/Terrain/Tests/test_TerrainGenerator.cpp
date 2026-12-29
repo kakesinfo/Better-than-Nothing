@@ -53,6 +53,52 @@ TEST(TerrainGeneratorTest, WaterChunkOnlyEmitsNearBasins)
 		EXPECT_FLOAT_EQ(v.position.GetY(), gen.GetConfig().waterLevel);
 }
 
+TEST(TerrainGeneratorTest, WaterDepthIsZeroOutsideGeneratedChunks)
+{
+	TerrainConfig config = TerrainConfig::CreateSponzaLandscapeDefaults();
+	config.waterLevel = 1000.0f; // Make every generated corner wet for a discriminating test.
+	config.chunkMinX = -1;
+	config.chunkMaxX = 0;
+	config.chunkMinZ = -2;
+	config.chunkMaxZ = 1;
+	config.chunkSize = 8.0f;
+	config.quadsPerChunk = 4u;
+	const TerrainGenerator gen(config);
+	constexpr float minX = -8.0f;
+	constexpr float maxX = 8.0f;
+	constexpr float minZ = -16.0f;
+	constexpr float maxZ = 16.0f;
+
+	EXPECT_GT(gen.SampleWaterDepth(0.0f, 0.0f), 0.0f);
+	EXPECT_GT(gen.SampleWaterDepth(minX, minZ), 0.0f);
+	EXPECT_GT(gen.SampleWaterDepth(maxX, maxZ), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(minX - 0.01f, 0.0f), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(maxX + 0.01f, 0.0f), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(0.0f, minZ - 0.01f), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(0.0f, maxZ + 0.01f), 0.0f);
+	EXPECT_FLOAT_EQ(gen.SampleWaterDepth(-1000.0f, 1000.0f), 0.0f);
+}
+
+TEST(TerrainGeneratorTest, WaterFlowVelocityBlendsOpposingGradientsThroughZero)
+{
+	const Vector2 fallback = Vector2(0.85f, 0.52f).Normalized();
+	const Vector2 flat = ComputeWaterFlowVelocity(Vector2::Zero);
+	EXPECT_NEAR(flat.GetX(), fallback.GetX() * 0.15f, 1e-6f);
+	EXPECT_NEAR(flat.GetY(), fallback.GetY() * 0.15f, 1e-6f);
+
+	const Vector2 steep = ComputeWaterFlowVelocity(Vector2(2.0f, 0.0f));
+	EXPECT_NEAR(steep.GetX(), -1.0f, 1e-6f);
+	EXPECT_NEAR(steep.GetY(), 0.0f, 1e-6f);
+
+	// At the blend midpoint, downhill exactly opposes the fallback direction.
+	const Vector2 midpoint = ComputeWaterFlowVelocity(fallback * 0.0055f);
+	EXPECT_NEAR(midpoint.GetX(), 0.0f, 1e-6f);
+	EXPECT_NEAR(midpoint.GetY(), 0.0f, 1e-6f);
+	const Vector2 before = ComputeWaterFlowVelocity(fallback * 0.0054f);
+	const Vector2 after = ComputeWaterFlowVelocity(fallback * 0.0056f);
+	EXPECT_LT(Vector2::Distance(before, after), 0.011f);
+}
+
 TEST(TerrainGeneratorTest, GrassChunkExcludesSponzaAndUnderwater)
 {
 	const TerrainGenerator gen;

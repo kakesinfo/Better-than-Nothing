@@ -33,7 +33,9 @@ namespace BetterThanNothing
 		VertexLayout		vertexLayout;
 		TextureFormat			   colorFormat = TextureFormat::Undefined;
 		std::vector<TextureFormat> colorFormats;
-		TextureFormat			   depthFormat = TextureFormat::Undefined;
+		// Depth is enabled by default for ordinary geometry pipelines. Passes
+		// without a depth attachment must explicitly select Undefined.
+		TextureFormat			   depthFormat = TextureFormat::D32_SFLOAT;
 		bool				useMsaa = true;
 		bool				wireframe = false;
 		bool				depthTest = true;

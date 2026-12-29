@@ -1,6 +1,16 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Animated Gerstner-Wave Water Surface Vertex Shader
+// Features:
+// - Shared 12-wave deterministic Gerstner bank with macro/micro LOD
+// - Shoreline attenuation from vertex-color depth hint
+// - Flow map direction from vertex color.yz (baked from terrain slope)
+// - Wave crest factor output
+//
+// FFT ocean spectra are intentionally out of scope at the current lake scale:
+// 256 m terrain, four 16-28 m basins, a seeded 2.3-12.4 m Gerstner bank, and
+// no ocean-scale grid/LOD or spectrum resources. Revisit only if those are added.
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -43,6 +53,34 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterLevel;
     float waterWaveScale;
     float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float _pad2;
+    float _pad3;
 } globalUniforms;
 
 layout(push_constant) uniform PushConstants {
@@ -51,7 +89,7 @@ layout(push_constant) uniform PushConstants {
 } push;
 
 layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec3 inColor; // x = local static water depth (waterLevel - terrainHeight)
+layout(location = 1) in vec3 inColor; // x = local static water depth, yz = flow direction * speed
 layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) in vec3 inNormal;
 
@@ -60,60 +98,42 @@ layout(location = 1) out vec3 outWaveNormal;
 layout(location = 2) out vec2 outWorldXZ;
 layout(location = 3) out float outWaveCrest;
 layout(location = 4) out float outDepthHint;
+layout(location = 5) out vec2 outFlowDir;
+layout(location = 6) out vec3 outPrevWorldPos;
+layout(location = 7) out vec2 outBaseWorldXZ;
 
-const float PI = 3.14159265359;
-
-// Evaluates a single Gerstner wave and accumulates displacement + tangent/bitangent derivatives
-void AddGerstnerWave(vec4 wave, vec2 xz, float t, float ampScale, inout vec3 disp, inout vec3 tangent, inout vec3 bitangent) {
-    vec2 dir = normalize(wave.xy);
-    float steepness = wave.z * ampScale;
-    float wavelength = wave.w;
-    float k = 2.0 * PI / wavelength;
-    float c = sqrt(9.81 / k);
-    float f = k * (dot(dir, xz) - c * t);
-    float a = steepness / k;
-
-    float cosF = cos(f);
-    float sinF = sin(f);
-
-    disp.x += dir.x * (a * cosF);
-    disp.y += a * sinF;
-    disp.z += dir.y * (a * cosF);
-
-    tangent += vec3(
-        -dir.x * dir.x * (steepness * sinF),
-        dir.x * (steepness * cosF),
-        -dir.x * dir.y * (steepness * sinF)
-    );
-    bitangent += vec3(
-        -dir.x * dir.y * (steepness * sinF),
-        dir.y * (steepness * cosF),
-        -dir.y * dir.y * (steepness * sinF)
-    );
-}
+#include "wave_common.glsl"
 
 void main() {
     vec4 baseWorld = push.model * vec4(inPosition, 1.0);
     float depthHint = max(inColor.x, 0.0);
 
-    // Smoothly attenuate wave height near the shoreline so waves never clip through dry ground
-    float shoreAtten = smoothstep(0.05, 1.35, depthHint) * max(globalUniforms.waterWaveScale, 0.0);
+    // Flow direction baked from terrain slope (color.yz = flowDir * flowSpeed)
+    vec2 flowDir = inColor.yz * globalUniforms.waterFlowStrength;
+
+    // Shoal in shallow water, then fade at the exact shoreline so displaced
+    // vertices never clip through dry ground.
+    float shoreAtten = WaveShoalingScale(depthHint, globalUniforms.waterWaveScale);
     float t = globalUniforms.time;
 
-    vec3 disp = vec3(0.0);
-    vec3 tangent = vec3(1.0, 0.0, 0.0);
-    vec3 bitangent = vec3(0.0, 0.0, 1.0);
+    // Macro waves are vertex-displaced; micro waves are evaluated per pixel.
+    vec3 disp;
+    vec3 tangent;
+    vec3 bitangent;
+    EvaluateWaterWaves(baseWorld.xz, t, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, disp, tangent, bitangent);
 
-    // 4 overlapping swells: (dir.x, dir.y, steepness, wavelength in meters)
-    AddGerstnerWave(vec4( 0.85,  0.52, 0.085, 11.5), baseWorld.xz, t, shoreAtten, disp, tangent, bitangent);
-    AddGerstnerWave(vec4(-0.40,  0.91, 0.065,  7.2), baseWorld.xz, t, shoreAtten, disp, tangent, bitangent);
-    AddGerstnerWave(vec4( 0.25, -0.96, 0.048,  4.3), baseWorld.xz, t, shoreAtten, disp, tangent, bitangent);
-    AddGerstnerWave(vec4(-0.92, -0.38, 0.032,  2.6), baseWorld.xz, t, shoreAtten, disp, tangent, bitangent);
+    // Previous-frame surface position for foam-history reprojection. It uses
+    // the previous model matrix and wave time, not just the current position.
+    vec4 prevBaseWorld = push.prevModel * vec4(inPosition, 1.0);
+    vec3 prevDisp;
+    vec3 prevTangent;
+    vec3 prevBitangent;
+    float prevT = t - globalUniforms.deltaTime;
+    EvaluateWaterWaves(prevBaseWorld.xz, prevT, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, prevDisp, prevTangent, prevBitangent);
+    vec3 prevWorldPos = prevBaseWorld.xyz + prevDisp;
 
     vec3 worldPos = baseWorld.xyz + disp;
-    vec3 waveNormal = normalize(cross(bitangent, tangent));
-    if (waveNormal.y < 0.0)
-        waveNormal = -waveNormal;
+    vec3 waveNormal = WaterNormalFromDerivatives(tangent, bitangent);
 
     gl_Position = globalUniforms.viewProj * vec4(worldPos, 1.0);
 
@@ -122,4 +142,7 @@ void main() {
     outWorldXZ = worldPos.xz;
     outWaveCrest = clamp(disp.y * 4.5, 0.0, 1.0);
     outDepthHint = depthHint;
+    outFlowDir = flowDir;
+    outPrevWorldPos = prevWorldPos;
+    outBaseWorldXZ = baseWorld.xz;
 }

@@ -34,6 +34,7 @@ namespace BetterThanNothing
 		static constexpr int32_t MOUSE_BUTTON_COUNT = 32;
 
 		static EKeyAction m_keys[KEYBOARD_KEY_COUNT];
+		static bool m_keyPressedEdges[KEYBOARD_KEY_COUNT];
 
 		static float m_mouseX;
 		static float m_mouseY;
@@ -45,6 +46,9 @@ namespace BetterThanNothing
 		static bool	 m_hasMousePosition;
 
 		static EMouseButtonAction m_buttons[MOUSE_BUTTON_COUNT];
+		static bool m_mousePressedEdges[MOUSE_BUTTON_COUNT];
+		static float m_mouseButtonPressX[MOUSE_BUTTON_COUNT];
+		static float m_mouseButtonPressY[MOUSE_BUTTON_COUNT];
 
 	public:
 		explicit LegacyInputManager() = default;
@@ -58,6 +62,7 @@ namespace BetterThanNothing
 		static void ReleaseKey(int key);
 
 		static void UpdateMouseButton(int button, EMouseButtonAction action);
+		static void UpdateMouseButton(int button, EMouseButtonAction action, float x, float y);
 		static void PressMouseButton(int button);
 		static void ReleaseMouseButton(int button);
 
@@ -75,5 +80,8 @@ namespace BetterThanNothing
 		static bool IsKeyPressed(int16_t key);
 		static bool IsMouseButtonPressed(EMouseButton button);
 		static bool IsMouseButtonPressed(int16_t button);
+		static bool WasKeyPressedThisFrame(EKey key);
+		static bool WasMouseButtonPressedThisFrame(EMouseButton button);
+		static Vector2 GetMouseButtonPressPosition(EMouseButton button);
 	};
 };

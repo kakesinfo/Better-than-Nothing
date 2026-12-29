@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+
+const float PI = 3.14159265359;
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -59,12 +62,24 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 
     float emissiveIntensity;
     float bloomIntensity;
-    float _pad0;
-    float _pad1;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float _pad2;
+    float _pad3;
 } globalUniforms;
+
+#include "Shaders/water/water_body_common.glsl"
+#include "Shaders/water/water_optics_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D resolvedHdrTex;
 layout(set = 1, binding = 1) uniform sampler2D bloomTex;
+layout(set = 1, binding = 2) uniform sampler2D sceneDepthTex;
 
 layout(location = 0) in vec2 inUV;
 layout(location = 0) out vec4 outColor;
@@ -144,6 +159,39 @@ vec3 LinearToSRGB(vec3 c) {
     return mix(low, high, step(vec3(0.0031308), c));
 }
 
+// 9-tap blur used for the underwater forward-scattering blur.
+vec3 UnderwaterBlur(vec2 uv, float radiusPx) {
+    vec2 texel = radiusPx / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+    vec3 c = textureLod(resolvedHdrTex, uv, 0.0).rgb * 0.20;
+    c += textureLod(resolvedHdrTex, uv + vec2( texel.x, 0.0), 0.0).rgb * 0.12;
+    c += textureLod(resolvedHdrTex, uv + vec2(-texel.x, 0.0), 0.0).rgb * 0.12;
+    c += textureLod(resolvedHdrTex, uv + vec2(0.0,  texel.y), 0.0).rgb * 0.12;
+    c += textureLod(resolvedHdrTex, uv + vec2(0.0, -texel.y), 0.0).rgb * 0.12;
+    c += textureLod(resolvedHdrTex, uv + vec2( texel.x,  texel.y), 0.0).rgb * 0.08;
+    c += textureLod(resolvedHdrTex, uv + vec2(-texel.x,  texel.y), 0.0).rgb * 0.08;
+    c += textureLod(resolvedHdrTex, uv + vec2( texel.x, -texel.y), 0.0).rgb * 0.08;
+    c += textureLod(resolvedHdrTex, uv + vec2(-texel.x, -texel.y), 0.0).rgb * 0.08;
+    return c;
+}
+
+// Normalized Henyey-Greenstein phase function: integrating over the sphere
+// yields 1. Positive g is forward scattering, as measured for water particles.
+float HenyeyGreensteinPhase(float cosTheta, float g) {
+    g = clamp(g, -0.95, 0.95);
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * clamp(cosTheta, -1.0, 1.0), 1e-4);
+    return (1.0 - g2) / (4.0 * PI * pow(denom, 1.5));
+}
+
+float UnderwaterVeilPhase(float cosTheta, float g) {
+    float normalizedHG = 4.0 * PI * HenyeyGreensteinPhase(cosTheta, g);
+    // A full-screen veil cannot integrate the strongly peaked single-scattering
+    // lobe directly. Keep 1% direct HG and approximate the remaining multiple
+    // scattering as isotropic; this preserves the veil away from the sun while
+    // adding a stable forward-scatter glow toward it.
+    return mix(1.0, normalizedHG, 0.01);
+}
+
 void main() {
     vec3 hdr = texture(resolvedHdrTex, inUV).rgb;
 
@@ -155,10 +203,75 @@ void main() {
         return;
     }
 
-    // HDR buffer is already physically pre-exposed by cameraExposure (1 / (1.2 * 2^EV100))
-    // Add the blurred bloom (half-res, bilinear upsampled) before tonemapping.
+    // HDR buffer is already physically pre-exposed by cameraExposure (1 / (1.2 * 2^EV100)).
+
+    // Underwater image formation (Jaffe-McGlamery model, MDPI J. Imaging
+    // 2026 review): forward scattering blurs scene detail with distance (I_F),
+    // and a phase-weighted scattering veil lifts blacks/reduces contrast (I_B).
+    // Absorption and ambient fog are applied per fragment by the deferred and
+    // water shaders; this is the only HG-weighted veil, so the lobe is not
+    // counted twice.
+    float cameraCoverage = clamp(waterClip.camera.x, 0.0, 1.0);
+    if (cameraCoverage > 0.001 && globalUniforms.waterUnderwaterFogDensity > 0.001) {
+        float depth = texture(sceneDepthTex, inUV).r;
+        vec3 worldPos = globalUniforms.cameraPosition;
+        vec3 viewDir;
+        float viewDist = 60.0;
+        if (depth < 0.99999) {
+            vec4 wp = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, depth, 1.0);
+            float safeW = abs(wp.w) > 1e-6 ? wp.w : 1e-6;
+            worldPos = wp.xyz / safeW;
+            vec3 toWorld = worldPos - globalUniforms.cameraPosition;
+            viewDist = length(toWorld);
+            viewDir = toWorld / max(viewDist, 1e-6);
+        } else {
+            vec4 farPos = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, 1.0, 1.0);
+            float safeW = abs(farPos.w) > 1e-6 ? farPos.w : 1e-6;
+            vec3 toFar = farPos.xyz / safeW - globalUniforms.cameraPosition;
+            viewDir = toFar / max(length(toFar), 1e-6);
+        }
+        float surfaceY = waterClip.camera.w;
+        float camDepth = max(surfaceY - globalUniforms.cameraPosition.y, 0.05);
+        if (depth >= 0.99999) {
+            // Sky seen through Snell's window travels only to the surface, not 60 m.
+            viewDist = viewDir.y > 0.02 ? min(camDepth / viewDir.y, 60.0) : 60.0;
+        } else if (worldPos.y > surfaceY) {
+            // Above-water geometry seen through Snell's window: clamp path to surface exit.
+            viewDist = min(viewDist, camDepth / max(viewDir.y, 0.02));
+        }
+
+        // Full-screen scattering is gated by the camera, not by the fragment's
+        // water coverage: above-water objects seen through Snell's window must
+        // still be blurred/veiled. Per-fragment absorption stays in the
+        // deferred and water shaders, and dry cameras have zero coverage.
+        float turbidity = globalUniforms.waterUnderwaterFogDensity;
+        // Forward-scatter blur: radius grows with underwater distance, turbidity
+        // and continuous camera coverage during partial submersion.
+        float blurPx = clamp(viewDist * turbidity * 0.6 * cameraCoverage, 0.0, 5.0);
+        if (blurPx > 0.05)
+            hdr = UnderwaterBlur(inUV, blurPx);
+
+        // Petzold's measured water phase functions fit g in roughly 0.82-0.94.
+        float densityTurbidity = smoothstep(0.02, 0.35, turbidity);
+        float opticalTurbidity = clamp(max(clamp(globalUniforms.waterMurkiness, 0.0, 1.0), densityTurbidity), 0.0, 1.0);
+        float g = mix(0.94, 0.82, opticalTurbidity);
+        vec3 sunDir = normalize(-globalUniforms.lightDirection);
+        float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
+        float phaseWeight = mix(1.0, UnderwaterVeilPhase(dot(sunDir, viewDir), g), sunHorizonFade);
+
+        float distFactor = 1.0 - exp(-viewDist * turbidity * 0.5);
+        float veil = clamp(turbidity * 0.8 * phaseWeight * distFactor * cameraCoverage, 0.0, 0.55);
+        float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+        vec3 scatterTint = WaterScatterAlbedo();
+        scatterTint /= max(max(scatterTint.r, scatterTint.g), max(scatterTint.b, 1e-4));
+        vec3 veilColor = vec3(luma) * mix(vec3(1.0), scatterTint, 0.65) + scatterTint * (0.008 * sunHorizonFade);
+        hdr = mix(hdr, veilColor, veil);
+    }
+
+    // Add bloom after the underwater blur, which resamples the source HDR
+    // target and would otherwise overwrite the bloom contribution.
     if ((globalUniforms.flags & (1u << 9)) != 0u)
-        hdr += texture(bloomTex, inUV).rgb * globalUniforms.bloomIntensity;
+        hdr += textureLod(bloomTex, inUV, 0.0).rgb * globalUniforms.bloomIntensity;
 
     vec3 mapped;
     if (globalUniforms.toneMapMode == 0u)

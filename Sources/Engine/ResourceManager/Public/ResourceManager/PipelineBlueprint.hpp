@@ -72,7 +72,9 @@ namespace BetterThanNothing
 		CullMode				   m_cullMode = CullMode::Back;
 		bool					   m_useMsaa = true;
 		TextureFormat			   m_colorFormat = TextureFormat::Undefined;
-		TextureFormat			   m_depthFormat = TextureFormat::Undefined;
+		// Match PipelineDescription: ordinary geometry has D32 depth unless a
+		// pass without a depth attachment explicitly selects Undefined.
+		TextureFormat			   m_depthFormat = TextureFormat::D32_SFLOAT;
 		std::vector<TextureFormat> m_colorFormats;
 	};
 }

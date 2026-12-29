@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -72,8 +73,16 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 
     float emissiveIntensity;
     float bloomIntensity;
-    float _pad0;
-    float _pad1;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float _pad2;
+    float _pad3;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D gbufferAlbedoTex;
@@ -108,6 +117,10 @@ layout(set = 1, binding = 13) uniform sampler2D brdfLUT;
 const float PI = 3.14159265359;
 const float PLANET_RADIUS_KM = 6360.0;
 const float ATMOSPHERE_RADIUS_KM = 6460.0;
+
+#include "Shaders/water/wave_common.glsl"
+#include "Shaders/water/water_body_common.glsl"
+#include "Shaders/water/water_optics_common.glsl"
 
 vec3 DecodeOctahedral(vec2 e)
 {
@@ -305,6 +318,68 @@ float SampleCloudShadowTransmittance(vec3 worldPos, vec3 sunDir, float time)
     return 1.0 - cloudMask * clamp(globalUniforms.cloudShadowStrength * globalUniforms.cloudDensity, 0.0, 0.92);
 }
 
+// Underwater caustics: bright filaments along the boundaries of animated
+// voronoi cells, which is where refracted sunlight physically focuses through
+// a wavy surface. Two layers at different scales/scroll directions are
+// combined into a natural web pattern (no grid artifacts).
+vec2 Hash22(vec2 p)
+{
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// F2-F1 voronoi edge distance: ~0 on cell boundaries, larger inside cells.
+// Each cell point drifts on a phase determined strictly by its cell id and
+// time (never the query fragment position), preventing edge tearing across
+// cell boundaries while orbital advection couples the pattern to surface waves.
+float VoronoiEdgeDist(vec2 p, float time, float phaseRate)
+{
+    vec2 ip = floor(p);
+    vec2 fp = fract(p);
+    float d1 = 8.0;
+    float d2 = 8.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            vec2 g = vec2(float(x), float(y));
+            vec2 cellId = ip + g;
+            vec2 o = Hash22(cellId);
+            float cellPhase = time * phaseRate + dot(cellId, vec2(0.37, 0.23));
+            // Small animated drift around the hashed position keeps the cells
+            // irregular without depending on the querying fragment's position.
+            o += 0.18 * vec2(sin(cellPhase + 6.2831 * o.x), cos(cellPhase + 6.2831 * o.y));
+            o = clamp(o, vec2(0.02), vec2(0.98));
+            vec2 r = g + o - fp;
+            float d = dot(r, r);
+            if (d < d1) { d2 = d1; d1 = d; }
+            else if (d < d2) { d2 = d; }
+        }
+    }
+    return sqrt(d2) - sqrt(d1);
+}
+
+float SampleCausticPattern(vec2 p, float time)
+{
+    // Two scales with independent per-cell drift rates and slow advection.
+    float e1 = VoronoiEdgeDist(p * 0.9 + vec2(time * 0.05, time * 0.03), time, 0.85);
+    float e2 = VoronoiEdgeDist(p * 1.9 - vec2(time * 0.04, time * 0.02) + vec2(17.3, 9.1), time, 1.45);
+    float c1 = pow(clamp(1.0 - e1 * 2.2, 0.0, 1.0), 3.0);
+    float c2 = pow(clamp(1.0 - e2 * 2.6, 0.0, 1.0), 3.0);
+    return clamp(c1 * 0.65 + c2 * 0.45 + c1 * c2 * 0.6, 0.0, 1.0) * 0.9;
+}
+
+// Downwelling irradiance crosses the water column once on its way to the
+// submerged surface. This is the vertical-path approximation; view-path
+// absorption is applied separately by the water surface/underwater fog.
+vec3 WaterDownwellingTransmittance(vec3 worldPos, float coverage, float localWaterLevel)
+{
+    float depth = max(localWaterLevel - worldPos.y, 0.0);
+    vec3 transmittance = exp(-depth * WaterAbsorptionCoeff());
+    return mix(vec3(1.0), transmittance, clamp(coverage, 0.0, 1.0));
+}
+
 void main()
 {
     ivec2 pixelCoord = ivec2(gl_GlobalInvocationID.xy);
@@ -409,7 +484,12 @@ void main()
     float sunHorizonFade = smoothstep(-0.04, 0.02, sunL.y);
     vec3 sunTrans = SampleSunTransmittance(viewHeightKm, sunL.y) * sunHorizonFade;
     vec3 sunRadiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * combinedShadow * cloudTransmittance;
-    vec3 Lo = EvaluatePBR(albedo, N, V, sunL, metallic, roughness, energyCompensation) * sunRadiance;
+    float localWaterLevel;
+    float fragmentWaterCoverage = WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel);
+    vec3 downwellingTransmittance = WaterDownwellingTransmittance(worldPos, fragmentWaterCoverage, localWaterLevel);
+    // Only the directional sun is attenuated here. Point lights are added
+    // below without this factor because they may be local submerged sources.
+    vec3 Lo = EvaluatePBR(albedo, N, V, sunL, metallic, roughness, energyCompensation) * sunRadiance * downwellingTransmittance;
 
     // Point Lights: either the per-tile culled lists (light tiling) or the full
     // brute-force loop (A/B fallback when tiling is disabled).
@@ -455,11 +535,81 @@ void main()
     float roughGrazingAtten = mix(1.0 - roughness * roughness, 1.0, metallic);
     vec3 ambientDiffuse = kD * (albedo / PI) * diffuseIrradiance * diffuseAO;
     vec3 ambientSpecular = prefilteredColor * (F0 * brdf.x + brdf.y * roughGrazingAtten) * energyCompensation * specularAO;
-    vec3 ambient = ambientDiffuse + ambientSpecular;
+    vec3 ambient = (ambientDiffuse + ambientSpecular) * downwellingTransmittance;
     // Material emissive (e.g. candle flames), scaled by the global emissiveIntensity
     // setting which compensates the scene's exposure calibration.
     vec3 emissive = textureLod(gbufferEmissiveTex, uv, 0.0).rgb * globalUniforms.emissiveIntensity;
     vec3 hdrLuminance = ambient + Lo + emissive;
+
+    // Underwater sun caustics: sunlight refracted through the animated water
+    // surface focuses into a moving light pattern on submerged geometry. The
+    // pattern is sampled on the XZ plane, projected along the sun direction,
+    // attenuated by Beer-Lambert absorption over the water column, and added
+    // as a diffuse-only contribution.
+    if (globalUniforms.waterCausticsIntensity > 0.001 && abs(globalUniforms.waterWaveScale) > 0.001 && fragmentWaterCoverage > 0.001)
+    {
+        const float waterDepth = max(localWaterLevel - worldPos.y, 0.0);
+        const float NdotL = max(dot(N, sunL), 0.0);
+        if (waterDepth > 0.01 && waterDepth < 12.0 && sunL.y > 0.0 && NdotL > 0.0 && combinedShadow > 0.0)
+        {
+            // Trace the sunlight back through a flat air/water interface.
+            // The shared helper applies Snell refraction before projecting the
+            // entry point over this fragment's water column.
+            vec2 entryXZ = WaterCausticEntryXZ(worldPos.xz, waterDepth, sunL);
+
+            // The focal pattern rides the surface wave field: the shared
+            // Gerstner bank advects it with the visible waves (orbital
+            // motion) and drive its evolution (local wave phase), so the
+            // caustics move at the waves' direction, speed and rhythm
+            // instead of drifting on an independent timer.
+            float slowPhase;
+            float fastPhase;
+            float waveAmpScale = WaveShoalingScale(waterDepth, globalUniforms.waterWaveScale);
+            vec2 orbital = GerstnerOrbital(entryXZ, globalUniforms.time, waveAmpScale, waterDepth, length(worldPos - globalUniforms.cameraPosition), slowPhase, fastPhase);
+            vec2 causticPos = (entryXZ + orbital * 3.0) * 2.0;
+            float causticPattern = SampleCausticPattern(causticPos, globalUniforms.time);
+
+            // Fade in just below the surface and out again in deep water.
+            causticPattern *= smoothstep(0.0, 0.4, waterDepth) * (1.0 - smoothstep(4.0, 12.0, waterDepth));
+
+            // Focused sunlight uses the same downwelling attenuation as the
+            // direct sun above; the water surface applies view-path absorption
+            // separately when this color is refracted to the camera.
+            const vec3 waterTransmittance = exp(-waterDepth * WaterAbsorptionCoeff());
+
+            // sunRadiance already carries the atmospheric transmittance from
+            // SampleSunTransmittance(viewHeightKm, sunL.y) (same parameters as
+            // the main sun light); max(sunL.y, 0.0) fades caustics out at sunset.
+            const vec3 causticsLight = vec3(causticPattern) * sunRadiance * waterTransmittance
+                * (globalUniforms.waterCausticsIntensity * NdotL * max(sunL.y, 0.0) * fragmentWaterCoverage);
+
+            hdrLuminance += causticsLight * (albedo / PI) * (1.0 - metallic);
+        }
+    }
+
+    // Underwater fog uses continuous camera and fragment body coverage.
+    // Above-water refraction already applies Beer-Lambert absorption in the
+    // surface shader, so zero camera coverage skips this pass to avoid double
+    // attenuation; partial submersion scales the fog instead of hard-switching.
+    if (globalUniforms.waterUnderwaterFogDensity > 0.001
+        && waterClip.camera.x > 0.001
+        && fragmentWaterCoverage > 0.001)
+    {
+        const float viewLen = length(worldPos - globalUniforms.cameraPosition);
+        const float fogCoverage = clamp(waterClip.camera.x * fragmentWaterCoverage, 0.0, 1.0);
+        const vec3 fogCoeff = WaterAbsorptionCoeff() * globalUniforms.waterUnderwaterFogDensity * fogCoverage;
+        const vec3 fogTrans = exp(-viewLen * fogCoeff);
+        // Scatter tint uses the same helper and zenith/sun lighting as the
+        // underwater surface pass, attenuated by camera depth instead of the
+        // far endpoint so deep basins do not darken the foreground water column.
+        const vec3 fogIrradiance = SampleIrradiance(vec3(0.0, 1.0, 0.0)) * globalUniforms.irradianceIntensity;
+        const vec3 unshadowedSunIlluminance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
+        const vec3 fogColor = WaterUnderwaterScatterColor(
+            fogIrradiance, unshadowedSunIlluminance, sunL.y,
+            max(localWaterLevel - globalUniforms.cameraPosition.y, 0.0));
+        hdrLuminance = hdrLuminance * fogTrans + fogColor * (1.0 - fogTrans);
+    }
+
     vec3 preExposedHdr = clamp(hdrLuminance * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
 
     imageStore(outHdrColor, pixelCoord, vec4(preExposedHdr, 1.0));

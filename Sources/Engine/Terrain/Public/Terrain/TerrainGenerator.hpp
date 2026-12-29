@@ -19,6 +19,7 @@
 #pragma once
 
 #include <Data/Graphics/MeshData.hpp>
+#include <Math/Vector2.hpp>
 #include <Math/Vector3.hpp>
 #include <Terrain/TerrainConfig.hpp>
 #include <array>
@@ -34,6 +35,9 @@ namespace BetterThanNothing
 		[[nodiscard]] const TerrainConfig& GetConfig() const noexcept { return m_config; }
 
 		[[nodiscard]] float				   SampleHeight(float worldX, float worldZ) const;
+		// Depth stored in the generated water mesh: clamped at each corner and
+		// interpolated over the same two triangles as GenerateWaterChunkMesh.
+		[[nodiscard]] float				   SampleWaterDepth(float worldX, float worldZ) const;
 		[[nodiscard]] Vector3			   SampleNormal(float worldX, float worldZ) const;
 		[[nodiscard]] float				   SampleSlope(float worldX, float worldZ) const;
 		// Base biome weights: sand, shared grass, dirt, mossy rock and gravel.
@@ -47,4 +51,8 @@ namespace BetterThanNothing
 	private:
 		TerrainConfig m_config;
 	};
+
+	// Baked water velocity (mesh color.yz). Blending velocities rather than
+	// normalized directions keeps opposing gradients continuous through zero.
+	[[nodiscard]] Vector2 ComputeWaterFlowVelocity(const Vector2& gradient) noexcept;
 }

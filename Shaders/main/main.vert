@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -38,6 +39,9 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float _pad2;
 } globalUniforms;
 
+#include "Shaders/water/water_body_common.glsl"
+out float gl_ClipDistance[1];
+
 layout(push_constant) uniform constants {
     mat4 model;
     mat4 prevModel;
@@ -56,6 +60,7 @@ layout(location = 3) out vec3 fragNormal;
 void main() {
     vec4 worldPos = dynamicUniforms.model * vec4(inPosition, 1.0);
     gl_Position = globalUniforms.viewProj * worldPos;
+    gl_ClipDistance[0] = waterClip.params.x > 0.5 ? dot(waterClip.plane, worldPos) : 1.0;
 
     fragPosition = worldPos.xyz;
     fragColor = inColor;

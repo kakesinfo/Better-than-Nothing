@@ -35,3 +35,20 @@ TEST(TerrainShadersTest, CompileWaterShaders)
 	EXPECT_EQ(frag.type, EShaderType::Fragment);
 	EXPECT_FALSE(frag.spirv.empty());
 }
+
+TEST(TerrainShadersTest, CompileUnderwaterWaterShaders)
+{
+	ResourceImporter importer;
+	// The underwater pipeline shares water.vert, compiled in CompileWaterShaders.
+	const ImportedShader frag = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_underwater.frag"));
+	EXPECT_EQ(frag.type, EShaderType::Fragment);
+	EXPECT_FALSE(frag.spirv.empty());
+}
+
+TEST(TerrainShadersTest, CompilePersistentFoamShader)
+{
+	ResourceImporter importer;
+	const ImportedShader frag = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_foam.frag"));
+	EXPECT_EQ(frag.type, EShaderType::Fragment);
+	EXPECT_FALSE(frag.spirv.empty());
+}

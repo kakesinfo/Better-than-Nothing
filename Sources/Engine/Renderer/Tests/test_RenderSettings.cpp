@@ -22,6 +22,13 @@ TEST(RenderSettingsTest, ReturnsSameSingletonInstanceWithExpectedDefaults)
 	EXPECT_FLOAT_EQ(a.grassWindSpeed, 1.0f);
 	EXPECT_FLOAT_EQ(a.waterWaveScale, 1.0f);
 	EXPECT_FLOAT_EQ(a.waterFoamIntensity, 1.0f);
+	EXPECT_TRUE(a.enableWaterPlanarReflection);
+	EXPECT_FLOAT_EQ(a.waterPlanarReflectionStrength, 1.0f);
+	EXPECT_TRUE(a.enableWaterRefractionTarget);
+	EXPECT_FLOAT_EQ(a.waterRefractionTargetStrength, 1.0f);
+	EXPECT_FLOAT_EQ(a.waterFoamPersistence, 0.85f);
+	EXPECT_FLOAT_EQ(a.waterFoamLifetime, 2.5f);
+	EXPECT_FLOAT_EQ(a.waterSubmersionBlendWidth, 0.35f);
 	EXPECT_FLOAT_EQ(a.cloudDensity, 1.0f);
 	EXPECT_EQ(a.targetFps, 0);
 }

@@ -53,7 +53,7 @@ namespace BetterThanNothing::RenderingApi
 		void				   DestroyImage(VkImage image, VmaAllocation allocation) const;
 		[[nodiscard]] VkResult MapMemory(VmaAllocation allocation, void** data) const;
 		void				   UnmapMemory(VmaAllocation allocation) const;
-		void				   FlushAllocation(VmaAllocation allocation, VkDeviceSize offset, VkDeviceSize size) const;
+		[[nodiscard]] VkResult FlushAllocation(VmaAllocation allocation, VkDeviceSize offset, VkDeviceSize size) const;
 
 		[[nodiscard]] VmaAllocator Handle() const;
 

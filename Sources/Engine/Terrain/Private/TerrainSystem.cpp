@@ -18,12 +18,15 @@
 
 #include <Common/AssetPath.hpp>
 #include <Common/Logger.hpp>
+#include <Common/RenderSettings.hpp>
+#include <Data/Graphics/WaterViewData.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
 #include <Terrain/Noise.hpp>
 #include <Terrain/TerrainSystem.hpp>
+#include <algorithm>
 #include <filesystem>
 
 namespace BetterThanNothing
@@ -103,6 +106,40 @@ namespace BetterThanNothing
 			return;
 
 		ResourceManager* rm = scene->GetResourceManager();
+
+		// The baked terrain, water bodies and render uniforms must start from the
+		// same level. Runtime edits/multiple water systems still need a single-owner
+		// rebuild policy rather than independently mutating these values.
+		RenderSettings::Get().waterLevel = m_config.waterLevel;
+
+		SceneObject waterSystemObject = scene->CreateObject("WaterSystem");
+		WaterSystemComponent& waterSystem = waterSystemObject.AddComponent<WaterSystemComponent>();
+		constexpr std::size_t maxWaterBodies = MAX_WATER_BODIES;
+		if (m_config.waterBasins.size() > maxWaterBodies)
+			Logger::Log<WARNING>("TerrainSystem: {} water basins supplied; only the first {} are uploaded", m_config.waterBasins.size(), maxWaterBodies);
+		waterSystem.bodies.reserve(std::min(m_config.waterBasins.size(), maxWaterBodies));
+		for (const TerrainWaterBasin& basin : m_config.waterBasins)
+		{
+			if (waterSystem.bodies.size() >= maxWaterBodies)
+				break;
+			const float minRadius = std::max(std::min(basin.radiusX, basin.radiusZ), 1.0f);
+			waterSystem.bodies.push_back(WaterBodyDescriptor{
+				.centerX = basin.centerX,
+				.centerZ = basin.centerZ,
+				.radiusX = std::max(basin.radiusX, 1e-3f),
+				.radiusZ = std::max(basin.radiusZ, 1e-3f),
+				.waterLevel = m_config.waterLevel,
+				.depth = basin.depth,
+				.blendMargin = basin.blendMargin,
+				.outerRadius = 1.0f + basin.blendMargin / minRadius,
+			});
+		}
+		waterSystem.sampleHeight = [generator = m_generator](const float x, const float z) {
+			return generator.SampleHeight(x, z);
+		};
+		waterSystem.sampleWaterDepth = [generator = m_generator](const float x, const float z) {
+			return generator.SampleWaterDepth(x, z);
+		};
 
 		std::vector<std::string> pathsToPreloadSRGB;
 		std::vector<std::string> pathsToPreloadLinear;

@@ -26,6 +26,7 @@
 namespace BetterThanNothing
 {
 	EKeyAction LegacyInputManager::m_keys[KEYBOARD_KEY_COUNT] = {};
+	bool LegacyInputManager::m_keyPressedEdges[KEYBOARD_KEY_COUNT] = {};
 
 	float LegacyInputManager::m_mouseX = 0.0f;
 	float LegacyInputManager::m_mouseY = 0.0f;
@@ -37,11 +38,18 @@ namespace BetterThanNothing
 	bool  LegacyInputManager::m_hasMousePosition = false;
 
 	EMouseButtonAction LegacyInputManager::m_buttons[MOUSE_BUTTON_COUNT] = {};
+	bool LegacyInputManager::m_mousePressedEdges[MOUSE_BUTTON_COUNT] = {};
+	float LegacyInputManager::m_mouseButtonPressX[MOUSE_BUTTON_COUNT] = {};
+	float LegacyInputManager::m_mouseButtonPressY[MOUSE_BUTTON_COUNT] = {};
 
 	void LegacyInputManager::Initialize()
 	{
 		std::ranges::fill(m_keys, EKeyAction::Released);
 		std::ranges::fill(m_buttons, EMouseButtonAction::Released);
+		std::ranges::fill(m_keyPressedEdges, false);
+		std::ranges::fill(m_mousePressedEdges, false);
+		std::ranges::fill(m_mouseButtonPressX, 0.0f);
+		std::ranges::fill(m_mouseButtonPressY, 0.0f);
 		m_mouseX = 0.0f;
 		m_mouseY = 0.0f;
 		m_lastMouseX = 0.0f;
@@ -54,6 +62,8 @@ namespace BetterThanNothing
 
 	void LegacyInputManager::EndFrame()
 	{
+		std::ranges::fill(m_keyPressedEdges, false);
+		std::ranges::fill(m_mousePressedEdges, false);
 		m_lastMouseX = m_mouseX;
 		m_lastMouseY = m_mouseY;
 		m_mouseDeltaX = 0.0f;
@@ -65,6 +75,8 @@ namespace BetterThanNothing
 	{
 		if (key < 0 || key >= KEYBOARD_KEY_COUNT)
 			return;
+		if (action == EKeyAction::Pressed && m_keys[key] != EKeyAction::Pressed)
+			m_keyPressedEdges[key] = true; // latch through a same-batch release
 		m_keys[key] = action;
 	}
 
@@ -82,7 +94,28 @@ namespace BetterThanNothing
 	{
 		if (button < 0 || button >= MOUSE_BUTTON_COUNT)
 			return;
+		if (action == EMouseButtonAction::Pressed && m_buttons[button] != EMouseButtonAction::Pressed)
+		{
+			m_mousePressedEdges[button] = true; // latch through a same-batch release
+			m_mouseButtonPressX[button] = m_mouseX;
+			m_mouseButtonPressY[button] = m_mouseY;
+		}
 		m_buttons[button] = action;
+	}
+
+	void LegacyInputManager::UpdateMouseButton(const int button, const EMouseButtonAction action, const float x, const float y)
+	{
+		// Button events carry a position but are not mouse motion. Latch it for
+		// picking/press coordinates without injecting a camera rotation delta.
+		if (!m_hasMousePosition)
+		{
+			m_lastMouseX = x;
+			m_lastMouseY = y;
+			m_hasMousePosition = true;
+		}
+		m_mouseX = x;
+		m_mouseY = y;
+		UpdateMouseButton(button, action);
 	}
 
 	void LegacyInputManager::PressMouseButton(const int button)
@@ -164,5 +197,25 @@ namespace BetterThanNothing
 		if (button < 0 || button >= MOUSE_BUTTON_COUNT)
 			return false;
 		return m_buttons[button] == EMouseButtonAction::Pressed;
+	}
+
+	bool LegacyInputManager::WasKeyPressedThisFrame(const EKey key)
+	{
+		const int16_t index = static_cast<int16_t>(key);
+		return index >= 0 && index < KEYBOARD_KEY_COUNT && m_keyPressedEdges[index];
+	}
+
+	bool LegacyInputManager::WasMouseButtonPressedThisFrame(const EMouseButton button)
+	{
+		const int16_t index = static_cast<int16_t>(button);
+		return index >= 0 && index < MOUSE_BUTTON_COUNT && m_mousePressedEdges[index];
+	}
+
+	Vector2 LegacyInputManager::GetMouseButtonPressPosition(const EMouseButton button)
+	{
+		const int16_t index = static_cast<int16_t>(button);
+		if (index < 0 || index >= MOUSE_BUTTON_COUNT)
+			return Vector2::Zero;
+		return Vector2(m_mouseButtonPressX[index], m_mouseButtonPressY[index]);
 	}
 };

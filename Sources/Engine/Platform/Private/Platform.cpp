@@ -99,10 +99,10 @@ namespace BetterThanNothing
 					OnMouseScrollEvent(event.wheel.y);
 					break;
 				case SDL_EVENT_MOUSE_BUTTON_DOWN:
-					OnMouseButtonEvent(event.button.button, EMouseButtonAction::Pressed);
+					OnMouseButtonEvent(event.button.button, EMouseButtonAction::Pressed, event.button.x, event.button.y);
 					break;
 				case SDL_EVENT_MOUSE_BUTTON_UP:
-					OnMouseButtonEvent(event.button.button, EMouseButtonAction::Released);
+					OnMouseButtonEvent(event.button.button, EMouseButtonAction::Released, event.button.x, event.button.y);
 					break;
 				default:
 					break;
@@ -130,6 +130,13 @@ namespace BetterThanNothing
 	{
 		int32_t width, height;
 		SDL_GetWindowSizeInPixels(m_window, &width, &height);
+		return {width, height};
+	}
+
+	auto Platform::GetWindowLogicalSize() const -> std::pair<int32_t, int32_t>
+	{
+		int32_t width, height;
+		SDL_GetWindowSize(m_window, &width, &height);
 		return {width, height};
 	}
 
@@ -179,8 +186,8 @@ namespace BetterThanNothing
 		LegacyInputManager::UpdateMouseScroll(yOffset);
 	}
 
-	void Platform::OnMouseButtonEvent(int32_t button, EMouseButtonAction action)
+	void Platform::OnMouseButtonEvent(const int32_t button, const EMouseButtonAction action, const float xPos, const float yPos)
 	{
-		LegacyInputManager::UpdateMouseButton(button, action);
+		LegacyInputManager::UpdateMouseButton(button, action, xPos, yPos);
 	}
 }

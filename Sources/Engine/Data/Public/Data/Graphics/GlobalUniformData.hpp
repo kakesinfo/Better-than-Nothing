@@ -37,6 +37,7 @@ namespace BetterThanNothing
 		inline constexpr uint32_t SunMoved = 1u << 7;
 		inline constexpr uint32_t LightTilingEnabled = 1u << 8;
 		inline constexpr uint32_t BloomEnabled = 1u << 9;
+		inline constexpr uint32_t WaterFoamHistoryValid = 1u << 10;
 	}
 
 	struct GlobalUniformData
@@ -102,8 +103,23 @@ namespace BetterThanNothing
 		float emissiveIntensity = 1.0f;
 		// Bloom additive intensity (applied in the tonemap shader)
 		float bloomIntensity = 0.1f;
-		float _pad0 = 0.0f;
-		float _pad1 = 0.0f;
+
+		// Water rendering improvements (issue #45)
+		float waterCausticsIntensity = 2.5f;
+		float waterFlowStrength = 1.0f;
+		float waterDetailNormalStrength = 1.0f;
+		float waterSSRStrength = 1.0f;
+		float waterUnderwaterFogDensity = 0.12f;
+		float waterSpecularAAStrength = 1.0f;
+		// Water murkiness 0..1: blends measured absorption presets from clear
+		// (red attenuates fastest, blue water) to humic/brown (channel order
+		// turns over, blue fastest, amber water) — csarko.sh lake survey.
+		float waterMurkiness = 0.0f;
+		// Wind speed in m/s driving the base wave roughness (Cox & Munk mean
+		// square slope = 0.003 + 0.00512 * U).
+		float waterWindSpeed = 0.5f;
+		float waterFoamPersistence = 0.85f;
+		float waterFoamLifetime = 2.5f;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -152,5 +168,15 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, tileSizePx) == 556);
 	static_assert(offsetof(GlobalUniformData, emissiveIntensity) == 560);
 	static_assert(offsetof(GlobalUniformData, bloomIntensity) == 564);
-	static_assert(sizeof(GlobalUniformData) == 576);
+	static_assert(offsetof(GlobalUniformData, waterCausticsIntensity) == 568);
+	static_assert(offsetof(GlobalUniformData, waterFlowStrength) == 572);
+	static_assert(offsetof(GlobalUniformData, waterDetailNormalStrength) == 576);
+	static_assert(offsetof(GlobalUniformData, waterSSRStrength) == 580);
+	static_assert(offsetof(GlobalUniformData, waterUnderwaterFogDensity) == 584);
+	static_assert(offsetof(GlobalUniformData, waterSpecularAAStrength) == 588);
+	static_assert(offsetof(GlobalUniformData, waterMurkiness) == 592);
+	static_assert(offsetof(GlobalUniformData, waterWindSpeed) == 596);
+	static_assert(offsetof(GlobalUniformData, waterFoamPersistence) == 600);
+	static_assert(offsetof(GlobalUniformData, waterFoamLifetime) == 604);
+	static_assert(sizeof(GlobalUniformData) == 608);
 }

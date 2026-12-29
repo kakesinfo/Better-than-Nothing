@@ -58,6 +58,28 @@ namespace BetterThanNothing
 		Handle filterDescriptorSets[3]{}; // One set per A-Trous step (1, 2, 4)
 	};
 
+	// Independent G-Buffer/HDR set used by planar reflection and, later, the
+	// refraction target. Offscreen passes must not overwrite the main targets:
+	// the main deferred pass still has to run after the reflection pass.
+	struct WaterOffscreenTargets
+	{
+		Handle color{};
+		Handle depth{};
+		Handle gbufferAlbedo{};
+		Handle gbufferNormal{};
+		Handle gbufferMaterial{};
+		Handle gbufferMotion{};
+		Handle gbufferEmissive{};
+		uint32_t width = 0;
+		uint32_t height = 0;
+
+		[[nodiscard]] bool IsValid() const noexcept
+		{
+			return color.IsValid() && depth.IsValid() && gbufferAlbedo.IsValid() && gbufferNormal.IsValid() &&
+				gbufferMaterial.IsValid() && gbufferMotion.IsValid() && gbufferEmissive.IsValid() && width > 0 && height > 0;
+		}
+	};
+
 	struct RenderPassContext
 	{
 		RenderingDevice* renderingDevice = nullptr;
@@ -70,6 +92,8 @@ namespace BetterThanNothing
 		uint32_t swapChainImageIndex = 0;
 		uint32_t viewportWidth = 0;
 		uint32_t viewportHeight = 0;
+		float deltaTime = 0.0f;
+		float elapsedTime = 0.0f;
 		bool	 useMsaa = false;
 
 		Handle colorTarget{};
@@ -84,6 +108,31 @@ namespace BetterThanNothing
 		Handle hdrColor{};
 		Handle waterSceneColorCopy{};
 		Handle waterDepthCopy{};
+		Handle waterUnderwaterColor{};
+		Handle waterUnderwaterDepth{};
+		WaterOffscreenTargets waterReflectionTargets{};
+		Handle waterReflectionGlobalDescriptorSet{};
+		Handle waterReflectionDeferredDescriptorSet{};
+		Handle waterReflectionSkyDescriptorSet{};
+		Matrix4 waterReflectionViewProj = Matrix4::Identity;
+		Matrix4 waterReflectionProjection = Matrix4::Identity;
+		Matrix4 waterReflectionInverseProjection = Matrix4::Identity;
+		Matrix4 waterReflectionInverseViewProj = Matrix4::Identity;
+		Vector3 waterReflectionCameraPosition{};
+		DrawStream* waterReflectionStream = nullptr;
+		DrawStream* waterReflectionTransparentStream = nullptr;
+		bool waterReflectionEnabled = false;
+		WaterOffscreenTargets waterRefractionTargets{};
+		Handle waterRefractionGlobalDescriptorSet{};
+		Handle waterRefractionDeferredDescriptorSet{};
+		DrawStream* waterRefractionStream = nullptr;
+		DrawStream* waterRefractionTransparentStream = nullptr;
+		bool waterRefractionEnabled = false;
+		Handle waterFoamCurrent{};
+		Handle waterFoamHistory{};
+		bool waterFoamTargetsNeedClear = false;
+		DrawStream* waterFoamStream = nullptr;
+		bool waterFoamWritten = false;
 		Handle taaHistoryRead{};
 		Handle taaResolved{};
 		FfxShadowDenoiserResources rtShadowDenoiser{};
@@ -100,6 +149,8 @@ namespace BetterThanNothing
 		Handle brdfLUT{};
 		Handle globalDescriptorSet{};
 		Handle deferredLightingDescriptorSet{};
+		Handle waterDescriptorSet{};
+		Handle waterUnderwaterCompositeDescriptorSet{};
 		Handle tileLightCountBuffer{};
 		bool   lightTilingEnabled = false;
 		uint32_t lightTileCountX = 0;
@@ -134,13 +185,27 @@ namespace BetterThanNothing
 		Matrix4 inverseViewProj = Matrix4::Identity;
 		Matrix4 previousView = Matrix4::Identity;
 		Vector3 cameraPosition{};
+		float waterCameraCoverage = 0.0f;
 		Vector3 lightDirection{0.0f, -1.0f, 0.0f};
 		bool	resetShadowHistory = false;
+		// Offscreen water views reuse the already-built atmosphere LUTs. Only
+		// the main camera may dirty/rebuild those shared resources.
+		bool	skipAtmosphereLutUpdates = false;
 
 		DrawStream* opaqueStream = nullptr;
 		DrawStream* transparentStream = nullptr;
+		DrawStream* transparentBeforeWaterStream = nullptr;
 		DrawStream* waterStream = nullptr;
+		DrawStream* waterUnderwaterStream = nullptr;
 	};
+
+	[[nodiscard]] inline bool ShouldExecuteWaterOffscreenView(const bool enabled,
+		const DrawStream* mainWaterStream, const DrawStream* offscreenStream) noexcept
+	{
+		// No main-view water means nobody can sample the offscreen result. An
+		// empty offscreen stream still runs once to clear/initialize its targets.
+		return enabled && mainWaterStream != nullptr && !mainWaterStream->Empty() && offscreenStream != nullptr;
+	}
 
 	class IRenderPass
 	{

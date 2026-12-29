@@ -281,13 +281,47 @@ namespace BetterThanNothing
 				if (settings.enableProceduralGrass)
 				{
 					ImGui::SliderFloat("Wind Strength", &settings.grassWindStrength, 0.0f, 3.0f, "%.2f");
-					ImGui::SliderFloat("Wind Speed", &settings.grassWindSpeed, 0.0f, 3.0f, "%.2f");
+					ImGui::SliderFloat("Wind Speed##Grass", &settings.grassWindSpeed, 0.0f, 3.0f, "%.2f");
 					ImGui::SliderFloat("Fade Distance", &settings.grassFadeDistance, 25.0f, 220.0f, "%.0f m");
 				}
 
 				ImGui::SeparatorText("Water Surface");
 				ImGui::SliderFloat("Wave Scale", &settings.waterWaveScale, 0.0f, 2.5f, "%.2f");
 				ImGui::SliderFloat("Foam", &settings.waterFoamIntensity, 0.0f, 2.0f, "%.2f");
+				ImGui::SliderFloat("Caustics", &settings.waterCausticsIntensity, 0.0f, 3.0f, "%.2f");
+				ImGui::SliderFloat("Flow Strength", &settings.waterFlowStrength, 0.0f, 3.0f, "%.2f");
+				ImGui::SliderFloat("Detail Normals", &settings.waterDetailNormalStrength, 0.0f, 3.0f, "%.2f");
+				ImGui::SliderFloat("SSR", &settings.waterSSRStrength, 0.0f, 2.0f, "%.2f");
+				ImGui::SliderFloat("Underwater Fog", &settings.waterUnderwaterFogDensity, 0.0f, 0.5f, "%.3f");
+				ImGui::SliderFloat("Specular AA", &settings.waterSpecularAAStrength, 0.0f, 3.0f, "%.2f");
+				static constexpr const char* kWaterPresetNames[] = {
+					"Clear lake", "Jerlov I", "Jerlov IA", "Jerlov IB",
+					"Jerlov II", "Jerlov III", "Humic lake"
+				};
+				const int waterPresetIndex = std::clamp(
+					static_cast<int>(std::lround(settings.waterMurkiness * 6.0f)), 0, 6);
+				if (ImGui::BeginCombo("Water optical preset", kWaterPresetNames[waterPresetIndex]))
+				{
+					for (int i = 0; i < IM_ARRAYSIZE(kWaterPresetNames); ++i)
+					{
+						const bool selected = i == waterPresetIndex;
+						if (ImGui::Selectable(kWaterPresetNames[i], selected))
+							settings.waterMurkiness = static_cast<float>(i) / 6.0f;
+						if (selected)
+							ImGui::SetItemDefaultFocus();
+					}
+					ImGui::EndCombo();
+				}
+				ImGui::SliderFloat("Optical preset blend", &settings.waterMurkiness, 0.0f, 1.0f, "%.3f");
+				ImGui::SliderFloat("Wind Speed##Water", &settings.waterWindSpeed, 0.0f, 15.0f, "%.1f m/s");
+				ImGui::Checkbox("Planar Reflection", &settings.enableWaterPlanarReflection);
+				if (settings.enableWaterPlanarReflection)
+					ImGui::SliderFloat("Planar Reflection Strength", &settings.waterPlanarReflectionStrength, 0.0f, 1.0f, "%.2f");
+				ImGui::Checkbox("Refraction Target", &settings.enableWaterRefractionTarget);
+				if (settings.enableWaterRefractionTarget)
+					ImGui::SliderFloat("Refraction Target Strength", &settings.waterRefractionTargetStrength, 0.0f, 1.0f, "%.2f");
+				ImGui::SliderFloat("Foam Persistence", &settings.waterFoamPersistence, 0.0f, 1.0f, "%.2f");
+				ImGui::SliderFloat("Foam Lifetime", &settings.waterFoamLifetime, 0.1f, 10.0f, "%.1f s");
 
 				ImGui::EndTabItem();
 			}
