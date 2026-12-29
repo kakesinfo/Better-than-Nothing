@@ -30,7 +30,8 @@ namespace BetterThanNothing
 {
 	void PostProcessPass::Execute(RenderPassContext& ctx)
 	{
-		if (!ctx.hdrColor.IsValid() || !ctx.taaResolved.IsValid() || !ctx.taaDescriptorSet.IsValid() || !ctx.tonemapDescriptorSet.IsValid() || !ctx.linearClampSampler.IsValid())
+		if (!ctx.hdrColor.IsValid() || !ctx.taaResolved.IsValid() || !ctx.taaDescriptorSet.IsValid() || !ctx.tonemapDescriptorSet.IsValid() ||
+			!ctx.linearClampSampler.IsValid())
 			return;
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
@@ -66,8 +67,8 @@ namespace BetterThanNothing
 
 		// Bloom: prefilter + separable blur at half resolution; the result is
 		// added to the HDR image in the tonemap shader (flag-gated).
-		if (settings.enableBloom && ctx.bloomTargetA.IsValid() && ctx.bloomTargetB.IsValid() &&
-			ctx.bloomPrefilterDescriptorSet.IsValid() && ctx.bloomBlurHDescriptorSet.IsValid() && ctx.bloomBlurVDescriptorSet.IsValid())
+		if (settings.enableBloom && ctx.bloomTargetA.IsValid() && ctx.bloomTargetB.IsValid() && ctx.bloomPrefilterDescriptorSet.IsValid() &&
+			ctx.bloomBlurHDescriptorSet.IsValid() && ctx.bloomBlurVDescriptorSet.IsValid())
 		{
 			const PipelineResourceCache* prefilterPipeline = ctx.resourceManager->GetPipelineData("PostProcess::BloomPrefilter");
 			const PipelineResourceCache* blurPipeline = ctx.resourceManager->GetPipelineData("PostProcess::BloomBlur");
@@ -122,11 +123,12 @@ namespace BetterThanNothing
 			}
 		}
 
-		Handle toneMapSource = ctx.taaResolved;
+		Handle	   toneMapSource = ctx.taaResolved;
 		const bool underwaterScatteringActive = ctx.waterCameraCoverage > 0.001f && settings.waterUnderwaterFogDensity > 0.001f;
 		// Skip RCAS while underwater scattering is active so we do not sharpen
 		// underwater noise immediately before tonemap applies forward-scatter blur.
-		if (!underwaterScatteringActive && settings.fsrEnableSharpening && settings.debugView == EDebugViewMode::Final && ctx.rcasResolved.IsValid() && ctx.rcasDescriptorSet.IsValid())
+		if (!underwaterScatteringActive && settings.fsrEnableSharpening && settings.debugView == EDebugViewMode::Final && ctx.rcasResolved.IsValid() &&
+			ctx.rcasDescriptorSet.IsValid())
 		{
 			renderingDevice->TransitionTexture(ctx.rcasResolved, ImageLayout::General);
 
@@ -146,16 +148,36 @@ namespace BetterThanNothing
 
 		renderingDevice->UpdateDescriptorCombinedImage(ctx.tonemapDescriptorSet, 0, toneMapSource, ctx.linearClampSampler);
 
-		ColorAttachmentDesc swapAttachment{};
-		swapAttachment.useSwapChainImage = true;
-		swapAttachment.swapChainImageIndex = ctx.swapChainImageIndex;
-		swapAttachment.loadOp = LoadOp::DontCare;
-		swapAttachment.storeOp = StoreOp::Store;
+		// Issue #60 C4: when the editor viewport is active, the final tonemapped
+		// image goes to the offscreen viewport target instead of the swapchain.
+		// EditorPass then composites the dockspace UI (including the viewport
+		// image) to the swapchain. Release builds keep the direct path.
+		ColorAttachmentDesc outputAttachment{};
+		uint32_t			outputWidth = ctx.viewportWidth;
+		uint32_t			outputHeight = ctx.viewportHeight;
+
+		if (ctx.editorViewportActive && ctx.editorViewportTarget.IsValid())
+		{
+			outputAttachment.target = ctx.editorViewportTarget;
+			outputAttachment.useSwapChainImage = false;
+			outputAttachment.loadOp = LoadOp::DontCare;
+			outputAttachment.storeOp = StoreOp::Store;
+			outputWidth = ctx.editorViewportWidth;
+			outputHeight = ctx.editorViewportHeight;
+			// BeginRenderPass transitions the target to ColorAttachment layout.
+		}
+		else
+		{
+			outputAttachment.useSwapChainImage = true;
+			outputAttachment.swapChainImageIndex = ctx.swapChainImageIndex;
+			outputAttachment.loadOp = LoadOp::DontCare;
+			outputAttachment.storeOp = StoreOp::Store;
+		}
 
 		RenderPassDescriptor passDesc{};
-		passDesc.colorAttachments = {swapAttachment};
-		passDesc.width = ctx.viewportWidth;
-		passDesc.height = ctx.viewportHeight;
+		passDesc.colorAttachments = {outputAttachment};
+		passDesc.width = outputWidth;
+		passDesc.height = outputHeight;
 
 		const PipelineResourceCache* tonemapPipeline = ctx.resourceManager->GetPipelineData("PostProcess::ToneMap");
 		const std::array<Handle, 2>	 tonemapSets = {ctx.globalDescriptorSet, ctx.tonemapDescriptorSet};
@@ -163,5 +185,9 @@ namespace BetterThanNothing
 		renderingDevice->BeginRenderPass(passDesc);
 		renderingDevice->DrawFullscreenTriangle(tonemapPipeline->pipeline, "PostProcess::ToneMap", tonemapSets);
 		renderingDevice->EndRenderPass();
+
+		// Transition the viewport target to shader-read for ImGui sampling
+		if (ctx.editorViewportActive && ctx.editorViewportTarget.IsValid())
+			renderingDevice->TransitionTexture(ctx.editorViewportTarget, ImageLayout::ShaderReadOnly);
 	}
 }

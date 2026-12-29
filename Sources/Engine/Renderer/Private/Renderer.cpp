@@ -17,17 +17,17 @@
  */
 
 #include "Renderer/Renderer.hpp"
-#include "Renderer/RenderSettings.hpp"
+#include "Renderer/CloudNoiseGenerator.hpp"
 #include "Renderer/LightSelection.hpp"
+#include "Renderer/RenderSettings.hpp"
 #include "Renderer/WaterCoverage.hpp"
 #include "Renderer/WaterTransparentRouting.hpp"
-#include "Renderer/CloudNoiseGenerator.hpp"
 
-#include "Passes/DeferredLightingPass.hpp"
-#include "Passes/CloudCompositePass.hpp"
-#include "Passes/FfxShadowDenoiser.hpp"
 #include "Passes/AOPass.hpp"
+#include "Passes/CloudCompositePass.hpp"
+#include "Passes/DeferredLightingPass.hpp"
 #include "Passes/EditorPass.hpp"
+#include "Passes/FfxShadowDenoiser.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/ForwardTransparentPass.hpp"
 #include "Passes/GBufferPass.hpp"
@@ -35,8 +35,8 @@
 #include "Passes/RTShadowPass.hpp"
 #include "Passes/ScreenSpaceShadowPass.hpp"
 #include "Passes/SkyAtmospherePass.hpp"
-#include "Passes/WaterPass.hpp"
 #include "Passes/WaterHeightfieldPrototypePass.hpp"
+#include "Passes/WaterPass.hpp"
 #include "Passes/WaterReflectionPass.hpp"
 #include "Passes/WaterRefractionPass.hpp"
 
@@ -45,6 +45,9 @@
 #include <Data/Graphics/DynamicUniformData.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Data/Graphics/VertexData.hpp>
+#include <Editor/Editor.hpp>
+#include <Renderer/System/LightSystem.hpp>
+#include <Renderer/System/RenderSystem.hpp>
 #include <RenderingDevice/Blueprint/PipelineLayoutBlueprint.hpp>
 #include <RenderingDevice/BufferDescription.hpp>
 #include <RenderingDevice/DrawStream.hpp>
@@ -54,8 +57,6 @@
 #include <ResourceManager/PipelineBlueprint.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
-#include <Renderer/System/LightSystem.hpp>
-#include <Renderer/System/RenderSystem.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
@@ -184,14 +185,11 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const auto gbufferVert = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer.vert");
-		const auto gbufferFrag = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer.frag");
+		const auto						 gbufferVert = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer.vert");
+		const auto						 gbufferFrag = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer.frag");
 		const std::vector<TextureFormat> gbufferFormats = {
-			TextureFormat::R8G8B8A8_UNORM,
-			TextureFormat::R16G16_SFLOAT,
-			TextureFormat::R8G8B8A8_UNORM,
-			TextureFormat::R16G16_SFLOAT,
-			TextureFormat::R16G16B16A16_SFLOAT,
+			TextureFormat::R8G8B8A8_UNORM, TextureFormat::R16G16_SFLOAT,	   TextureFormat::R8G8B8A8_UNORM,
+			TextureFormat::R16G16_SFLOAT,  TextureFormat::R16G16B16A16_SFLOAT,
 		};
 
 		m_resourceManager->CreatePipeline("GBuffer::Opaque", [&](PipelineBlueprint* blueprint) {
@@ -374,11 +372,7 @@ namespace BetterThanNothing
 			blueprint->AddDescriptorSetLayout("PostProcess::RCAS");
 			blueprint->AddPushConstant<RcasPushConstants>(EShaderType::Compute);
 		});
-		m_resourceManager->CreateComputePipeline(
-			"PostProcess::RCAS",
-			m_resourceManager->LoadShader("Shaders/postprocess/rcas.comp"),
-			"PostProcess::RCAS"
-		);
+		m_resourceManager->CreateComputePipeline("PostProcess::RCAS", m_resourceManager->LoadShader("Shaders/postprocess/rcas.comp"), "PostProcess::RCAS");
 
 		// Bloom: half-res prefilter + separable blur, added in the tonemap shader.
 		const std::array<DescriptorBindingDesc, 2> bloomBindings = {{
@@ -390,16 +384,8 @@ namespace BetterThanNothing
 			blueprint->AddDescriptorSetLayout("PostProcess::Bloom");
 			blueprint->AddPushConstant<BloomPushConstants>(EShaderType::Compute);
 		});
-		m_resourceManager->CreateComputePipeline(
-			"PostProcess::BloomPrefilter",
-			m_resourceManager->LoadShader("Shaders/postprocess/bloom_prefilter.comp"),
-			"PostProcess::Bloom"
-		);
-		m_resourceManager->CreateComputePipeline(
-			"PostProcess::BloomBlur",
-			m_resourceManager->LoadShader("Shaders/postprocess/bloom_blur.comp"),
-			"PostProcess::Bloom"
-		);
+		m_resourceManager->CreateComputePipeline("PostProcess::BloomPrefilter", m_resourceManager->LoadShader("Shaders/postprocess/bloom_prefilter.comp"), "PostProcess::Bloom");
+		m_resourceManager->CreateComputePipeline("PostProcess::BloomBlur", m_resourceManager->LoadShader("Shaders/postprocess/bloom_blur.comp"), "PostProcess::Bloom");
 
 		// RT Shadow Trace
 		if (m_renderingDevice->IsRayQuerySupported())
@@ -435,10 +421,7 @@ namespace BetterThanNothing
 			blueprint->AddDescriptorSetLayout("FfxShadows::Prepare");
 			blueprint->AddPushConstant<FfxShadowsPreparePushConstants>(EShaderType::Compute);
 		});
-		m_resourceManager->CreateComputePipeline(
-			"FfxShadows::Prepare",
-			m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_prepare.comp"),
-			"FfxShadows::Prepare");
+		m_resourceManager->CreateComputePipeline("FfxShadows::Prepare", m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_prepare.comp"), "FfxShadows::Prepare");
 
 		const std::array<DescriptorBindingDesc, 10> ffxClassifyBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -457,10 +440,7 @@ namespace BetterThanNothing
 			blueprint->AddDescriptorSetLayout("FfxShadows::TileClassification");
 			blueprint->AddPushConstant<FfxShadowsTilePushConstants>(EShaderType::Compute);
 		});
-		m_resourceManager->CreateComputePipeline(
-			"FfxShadows::TileClassification",
-			m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_tile_classification.comp"),
-			"FfxShadows::TileClassification");
+		m_resourceManager->CreateComputePipeline("FfxShadows::TileClassification", m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_tile_classification.comp"), "FfxShadows::TileClassification");
 
 		const std::array<DescriptorBindingDesc, 5> ffxFilterBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -474,10 +454,7 @@ namespace BetterThanNothing
 			blueprint->AddDescriptorSetLayout("FfxShadows::Filter");
 			blueprint->AddPushConstant<FfxShadowsFilterPushConstants>(EShaderType::Compute);
 		});
-		m_resourceManager->CreateComputePipeline(
-			"FfxShadows::Filter",
-			m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_filter.comp"),
-			"FfxShadows::Filter");
+		m_resourceManager->CreateComputePipeline("FfxShadows::Filter", m_resourceManager->LoadShader("Shaders/rtshadows/ffx_shadows_filter.comp"), "FfxShadows::Filter");
 
 		// Bend Studio Screen-Space Shadows
 		const std::array<DescriptorBindingDesc, 2> sssBindings = {{
@@ -827,7 +804,10 @@ namespace BetterThanNothing
 		CreatePointLightDescriptorSets();
 		CreateAtmosphereLuts();
 		CreateCloudTextures();
-		EnsureRenderTargets();
+		{
+			const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
+			EnsureRenderTargets(swWidth, swHeight);
+		}
 
 		AddPass(std::make_unique<GBufferPass>());
 		AddPass(std::make_unique<RTShadowPass>());
@@ -1159,13 +1139,34 @@ namespace BetterThanNothing
 		return desc;
 	}
 
-	AtmosphereLutSpec Renderer::GetTransmittanceLutSpec() { return {256, 64, TextureFormat::R16G16B16A16_SFLOAT}; }
-	AtmosphereLutSpec Renderer::GetMultiScatteringLutSpec() { return {32, 32, TextureFormat::R16G16B16A16_SFLOAT}; }
-	AtmosphereLutSpec Renderer::GetSkyViewLutSpec() { return {192, 108, TextureFormat::R16G16B16A16_SFLOAT}; }
-	AtmosphereLutSpec Renderer::GetIrradianceLutSpec() { return {64, 32, TextureFormat::R16G16B16A16_SFLOAT}; }
-	AtmosphereLutSpec Renderer::GetGroundIrradianceLutSpec() { return {64, 1, TextureFormat::R16G16B16A16_SFLOAT}; }
-	AtmosphereLutSpec Renderer::GetPrefilteredEnvLutSpec() { return {128, 320, TextureFormat::R16G16B16A16_SFLOAT}; }
-	AtmosphereLutSpec Renderer::GetBrdfLutSpec() { return {256, 256, TextureFormat::R16G16_SFLOAT}; }
+	AtmosphereLutSpec Renderer::GetTransmittanceLutSpec()
+	{
+		return {256, 64, TextureFormat::R16G16B16A16_SFLOAT};
+	}
+	AtmosphereLutSpec Renderer::GetMultiScatteringLutSpec()
+	{
+		return {32, 32, TextureFormat::R16G16B16A16_SFLOAT};
+	}
+	AtmosphereLutSpec Renderer::GetSkyViewLutSpec()
+	{
+		return {192, 108, TextureFormat::R16G16B16A16_SFLOAT};
+	}
+	AtmosphereLutSpec Renderer::GetIrradianceLutSpec()
+	{
+		return {64, 32, TextureFormat::R16G16B16A16_SFLOAT};
+	}
+	AtmosphereLutSpec Renderer::GetGroundIrradianceLutSpec()
+	{
+		return {64, 1, TextureFormat::R16G16B16A16_SFLOAT};
+	}
+	AtmosphereLutSpec Renderer::GetPrefilteredEnvLutSpec()
+	{
+		return {128, 320, TextureFormat::R16G16B16A16_SFLOAT};
+	}
+	AtmosphereLutSpec Renderer::GetBrdfLutSpec()
+	{
+		return {256, 256, TextureFormat::R16G16_SFLOAT};
+	}
 
 	void Renderer::CreateAtmosphereLuts()
 	{
@@ -1270,7 +1271,7 @@ namespace BetterThanNothing
 		// 2D coverage / weather map (256×256 RGBA8, tileable FBM).
 		// R = coverage, G = cloud-type bias, B = erosion bias.
 		{
-			const auto data = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize);
+			const auto				   data = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize);
 			TextureFromDataDescription desc{};
 			desc.data = data.data();
 			desc.dataSize = data.size();
@@ -1286,7 +1287,7 @@ namespace BetterThanNothing
 		// 3D Perlin-Worley noise volume (32³ RGBA8, tileable).
 		// R = Perlin FBM, G = Worley low, B = Worley high, A = Worley billow.
 		{
-			const auto data = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize);
+			const auto				   data = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize);
 			TextureFromDataDescription desc{};
 			desc.data = data.data();
 			desc.dataSize = data.size();
@@ -1365,7 +1366,7 @@ namespace BetterThanNothing
 			return;
 		}
 
-		const int	 idx = static_cast<int>(preset);
+		const int idx = static_cast<int>(preset);
 		if (idx < 0 || idx >= static_cast<int>(std::size(kWeatherPresets)))
 			return;
 
@@ -1381,9 +1382,7 @@ namespace BetterThanNothing
 		const float speed = std::max(settings.weatherTransitionSpeed, 0.01f);
 		const float blend = 1.0f - std::exp(-speed * deltaTime);
 
-		auto lerpTo = [blend](float& current, const float targetValue) {
-			current += (targetValue - current) * blend;
-		};
+		auto lerpTo = [blend](float& current, const float targetValue) { current += (targetValue - current) * blend; };
 
 		lerpTo(settings.atmosphereMieAnisotropy, target.atmosphereMieAnisotropy);
 		lerpTo(settings.atmosphereDensityScale, target.atmosphereDensityScale);
@@ -1407,17 +1406,13 @@ namespace BetterThanNothing
 			std::abs(settings.atmosphereMieAnisotropy - target.atmosphereMieAnisotropy) < 1e-4f &&
 			std::abs(settings.atmosphereDensityScale - target.atmosphereDensityScale) < 1e-4f &&
 			std::abs(settings.atmosphereMultiScatteringFactor - target.atmosphereMultiScatteringFactor) < 1e-4f &&
-			std::abs(settings.cloudCoverage - target.cloudCoverage) < 1e-4f &&
-			std::abs(settings.cloudDensity - target.cloudDensity) < 1e-4f &&
-			std::abs(settings.cloudLayerBottomM - target.cloudLayerBottomM) < 0.01f &&
-			std::abs(settings.cloudLayerTopM - target.cloudLayerTopM) < 0.01f &&
+			std::abs(settings.cloudCoverage - target.cloudCoverage) < 1e-4f && std::abs(settings.cloudDensity - target.cloudDensity) < 1e-4f &&
+			std::abs(settings.cloudLayerBottomM - target.cloudLayerBottomM) < 0.01f && std::abs(settings.cloudLayerTopM - target.cloudLayerTopM) < 0.01f &&
 			std::abs(settings.cloudAmbientIntensity - target.cloudAmbientIntensity) < 1e-4f &&
 			std::abs(settings.cloudAmbientOcclusion - target.cloudAmbientOcclusion) < 1e-4f &&
 			std::abs(settings.cloudCoverageContrast - target.cloudCoverageContrast) < 1e-4f &&
-			std::abs(settings.cloudDetailStrength - target.cloudDetailStrength) < 1e-4f &&
-			std::abs(settings.cloudShadowStrength - target.cloudShadowStrength) < 1e-4f &&
-			std::abs(settings.skyLuminanceNits - target.skyLuminanceNits) < 1e-2f &&
-			std::abs(settings.irradianceIntensity - target.irradianceIntensity) < 1e-4f;
+			std::abs(settings.cloudDetailStrength - target.cloudDetailStrength) < 1e-4f && std::abs(settings.cloudShadowStrength - target.cloudShadowStrength) < 1e-4f &&
+			std::abs(settings.skyLuminanceNits - target.skyLuminanceNits) < 1e-2f && std::abs(settings.irradianceIntensity - target.irradianceIntensity) < 1e-4f;
 
 		if (converged)
 		{
@@ -1451,18 +1446,32 @@ namespace BetterThanNothing
 		m_passes.push_back(std::move(pass));
 	}
 
-	void Renderer::EnsureRenderTargets()
+	void Renderer::EnsureRenderTargets(const uint32_t width, const uint32_t height)
 	{
 		const uint64_t currentGen = m_renderingDevice->GetSwapChainGeneration();
-		if (currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid() && m_waterReflectionTargets.IsValid() && m_waterRefractionTargets.IsValid() &&
-			m_waterUnderwaterColor.IsValid() && m_waterUnderwaterDepth.IsValid() && m_waterFoamCurrent.IsValid() && m_waterFoamHistory.IsValid())
+		const bool	   dimensionsChanged = (width != m_renderWidth || height != m_renderHeight);
+		if (!dimensionsChanged && currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid() && m_waterReflectionTargets.IsValid() &&
+			m_waterRefractionTargets.IsValid() && m_waterUnderwaterColor.IsValid() && m_waterUnderwaterDepth.IsValid() && m_waterFoamCurrent.IsValid() &&
+			m_waterFoamHistory.IsValid())
 			return;
+
+		// When render dimensions change (editor viewport resize), in-flight
+		// command buffers may still reference the old targets and their
+		// descriptor sets. Wait for the GPU to finish before destroying them
+		// to avoid use-after-free validation errors. This stalls the pipeline
+		// for one frame during resize, which is acceptable for a user-initiated
+		// action.
+		if (dimensionsChanged && m_depthTarget.IsValid())
+			m_renderingDevice->WaitIdle();
 
 		DestroyRenderTargets();
 
-		const auto [width, height] = m_renderingDevice->GetSwapChainExtent();
 		if (width == 0 || height == 0)
 			return;
+
+		m_renderWidth = width;
+		m_renderHeight = height;
+		m_lastSwapChainGeneration = currentGen;
 
 		const bool useMsaa = m_renderingDevice->IsMsaaEnabled();
 		if (useMsaa)
@@ -1501,7 +1510,7 @@ namespace BetterThanNothing
 		// The main targets remain untouched while the mirrored view is rendered.
 		const uint32_t waterWidth = std::max(1u, width / 2u);
 		const uint32_t waterHeight = std::max(1u, height / 2u);
-		auto createWaterTarget = [&](const TextureFormat format, const TextureUsageFlags usage) -> Handle {
+		auto		   createWaterTarget = [&](const TextureFormat format, const TextureUsageFlags usage) -> Handle {
 			TextureCreateInfo desc{};
 			desc.width = waterWidth;
 			desc.height = waterHeight;
@@ -1544,8 +1553,8 @@ namespace BetterThanNothing
 		m_taaHistory[0] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_taaHistory[1] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_rcasResolved = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
-		const uint32_t tileCount = ComputeRTShadowTileCount(width, height);
-		const size_t   tileBufferSize = static_cast<size_t>(tileCount) * sizeof(uint32_t);
+		const uint32_t	  tileCount = ComputeRTShadowTileCount(width, height);
+		const size_t	  tileBufferSize = static_cast<size_t>(tileCount) * sizeof(uint32_t);
 		BufferDescription tileBufDesc{};
 		tileBufDesc.size = tileBufferSize;
 		tileBufDesc.bufferUsage = BufferUsageFlags::Storage;
@@ -1572,13 +1581,9 @@ namespace BetterThanNothing
 		m_aoDenoiser.output = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
 		for (uint32_t i = 0; i < 2; ++i)
 		{
-			m_aoDenoiser.scratch[i] = createTarget(
-				TextureFormat::R16G16_SFLOAT,
-				TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
+			m_aoDenoiser.scratch[i] = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
 		}
-		m_aoDenoiser.history = createTarget(
-			TextureFormat::R16G16_SFLOAT,
-			TextureUsageFlags::TransferDst | TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+		m_aoDenoiser.history = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
 		m_aoRaw = m_aoDenoiser.input;
 		m_aoDenoised = m_aoDenoiser.output;
 		m_resetShadowHistory = true;
@@ -2072,6 +2077,46 @@ namespace BetterThanNothing
 
 		DestroyLightTileBuffers();
 		DestroyBloomTargets();
+		DestroyEditorViewportTarget();
+	}
+
+	void Renderer::EnsureEditorViewportTarget(const uint32_t width, const uint32_t height)
+	{
+		if (width == 0 || height == 0)
+		{
+			DestroyEditorViewportTarget();
+			return;
+		}
+
+		if (m_editorViewportTarget.IsValid() && m_editorViewportWidth == width && m_editorViewportHeight == height)
+			return;
+
+		DestroyEditorViewportTarget();
+
+		TextureCreateInfo desc{};
+		desc.width = width;
+		desc.height = height;
+		// TextureFormat::Undefined maps to the swapchain format, matching the
+		// tonemap pipeline output so the blit is format-compatible.
+		desc.format = TextureFormat::Undefined;
+		desc.usage = TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled;
+		desc.useMsaa = false;
+		desc.dedicated = true;
+		desc.mipLevels = 1;
+		m_editorViewportTarget = m_renderingDevice->CreateTexture(desc);
+		m_editorViewportWidth = width;
+		m_editorViewportHeight = height;
+	}
+
+	void Renderer::DestroyEditorViewportTarget()
+	{
+		if (m_editorViewportTarget.IsValid())
+		{
+			m_renderingDevice->DestroyTexture(m_editorViewportTarget);
+			m_editorViewportTarget = {};
+		}
+		m_editorViewportWidth = 0;
+		m_editorViewportHeight = 0;
 	}
 
 	void Renderer::RenderFrame(Scene* scene)
@@ -2079,15 +2124,111 @@ namespace BetterThanNothing
 		if (!scene || !scene->HasCamera())
 			return;
 
+		// --- Determine editor viewport state BEFORE BeginFrame ---
+		// We only need to know IF the editor viewport is active here;
+		// the actual dimensions are read AFTER BeginFrame (see below).
+		m_editorViewportActive = false;
+#ifndef NDEBUG
+		if (m_editor)
+		{
+			const auto [reqWidth, reqHeight] = m_editor->GetRequestedViewportSize();
+			if (reqWidth > 0 && reqHeight > 0)
+				m_editorViewportActive = true;
+		}
+#endif
+
+		// BeginFrame() MUST be called before reading the swapchain extent:
+		// it recreates the swapchain on OS window resize, so an extent read
+		// before BeginFrame would be stale (causing renderArea larger than
+		// the swapchain image → Vulkan validation errors).
+		// BeginFrame returns nullopt when the window is minimized, in which
+		// case no fence is acquired and returning is safe.
 		const auto imageIndexOpt = m_renderingDevice->BeginFrame();
 		if (!imageIndexOpt)
 			return;
 
-		EnsureRenderTargets();
-
 		const uint32_t imageIndex = imageIndexOpt.value();
+
+		// --- Read active render dimensions (post-BeginFrame) ---
+		uint32_t renderWidth = 0, renderHeight = 0;
+		if (m_editorViewportActive)
+		{
+			const auto [reqWidth, reqHeight] = m_editor->GetRequestedViewportSize();
+			renderWidth = reqWidth;
+			renderHeight = reqHeight;
+		}
+		else
+		{
+			// Read the CURRENT swapchain extent (post-BeginFrame, post-recreate)
+			const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
+			renderWidth = swWidth;
+			renderHeight = swHeight;
+		}
+
+		if (renderWidth == 0 || renderHeight == 0)
+		{
+			// Unexpected after a successful BeginFrame, but ensure the frame
+			// is properly ended to avoid leaking the fence.
+			m_renderingDevice->EndFrame(imageIndex);
+			return;
+		}
+
+		// --- Resize debounce (issue #60) ---
+		// During an interactive viewport drag, the requested size changes
+		// every frame. Recreating all render targets each frame causes GPU
+		// pipeline stalls (WaitIdle before DestroyRenderTargets). We only
+		// apply size changes that have been stable for kResizeDebounceFrames
+		// consecutive frames. Swapchain generation changes (OS window resize)
+		// bypass the debounce — they must be applied immediately.
+		const uint64_t currentGen = m_renderingDevice->GetSwapChainGeneration();
+		const bool	   swapchainChanged = (currentGen != m_lastSwapChainGeneration);
+
+		if (!swapchainChanged && m_editorViewportActive && (renderWidth != m_renderWidth || renderHeight != m_renderHeight))
+		{
+			if (renderWidth == m_pendingRenderWidth && renderHeight == m_pendingRenderHeight)
+			{
+				++m_resizeStableFrames;
+			}
+			else
+			{
+				m_pendingRenderWidth = renderWidth;
+				m_pendingRenderHeight = renderHeight;
+				m_resizeStableFrames = 1;
+			}
+
+			if (m_resizeStableFrames < kResizeDebounceFrames)
+			{
+				// Size still changing — keep rendering at the current
+				// resolution this frame, apply the new size once stable.
+				renderWidth = m_renderWidth;
+				renderHeight = m_renderHeight;
+			}
+		}
+		else
+		{
+			// Size matches current or swapchain changed — reset debounce
+			m_pendingRenderWidth = renderWidth;
+			m_pendingRenderHeight = renderHeight;
+			m_resizeStableFrames = 0;
+		}
+
+		EnsureRenderTargets(renderWidth, renderHeight);
+
+		// --- Editor viewport final output target (issue #60 C1, debug only) ---
+		// The tonemap pass writes the final LDR image here instead of the
+		// swapchain; EditorPass displays it inside the docked Viewport window.
+#ifndef NDEBUG
+		if (m_editorViewportActive)
+			EnsureEditorViewportTarget(renderWidth, renderHeight);
+		else
+			DestroyEditorViewportTarget();
+#else
+		DestroyEditorViewportTarget();
+#endif
+
 		const uint32_t frameIndex = m_renderingDevice->GetCurrentFrameIndex();
-		const auto [viewportWidth, viewportHeight] = m_renderingDevice->GetSwapChainExtent();
+		const uint32_t viewportWidth = renderWidth;
+		const uint32_t viewportHeight = renderHeight;
 
 		const bool tlasValid = BuildAccelerationStructures(scene, frameIndex);
 		BuildDrawStreams(scene, frameIndex, tlasValid);
@@ -2163,9 +2304,7 @@ namespace BetterThanNothing
 		ctx.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
 		ctx.deferredLightingDescriptorSet = m_deferredDescriptorSets[frameIndex];
 		ctx.waterDescriptorSet = m_waterDescriptorSets.size() > frameIndex ? m_waterDescriptorSets[frameIndex] : Handle{};
-		ctx.waterUnderwaterCompositeDescriptorSet = m_waterUnderwaterCompositeDescriptorSets.size() > frameIndex
-			? m_waterUnderwaterCompositeDescriptorSets[frameIndex]
-			: Handle{};
+		ctx.waterUnderwaterCompositeDescriptorSet = m_waterUnderwaterCompositeDescriptorSets.size() > frameIndex ? m_waterUnderwaterCompositeDescriptorSets[frameIndex] : Handle{};
 		ctx.lightTilingEnabled = RenderSettings::Get().enableLightTiling;
 		ctx.tileLightCountBuffer = m_tileLightCountBuffers.size() > frameIndex ? m_tileLightCountBuffers[frameIndex] : Handle{};
 		ctx.lightTileCountX = m_lightTileCountX;
@@ -2190,13 +2329,10 @@ namespace BetterThanNothing
 				resources.filterDescriptorSets[f] = descriptors.filter[f].size() > frameIndex ? descriptors.filter[f][frameIndex] : Handle{};
 		};
 		assignDenoiserDescriptors(ctx.rtShadowDenoiser, m_rtShadowDescriptors);
-		ctx.aoDenoiser.temporalDescriptorSet =
-			m_aoDenoiseTemporalDescriptorSets.size() > frameIndex ? m_aoDenoiseTemporalDescriptorSets[frameIndex] : Handle{};
+		ctx.aoDenoiser.temporalDescriptorSet = m_aoDenoiseTemporalDescriptorSets.size() > frameIndex ? m_aoDenoiseTemporalDescriptorSets[frameIndex] : Handle{};
 		for (uint32_t f = 0; f < 3; ++f)
 		{
-			ctx.aoDenoiser.filterDescriptorSets[f] = m_aoDenoiseFilterDescriptorSets[f].size() > frameIndex
-				? m_aoDenoiseFilterDescriptorSets[f][frameIndex]
-				: Handle{};
+			ctx.aoDenoiser.filterDescriptorSets[f] = m_aoDenoiseFilterDescriptorSets[f].size() > frameIndex ? m_aoDenoiseFilterDescriptorSets[f][frameIndex] : Handle{};
 		}
 		ctx.sssDescriptorSet = m_sssDescriptorSets[frameIndex];
 		ctx.rtaoDescriptorSet = m_rtaoDescriptorSets.size() > frameIndex ? m_rtaoDescriptorSets[frameIndex] : Handle{};
@@ -2212,6 +2348,12 @@ namespace BetterThanNothing
 		ctx.cloudTarget = m_cloudTarget;
 		ctx.cloudRaymarchDescriptorSet = m_cloudRaymarchDescriptorSets.size() > frameIndex ? m_cloudRaymarchDescriptorSets[frameIndex] : Handle{};
 		ctx.cloudCompositeDescriptorSet = m_cloudCompositeDescriptorSets.size() > frameIndex ? m_cloudCompositeDescriptorSets[frameIndex] : Handle{};
+
+		// Editor viewport offscreen target (issue #60 C4)
+		ctx.editorViewportTarget = m_editorViewportTarget;
+		ctx.editorViewportWidth = m_editorViewportWidth;
+		ctx.editorViewportHeight = m_editorViewportHeight;
+		ctx.editorViewportActive = m_editorViewportActive;
 		ctx.unjitteredViewProj = m_prevUnjitteredViewProj;
 		ctx.projection = m_denoiserProjection;
 		ctx.inverseProjection = m_denoiserInverseProjection;
@@ -2250,7 +2392,7 @@ namespace BetterThanNothing
 	bool Renderer::BuildAccelerationStructures(Scene* scene, const uint32_t frameIndex)
 	{
 		const auto& settings = RenderSettings::Get();
-		const bool	needTlas = m_rtSupported && (settings.enableRTShadows || settings.aoMode == EAOMode::RTAO || settings.enableRTLightShadows);
+		const bool needTlas = m_rtSupported && (settings.enableRTShadows || settings.aoMode == EAOMode::RTAO || settings.enableRTLightShadows);
 		if (!needTlas)
 			return false;
 
@@ -2278,13 +2420,9 @@ namespace BetterThanNothing
 				if (!meshData)
 					continue;
 
-				blasHandle = m_renderingDevice->CreateBlas(
-					meshData->vertexBuffer,
-					meshData->vertexCount,
-					sizeof(VertexData),
-					meshData->indexBuffer,
-					meshData->indexCount
-				);
+				blasHandle =
+					m_renderingDevice
+						->CreateBlas(meshData->vertexBuffer, meshData->vertexCount, sizeof(VertexData), meshData->indexBuffer, meshData->indexCount);
 				m_blasCache[input.meshId] = blasHandle;
 			}
 
@@ -2314,26 +2452,24 @@ namespace BetterThanNothing
 		if (m_tlasInstancesScratch.empty())
 			return false;
 
-		m_renderingDevice->BuildOrUpdateTlas(
-			m_tlasHandles[frameIndex],
-			m_tlasScratchBuffers[frameIndex],
-			m_tlasInstanceBuffers[frameIndex],
-			m_tlasInstancesScratch
-		);
+		m_renderingDevice->BuildOrUpdateTlas(m_tlasHandles[frameIndex], m_tlasScratchBuffers[frameIndex], m_tlasInstanceBuffers[frameIndex], m_tlasInstancesScratch);
 
 		return m_tlasHandles[frameIndex].IsValid();
 	}
 
 	void Renderer::BuildDrawStreams(Scene* scene, const uint32_t frameIndex, const bool tlasValid)
 	{
-		const float	  aspectRatio = m_renderingDevice->GetAspectRatio();
+		// Issue #60 C3: use the active render dimensions (viewport when editor
+		// is active, swapchain otherwise) for the camera projection aspect ratio.
+		// This keeps the rendered image undistorted regardless of the docked
+		// viewport's shape.
+		const float aspectRatio =
+			(m_renderHeight > 0) ? static_cast<float>(m_renderWidth) / static_cast<float>(m_renderHeight) : m_renderingDevice->GetAspectRatio();
 
 		// Compute deltaTime early so weather preset transitions can be applied
 		// before any settings are read (issue #51).
 		const float elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
-		const float deltaTime = (m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds)
-									? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f)
-									: (1.0f / 60.0f);
+		const float deltaTime = (m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds) ? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f) : (1.0f / 60.0f);
 		m_lastFrameElapsedSeconds = elapsedTime;
 
 		ApplyWeatherPreset(deltaTime);
@@ -2353,8 +2489,13 @@ namespace BetterThanNothing
 			dirLightIntensity = dirLight.illuminanceLux;
 		}
 
-		const auto&	   settings = RenderSettings::Get();
-		const auto [swapW, swapH] = m_renderingDevice->GetSwapChainExtent();
+		const auto& settings = RenderSettings::Get();
+		// Issue #60 C3: use the active render dimensions (viewport when editor
+		// is active, swapchain otherwise) for TAA jitter and shader uniforms.
+		// Using the swapchain extent here while rendering to viewport-sized
+		// targets would misplace screen-space effects (clouds, sky, water).
+		const uint32_t swapW = m_renderWidth;
+		const uint32_t swapH = m_renderHeight;
 
 		const Matrix4& viewMatrix = camera->viewMatrix;
 		const Matrix4  projMatrix = camera->GetProjectionMatrix(aspectRatio);
@@ -2365,7 +2506,7 @@ namespace BetterThanNothing
 		// LightSystem collects/culls/selects the frame's lights; the renderer only
 		// uploads the resulting LightFrameData to the GPU light buffer.
 		const LightFrameData& lightFrame = m_lightSystem->Update(*scene, unjitteredViewProj, camera->worldPosition);
-		const uint32_t		 pointLightCount = lightFrame.Count();
+		const uint32_t		  pointLightCount = lightFrame.Count();
 		if (pointLightCount > 0)
 			m_renderingDevice->CopyDataToBuffer(m_pointLightBuffer.at(frameIndex), lightFrame.lights.data(), pointLightCount * sizeof(LightData));
 		Metrics::SetPointLightCount(pointLightCount);
@@ -2376,7 +2517,7 @@ namespace BetterThanNothing
 		m_denoiserInverseProjection = projMatrix.Inverted();
 		m_denoiserInverseViewProj = unjitteredViewProj.Inverted();
 		m_denoiserCameraPosition = camera->worldPosition;
-		Matrix4		   jitteredProj = projMatrix;
+		Matrix4 jitteredProj = projMatrix;
 		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && swapW > 0 && swapH > 0)
 		{
 			const uint32_t sampleIdx = (m_frameIndex % 16u) + 1u;
@@ -2413,12 +2554,11 @@ namespace BetterThanNothing
 		globalUniform->toneMapMode = static_cast<uint32_t>(settings.toneMapMode);
 
 		const WaterSystemComponent* waterSystem = nullptr;
-		const auto waterSystemView = scene->GetView<WaterSystemComponent>();
+		const auto					waterSystemView = scene->GetView<WaterSystemComponent>();
 		if (waterSystemView.begin() != waterSystemView.end())
 			waterSystem = &waterSystemView.get<WaterSystemComponent>(*waterSystemView.begin());
-		const WaterCameraEvaluation waterCamera = EvaluateWaterCameraCoverage(
-			camera->worldPosition, elapsedTime, settings.waterLevel, settings.waterWaveScale,
-			settings.waterSubmersionBlendWidth, waterSystem);
+		const WaterCameraEvaluation waterCamera =
+			EvaluateWaterCameraCoverage(camera->worldPosition, elapsedTime, settings.waterLevel, settings.waterWaveScale, settings.waterSubmersionBlendWidth, waterSystem);
 		if (waterCamera.coverage > 0.001f)
 			m_waterFoamHistoryValid = false; // never accumulate half-submerged foam
 
@@ -2434,7 +2574,11 @@ namespace BetterThanNothing
 		flags |= GlobalRenderFlags::ShadowDenoiserEnabled;
 		if (settings.enableTAA)
 			flags |= GlobalRenderFlags::TAAEnabled;
-		if (m_frameIndex > 0u)
+		// HistoryValid must be cleared when render targets were recreated
+		// (viewport resize, swapchain change) or the sun moved — the TAA
+		// history buffers contain stale/undefined data in those cases, and
+		// reprojecting them causes ghosting and corruption.
+		if (m_frameIndex > 0u && !m_resetShadowHistory)
 			flags |= GlobalRenderFlags::HistoryValid;
 		if (settings.aoMode != EAOMode::Off)
 			flags |= GlobalRenderFlags::AOEnabled;
@@ -2512,11 +2656,14 @@ namespace BetterThanNothing
 
 		const bool waterDebugAllowed = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
 		m_waterReflectionEnabled = waterDebugAllowed && settings.enableWaterPlanarReflection && settings.waterPlanarReflectionStrength > 0.001f &&
-			waterCamera.coverage < 0.999f && m_waterReflectionTargets.IsValid() && m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
-		Matrix4 waterReflectionCullViewProj = unjitteredViewProj;
+								   waterCamera.coverage < 0.999f && m_waterReflectionTargets.IsValid() &&
+								   m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
+		Matrix4		  waterReflectionCullViewProj = unjitteredViewProj;
 		WaterViewData waterView{};
-		waterView.params = Vector4(0.0f, 0.0f, static_cast<float>(std::max(1u, m_waterRefractionTargets.width)),
-			static_cast<float>(std::max(1u, m_waterRefractionTargets.height)));
+		waterView.params = Vector4(
+			0.0f, 0.0f, static_cast<float>(std::max(1u, m_waterRefractionTargets.width)),
+			static_cast<float>(std::max(1u, m_waterRefractionTargets.height))
+		);
 		if (m_waterReflectionEnabled)
 		{
 			// Reflect the world across y=waterLevel, then mirror the camera view.
@@ -2546,10 +2693,7 @@ namespace BetterThanNothing
 			reflectionUniform->tileCountX = (m_waterReflectionTargets.width + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
 			reflectionUniform->tileCountY = (m_waterReflectionTargets.height + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
 			reflectionUniform->debugView = static_cast<uint32_t>(EDebugViewMode::Final);
-			reflectionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled |
-				GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled |
-				GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved |
-				GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled | GlobalRenderFlags::RTLightShadowsEnabled);
+			reflectionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled | GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled | GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved | GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled | GlobalRenderFlags::RTLightShadowsEnabled);
 
 			*GetWaterClipBuffer(1, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, true);
 
@@ -2566,7 +2710,8 @@ namespace BetterThanNothing
 		}
 
 		m_waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
-			waterCamera.coverage < 0.999f && m_waterRefractionTargets.IsValid() && m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
+								   waterCamera.coverage < 0.999f && m_waterRefractionTargets.IsValid() &&
+								   m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
 		if (m_waterRefractionEnabled)
 		{
 			// Same camera as the main view, but independent uniforms allow the
@@ -2578,31 +2723,25 @@ namespace BetterThanNothing
 			refractionUniform->tileCountX = (m_waterRefractionTargets.width + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
 			refractionUniform->tileCountY = (m_waterRefractionTargets.height + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
 			refractionUniform->debugView = static_cast<uint32_t>(EDebugViewMode::Final);
-			refractionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled |
-				GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled |
-				GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved |
-				GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled | GlobalRenderFlags::RTLightShadowsEnabled);
+			refractionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled | GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled | GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved | GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled | GlobalRenderFlags::RTLightShadowsEnabled);
 			*GetWaterClipBuffer(2, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, false);
 			waterView.params.SetY(settings.waterRefractionTargetStrength);
 		}
 		auto uploadWaterClip = [&](const uint32_t viewIndex, const bool useMainCamera) {
 			WaterClipData* clip = GetWaterClipBuffer(viewIndex, frameIndex);
-			clip->bodyCount = waterSystem != nullptr
-				? static_cast<uint32_t>(std::min(waterSystem->bodies.size(), static_cast<std::size_t>(MAX_WATER_BODIES)))
-				: 0u;
+			clip->bodyCount = waterSystem != nullptr ? static_cast<uint32_t>(std::min(waterSystem->bodies.size(), static_cast<std::size_t>(MAX_WATER_BODIES))) : 0u;
 			clip->submersionBlendWidth = settings.waterSubmersionBlendWidth;
-			clip->camera = useMainCamera
-				? Vector4(waterCamera.coverage, static_cast<float>(waterCamera.bodyIndex + 1), waterCamera.staticDepth, waterCamera.surfaceY)
-				: Vector4(0.0f, 0.0f, 0.0f, settings.waterLevel);
+			clip->camera =
+				useMainCamera
+					? Vector4(waterCamera.coverage, static_cast<float>(waterCamera.bodyIndex + 1), waterCamera.staticDepth, waterCamera.surfaceY)
+					: Vector4(0.0f, 0.0f, 0.0f, settings.waterLevel);
 			if (waterSystem == nullptr)
 				return;
 			for (uint32_t i = 0; i < clip->bodyCount; ++i)
 			{
 				const WaterBodyDescriptor& body = waterSystem->bodies[i];
-				clip->bodies[i].ellipse = Vector4(body.centerX, body.centerZ,
-					1.0f / std::max(body.radiusX, 1e-3f), 1.0f / std::max(body.radiusZ, 1e-3f));
-				clip->bodies[i].params = Vector4(body.waterLevel, std::max(body.depth, 0.05f),
-					body.blendMargin, std::max(body.outerRadius, 1.001f));
+				clip->bodies[i].ellipse = Vector4(body.centerX, body.centerZ, 1.0f / std::max(body.radiusX, 1e-3f), 1.0f / std::max(body.radiusZ, 1e-3f));
+				clip->bodies[i].params = Vector4(body.waterLevel, std::max(body.depth, 0.05f), body.blendMargin, std::max(body.outerRadius, 1.001f));
 			}
 		};
 		uploadWaterClip(0u, true);
@@ -2687,12 +2826,10 @@ namespace BetterThanNothing
 			m_globalDescriptorSets[i] = m_renderingDevice->CreateUniformBufferDescriptorSet(m_globalUniformBuffer.at(i), size, "GlobalUniforms");
 			m_renderingDevice->UpdateDescriptorUniformBuffer(m_globalDescriptorSets[i], 1, m_waterClipBuffers[0][i], sizeof(WaterClipData));
 
-			m_waterReflectionGlobalDescriptorSets[i] =
-				m_renderingDevice->CreateUniformBufferDescriptorSet(m_waterReflectionUniformBuffers.at(i), size, "GlobalUniforms");
+			m_waterReflectionGlobalDescriptorSets[i] = m_renderingDevice->CreateUniformBufferDescriptorSet(m_waterReflectionUniformBuffers.at(i), size, "GlobalUniforms");
 			m_renderingDevice->UpdateDescriptorUniformBuffer(m_waterReflectionGlobalDescriptorSets[i], 1, m_waterClipBuffers[1][i], sizeof(WaterClipData));
 
-			m_waterRefractionGlobalDescriptorSets[i] =
-				m_renderingDevice->CreateUniformBufferDescriptorSet(m_waterRefractionUniformBuffers.at(i), size, "GlobalUniforms");
+			m_waterRefractionGlobalDescriptorSets[i] = m_renderingDevice->CreateUniformBufferDescriptorSet(m_waterRefractionUniformBuffers.at(i), size, "GlobalUniforms");
 			m_renderingDevice->UpdateDescriptorUniformBuffer(m_waterRefractionGlobalDescriptorSets[i], 1, m_waterClipBuffers[2][i], sizeof(WaterClipData));
 		}
 

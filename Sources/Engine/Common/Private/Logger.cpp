@@ -24,15 +24,22 @@
 #include <iostream>
 
 #ifdef _WIN32
-	#define WIN32_LEAN_AND_MEAN
-	#include <windows.h>
-	#undef ERROR
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef ERROR
 #endif
 
 namespace BetterThanNothing
 {
-	uint8_t	   Logger::s_currentLogLevel = INFO;
-	std::mutex Logger::s_printMutex{};
+	uint8_t				Logger::s_currentLogLevel = INFO;
+	std::mutex			Logger::s_printMutex{};
+	Logger::LogCallback Logger::s_logCallback{};
+
+	void Logger::SetLogCallback(LogCallback callback)
+	{
+		std::lock_guard lock(s_printMutex);
+		s_logCallback = std::move(callback);
+	}
 
 	std::string Logger::GetTimestamp()
 	{
@@ -77,11 +84,21 @@ namespace BetterThanNothing
 		WORD color = 7;
 		switch (level)
 		{
-			case DEBUG:   color = 8;  break;
-			case INFO:    color = 11; break;
-			case SUCCESS: color = 10; break;
-			case WARNING: color = 14; break;
-			case ERROR:   color = 12; break;
+			case DEBUG:
+				color = 8;
+				break;
+			case INFO:
+				color = 11;
+				break;
+			case SUCCESS:
+				color = 10;
+				break;
+			case WARNING:
+				color = 14;
+				break;
+			case ERROR:
+				color = 12;
+				break;
 		}
 
 		SetConsoleTextAttribute(hConsole, 7);
@@ -101,11 +118,21 @@ namespace BetterThanNothing
 		std::string levelColor;
 		switch (level)
 		{
-			case DEBUG:   levelColor = "\033[90m"; break;
-			case INFO:    levelColor = "\033[36m"; break;
-			case SUCCESS: levelColor = "\033[32m"; break;
-			case WARNING: levelColor = "\033[33m"; break;
-			case ERROR:   levelColor = "\033[31m"; break;
+			case DEBUG:
+				levelColor = "\033[90m";
+				break;
+			case INFO:
+				levelColor = "\033[36m";
+				break;
+			case SUCCESS:
+				levelColor = "\033[32m";
+				break;
+			case WARNING:
+				levelColor = "\033[33m";
+				break;
+			case ERROR:
+				levelColor = "\033[31m";
+				break;
 		}
 
 		std::cout << "\033[37m" << std::left << GetTimestamp() << " ";
@@ -122,6 +149,12 @@ namespace BetterThanNothing
 			return;
 
 		std::lock_guard lock(s_printMutex);
+
+		// Compute shared formatting once — used by both console output and
+		// the log capture callback to avoid redundant work.
+		const std::string timestamp = GetTimestamp();
+		const std::string sourceFile = FormatSourceFile(location);
+		const std::string sanitizedMsg = SanitizeMessage(message);
 
 		std::string levelStr;
 		switch (level)
@@ -147,5 +180,16 @@ namespace BetterThanNothing
 
 		Print_Windows(level, levelStr, location, message);
 		Print_Linux(level, levelStr, location, message);
+
+		// Notify the log capture callback (e.g. editor LogPanel)
+		if (s_logCallback)
+		{
+			LogEntry entry{};
+			entry.level = level;
+			entry.timestamp = timestamp;
+			entry.source = sourceFile;
+			entry.message = sanitizedMsg;
+			s_logCallback(entry);
+		}
 	}
 }

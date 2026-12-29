@@ -31,8 +31,8 @@ namespace BetterThanNothing
 	namespace
 	{
 		constexpr const char* kLayoutName = "Water::HeightfieldPrototype";
-		constexpr float kClickImpulseStrength = 1.5f;
-		constexpr float kHoldImpulseStrengthPerSecond = 0.8f;
+		constexpr float		  kClickImpulseStrength = 1.5f;
+		constexpr float		  kHoldImpulseStrengthPerSecond = 0.8f;
 
 		struct GridVertex
 		{
@@ -158,8 +158,7 @@ namespace BetterThanNothing
 			if (!frame.uniformBuffer.IsValid() || !frame.heightBuffer.IsValid() || !frame.descriptorSet.IsValid())
 				return false;
 			device->UpdateDescriptorUniformBuffer(frame.descriptorSet, 0, frame.uniformBuffer, sizeof(WaterHeightfieldData));
-			device->UpdateDescriptorStorageBuffer(frame.descriptorSet, 1, frame.heightBuffer,
-				WaterHeightfieldSimulation::kValueCount * sizeof(float));
+			device->UpdateDescriptorStorageBuffer(frame.descriptorSet, 1, frame.heightBuffer, WaterHeightfieldSimulation::kValueCount * sizeof(float));
 		}
 
 		m_resourcesInitialized = true;
@@ -177,6 +176,14 @@ namespace BetterThanNothing
 			m_wasEnabled = false;
 			return;
 		}
+
+		// Issue #60: when the editor viewport is active, the swapchain is
+		// cleared by EditorPass after this pass runs, so rendering here would
+		// be discarded. Skip the prototype overlay in editor mode — it writes
+		// directly to the swapchain and has not been ported to the offscreen
+		// viewport target yet.
+		if (ctx.editorViewportActive)
+			return;
 
 		if (!ctx.renderingDevice || !ctx.resourceManager || ctx.viewportWidth == 0 || ctx.viewportHeight == 0 ||
 			ctx.frameIndex >= ctx.renderingDevice->GetMaxFramesInFlight())
@@ -197,12 +204,10 @@ namespace BetterThanNothing
 		{
 			const float mouseX = pointerPressed ? settings.waterHeightfieldRightMousePressX : settings.waterHeightfieldMouseX;
 			const float mouseY = pointerPressed ? settings.waterHeightfieldRightMousePressY : settings.waterHeightfieldMouseY;
-			const Vector2 ndc = WaterHeightfieldMouseToNdc(mouseX, mouseY,
-				settings.windowLogicalWidth, settings.windowLogicalHeight, ctx.viewportWidth, ctx.viewportHeight);
+			const Vector2 ndc = WaterHeightfieldMouseToNdc(mouseX, mouseY, settings.windowLogicalWidth, settings.windowLogicalHeight, ctx.viewportWidth, ctx.viewportHeight);
 			Vector2 worldXZ{};
 			if (TryIntersectWaterHeightfieldPlane(ctx.inverseViewProj, ndc, settings.waterLevel, worldXZ) &&
-				WaterHeightfieldGridContains(m_simulation.GetOrigin(), m_simulation.GetCellSize(),
-					WaterHeightfieldSimulation::kCells, worldXZ))
+				WaterHeightfieldGridContains(m_simulation.GetOrigin(), m_simulation.GetCellSize(), WaterHeightfieldSimulation::kCells, worldXZ))
 			{
 				const float strength = pointerPressed ? kClickImpulseStrength : kHoldImpulseStrengthPerSecond * std::max(ctx.deltaTime, 0.0f);
 				m_simulation.ApplyImpulse(worldXZ, strength);
@@ -210,17 +215,15 @@ namespace BetterThanNothing
 		}
 		m_simulation.Step(ctx.deltaTime);
 
-		FrameResources& frame = m_frames[ctx.frameIndex];
+		FrameResources&		 frame = m_frames[ctx.frameIndex];
 		WaterHeightfieldData data{};
 		data.viewProj = ctx.unjitteredViewProj;
-		data.grid = Vector4(m_simulation.GetOrigin().GetX(), m_simulation.GetOrigin().GetY(),
-			m_simulation.GetCellSize(), static_cast<float>(WaterHeightfieldSimulation::kVerticesPerSide));
+		data.grid = Vector4(m_simulation.GetOrigin().GetX(), m_simulation.GetOrigin().GetY(), m_simulation.GetCellSize(), static_cast<float>(WaterHeightfieldSimulation::kVerticesPerSide));
 		data.water = Vector4(settings.waterLevel, ctx.elapsedTime, 1.0f, (pointerActive || pointerPressed) ? 1.0f : 0.0f);
 		constexpr std::size_t heightBytes = WaterHeightfieldSimulation::kValueCount * sizeof(float);
 		if (!ctx.renderingDevice->CopyDataToBuffer(frame.uniformBuffer, &data, sizeof(data)) ||
 			!ctx.renderingDevice->CopyDataToBuffer(frame.heightBuffer, m_simulation.GetHeights().data(), heightBytes) ||
-			!ctx.renderingDevice->FlushBuffer(frame.uniformBuffer, 0, sizeof(data)) ||
-			!ctx.renderingDevice->FlushBuffer(frame.heightBuffer, 0, heightBytes))
+			!ctx.renderingDevice->FlushBuffer(frame.uniformBuffer, 0, sizeof(data)) || !ctx.renderingDevice->FlushBuffer(frame.heightBuffer, 0, heightBytes))
 			return;
 
 		DrawPacket packet{};
@@ -256,13 +259,23 @@ namespace BetterThanNothing
 		auto destroySet = [&](Handle& handle) {
 			if (!handle.IsValid())
 				return;
-			try { m_renderingDevice->DestroyDescriptorSet(handle); } catch (...) {}
+			try
+			{
+				m_renderingDevice->DestroyDescriptorSet(handle);
+			}
+			catch (...)
+			{}
 			handle = {};
 		};
 		auto destroyBuffer = [&](Handle& handle) {
 			if (!handle.IsValid())
 				return;
-			try { m_renderingDevice->DestroyBuffer(handle); } catch (...) {}
+			try
+			{
+				m_renderingDevice->DestroyBuffer(handle);
+			}
+			catch (...)
+			{}
 			handle = {};
 		};
 		for (FrameResources& frame : m_frames)

@@ -16,8 +16,8 @@
  * 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <Common/EKey.hpp>
 #include <Common/CommandLine.hpp>
+#include <Common/EKey.hpp>
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
@@ -27,10 +27,13 @@
 
 #include <Core/IEngineApplication.hpp>
 #include <Core/System/CameraControllerSystem.hpp>
-#include <Editor/DebugPanel.hpp>
 #include <Editor/Editor.hpp>
+#include <Editor/LogPanel.hpp>
 #include <Editor/PerfPanel.hpp>
 #include <Editor/ScenePanel.hpp>
+#include <Editor/SettingsPanel.hpp>
+#include <Editor/ViewportPanel.hpp>
+#include <Editor/WorldSettingsPanel.hpp>
 #include <Platform/LegacyInputManager.hpp>
 #include <Renderer/Renderer.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
@@ -49,14 +52,12 @@
 
 namespace BetterThanNothing
 {
-	Engine::Engine(IEngineApplication* application, const CommandLine& cmdLine)
-		: m_application(application)
-		, m_cmdLine(cmdLine)
+	Engine::Engine(IEngineApplication* application, const CommandLine& cmdLine) : m_application(application), m_cmdLine(cmdLine)
 	{
 		// --- Window settings from command line ---
 		int32_t windowWidth = 1280;
 		int32_t windowHeight = 720;
-		bool windowFullscreen = false;
+		bool	windowFullscreen = false;
 
 		if (const auto w = cmdLine.GetInt("width"))
 		{
@@ -132,9 +133,12 @@ namespace BetterThanNothing
 
 #ifndef NDEBUG
 		m_editor = Editor::Create(m_platform.get(), m_renderingDevice.get());
-		m_editor->AddPanel<DebugPanel>();
+		m_editor->AddPanel<ViewportPanel>(m_editor.get());
 		m_editor->AddPanel<ScenePanel>();
+		m_editor->AddPanel<SettingsPanel>();
+		m_editor->AddPanel<WorldSettingsPanel>();
 		m_editor->AddPanel<PerfPanel>();
+		m_editor->AddPanel<LogPanel>();
 #endif
 
 		m_renderer = Renderer::Create(m_renderingDevice.get(), m_resourceManager.get(), m_editor.get());
