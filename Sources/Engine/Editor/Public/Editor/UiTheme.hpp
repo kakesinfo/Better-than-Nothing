@@ -129,4 +129,28 @@ namespace BetterThanNothing::UiTheme
 
 	// Draws a 2px gradient accent line along the top edge of the current window.
 	void DrawWindowTopAccent();
+
+	// ---------------------------------------------------------------------------
+	// Two-column layout helpers (label left, control right)
+	// ---------------------------------------------------------------------------
+
+	// Renders a label on the left column and a toggle switch on the right.
+	bool LabelToggle(const char* label, bool* value, float labelWidth = 180.0f);
+
+	// Renders a label on the left column and a slider on the right.
+	bool LabelSliderFloat(const char* label, float* value, float min, float max,
+		const char* format = "%.2f", float labelWidth = 180.0f,
+		ImGuiSliderFlags flags = 0);
+	bool LabelSliderInt(const char* label, int* value, int min, int max,
+		const char* format = "%d", float labelWidth = 180.0f,
+		ImGuiSliderFlags flags = 0);
+
+	// Renders a label on the left column and a combo box on the right.
+	bool LabelCombo(const char* label, int* currentItem, const char* const items[],
+		int itemsCount, float labelWidth = 180.0f);
+
+	// Renders a label on the left column and a drag float on the right.
+	bool LabelDragFloat(const char* label, float* value, float speed = 1.0f,
+		float min = 0.0f, float max = 0.0f, const char* format = "%.2f",
+		float labelWidth = 180.0f);
 }

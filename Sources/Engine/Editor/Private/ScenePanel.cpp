@@ -98,6 +98,35 @@ namespace BetterThanNothing
 				transform->SetScale(Vector3(scale[0], scale[1], scale[2]));
 		}
 
+		if (auto* cam = obj.TryGetComponent<CameraComponent>())
+		{
+			UiTheme::SectionHeader("Camera");
+			float aperture = cam->aperture;
+			float shutterDenom = 1.0f / cam->shutterSpeed;
+			float iso = cam->iso;
+			float evComp = cam->evCompensation;
+
+			bool exposureChanged = false;
+			exposureChanged |= UiTheme::LabelSliderFloat("Aperture", &aperture, 1.4f, 22.0f, "f/%.1f");
+			exposureChanged |= UiTheme::LabelSliderFloat("Shutter", &shutterDenom, 1.0f, 4000.0f, "1/%.0f s", 180.0f, ImGuiSliderFlags_Logarithmic);
+			exposureChanged |= UiTheme::LabelSliderFloat("ISO", &iso, 50.0f, 6400.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
+			exposureChanged |= UiTheme::LabelSliderFloat("EV Comp", &evComp, -5.0f, 5.0f, "%+.2f EV");
+			if (exposureChanged)
+				cam->SetPhysicalExposure(aperture, 1.0f / shutterDenom, iso, evComp);
+
+			ImGui::TextDisabled("EV100: %.2f  (Pre-Exp: %.2e)", cam->GetEV100(), cam->GetExposure());
+
+			UiTheme::SectionHeader("Presets");
+			if (ImGui::SmallButton("Sunny 16"))
+				cam->SetPhysicalExposure(16.0f, 1.0f / 125.0f, 100.0f, 0.0f);
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Courtyard"))
+				cam->SetPhysicalExposure(11.0f, 1.0f / 125.0f, 100.0f, 0.0f);
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Indoor"))
+				cam->SetPhysicalExposure(2.8f, 1.0f / 60.0f, 400.0f, 0.0f);
+		}
+
 		if (auto* dirLight = obj.TryGetComponent<DirectionalLightComponent>())
 		{
 			UiTheme::SectionHeader("Directional Light");

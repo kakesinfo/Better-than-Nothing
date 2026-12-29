@@ -1,0 +1,158 @@
+/*
+ *	Better than Nothing
+ *	Copyright (C) 2026 kakesinfo
+ *
+ *	This program is free software: you can redistribute it and/or modify
+ *	it under the terms of the GNU General Public License as published by
+ *	the Free Software Foundation, either version 3 of the License, or
+ *	(at your option) any later version.
+ *
+ *	This program is distributed in the hope that it will be useful,
+ *	but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *	GNU General Public License for more details.
+ *
+ *	You should have received a copy of the GNU General Public License
+ *	along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
+
+#include <Common/Metrics.hpp>
+#include <Common/RenderSettings.hpp>
+#include <Editor/SettingsPanel.hpp>
+#include <Editor/UiTheme.hpp>
+#include <Scene/Scene.hpp>
+#include <algorithm>
+#include <cstdio>
+#include <imgui.h>
+
+namespace BetterThanNothing
+{
+	SettingsPanel::SettingsPanel() : Panel("Settings")
+	{
+	}
+
+	void SettingsPanel::OnRender(Scene* scene)
+	{
+		(void)scene;
+
+		m_updateTimer += ImGui::GetIO().DeltaTime;
+		if (m_updateTimer > 0.1f)
+		{
+			m_cachedMetrics = Metrics::GetLastFrameMetrics();
+			m_updateTimer = 0.0f;
+		}
+
+		auto& settings = RenderSettings::Get();
+		const auto& palette = UiTheme::GetPalette();
+
+		UiTheme::DrawWindowTopAccent();
+
+		// --- Header badges ---
+		char fpsBadge[32], drawsBadge[32];
+		std::snprintf(fpsBadge, sizeof(fpsBadge), "%d FPS", m_cachedMetrics.fps);
+		std::snprintf(drawsBadge, sizeof(drawsBadge), "%u draws", m_cachedMetrics.drawCalls);
+		UiTheme::BadgeAuto(fpsBadge, static_cast<float>(m_cachedMetrics.fps), 55.0f, 30.0f, true);
+		ImGui::SameLine();
+		UiTheme::Badge(drawsBadge, palette.TextSecondary);
+
+		ImGui::Spacing();
+
+		// --- Debug View ---
+		UiTheme::SectionHeader("DEBUG VIEW");
+		static constexpr const char* kDebugViewNames[] = {
+			"Final", "Albedo", "Octahedral Normal", "Metallic", "Roughness",
+			"Motion Vectors", "RT Shadows (FFX)", "Ambient Occlusion",
+			"Diffuse Irradiance", "Depth", "Screen Space Shadows (Bend)",
+			"Cloud Transmittance", "Light Tile Heatmap",
+		};
+		int debugViewIdx = static_cast<int>(settings.debugView);
+		if (UiTheme::LabelCombo("View Mode", &debugViewIdx, kDebugViewNames, IM_ARRAYSIZE(kDebugViewNames)))
+			settings.debugView = static_cast<EDebugViewMode>(debugViewIdx);
+
+		// --- Performance ---
+		UiTheme::SectionHeader("PERFORMANCE");
+		static constexpr const char* kFpsLabels[] = {"VSync Only", "30 FPS", "60 FPS", "90 FPS", "120 FPS"};
+		static constexpr int		 kFpsValues[] = {0, 30, 60, 90, 120};
+		int fpsIdx = 2;
+		for (int i = 0; i < IM_ARRAYSIZE(kFpsValues); ++i)
+		{
+			if (settings.targetFps == kFpsValues[i]) { fpsIdx = i; break; }
+		}
+		if (UiTheme::LabelCombo("FPS Limit", &fpsIdx, kFpsLabels, IM_ARRAYSIZE(kFpsLabels)))
+			settings.targetFps = kFpsValues[fpsIdx];
+
+		// --- Post-Processing ---
+		UiTheme::SectionHeader("POST-PROCESSING");
+		static constexpr const char* kToneMapNames[] = {"AgX", "ACES", "Reinhard"};
+		int toneMapIdx = static_cast<int>(settings.toneMapMode);
+		if (UiTheme::LabelCombo("Tone Map", &toneMapIdx, kToneMapNames, IM_ARRAYSIZE(kToneMapNames)))
+			settings.toneMapMode = static_cast<EToneMapMode>(toneMapIdx);
+
+		UiTheme::LabelToggle("TAA", &settings.enableTAA);
+		if (settings.enableTAA)
+			UiTheme::LabelSliderFloat("TAA Blend", &settings.taaBlendFactor, 0.02f, 0.5f, "%.2f");
+
+		UiTheme::LabelToggle("Bloom", &settings.enableBloom);
+		if (settings.enableBloom)
+		{
+			UiTheme::LabelSliderFloat("Bloom Threshold", &settings.bloomThreshold, 0.0f, 10.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Bloom Intensity", &settings.bloomIntensity, 0.0f, 2.0f, "%.3f");
+		}
+		UiTheme::LabelSliderFloat("Emissive Intensity", &settings.emissiveIntensity, 0.0f, 50000.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
+
+		UiTheme::LabelToggle("RCAS Sharpening", &settings.fsrEnableSharpening);
+		if (settings.fsrEnableSharpening)
+			UiTheme::LabelSliderFloat("Sharpness", &settings.fsrSharpness, 0.0f, 2.0f, "%.2f");
+
+		// --- Light Tiling ---
+		UiTheme::SectionHeader("LIGHT TILING");
+		UiTheme::LabelToggle("Clustered Culling", &settings.enableLightTiling);
+		UiTheme::LabelSliderInt("Max Point Lights", &settings.maxPointLights, 64, 16384, "%d", 180.0f, ImGuiSliderFlags_Logarithmic);
+
+		// --- Ray-Traced Shadows ---
+		UiTheme::SectionHeader("RAY-TRACED SHADOWS");
+		if (settings.rtSupported)
+		{
+			UiTheme::LabelToggle("RT Shadows", &settings.enableRTShadows);
+			if (settings.enableRTShadows)
+				UiTheme::LabelSliderFloat("Sun Radius", &settings.sunAngularRadius, 0.0f, 0.06f, "%.3f");
+			UiTheme::LabelToggle("RT Light Shadows", &settings.enableRTLightShadows);
+			UiTheme::LabelToggle("Exclude Heavy Meshes", &settings.excludeHeavyMeshesFromRT);
+			if (settings.excludeHeavyMeshesFromRT)
+				UiTheme::LabelSliderInt("Heavy Mesh Threshold", &settings.rtHeavyMeshTriangleThreshold, 100000, 20000000, "%d", 180.0f, ImGuiSliderFlags_Logarithmic);
+		}
+		else
+		{
+			ImGui::TextDisabled("HW Ray Query: unsupported");
+		}
+
+		// --- Screen-Space Shadows (Bend SSS) ---
+		UiTheme::SectionHeader("SCREEN-SPACE SHADOWS");
+		UiTheme::LabelToggle("Bend SSS", &settings.enableScreenSpaceShadows);
+		if (settings.enableScreenSpaceShadows)
+		{
+			UiTheme::LabelSliderFloat("Thickness", &settings.sssSurfaceThickness, 0.0005f, 0.05f, "%.4f");
+			UiTheme::LabelSliderFloat("Bilinear Thresh", &settings.sssBilinearThreshold, 0.001f, 0.1f, "%.3f");
+			UiTheme::LabelSliderFloat("Contrast", &settings.sssShadowContrast, 1.0f, 8.0f, "%.2f");
+			UiTheme::LabelToggle("Ignore Edge Pixels", &settings.sssIgnoreEdgePixels);
+			UiTheme::LabelToggle("Bilinear Offset Mode", &settings.sssBilinearOffsetMode);
+			UiTheme::LabelToggle("Early Out", &settings.sssUseEarlyOut);
+			static constexpr const char* kSssDebugNames[] = {"None", "Edge Mask", "Thread Index", "Wave Index"};
+			UiTheme::LabelCombo("SSS Debug", &settings.sssDebugMode, kSssDebugNames, IM_ARRAYSIZE(kSssDebugNames));
+		}
+
+		// --- Ambient Occlusion ---
+		UiTheme::SectionHeader("AMBIENT OCCLUSION");
+		static constexpr const char* kAoModeNames[] = {"Off", "GTAO (Screen-Space)", "RTAO (Ray Query)"};
+		int aoModeIdx = static_cast<int>(settings.aoMode);
+		if (UiTheme::LabelCombo("AO Mode", &aoModeIdx, kAoModeNames, settings.rtSupported ? 3 : 2))
+			settings.aoMode = static_cast<EAOMode>(aoModeIdx);
+		if (settings.aoMode != EAOMode::Off)
+		{
+			UiTheme::LabelSliderFloat("AO Radius", &settings.aoRadius, 0.1f, 5.0f, "%.2f m");
+			UiTheme::LabelSliderFloat("AO Strength", &settings.aoStrength, 0.1f, 3.0f, "%.2f");
+		}
+	}
+}

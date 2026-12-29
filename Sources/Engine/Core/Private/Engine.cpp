@@ -27,11 +27,12 @@
 
 #include <Core/IEngineApplication.hpp>
 #include <Core/System/CameraControllerSystem.hpp>
-#include <Editor/DebugPanel.hpp>
 #include <Editor/Editor.hpp>
 #include <Editor/PerfPanel.hpp>
 #include <Editor/ScenePanel.hpp>
+#include <Editor/SettingsPanel.hpp>
 #include <Editor/ViewportPanel.hpp>
+#include <Editor/WorldSettingsPanel.hpp>
 #include <Platform/LegacyInputManager.hpp>
 #include <Renderer/Renderer.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
@@ -134,8 +135,9 @@ namespace BetterThanNothing
 #ifndef NDEBUG
 		m_editor = Editor::Create(m_platform.get(), m_renderingDevice.get());
 		m_editor->AddPanel<ViewportPanel>(m_editor.get());
-		m_editor->AddPanel<DebugPanel>();
 		m_editor->AddPanel<ScenePanel>();
+		m_editor->AddPanel<SettingsPanel>();
+		m_editor->AddPanel<WorldSettingsPanel>();
 		m_editor->AddPanel<PerfPanel>();
 #endif
 

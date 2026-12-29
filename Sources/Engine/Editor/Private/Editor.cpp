@@ -179,7 +179,8 @@ namespace BetterThanNothing
 
 		ImGui::DockBuilderDockWindow("Viewport", dockCenter);
 		ImGui::DockBuilderDockWindow("Scene Panel", dockLeft);
-		ImGui::DockBuilderDockWindow("Render Controls", dockRight);
+		ImGui::DockBuilderDockWindow("Settings", dockRight);
+		ImGui::DockBuilderDockWindow("World Settings", dockRight);
 		ImGui::DockBuilderDockWindow("Performance Metrics", dockBottom);
 
 		ImGui::DockBuilderFinish(dockspaceId);

@@ -1,0 +1,200 @@
+/*
+ *	Better than Nothing
+ *	Copyright (C) 2026 kakesinfo
+ *
+ *	This program is free software: you can redistribute it and/or modify
+ *	it under the terms of the GNU General Public License as published by
+ *	the Free Software Foundation, either version 3 of the License, or
+ *	(at your option) any later version.
+ *
+ *	This program is distributed in the hope that it will be useful,
+ *	but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *	GNU General Public License for more details.
+ *
+ *	You should have received a copy of the GNU General Public License
+ *	along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
+
+#include <Common/RenderSettings.hpp>
+#include <Editor/UiTheme.hpp>
+#include <Editor/WorldSettingsPanel.hpp>
+#include <Scene/Scene.hpp>
+#include <Scene/SceneObject.hpp>
+#include <Scene/SceneObject_Components.hpp>
+#include <algorithm>
+#include <cmath>
+#include <imgui.h>
+
+namespace BetterThanNothing
+{
+	WorldSettingsPanel::WorldSettingsPanel() : Panel("World Settings")
+	{
+	}
+
+	void WorldSettingsPanel::OnRender(Scene* scene)
+	{
+		auto& settings = RenderSettings::Get();
+
+		UiTheme::DrawWindowTopAccent();
+
+		// --- Sun ---
+		UiTheme::SectionHeader("SUN");
+		if (scene)
+		{
+			if (auto dirView = scene->GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
+			{
+				auto&			dirLight = dirView.get<DirectionalLightComponent>(*dirView.begin());
+				const Vector3	sunDir = (dirLight.direction * -1.0f).Normalized();
+				constexpr float kRadToDeg = 180.0f / 3.14159265359f;
+				constexpr float kDegToRad = 3.14159265359f / 180.0f;
+
+				float elevationDeg = std::asin(std::clamp(sunDir.GetY(), -1.0f, 1.0f)) * kRadToDeg;
+				float azimuthDeg = std::atan2(sunDir.GetZ(), sunDir.GetX()) * kRadToDeg;
+				if (azimuthDeg < 0.0f)
+					azimuthDeg += 360.0f;
+
+				bool sunChanged = false;
+				sunChanged |= UiTheme::LabelSliderFloat("Elevation", &elevationDeg, -5.0f, 89.0f, "%.1f deg");
+				sunChanged |= UiTheme::LabelSliderFloat("Azimuth", &azimuthDeg, 0.0f, 360.0f, "%.1f deg");
+				if (sunChanged)
+				{
+					const float	  elevRad = elevationDeg * kDegToRad;
+					const float	  azimRad = azimuthDeg * kDegToRad;
+					const Vector3 newSunDir(
+						std::cos(elevRad) * std::cos(azimRad),
+						std::sin(elevRad),
+						std::cos(elevRad) * std::sin(azimRad)
+					);
+					dirLight.direction = (newSunDir * -1.0f).Normalized();
+				}
+			}
+		}
+
+		// --- Atmosphere & IBL ---
+		UiTheme::SectionHeader("ATMOSPHERE & IBL");
+		const bool atmoPresetActive = settings.weatherPreset != EWeatherPreset::Custom;
+		if (atmoPresetActive)
+			ImGui::BeginDisabled(true);
+		UiTheme::LabelSliderFloat("Sky Luminance", &settings.skyLuminanceNits, 1000.0f, 15000.0f, "%.0f nits");
+		UiTheme::LabelSliderFloat("Irradiance Scale", &settings.irradianceIntensity, 0.0f, 3.0f, "%.2f");
+		if (atmoPresetActive)
+			ImGui::EndDisabled();
+		UiTheme::LabelSliderFloat("Altitude", &settings.atmosphereAltitudeKm, 0.01f, 80.0f, "%.2f km", 180.0f, ImGuiSliderFlags_Logarithmic);
+		if (atmoPresetActive)
+			ImGui::BeginDisabled(true);
+		UiTheme::LabelSliderFloat("Mie Anisotropy", &settings.atmosphereMieAnisotropy, 0.0f, 0.95f, "%.2f");
+		UiTheme::LabelSliderFloat("Multi-Scatter", &settings.atmosphereMultiScatteringFactor, 0.0f, 2.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Atmo Density", &settings.atmosphereDensityScale, 0.1f, 3.0f, "%.2f");
+		if (atmoPresetActive)
+			ImGui::EndDisabled();
+
+		// --- Weather Presets ---
+		UiTheme::SectionHeader("WEATHER PRESETS");
+		static constexpr const char* kWeatherPresetNames[] = {
+			"Custom", "Clear", "Partly Cloudy", "Overcast", "Rain", "Fog"
+		};
+		int weatherIdx = static_cast<int>(settings.weatherPreset);
+		if (UiTheme::LabelCombo("Preset", &weatherIdx, kWeatherPresetNames, IM_ARRAYSIZE(kWeatherPresetNames)))
+			settings.weatherPreset = static_cast<EWeatherPreset>(weatherIdx);
+		if (settings.weatherPreset != EWeatherPreset::Custom)
+		{
+			UiTheme::LabelSliderFloat("Transition Speed", &settings.weatherTransitionSpeed, 0.1f, 3.0f, "%.2f /s");
+			ImGui::TextDisabled("Parameters lerp toward preset targets.");
+			ImGui::TextDisabled("Switch to Custom for manual control.");
+		}
+
+		// --- Volumetric Clouds ---
+		UiTheme::SectionHeader("VOLUMETRIC CLOUDS");
+		UiTheme::LabelToggle("Clouds", &settings.enableClouds);
+		if (settings.enableClouds)
+		{
+			const bool presetActive = settings.weatherPreset != EWeatherPreset::Custom;
+			if (presetActive)
+			{
+				ImGui::TextDisabled("Preset active — switch to Custom for manual control.");
+				ImGui::BeginDisabled(true);
+			}
+
+			UiTheme::LabelSliderFloat("Coverage", &settings.cloudCoverage, 0.0f, 0.92f, "%.2f");
+			UiTheme::LabelSliderFloat("Density", &settings.cloudDensity, 0.1f, 2.5f, "%.2f");
+			UiTheme::LabelSliderFloat("Speed", &settings.cloudSpeed, 0.0f, 4.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Ground Shadow", &settings.cloudShadowStrength, 0.0f, 1.0f, "%.2f");
+
+			UiTheme::SectionHeader("CLOUD LAYER");
+			if (UiTheme::LabelSliderFloat("Layer Bottom", &settings.cloudLayerBottomM, 200.0f, 3000.0f, "%.0f m"))
+				settings.cloudLayerTopM = std::max(settings.cloudLayerTopM, settings.cloudLayerBottomM + 100.0f);
+			if (UiTheme::LabelSliderFloat("Layer Top", &settings.cloudLayerTopM, 1000.0f, 6000.0f, "%.0f m"))
+				settings.cloudLayerBottomM = std::min(settings.cloudLayerBottomM, settings.cloudLayerTopM - 100.0f);
+
+			UiTheme::SectionHeader("COVERAGE MAP & NOISE");
+			UiTheme::LabelSliderFloat("Coverage Map Scale", &settings.cloudCoverageMapScale, 0.00001f, 0.0005f, "%.6f", 180.0f, ImGuiSliderFlags_Logarithmic);
+			UiTheme::LabelSliderFloat("Coverage Contrast", &settings.cloudCoverageContrast, 0.0f, 3.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Noise Scale", &settings.cloudNoiseScale, 0.0001f, 0.001f, "%.6f", 180.0f, ImGuiSliderFlags_Logarithmic);
+			UiTheme::LabelSliderFloat("Detail Strength", &settings.cloudDetailStrength, 0.0f, 0.6f, "%.2f");
+
+			UiTheme::SectionHeader("SKY-LIT AMBIENT");
+			UiTheme::LabelSliderFloat("Ambient Intensity", &settings.cloudAmbientIntensity, 0.0f, 3.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Ambient Occlusion", &settings.cloudAmbientOcclusion, 0.0f, 2.0f, "%.2f");
+
+			if (presetActive)
+				ImGui::EndDisabled();
+
+			UiTheme::SectionHeader("LIGHTING MODEL");
+			UiTheme::LabelSliderFloat("Phase G0 (back lobe)", &settings.cloudPhaseG0, -0.95f, 0.95f, "%.2f");
+			UiTheme::LabelSliderFloat("Phase G1 (forward lobe)", &settings.cloudPhaseG1, -0.95f, 0.95f, "%.2f");
+			UiTheme::LabelSliderFloat("Phase Blend", &settings.cloudPhaseBlend, 0.0f, 1.0f, "%.2f");
+			if (UiTheme::LabelSliderFloat("Multi-Scatter A (weight)", &settings.cloudMultiScatterA, 0.0f, 1.0f, "%.2f"))
+				settings.cloudMultiScatterB = std::max(settings.cloudMultiScatterB, settings.cloudMultiScatterA);
+			if (UiTheme::LabelSliderFloat("Multi-Scatter B (extinction)", &settings.cloudMultiScatterB, 0.05f, 1.0f, "%.2f"))
+				settings.cloudMultiScatterA = std::min(settings.cloudMultiScatterA, settings.cloudMultiScatterB);
+			UiTheme::LabelSliderFloat("Multi-Scatter C (phase)", &settings.cloudMultiScatterC, 0.0f, 1.0f, "%.2f");
+			if (UiTheme::LabelSliderFloat("Shadow Tap Near", &settings.cloudShadowTapNearM, 20.0f, 1000.0f, "%.0f m"))
+				settings.cloudShadowTapFarM = std::max(settings.cloudShadowTapFarM, settings.cloudShadowTapNearM + 10.0f);
+			if (UiTheme::LabelSliderFloat("Shadow Tap Far", &settings.cloudShadowTapFarM, 50.0f, 3000.0f, "%.0f m"))
+				settings.cloudShadowTapNearM = std::min(settings.cloudShadowTapNearM, settings.cloudShadowTapFarM - 10.0f);
+		}
+
+		// --- Grass ---
+		UiTheme::SectionHeader("PROCEDURAL GRASS");
+		UiTheme::LabelToggle("Grass", &settings.enableProceduralGrass);
+		if (settings.enableProceduralGrass)
+		{
+			UiTheme::LabelSliderFloat("Wind Strength", &settings.grassWindStrength, 0.0f, 3.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Wind Speed", &settings.grassWindSpeed, 0.0f, 3.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Fade Distance", &settings.grassFadeDistance, 25.0f, 220.0f, "%.0f m");
+		}
+
+		// --- Water ---
+		UiTheme::SectionHeader("WATER SURFACE");
+		UiTheme::LabelSliderFloat("Wave Scale", &settings.waterWaveScale, 0.0f, 2.5f, "%.2f");
+		UiTheme::LabelSliderFloat("Foam", &settings.waterFoamIntensity, 0.0f, 2.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Caustics", &settings.waterCausticsIntensity, 0.0f, 3.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Flow Strength", &settings.waterFlowStrength, 0.0f, 3.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Detail Normals", &settings.waterDetailNormalStrength, 0.0f, 3.0f, "%.2f");
+		UiTheme::LabelSliderFloat("SSR", &settings.waterSSRStrength, 0.0f, 2.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Underwater Fog", &settings.waterUnderwaterFogDensity, 0.0f, 0.5f, "%.3f");
+		UiTheme::LabelSliderFloat("Specular AA", &settings.waterSpecularAAStrength, 0.0f, 3.0f, "%.2f");
+
+		static constexpr const char* kWaterPresetNames[] = {
+			"Clear lake", "Jerlov I", "Jerlov IA", "Jerlov IB",
+			"Jerlov II", "Jerlov III", "Humic lake"
+		};
+		int waterPresetIdx = std::clamp(
+			static_cast<int>(std::lround(settings.waterMurkiness * 6.0f)), 0, 6);
+		if (UiTheme::LabelCombo("Optical Preset", &waterPresetIdx, kWaterPresetNames, IM_ARRAYSIZE(kWaterPresetNames)))
+			settings.waterMurkiness = static_cast<float>(waterPresetIdx) / 6.0f;
+		UiTheme::LabelSliderFloat("Preset Blend", &settings.waterMurkiness, 0.0f, 1.0f, "%.3f");
+		UiTheme::LabelSliderFloat("Wind Speed", &settings.waterWindSpeed, 0.0f, 15.0f, "%.1f m/s");
+		UiTheme::LabelToggle("Planar Reflection", &settings.enableWaterPlanarReflection);
+		if (settings.enableWaterPlanarReflection)
+			UiTheme::LabelSliderFloat("Reflection Strength", &settings.waterPlanarReflectionStrength, 0.0f, 1.0f, "%.2f");
+		UiTheme::LabelToggle("Refraction Target", &settings.enableWaterRefractionTarget);
+		if (settings.enableWaterRefractionTarget)
+			UiTheme::LabelSliderFloat("Refraction Strength", &settings.waterRefractionTargetStrength, 0.0f, 1.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Foam Persistence", &settings.waterFoamPersistence, 0.0f, 1.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Foam Lifetime", &settings.waterFoamLifetime, 0.1f, 10.0f, "%.1f s");
+	}
+}

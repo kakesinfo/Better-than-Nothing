@@ -708,4 +708,66 @@ namespace BetterThanNothing::UiTheme
 			ImVec4ToU32(p.AccentActive)
 		);
 	}
+
+	// ---------------------------------------------------------------------------
+	// Two-column layout helpers (label left, control right)
+	// ---------------------------------------------------------------------------
+
+	bool LabelToggle(const char* label, bool* value, const float labelWidth)
+	{
+		ImGui::PushID(label);
+		ImGui::TextUnformatted(label);
+		ImGui::SameLine(labelWidth);
+		const bool changed = ToggleSwitch("##toggle", value);
+		ImGui::PopID();
+		return changed;
+	}
+
+	bool LabelSliderFloat(const char* label, float* value, const float min, const float max,
+		const char* format, const float labelWidth, const ImGuiSliderFlags flags)
+	{
+		ImGui::PushID(label);
+		ImGui::TextUnformatted(label);
+		ImGui::SameLine(labelWidth);
+		ImGui::SetNextItemWidth(-1.0f);
+		const bool changed = ImGui::SliderFloat("##slider", value, min, max, format, flags);
+		ImGui::PopID();
+		return changed;
+	}
+
+	bool LabelSliderInt(const char* label, int* value, const int min, const int max,
+		const char* format, const float labelWidth, const ImGuiSliderFlags flags)
+	{
+		ImGui::PushID(label);
+		ImGui::TextUnformatted(label);
+		ImGui::SameLine(labelWidth);
+		ImGui::SetNextItemWidth(-1.0f);
+		const bool changed = ImGui::SliderInt("##slider", value, min, max, format, flags);
+		ImGui::PopID();
+		return changed;
+	}
+
+	bool LabelCombo(const char* label, int* currentItem, const char* const items[],
+		const int itemsCount, const float labelWidth)
+	{
+		ImGui::PushID(label);
+		ImGui::TextUnformatted(label);
+		ImGui::SameLine(labelWidth);
+		ImGui::SetNextItemWidth(-1.0f);
+		const bool changed = ImGui::Combo("##combo", currentItem, items, itemsCount);
+		ImGui::PopID();
+		return changed;
+	}
+
+	bool LabelDragFloat(const char* label, float* value, const float speed,
+		const float min, const float max, const char* format, const float labelWidth)
+	{
+		ImGui::PushID(label);
+		ImGui::TextUnformatted(label);
+		ImGui::SameLine(labelWidth);
+		ImGui::SetNextItemWidth(-1.0f);
+		const bool changed = ImGui::DragFloat("##drag", value, speed, min, max, format);
+		ImGui::PopID();
+		return changed;
+	}
 }
