@@ -84,3 +84,54 @@ TEST(UpdateSystemTest, CallbackDestroyingEntitiesIsSafe)
 	EXPECT_LE(victimCalls, 1);
 	EXPECT_FALSE(scene.GetRegistry().valid(victimEntity));
 }
+
+TEST(UpdateSystemTest, EmptyCallbackIsSkipped)
+{
+	Scene		 scene(nullptr);
+	UpdateSystem system;
+	SceneObject	 obj = scene.CreateObject("empty-callback");
+	obj.AddComponent<UpdateComponent>();
+
+	EXPECT_NO_THROW(system.Update(scene, 0.016f));
+}
+
+TEST(UpdateSystemTest, CallbackCanDestroyItsOwnEntity)
+{
+	Scene		 scene(nullptr);
+	UpdateSystem system;
+
+	int				   callCount = 0;
+	SceneObject		   obj = scene.CreateObject("self-destroyer");
+	const entt::entity entity = obj.GetEntity();
+	obj.AddComponent<UpdateComponent>().onUpdate = [&](SceneObject& self, float) {
+		++callCount;
+		self.Destroy();
+	};
+
+	EXPECT_NO_THROW(system.Update(scene, 0.016f));
+	EXPECT_EQ(callCount, 1);
+	EXPECT_FALSE(scene.GetRegistry().valid(entity));
+
+	EXPECT_NO_THROW(system.Update(scene, 0.016f));
+	EXPECT_EQ(callCount, 1);
+}
+
+TEST(UpdateSystemTest, CallbackCanRemoveItsOwnComponent)
+{
+	Scene		 scene(nullptr);
+	UpdateSystem system;
+
+	int			callCount = 0;
+	SceneObject obj = scene.CreateObject("self-remover");
+	obj.AddComponent<UpdateComponent>().onUpdate = [&](SceneObject& self, float) {
+		++callCount;
+		self.RemoveComponent<UpdateComponent>();
+	};
+
+	EXPECT_NO_THROW(system.Update(scene, 0.016f));
+	EXPECT_EQ(callCount, 1);
+	EXPECT_FALSE(obj.HasComponent<UpdateComponent>());
+
+	EXPECT_NO_THROW(system.Update(scene, 0.016f));
+	EXPECT_EQ(callCount, 1);
+}

@@ -55,16 +55,18 @@ TEST(CameraSystemTest, RootCameraViewMatrixMatchesLegacyFormula)
 	ExpectIdentity(transform.worldMatrix * camera.viewMatrix);
 }
 
-TEST(CameraSystemTest, WorldPositionIsCachedFromWorldMatrix)
+TEST(CameraSystemTest, WorldPositionAndViewAreCachedForRotatedParent)
 {
 	entt::registry	   registry;
 	const entt::entity parent = registry.create();
-	registry.emplace<TransformComponent>(parent).SetPosition(Vector3(10.0f, 0.0f, 0.0f));
+	auto&			   parentTransform = registry.emplace<TransformComponent>(parent);
+	parentTransform.SetPosition(Vector3(10.0f, 0.0f, 0.0f));
+	parentTransform.SetRotation(Quaternion::AngleAxis(90.0f, Vector3::Up));
 	registry.emplace<HierarchyComponent>(parent);
 
 	const entt::entity child = registry.create();
 	auto&			   transform = registry.emplace<TransformComponent>(child);
-	transform.SetPosition(Vector3(0.0f, 1.0f, 0.0f));
+	transform.SetPosition(Vector3(1.0f, 0.0f, 0.0f));
 	auto& childHierarchy = registry.emplace<HierarchyComponent>(child);
 	childHierarchy.parent = parent;
 	registry.get<HierarchyComponent>(parent).firstChild = child;
@@ -73,9 +75,10 @@ TEST(CameraSystemTest, WorldPositionIsCachedFromWorldMatrix)
 	TransformSystem::UpdateTransforms(registry);
 	CameraSystem::UpdateCamera(registry, child);
 
-	EXPECT_FLOAT_EQ(camera.worldPosition.GetX(), 10.0f);
-	EXPECT_FLOAT_EQ(camera.worldPosition.GetY(), 1.0f);
-	EXPECT_FLOAT_EQ(camera.worldPosition.GetZ(), 0.0f);
+	// +90° yaw maps the child's local +X offset to world -Z.
+	EXPECT_NEAR(camera.worldPosition.GetX(), 10.0f, 1e-5f);
+	EXPECT_NEAR(camera.worldPosition.GetY(), 0.0f, 1e-5f);
+	EXPECT_NEAR(camera.worldPosition.GetZ(), -1.0f, 1e-5f);
 
 	// Parented camera: view must still be the inverse of the world matrix.
 	ExpectIdentity(transform.worldMatrix * camera.viewMatrix);
@@ -116,4 +119,67 @@ TEST(CameraSystemTest, SceneCameraLookupHelper)
 	EXPECT_EQ(scene.GetCamera().GetEntity(), newCamera.GetEntity());
 	EXPECT_FALSE(scene.GetRegistry().valid(camera.GetEntity()));
 	EXPECT_FLOAT_EQ(newCamera.GetComponent<CameraComponent>().fov, 60.0f);
+}
+
+TEST(CameraSystemTest, UpdateCamerasInitializesCachedStateAfterSceneSetup)
+{
+	Scene		scene(nullptr);
+	SceneObject camera = scene.InitCamera(55.0f, 0.1f, 1000.0f);
+	camera.GetTransform().SetPosition(Vector3(4.0f, 5.0f, 6.0f));
+
+	// Same initialization sequence as Engine::Run after application OnEnable.
+	TransformSystem::UpdateTransforms(scene.GetRegistry());
+	CameraSystem::UpdateCameras(scene.GetRegistry());
+
+	const auto& cameraComp = camera.GetComponent<CameraComponent>();
+	ExpectTranslation(cameraComp.viewMatrix, -4.0f, -5.0f, -6.0f);
+	EXPECT_FLOAT_EQ(cameraComp.worldPosition.GetX(), 4.0f);
+	EXPECT_FLOAT_EQ(cameraComp.worldPosition.GetY(), 5.0f);
+	EXPECT_FLOAT_EQ(cameraComp.worldPosition.GetZ(), 6.0f);
+}
+
+TEST(CameraSystemTest, MissingCameraComponentsInvalidateLookup)
+{
+	Scene		scene(nullptr);
+	SceneObject camera = scene.InitCamera(55.0f, 0.1f, 1000.0f);
+
+	camera.RemoveComponent<CameraComponent>();
+	EXPECT_FALSE(scene.HasCamera());
+	EXPECT_FALSE(scene.GetCamera().IsValid());
+
+	// Reinitialization must destroy the previous entity even without its component.
+	const entt::entity strippedEntity = camera.GetEntity();
+	camera = scene.InitCamera(60.0f, 0.1f, 1000.0f);
+	EXPECT_TRUE(scene.HasCamera());
+	EXPECT_FALSE(scene.GetRegistry().valid(strippedEntity));
+
+	camera.RemoveComponent<TransformComponent>();
+	EXPECT_FALSE(scene.HasCamera());
+	EXPECT_FALSE(scene.GetCamera().IsValid());
+}
+
+TEST(CameraSystemTest, DestroyingCameraEntityInvalidatesLookup)
+{
+	Scene		scene(nullptr);
+	SceneObject camera = scene.InitCamera(55.0f, 0.1f, 1000.0f);
+
+	scene.DestroyEntity(camera.GetEntity());
+
+	EXPECT_FALSE(scene.HasCamera());
+	EXPECT_FALSE(scene.GetCamera().IsValid());
+	EXPECT_NO_THROW(scene.DestroyEntity(camera.GetEntity()));
+}
+
+TEST(CameraSystemTest, DestroyingCameraParentInvalidatesLookup)
+{
+	Scene		scene(nullptr);
+	SceneObject camera = scene.InitCamera(55.0f, 0.1f, 1000.0f);
+	SceneObject parent = scene.CreateObject("CameraRig");
+	camera.SetParent(parent);
+
+	scene.DestroyEntity(parent.GetEntity());
+
+	EXPECT_FALSE(scene.GetRegistry().valid(camera.GetEntity()));
+	EXPECT_FALSE(scene.HasCamera());
+	EXPECT_FALSE(scene.GetCamera().IsValid());
 }

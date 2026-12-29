@@ -44,9 +44,9 @@ namespace BetterThanNothing
 				const Vector2 delta = LegacyInputManager::GetMouseDelta();
 				if (delta.GetX() != 0.0f || delta.GetY() != 0.0f)
 				{
-					controller
-						.SetYawPitch(controller.yaw - delta.GetX() * controller.rotateSpeed, controller.pitch - delta.GetY() * controller.rotateSpeed);
-					controller.ApplyRotation(transform);
+					controller.SetYawPitch(
+						transform, controller.yaw - delta.GetX() * controller.rotateSpeed, controller.pitch - delta.GetY() * controller.rotateSpeed
+					);
 				}
 			}
 

@@ -78,7 +78,8 @@ namespace BetterThanNothing
 
 	SceneObject Scene::InitCamera(const float fov, const float nearPlane, const float farPlane)
 	{
-		if (HasCamera())
+		// Destroy the previous entity even if its camera components were removed.
+		if (m_cameraEntity != entt::null && m_registry.valid(m_cameraEntity))
 			DestroyEntity(m_cameraEntity);
 
 		SceneObject camera = CreateObject("Camera");
@@ -95,6 +96,16 @@ namespace BetterThanNothing
 		if (!HasCamera())
 			return {};
 		return GetObject(m_cameraEntity);
+	}
+
+	bool Scene::HasCamera() const
+	{
+		if (m_cameraEntity == entt::null || !m_registry.valid(m_cameraEntity))
+			return false;
+
+		// The entity must still be a usable camera: RenderFrame and CameraSystem
+		// require both components, which callers may remove independently.
+		return m_registry.all_of<CameraComponent>(m_cameraEntity) && m_registry.all_of<TransformComponent>(m_cameraEntity);
 	}
 
 	SceneObject Scene::CreateObject(const std::string_view name)
@@ -123,6 +134,11 @@ namespace BetterThanNothing
 	{
 		if (entity == entt::null || !m_registry.valid(entity))
 			return;
+
+		// Do not keep a stale handle to the primary camera. Recursive destruction
+		// reaches this branch when the camera is destroyed through one of its parents.
+		if (entity == m_cameraEntity)
+			m_cameraEntity = entt::null;
 
 		// Recursively destroy all children first
 		if (const auto* hierarchy = m_registry.try_get<HierarchyComponent>(entity))

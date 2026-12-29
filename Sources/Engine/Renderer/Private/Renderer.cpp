@@ -43,7 +43,6 @@
 #include <Data/Graphics/DynamicUniformData.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Data/Graphics/VertexData.hpp>
-#include <Math/Frustum.hpp>
 #include <RenderingDevice/Blueprint/PipelineLayoutBlueprint.hpp>
 #include <RenderingDevice/BufferDescription.hpp>
 #include <RenderingDevice/DrawStream.hpp>
@@ -1924,10 +1923,6 @@ namespace BetterThanNothing
 		m_tlasInstancesScratch.clear();
 		for (const TlasInstanceInput& input : instances)
 		{
-			const MeshResourceCache* meshData = m_resourceManager->GetMeshData(input.meshId);
-			if (!meshData)
-				continue;
-
 			Handle blasHandle{};
 			if (const auto it = m_blasCache.find(input.meshId); it != m_blasCache.end())
 			{
@@ -1935,6 +1930,12 @@ namespace BetterThanNothing
 			}
 			else
 			{
+				// Mesh data is only needed when creating a missing BLAS, not on
+				// every cache hit. CollectTlasInstances already validated it.
+				const MeshResourceCache* meshData = m_resourceManager->GetMeshData(input.meshId);
+				if (!meshData)
+					continue;
+
 				blasHandle = m_renderingDevice->CreateBlas(
 					meshData->vertexBuffer,
 					meshData->vertexCount,
@@ -2031,7 +2032,6 @@ namespace BetterThanNothing
 			jitteredProj = Matrix4::Identity.Translate(jitterX, jitterY, 0.0f) * projMatrix;
 		}
 		const Matrix4 viewProj = jitteredProj * viewMatrix;
-		const Frustum frustum = Frustum::FromViewProjection(viewProj);
 
 		const auto globalUniform = GetGlobalUniformBuffer(frameIndex);
 		globalUniform->view = viewMatrix;

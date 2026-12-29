@@ -28,8 +28,12 @@ namespace BetterThanNothing
 	void CameraSystem::Update(Scene& scene, const float deltaTime)
 	{
 		(void)deltaTime;
-		entt::registry& registry = scene.GetRegistry();
-		const auto		view = registry.view<CameraComponent, TransformComponent>();
+		UpdateCameras(scene.GetRegistry());
+	}
+
+	void CameraSystem::UpdateCameras(entt::registry& registry)
+	{
+		const auto view = registry.view<CameraComponent, TransformComponent>();
 		for (const entt::entity entity : view)
 			UpdateCamera(registry, entity);
 	}
@@ -51,8 +55,9 @@ namespace BetterThanNothing
 		if (hierarchy && hierarchy->parent != entt::null && registry.valid(hierarchy->parent))
 		{
 			// world = parentWorld * local  =>  world^-1 = local^-1 * parentWorld^-1
+			// TransformSystem runs first and already maintains the inverse matrix.
 			if (const auto* parentTransform = registry.try_get<TransformComponent>(hierarchy->parent))
-				view = view * parentTransform->worldMatrix.Inverted();
+				view = view * parentTransform->inverseWorldMatrix;
 		}
 
 		camera->viewMatrix = view;

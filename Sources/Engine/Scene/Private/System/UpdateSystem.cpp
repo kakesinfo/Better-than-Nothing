@@ -43,8 +43,11 @@ namespace BetterThanNothing
 			auto* update = registry.try_get<UpdateComponent>(entity);
 			if (update && update->onUpdate)
 			{
+				// Keep the callable alive even if the callback destroys its own
+				// entity or removes its UpdateComponent during execution.
+				auto		onUpdate = update->onUpdate;
 				SceneObject obj = scene.GetObject(entity);
-				update->onUpdate(obj, deltaTime);
+				onUpdate(obj, deltaTime);
 			}
 		}
 	}

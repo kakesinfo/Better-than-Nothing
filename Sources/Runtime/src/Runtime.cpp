@@ -133,8 +133,7 @@ namespace BetterThanNothing
 		camera.GetComponent<CameraComponent>().SetPhysicalExposure(cameraAperture, cameraShutter, cameraIso, cameraEvComp);
 		camera.GetTransform().SetPosition(cameraPosition);
 		auto& controller = camera.AddComponent<CameraControllerComponent>();
-		controller.SetYawPitch(cameraYaw, cameraPitch);
-		controller.ApplyRotation(camera.GetTransform());
+		controller.SetYawPitch(camera.GetTransform(), cameraYaw, cameraPitch);
 
 		DirectionalLightData directionalLight{};
 		directionalLight.revDirection = Vector3(0.55f, -0.40f, 0.72f).Normalized();

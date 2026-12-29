@@ -31,6 +31,25 @@ namespace
 		data.luminousPowerLm = 1000.0f;
 		scene.AddPointLight(data, "TestLight");
 	}
+
+	// Restores the global setting even when an ASSERT returns early.
+	class ScopedMaxPointLights final
+	{
+	public:
+		explicit ScopedMaxPointLights(const int value) : m_settings(RenderSettings::Get()), m_previous(m_settings.maxPointLights)
+		{
+			m_settings.maxPointLights = value;
+		}
+
+		~ScopedMaxPointLights() { m_settings.maxPointLights = m_previous; }
+
+		ScopedMaxPointLights(const ScopedMaxPointLights&) = delete;
+		ScopedMaxPointLights& operator=(const ScopedMaxPointLights&) = delete;
+
+	private:
+		RenderSettingsData& m_settings;
+		int					m_previous;
+	};
 }
 
 TEST(LightSystemTest, CollectsLightsInsideFrustumAndCullsOthers)
@@ -84,10 +103,8 @@ TEST(LightSystemTest, SpotLightDirectionComesFromWorldMinusZAxis)
 
 TEST(LightSystemTest, CapsUploadToTheNearestLights)
 {
-	Scene	  scene(nullptr);
-	auto&	  settings = RenderSettings::Get();
-	const int previousMax = settings.maxPointLights;
-	settings.maxPointLights = 2;
+	Scene				 scene(nullptr);
+	ScopedMaxPointLights maxPointLights(2);
 
 	AddPointLightAt(scene, Vector3(0.0f, 0.0f, -5.0f));
 	AddPointLightAt(scene, Vector3(0.0f, 0.0f, -10.0f));
@@ -101,6 +118,4 @@ TEST(LightSystemTest, CapsUploadToTheNearestLights)
 	// The farthest light must be excluded; the two nearest are kept.
 	for (const LightData& light : frame.lights)
 		EXPECT_NE(light.position.GetZ(), -50.0f);
-
-	settings.maxPointLights = previousMax;
 }

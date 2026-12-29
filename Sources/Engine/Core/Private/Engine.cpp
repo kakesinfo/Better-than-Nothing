@@ -175,6 +175,7 @@ namespace BetterThanNothing
 
 		m_application->OnEnable(m_defaultScene.get());
 		TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
+		CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
 
 		m_platform->ShowWindow();
 

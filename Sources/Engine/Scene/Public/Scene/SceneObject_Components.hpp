@@ -275,6 +275,14 @@ namespace BetterThanNothing
 			pitch = std::clamp(newPitch, -MaxPitchDegrees, MaxPitchDegrees);
 		}
 
+		// Updates yaw/pitch and synchronizes the transform immediately. Use this
+		// overload when initializing or changing the controller outside the system.
+		void SetYawPitch(TransformComponent& transform, const float newYaw, const float newPitch)
+		{
+			SetYawPitch(newYaw, newPitch);
+			ApplyRotation(transform);
+		}
+
 		[[nodiscard]] Quaternion ComputeRotation() const
 		{
 			const Quaternion qYaw = Quaternion::AngleAxis(yaw, Vector3::Up);

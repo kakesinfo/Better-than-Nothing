@@ -48,7 +48,7 @@ namespace BetterThanNothing
 		SceneObject InitCamera(float fov, float nearPlane, float farPlane);
 		// Lookup helper for the primary camera entity; invalid if none exists.
 		[[nodiscard]] SceneObject GetCamera();
-		[[nodiscard]] bool	  HasCamera() const { return m_cameraEntity != entt::null && m_registry.valid(m_cameraEntity); }
+		[[nodiscard]] bool	  HasCamera() const;
 
 		SceneObject CreateObject(std::string_view name = "");
 		SceneObject GetObject(entt::entity entity);
