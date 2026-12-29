@@ -83,12 +83,20 @@ namespace BetterThanNothing::UiTheme
 
 		// Attempts to load the first available font from a list of candidate
 		// file paths. Returns nullptr if none are found.
+		// NOTE: ImGui's AddFontFromFileTTF asserts (instead of returning
+		// nullptr) when the file does not exist, so we must check file
+		// existence ourselves before calling it.
 		ImFont* LoadFirstAvailableFont(ImGuiIO& io, const char* const* candidates, const int count, const float sizePixels)
 		{
 			for (int i = 0; i < count; ++i)
 			{
-				if (ImFont* font = io.Fonts->AddFontFromFileTTF(candidates[i], sizePixels))
-					return font;
+				// Check file existence first — AddFontFromFileTTF asserts on missing files
+				if (FILE* f = std::fopen(candidates[i], "rb"))
+				{
+					std::fclose(f);
+					if (ImFont* font = io.Fonts->AddFontFromFileTTF(candidates[i], sizePixels))
+						return font;
+				}
 			}
 			return nullptr;
 		}
@@ -282,20 +290,29 @@ namespace BetterThanNothing::UiTheme
 			"/usr/share/fonts/Inter/Inter-Regular.ttf",
 			"/usr/share/fonts/opentype/inter/Inter-Regular.otf",
 			"/usr/share/fonts/truetype/inter-vf/Inter.var.ttf",
+			"/usr/share/fonts/noto/NotoSans-Regular.ttf",
 			"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
 			"/usr/share/fonts/TTF/NotoSans-Regular.ttf",
-			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 			"/usr/share/fonts/TTF/DejaVuSans.ttf",
+			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+			"/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
 			"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
 			"/usr/share/fonts/TTF/LiberationSans-Regular.ttf",
+			"/usr/share/fonts/TTF/OpenSans-Regular.ttf",
+			"/usr/share/fonts/truetype/open-sans/OpenSans-Regular.ttf",
 		};
 		static const char* kMonoCandidates[] = {
 			"/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
 			"/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
-			"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+			"/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+			"/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
 			"/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+			"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+			"/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
 			"/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
 			"/usr/share/fonts/TTF/LiberationMono-Regular.ttf",
+			"/usr/share/fonts/TTF/Hack-Regular.ttf",
+			"/usr/share/fonts/truetype/hack/Hack-Regular.ttf",
 		};
 #endif
 
