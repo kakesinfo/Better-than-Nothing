@@ -144,8 +144,8 @@ namespace BetterThanNothing
 
 		// SDL mouse events use logical window coordinates; the swapchain may use
 		// a different physical pixel extent on HiDPI displays.
-		uint32_t windowLogicalWidth = 1280u;
-		uint32_t windowLogicalHeight = 720u;
+		uint32_t windowLogicalWidth = 0u;
+		uint32_t windowLogicalHeight = 0u;
 
 		int targetFps = 0;
 		int sssDebugMode = 0;

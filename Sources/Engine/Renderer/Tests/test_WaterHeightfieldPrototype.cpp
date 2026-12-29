@@ -54,6 +54,18 @@ TEST(WaterHeightfieldPrototypeTest, LogicalMouseCoordinatesAreIndependentFromPhy
 	EXPECT_FLOAT_EQ(wrong.GetY(), -0.5f);
 }
 
+TEST(WaterHeightfieldPrototypeTest, UnpublishedLogicalSizeUsesPhysicalFallback)
+{
+	const RenderSettingsData defaults{};
+	EXPECT_EQ(defaults.windowLogicalWidth, 0u);
+	EXPECT_EQ(defaults.windowLogicalHeight, 0u);
+
+	// A 1920x1080 physical center must not be divided by stale 1280x720 defaults.
+	const Vector2 center = WaterHeightfieldMouseToNdc(960.0f, 540.0f,
+		defaults.windowLogicalWidth, defaults.windowLogicalHeight, 1920u, 1080u);
+	EXPECT_EQ(center, Vector2::Zero);
+}
+
 TEST(WaterHeightfieldPrototypeTest, PointerRayHitsWaterPlaneAndRejectsMisses)
 {
 	// Affine inverse VP: near=(x,10,y), far=(x,-10,y), w=1.
