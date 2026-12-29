@@ -75,6 +75,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 } globalUniforms;
 
 #include "Shaders/water/water_body_common.glsl"
+#include "Shaders/water/water_optics_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D resolvedHdrTex;
 layout(set = 1, binding = 1) uniform sampler2D bloomTex;
@@ -171,30 +172,6 @@ vec3 UnderwaterBlur(vec2 uv, float radiusPx) {
     c += textureLod(resolvedHdrTex, uv + vec2( texel.x, -texel.y), 0.0).rgb * 0.08;
     c += textureLod(resolvedHdrTex, uv + vec2(-texel.x, -texel.y), 0.0).rgb * 0.08;
     return c;
-}
-
-// Match the scatter tint used by the deferred fog and water shaders. See
-// water.frag for the measured Jerlov preset provenance and slider stops.
-vec3 WaterPresetValue(vec3 v0, vec3 v1, vec3 v2, vec3 v3, vec3 v4, vec3 v5, vec3 v6) {
-    float preset = clamp(globalUniforms.waterMurkiness, 0.0, 1.0) * 6.0;
-    if (preset < 1.0) return mix(v0, v1, preset);
-    if (preset < 2.0) return mix(v1, v2, preset - 1.0);
-    if (preset < 3.0) return mix(v2, v3, preset - 2.0);
-    if (preset < 4.0) return mix(v3, v4, preset - 3.0);
-    if (preset < 5.0) return mix(v4, v5, preset - 4.0);
-    return mix(v5, v6, clamp(preset - 5.0, 0.0, 1.0));
-}
-
-vec3 WaterScatterAlbedo() {
-    return WaterPresetValue(
-        vec3(0.04, 0.18, 0.17),
-        vec3(0.00087495, 0.03031969, 0.25873884),
-        vec3(0.00422925, 0.06050365, 0.29374373),
-        vec3(0.10223881, 0.49189048, 0.80009996),
-        vec3(0.40031016, 0.86737271, 0.96636376),
-        vec3(0.66760350, 0.94486123, 0.97756868),
-        vec3(0.10, 0.08, 0.04)
-    );
 }
 
 // Normalized Henyey-Greenstein phase function: integrating over the sphere

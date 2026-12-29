@@ -86,6 +86,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
 } globalUniforms;
 
 #include "Shaders/water/water_body_common.glsl"
+#include "Shaders/water/water_optics_common.glsl"
 
 layout(location = 0) in vec3 fragPosition;
 layout(location = 1) in vec3 fragColor;
@@ -272,32 +273,6 @@ vec3 EvaluatePointLightContribution(uint lightIndex, vec3 worldPos, vec3 N, vec3
     float luminousIntensityCd = light.luminousPowerLm / (4.0 * PI);
     float illuminanceLux = luminousIntensityCd * ComputeSmoothDistanceAttenuation(distSq, light.radius) * coneAttenuation;
     return EvaluatePBR(N, V, L, light.color * illuminanceLux, albedo, metallic, roughness, F0, energyCompensation);
-}
-
-// Same measured optical presets as water.frag: clear lake, Jerlov I/IA/IB/
-// II/III, humic lake at six equal waterMurkiness intervals. Jerlov values
-// are linear-sRGB sigma_t and single-scattering-albedo fits (D65, 0.5-5 m)
-// from Solonenko & Mobley (2015) spectral IOPs (jerlov 1.22.0 export).
-vec3 WaterPresetValue(vec3 v0, vec3 v1, vec3 v2, vec3 v3, vec3 v4, vec3 v5, vec3 v6) {
-    float preset = clamp(globalUniforms.waterMurkiness, 0.0, 1.0) * 6.0;
-    if (preset < 1.0) return mix(v0, v1, preset);
-    if (preset < 2.0) return mix(v1, v2, preset - 1.0);
-    if (preset < 3.0) return mix(v2, v3, preset - 2.0);
-    if (preset < 4.0) return mix(v3, v4, preset - 3.0);
-    if (preset < 5.0) return mix(v4, v5, preset - 4.0);
-    return mix(v5, v6, clamp(preset - 5.0, 0.0, 1.0));
-}
-
-vec3 WaterAbsorptionCoeff() {
-    return WaterPresetValue(
-        vec3(0.58, 0.22, 0.14),
-        vec3(0.34816452, 0.05720980, 0.01540465),
-        vec3(0.34831257, 0.05951312, 0.02221918),
-        vec3(0.38669247, 0.11012199, 0.08614435),
-        vec3(0.57931021, 0.42118128, 0.53279578),
-        vec3(1.04003143, 1.06107048, 1.48565491),
-        vec3(0.30, 0.75, 1.60)
-    );
 }
 
 vec3 WaterDownwellingTransmittance(vec3 worldPos) {

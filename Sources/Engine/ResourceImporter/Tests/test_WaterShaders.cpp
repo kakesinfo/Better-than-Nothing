@@ -1,9 +1,11 @@
 #include <Common/AssetPath.hpp>
 #include <ResourceImporter/ResourceImporter.hpp>
 #include <gtest/gtest.h>
+#include <array>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 
 using namespace BetterThanNothing;
 
@@ -36,6 +38,36 @@ TEST(WaterShadersTest, SharedWaveBankCompilesInEveryWaterEvaluator)
 	const ImportedShader deferred = importer.ImportShader(AssetPath::Resolve("Shaders/deferred/deferred_lighting.comp"));
 	EXPECT_EQ(deferred.type, EShaderType::Compute);
 	EXPECT_FALSE(deferred.spirv.empty());
+}
+
+TEST(WaterShadersTest, OpticalPresetsAreSharedByEveryConsumer)
+{
+	const std::array<std::pair<const char*, const char*>, 5> consumers{{
+		{"Shaders/water/water.frag", "#include \"water_optics_common.glsl\""},
+		{"Shaders/water/water_underwater.frag", "#include \"water_optics_common.glsl\""},
+		{"Shaders/deferred/deferred_lighting.comp", "#include \"Shaders/water/water_optics_common.glsl\""},
+		{"Shaders/postprocess/tonemap.frag", "#include \"Shaders/water/water_optics_common.glsl\""},
+		{"Shaders/main/main.frag", "#include \"Shaders/water/water_optics_common.glsl\""},
+	}};
+
+	for (const auto& [path, include] : consumers)
+	{
+		SCOPED_TRACE(path);
+		std::ifstream input(AssetPath::Resolve(path));
+		ASSERT_TRUE(input.good());
+		const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+		EXPECT_NE(source.find(include), std::string::npos);
+		EXPECT_EQ(source.find("vec3 WaterPresetValue("), std::string::npos);
+		EXPECT_EQ(source.find("vec3 WaterAbsorptionCoeff("), std::string::npos);
+		EXPECT_EQ(source.find("vec3 WaterScatterAlbedo("), std::string::npos);
+	}
+
+	std::ifstream input(AssetPath::Resolve("Shaders/water/water_optics_common.glsl"));
+	ASSERT_TRUE(input.good());
+	const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+	EXPECT_NE(source.find("vec3 WaterPresetValue("), std::string::npos);
+	EXPECT_NE(source.find("vec3 WaterAbsorptionCoeff("), std::string::npos);
+	EXPECT_NE(source.find("vec3 WaterScatterAlbedo("), std::string::npos);
 }
 
 TEST(WaterShadersTest, PlanarReflectionPrecedesAndGatesSSR)
