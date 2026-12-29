@@ -53,6 +53,7 @@
 #include <ResourceManager/PipelineBlueprint.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
+#include <Renderer/System/LightSystem.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
@@ -61,18 +62,10 @@
 
 namespace BetterThanNothing
 {
-	// GPU buffer capacity ceiling; the actual uploaded count is the live
-	// RenderSettings::maxPointLights value (nearest-to-camera selection) on the
-	// tiled path, or every frustum-passing light on the light BVH path.
-	constexpr uint32_t MAX_LIGHT_CAPACITY = 16384;
 	constexpr uint32_t LIGHT_TILE_SIZE_PX = 16;
 	// Tiles that exceed this fall back to the full light list (overflow flag in
 	// light_cull.comp) instead of dropping lights.
 	constexpr uint32_t MAX_LIGHTS_PER_TILE = 256;
-	// Nearest-N selection hysteresis: a light selected by the previous upload has
-	// its distance sort key scaled by this factor, so lights hovering around the
-	// cap boundary do not pop in and out between frames.
-	constexpr float LIGHT_SELECTION_HYSTERESIS_KEEP = 0.5f;
 
 	Renderer::Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
 		: m_renderingDevice(renderingDevice), m_resourceManager(resourceManager), m_editor(editor)
@@ -766,6 +759,8 @@ namespace BetterThanNothing
 		m_waterRefractionDrawStream = std::make_unique<DrawStream>();
 		m_waterRefractionTransparentDrawStream = std::make_unique<DrawStream>();
 		m_waterFoamDrawStream = std::make_unique<DrawStream>();
+
+		m_lightSystem = std::make_unique<LightSystem>();
 
 		m_waterFoamTextureId = m_resourceManager->LoadTexture("Assets/Textures/Water/foam_photo.png", 1024, false);
 		if (const TextureResourceCache* foamTexture = m_resourceManager->GetTextureData(m_waterFoamTextureId))
@@ -2035,8 +2030,12 @@ namespace BetterThanNothing
 
 		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
 		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
-		const Frustum  lightCullFrustum = Frustum::FromViewProjection(unjitteredViewProj);
-		const uint32_t pointLightCount = UploadLights(scene, frameIndex, lightCullFrustum, camera->worldPosition);
+		// LightSystem collects/culls/selects the frame's lights; the renderer only
+		// uploads the resulting LightFrameData to the GPU light buffer.
+		const LightFrameData& lightFrame = m_lightSystem->Update(*scene, unjitteredViewProj, camera->worldPosition);
+		const uint32_t		 pointLightCount = lightFrame.Count();
+		if (pointLightCount > 0)
+			m_renderingDevice->CopyDataToBuffer(m_pointLightBuffer.at(frameIndex), lightFrame.lights.data(), pointLightCount * sizeof(LightData));
 		Metrics::SetPointLightCount(pointLightCount);
 
 		m_denoiserPreviousView = m_denoiserCurrentView;
@@ -2492,128 +2491,6 @@ namespace BetterThanNothing
 			if (inMainView)
 				Metrics::AddDrawCall(meshData->vertexCount);
 		}
-	}
-
-	// Uploads the frame's punctual lights (points AND spots share the LightData
-	// buffer) and returns the uploaded count. Frustum-culls against the unjittered
-	// frustum, then caps the upload to the nearest maxPointLights lights (with
-	// hysteresis against popping). The cull compute pass builds the per-tile lists
-	// consumed by the deferred and forward shaders from this buffer.
-	uint32_t Renderer::UploadLights(const Scene* scene, const uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const
-	{
-		m_pointLightsScratch.clear();
-		m_pointLightEntitiesScratch.clear();
-
-		// Conservative margin: a light slightly outside the frustum can still illuminate
-		// visible pixels near the screen edges; culling it would cause popping.
-		constexpr float kCullRadiusMargin = 1.5f;
-
-		const auto lightView = scene->GetView<TransformComponent, PointLightComponent>();
-		for (auto [entity, transform, light] : lightView.each())
-		{
-			const Vector3 position = transform.GetWorldPosition();
-
-			if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
-			{
-				Metrics::AddCulledLight();
-				continue;
-			}
-
-			LightData data{};
-			data.position = position;
-			data.radius = light.radius;
-			data.color = light.color;
-			data.luminousPowerLm = light.luminousPowerLm;
-			data.type = ELightType::Point;
-			m_pointLightsScratch.push_back(data);
-			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
-		}
-
-		// Spot lights share the same upload buffer as point lights: LightData carries
-		// the cone parameters and the shaders branch on LightData::type. The cull is
-		// the same conservative sphere test (the cone only shapes the beam at shading).
-		const auto spotView = scene->GetView<TransformComponent, SpotLightComponent>();
-		for (auto [entity, transform, light] : spotView.each())
-		{
-			const Vector3 position = transform.GetWorldPosition();
-
-			if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
-			{
-				Metrics::AddCulledLight();
-				continue;
-			}
-
-			// Emission direction = the node's world -Z axis (glTF convention), so
-			// rotating the node rotates the beam.
-			const glm::mat4& worldMat = transform.worldMatrix.Value();
-			const glm::vec3  dirGlm = glm::vec3(worldMat * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
-			const float	  dirLen = glm::length(dirGlm);
-
-			LightData data{};
-			data.position = position;
-			data.radius = light.radius;
-			data.color = light.color;
-			data.luminousPowerLm = light.luminousPowerLm;
-			data.direction = dirLen > 1e-6f ? Vector3(dirGlm / dirLen) : Vector3(0.0f, -1.0f, 0.0f);
-			data.cosInnerCone = std::cos(light.innerConeAngle);
-			data.cosOuterCone = std::cos(light.outerConeAngle);
-			data.type = ELightType::Spot;
-			m_pointLightsScratch.push_back(data);
-			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
-		}
-
-		// Cap the upload to the lights NEAREST the camera: with thousands of candles,
-		// keeping the first N in entity order would light an arbitrary region of the
-		// scene while the visible area stays dark. The cap is a live render setting.
-		const uint32_t maxLights = std::clamp(static_cast<uint32_t>(std::max(RenderSettings::Get().maxPointLights, 1)), 1u, MAX_LIGHT_CAPACITY);
-		const uint32_t collectedCount = static_cast<uint32_t>(m_pointLightsScratch.size());
-
-		const std::vector<LightData>* selectedLights = &m_pointLightsScratch;
-		const LightData*			  uploadData = m_pointLightsScratch.data();
-		uint32_t					  count = collectedCount;
-
-		if (collectedCount > maxLights)
-		{
-			// Hysteresis: lights selected by the previous upload get a distance bonus,
-			// so a light hovering around the cap boundary stays in the set instead of
-			// flickering (see LightSelection.hpp).
-			m_pointLightSelectionScratch = SelectNearestLightIndices(
-				m_pointLightsScratch,
-				m_pointLightEntitiesScratch,
-				cameraPosition,
-				maxLights,
-				LIGHT_SELECTION_HYSTERESIS_KEEP,
-				m_prevSelectedLightEntities);
-
-			m_pointLightsSelectedScratch.clear();
-			m_pointLightsSelectedScratch.reserve(maxLights);
-			for (const uint32_t index : m_pointLightSelectionScratch)
-				m_pointLightsSelectedScratch.push_back(m_pointLightsScratch[index]);
-			uploadData = m_pointLightsSelectedScratch.data();
-			selectedLights = &m_pointLightsSelectedScratch;
-			count = maxLights;
-
-			if (!m_warnedLightLimit)
-			{
-				Logger::Log<WARNING>("Point light count exceeds the upload cap ({}); only the nearest lights are uploaded", maxLights);
-				m_warnedLightLimit = true;
-			}
-		}
-		else
-		{
-			// Everything fits: refresh the hysteresis set with the full selection.
-			m_prevSelectedLightEntities.clear();
-			for (const uint32_t entityId : m_pointLightEntitiesScratch)
-				m_prevSelectedLightEntities.insert(entityId);
-		}
-
-		if (count > 0)
-		{
-			const auto handle = m_pointLightBuffer.at(frameIndex);
-			m_renderingDevice->CopyDataToBuffer(handle, uploadData, count * sizeof(LightData));
-		}
-
-		return count;
 	}
 
 	void Renderer::CreateGlobalUniformBuffers()

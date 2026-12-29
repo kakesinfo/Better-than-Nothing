@@ -21,7 +21,6 @@
 #include "RenderPass.hpp"
 #include "RenderingDevice/Handle.hpp"
 #include <Common/ResourceId.hpp>
-#include <Data/Graphics/LightData.hpp>
 #include <Data/Graphics/WaterViewData.hpp>
 #include <Math/Matrix4.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
@@ -30,7 +29,6 @@
 #include <chrono>
 #include <memory>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace BetterThanNothing
@@ -40,7 +38,7 @@ namespace BetterThanNothing
 	class Scene;
 	class Editor;
 	class DrawStream;
-	class Frustum;
+	class LightSystem;
 	struct GlobalUniformData;
 	struct TlasInstanceDesc;
 
@@ -103,7 +101,6 @@ namespace BetterThanNothing
 
 		void	 BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
 		bool	 BuildAccelerationStructures(Scene* scene, uint32_t frameIndex);
-		uint32_t UploadLights(const Scene* scene, uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const;
 
 		RenderingDevice*			m_renderingDevice = nullptr;
 		ResourceManager*			m_resourceManager = nullptr;
@@ -118,6 +115,7 @@ namespace BetterThanNothing
 		std::unique_ptr<DrawStream> m_waterRefractionDrawStream;
 		std::unique_ptr<DrawStream> m_waterRefractionTransparentDrawStream;
 		std::unique_ptr<DrawStream> m_waterFoamDrawStream;
+		std::unique_ptr<LightSystem> m_lightSystem;
 
 		std::vector<std::unique_ptr<IRenderPass>> m_passes;
 
@@ -236,15 +234,6 @@ namespace BetterThanNothing
 		Handle								m_waterFoamSampler{};
 		Handle								m_pointBorderWhiteSampler{};
 		Handle								m_skyViewSampler{};
-		mutable std::vector<LightData> m_pointLightsScratch;
-		// Nearest-N upload selection with hysteresis (anti-popping): entity ids
-		// parallel to the scratch list, selection indices, contiguous staging for
-		// the chosen lights and the previous upload's selected set.
-		mutable std::vector<uint32_t>		 m_pointLightEntitiesScratch;
-		mutable std::vector<uint32_t>		 m_pointLightSelectionScratch;
-		mutable std::vector<LightData> m_pointLightsSelectedScratch;
-		mutable std::unordered_set<uint32_t> m_prevSelectedLightEntities;
-		mutable bool						m_warnedLightLimit = false;
 
 		bool								  m_rtSupported = false;
 		std::unordered_map<ResourceId, Handle> m_blasCache;
