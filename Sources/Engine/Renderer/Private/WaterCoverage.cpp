@@ -251,7 +251,8 @@ namespace BetterThanNothing
 					bodyResidual = inverse.residual;
 				}
 				const float footprint = BodyFootprint(body, bodyX, bodyZ);
-				maxFootprint = std::max(maxFootprint, footprint);
+				if (staticDepth > 0.0f)
+					maxFootprint = std::max(maxFootprint, footprint);
 				const float depthFade = WaterWaves::Smoothstep(0.0f, 0.15f, staticDepth);
 				const float secondary = footprint * depthFade;
 				if (secondary <= 0.0f)

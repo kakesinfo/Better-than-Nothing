@@ -404,3 +404,22 @@ TEST(WaterCoverageTest, CpuEvaluationIsDeterministicAndCapsBodyCount)
 	EXPECT_FLOAT_EQ(first.coverage, second.coverage);
 	EXPECT_FLOAT_EQ(first.surfaceY, second.surfaceY);
 }
+
+TEST(WaterCoverageTest, DryAuthoredBodyDoesNotSuppressNaturalPondFallback)
+{
+	WaterSystemComponent system{};
+	system.sampleHeight = [](float, float) { return -3.0f; };
+	system.bodies.push_back(WaterBodyDescriptor{
+		.centerX = 0.0f, .centerZ = 0.0f,
+		.radiusX = 10.0f, .radiusZ = 10.0f,
+		.waterLevel = -4.0f, // Below terrainHeight (-3.0): this authored body is dry.
+		.depth = 4.0f,
+		.blendMargin = 2.0f,
+		.outerRadius = 1.2f,
+	});
+	// Global water level (-1.6) is above the bed (-3.0), so the natural pond must remain wet.
+	const Vector3 below(0.0f, -2.5f, 0.0f);
+	const WaterCameraEvaluation result = EvaluateWaterCameraCoverage(below, 0.0f, -1.6f, 0.0f, 0.35f, &system);
+	EXPECT_FLOAT_EQ(result.coverage, 1.0f);
+	EXPECT_EQ(result.bodyIndex, -1);
+}

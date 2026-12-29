@@ -49,8 +49,9 @@ float WaterCoverageAt(vec2 xz, float terrainHeight, float fallbackLevel, out flo
             break;
         WaterBodyGpu body = waterClip.bodies[i];
         float footprint = WaterBodyFootprint(i, xz);
-        maxFootprint = max(maxFootprint, footprint);
         float depth = max(body.params.x - terrainHeight, 0.0);
+        if (depth > 0.0)
+            maxFootprint = max(maxFootprint, footprint);
         float coverage = footprint * smoothstep(0.0, 0.15, depth);
         if (coverage > bestBodyCoverage) {
             bestBodyCoverage = coverage;
