@@ -18,6 +18,7 @@
 
 #include <Common/AssetPath.hpp>
 #include <Common/Logger.hpp>
+#include <Common/RenderSettings.hpp>
 #include <Data/Graphics/WaterViewData.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <Scene/Scene.hpp>
@@ -105,6 +106,11 @@ namespace BetterThanNothing
 			return;
 
 		ResourceManager* rm = scene->GetResourceManager();
+
+		// The baked terrain, water bodies and render uniforms must start from the
+		// same level. Runtime edits/multiple water systems still need a single-owner
+		// rebuild policy rather than independently mutating these values.
+		RenderSettings::Get().waterLevel = m_config.waterLevel;
 
 		SceneObject waterSystemObject = scene->CreateObject("WaterSystem");
 		WaterSystemComponent& waterSystem = waterSystemObject.AddComponent<WaterSystemComponent>();
