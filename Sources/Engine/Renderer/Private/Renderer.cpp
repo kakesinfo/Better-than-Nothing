@@ -284,7 +284,7 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 18> deferredBindings = {{
+		const std::array<DescriptorBindingDesc, 20> deferredBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -303,6 +303,8 @@ namespace BetterThanNothing
 			{.binding = 15, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 16, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 17, .type = DescriptorType::AccelerationStructure, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 18, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 19, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("DeferredLighting", deferredBindings);
 
@@ -579,6 +581,20 @@ namespace BetterThanNothing
 			blueprint->AddDescriptorSetLayout("Sky::SkyViewLUT");
 		});
 		m_resourceManager->CreateComputePipeline("Sky::SkyViewLUT", m_resourceManager->LoadShader("Shaders/sky/skyview_lut.comp"), "Sky::SkyViewLUT");
+
+		// Ground-irradiance LUT (Bruneton E table, issue #43): 3 bindings —
+		// 0=transmittanceLUT, 1=multiScatteringLUT, 2=outGroundIrradianceLUT.
+		const std::array<DescriptorBindingDesc, 3> groundIrradianceBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Sky::GroundIrradianceLUT", groundIrradianceBindings);
+		m_renderingDevice->CreatePipelineLayout("Sky::GroundIrradianceLUT", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Sky::GroundIrradianceLUT");
+		});
+		m_resourceManager->CreateComputePipeline("Sky::GroundIrradianceLUT", m_resourceManager->LoadShader("Shaders/sky/ground_irradiance_lut.comp"), "Sky::GroundIrradianceLUT");
 
 		const std::array<DescriptorBindingDesc, 2> iblConvolveBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -1061,6 +1077,7 @@ namespace BetterThanNothing
 	AtmosphereLutSpec Renderer::GetMultiScatteringLutSpec() { return {32, 32, TextureFormat::R16G16B16A16_SFLOAT}; }
 	AtmosphereLutSpec Renderer::GetSkyViewLutSpec() { return {192, 108, TextureFormat::R16G16B16A16_SFLOAT}; }
 	AtmosphereLutSpec Renderer::GetIrradianceLutSpec() { return {64, 32, TextureFormat::R16G16B16A16_SFLOAT}; }
+	AtmosphereLutSpec Renderer::GetGroundIrradianceLutSpec() { return {64, 1, TextureFormat::R16G16B16A16_SFLOAT}; }
 	AtmosphereLutSpec Renderer::GetPrefilteredEnvLutSpec() { return {128, 320, TextureFormat::R16G16B16A16_SFLOAT}; }
 	AtmosphereLutSpec Renderer::GetBrdfLutSpec() { return {256, 256, TextureFormat::R16G16_SFLOAT}; }
 
@@ -1084,6 +1101,7 @@ namespace BetterThanNothing
 		m_multiScatteringLUT = createLut(GetMultiScatteringLutSpec());
 		m_skyViewLUT = createLut(GetSkyViewLutSpec());
 		m_irradianceLUT = createLut(GetIrradianceLutSpec());
+		m_groundIrradianceLUT = createLut(GetGroundIrradianceLutSpec());
 		m_prefilteredEnvLUT = createLut(GetPrefilteredEnvLutSpec());
 		m_brdfLUT = createLut(GetBrdfLutSpec());
 
@@ -1101,6 +1119,11 @@ namespace BetterThanNothing
 		m_renderingDevice->UpdateDescriptorCombinedImage(m_skyViewDescriptorSet, 0, m_transmittanceLUT, m_linearClampSampler);
 		m_renderingDevice->UpdateDescriptorCombinedImage(m_skyViewDescriptorSet, 1, m_multiScatteringLUT, m_linearClampSampler);
 		m_renderingDevice->UpdateDescriptorStorageImage(m_skyViewDescriptorSet, 2, m_skyViewLUT);
+
+		m_skyGroundIrradianceDescriptorSet = m_renderingDevice->CreateDescriptorSet("Sky::GroundIrradianceLUT");
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_skyGroundIrradianceDescriptorSet, 0, m_transmittanceLUT, m_linearClampSampler);
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_skyGroundIrradianceDescriptorSet, 1, m_multiScatteringLUT, m_linearClampSampler);
+		m_renderingDevice->UpdateDescriptorStorageImage(m_skyGroundIrradianceDescriptorSet, 2, m_groundIrradianceLUT);
 
 		m_skyIrradianceDescriptorSet = m_renderingDevice->CreateDescriptorSet("Sky::IrradianceConvolve");
 		m_renderingDevice->UpdateDescriptorCombinedImage(m_skyIrradianceDescriptorSet, 0, m_skyViewLUT, m_skyViewSampler);
@@ -1131,6 +1154,7 @@ namespace BetterThanNothing
 		destroySetIfValid(m_skyMultiScatteringDescriptorSet);
 		destroySetIfValid(m_skyViewDescriptorSet);
 		destroySetIfValid(m_skyIrradianceDescriptorSet);
+		destroySetIfValid(m_skyGroundIrradianceDescriptorSet);
 		destroySetIfValid(m_skyPrefilterDescriptorSet);
 		destroySetIfValid(m_forwardIblDescriptorSet);
 		auto destroyIfValid = [&](Handle& handle) {
@@ -1145,6 +1169,7 @@ namespace BetterThanNothing
 		destroyIfValid(m_multiScatteringLUT);
 		destroyIfValid(m_skyViewLUT);
 		destroyIfValid(m_irradianceLUT);
+		destroyIfValid(m_groundIrradianceLUT);
 		destroyIfValid(m_prefilteredEnvLUT);
 		destroyIfValid(m_brdfLUT);
 	}
@@ -1321,6 +1346,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_irradianceLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_skyViewLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_multiScatteringLUT, m_linearClampSampler);
 		}
 
 		if (m_waterReflectionDeferredDescriptorSets.size() != frameCount)
@@ -1350,6 +1377,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_irradianceLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_skyViewLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_multiScatteringLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, reflectionTargets.gbufferEmissive, m_computeNearestSampler);
@@ -1385,6 +1414,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_irradianceLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_prefilteredEnvLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_brdfLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 18, m_skyViewLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_multiScatteringLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, refractionTargets.gbufferEmissive, m_computeNearestSampler);
@@ -1820,6 +1851,7 @@ namespace BetterThanNothing
 		ctx.multiScatteringLUT = m_multiScatteringLUT;
 		ctx.skyViewLUT = m_skyViewLUT;
 		ctx.irradianceLUT = m_irradianceLUT;
+		ctx.groundIrradianceLUT = m_groundIrradianceLUT;
 		ctx.prefilteredEnvLUT = m_prefilteredEnvLUT;
 		ctx.brdfLUT = m_brdfLUT;
 		ctx.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
@@ -1868,6 +1900,7 @@ namespace BetterThanNothing
 		ctx.skyMultiScatteringDescriptorSet = m_skyMultiScatteringDescriptorSet;
 		ctx.skyViewDescriptorSet = m_skyViewDescriptorSet;
 		ctx.skyIrradianceDescriptorSet = m_skyIrradianceDescriptorSet;
+		ctx.skyGroundIrradianceDescriptorSet = m_skyGroundIrradianceDescriptorSet;
 		ctx.skyPrefilterDescriptorSet = m_skyPrefilterDescriptorSet;
 		ctx.skyRenderDescriptorSet = m_skyRenderDescriptorSets[frameIndex];
 		ctx.unjitteredViewProj = m_prevUnjitteredViewProj;

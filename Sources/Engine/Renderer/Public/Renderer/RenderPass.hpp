@@ -145,6 +145,7 @@ namespace BetterThanNothing
 		Handle multiScatteringLUT{};
 		Handle skyViewLUT{};
 		Handle irradianceLUT{};
+		Handle groundIrradianceLUT{};
 		Handle prefilteredEnvLUT{};
 		Handle brdfLUT{};
 		Handle globalDescriptorSet{};
@@ -176,6 +177,7 @@ namespace BetterThanNothing
 		Handle skyMultiScatteringDescriptorSet{};
 		Handle skyViewDescriptorSet{};
 		Handle skyIrradianceDescriptorSet{};
+		Handle skyGroundIrradianceDescriptorSet{};
 		Handle skyPrefilterDescriptorSet{};
 		Handle skyRenderDescriptorSet{};
 

@@ -71,6 +71,7 @@ namespace BetterThanNothing
 		[[nodiscard]] static AtmosphereLutSpec GetMultiScatteringLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetSkyViewLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetIrradianceLutSpec();
+		[[nodiscard]] static AtmosphereLutSpec GetGroundIrradianceLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetPrefilteredEnvLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetBrdfLutSpec();
 
@@ -140,6 +141,7 @@ namespace BetterThanNothing
 		Handle	 m_multiScatteringLUT{};
 		Handle	 m_skyViewLUT{};
 		Handle	 m_irradianceLUT{};
+		Handle	 m_groundIrradianceLUT{};
 		Handle	 m_prefilteredEnvLUT{};
 		Handle	 m_brdfLUT{};
 		uint32_t m_temporalReadIndex = 0;
@@ -213,6 +215,7 @@ namespace BetterThanNothing
 		Handle								m_skyMultiScatteringDescriptorSet{};
 		Handle								m_skyViewDescriptorSet{};
 		Handle								m_skyIrradianceDescriptorSet{};
+		Handle								m_skyGroundIrradianceDescriptorSet{};
 		Handle								m_skyPrefilterDescriptorSet{};
 		Handle								m_forwardIblDescriptorSet{};
 		std::vector<Handle>					m_skyRenderDescriptorSets;
