@@ -301,17 +301,18 @@ vec4 SampleSSR(vec3 worldPos, vec3 N, vec3 V, float roughness, float viewDist) {
     return vec4(0.0);
 }
 
-// Artistic screen-direction offsets must follow the camera, not world XZ.
-// These are view-space directions, not a claim of projective ray derivatives.
-vec2 WaterScreenDirectionXY(vec3 direction) {
-    return (globalUniforms.view * vec4(direction, 0.0)).xy;
+// Artistic screen-direction offsets must follow only the tangential normal
+// perturbation. In particular, a flat N=(0,1,0) produces exactly zero offset.
+// These are view-space directions, not projective ray derivatives.
+vec2 WaterScreenDirectionXY(vec3 N) {
+    vec2 viewXY = (globalUniforms.view * vec4(N.x, 0.0, N.z, 0.0)).xy;
+    return vec2(viewXY.x, -viewXY.y); // Vulkan screen UV Y points down.
 }
 
 vec2 WaterPlanarDirectionXY(vec3 N) {
-    // reflectedView = mainView * ReflectWorld; w=0 removes its translation.
-    vec3 reflectedN = vec3(N.x, -N.y, N.z);
-    vec2 viewXY = WaterScreenDirectionXY(reflectedN);
-    // MakeReflectionProjection flips clip X in the reflection target.
+    // ReflectWorld leaves this horizontal perturbation unchanged (y=0).
+    // The screen helper already applied UV Y; add only the reflection clip-X flip.
+    vec2 viewXY = WaterScreenDirectionXY(N);
     return vec2(-viewXY.x, viewXY.y);
 }
 

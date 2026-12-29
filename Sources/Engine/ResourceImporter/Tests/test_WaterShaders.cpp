@@ -54,7 +54,7 @@ TEST(WaterShadersTest, PlanarReflectionPrecedesAndGatesSSR)
 	EXPECT_LT(gate, ssr);
 }
 
-TEST(WaterShadersTest, DistortionUsesViewSpaceDirections)
+TEST(WaterShadersTest, DistortionUsesOnlyTangentialViewSpacePerturbation)
 {
 	std::ifstream input(AssetPath::Resolve("Shaders/water/water.frag"));
 	ASSERT_TRUE(input.good());
@@ -63,10 +63,14 @@ TEST(WaterShadersTest, DistortionUsesViewSpaceDirections)
 	EXPECT_EQ(source.find("uv += N.xz"), std::string::npos);
 	EXPECT_EQ(source.find("vec2 offset = N.xz"), std::string::npos);
 	EXPECT_EQ(source.find("vec2 refractOffset = N.xz"), std::string::npos);
+	EXPECT_EQ(source.find("vec4(direction, 0.0)"), std::string::npos);
+	EXPECT_EQ(source.find("vec3 reflectedN"), std::string::npos);
+	EXPECT_NE(source.find("vec4(N.x, 0.0, N.z, 0.0)"), std::string::npos);
+	EXPECT_NE(source.find("return vec2(viewXY.x, -viewXY.y);"), std::string::npos);
+	EXPECT_NE(source.find("return vec2(-viewXY.x, viewXY.y);"), std::string::npos);
 	EXPECT_NE(source.find("uv += WaterPlanarDirectionXY(N)"), std::string::npos);
 	EXPECT_NE(source.find("vec2 offset = WaterScreenDirectionXY(N)"), std::string::npos);
 	EXPECT_NE(source.find("vec2 refractOffset = WaterScreenDirectionXY(N)"), std::string::npos);
-	EXPECT_NE(source.find("return vec2(-viewXY.x, viewXY.y);"), std::string::npos);
 }
 
 TEST(WaterShadersTest, HeightfieldOverlayShadersCompile)
