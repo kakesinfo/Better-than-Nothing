@@ -25,10 +25,15 @@ void main()
         ? mix(baseColor, vec3(0.10, 0.20, 1.00), -height)
         : mix(baseColor, vec3(0.20, 1.00, 0.55), height);
 
-    vec2 width = max(fwidth(inGrid), vec2(1e-4));
+    vec2 footprint = fwidth(inGrid);
+    vec2 width = max(footprint, vec2(1e-4));
     vec2 gridDistance = abs(fract(inGrid - 0.5) - 0.5) / width;
     float gridLine = 1.0 - min(min(gridDistance.x, gridDistance.y), 1.0);
+    // Fade cell lines before their footprint crosses Nyquist; otherwise a
+    // grazing view turns the debug grid into opaque moire.
+    float gridFade = 1.0 - smoothstep(0.25, 0.5, max(footprint.x, footprint.y));
+    gridLine *= gridFade;
     float pointerGlow = heightfield.water.w * 0.08;
     float alpha = clamp(0.14 + abs(height) * 0.24 + gridLine * 0.24 + pointerGlow, 0.0, 0.72);
-    outColor = vec4(color + gridLine * 0.12, alpha);
+    outColor = vec4(min(color + gridLine * 0.12, vec3(1.0)), alpha);
 }
