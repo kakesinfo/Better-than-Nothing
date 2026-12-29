@@ -172,6 +172,7 @@ namespace BetterThanNothing
 		Vector3	 m_waterReflectionCameraPosition{};
 		bool	 m_waterReflectionEnabled = false;
 		bool	 m_waterRefractionEnabled = false;
+		bool	 m_waterFoamTargetsNeedClear = true;
 		bool	 m_waterFoamHistoryValid = false;
 		bool	 m_hasPreviousCameraPosition = false;
 		Vector3	 m_previousCameraPosition{};

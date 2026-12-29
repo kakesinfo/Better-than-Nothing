@@ -1248,6 +1248,7 @@ namespace BetterThanNothing
 		const TextureUsageFlags foamUsage = TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc | TextureUsageFlags::TransferDst;
 		m_waterFoamCurrent = createTarget(TextureFormat::R16_SFLOAT, foamUsage);
 		m_waterFoamHistory = createTarget(TextureFormat::R16_SFLOAT, foamUsage);
+		m_waterFoamTargetsNeedClear = true;
 		m_waterFoamHistoryValid = false;
 		m_hasPreviousCameraPosition = false;
 
@@ -1817,6 +1818,7 @@ namespace BetterThanNothing
 		ctx.waterRefractionEnabled = m_waterRefractionEnabled;
 		ctx.waterFoamCurrent = m_waterFoamCurrent;
 		ctx.waterFoamHistory = m_waterFoamHistory;
+		ctx.waterFoamTargetsNeedClear = m_waterFoamTargetsNeedClear;
 		ctx.waterFoamStream = m_waterFoamDrawStream.get();
 		ctx.taaHistoryRead = m_taaHistory[readIdx];
 		ctx.taaResolved = m_taaHistory[writeIdx];
@@ -1897,6 +1899,7 @@ namespace BetterThanNothing
 		for (const auto& pass : m_passes)
 			pass->Execute(ctx);
 
+		m_waterFoamTargetsNeedClear = ctx.waterFoamTargetsNeedClear;
 		if (ctx.waterFoamWritten)
 			m_waterFoamHistoryValid = true;
 		m_previousCameraPosition = ctx.cameraPosition;

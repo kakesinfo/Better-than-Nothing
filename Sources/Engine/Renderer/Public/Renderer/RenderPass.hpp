@@ -130,6 +130,7 @@ namespace BetterThanNothing
 		bool waterRefractionEnabled = false;
 		Handle waterFoamCurrent{};
 		Handle waterFoamHistory{};
+		bool waterFoamTargetsNeedClear = false;
 		DrawStream* waterFoamStream = nullptr;
 		bool waterFoamWritten = false;
 		Handle taaHistoryRead{};

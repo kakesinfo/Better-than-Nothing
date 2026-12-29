@@ -39,6 +39,33 @@ namespace BetterThanNothing
 		if (!ctx.renderingDevice)
 			return;
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
+
+		// Newly created Vulkan textures start in Undefined layout with undefined
+		// contents. Clear both foam targets once before any surface shader can
+		// sample current, even when the first frame skips the foam write pass.
+		if (ctx.waterFoamTargetsNeedClear && ctx.waterFoamCurrent.IsValid() && ctx.waterFoamHistory.IsValid()
+			&& ctx.viewportWidth > 0u && ctx.viewportHeight > 0u)
+		{
+			const std::array<Handle, 2> targets = {ctx.waterFoamCurrent, ctx.waterFoamHistory};
+			std::array<ColorAttachmentDesc, 2> clearAttachments{};
+			for (std::size_t i = 0; i < targets.size(); ++i)
+			{
+				clearAttachments[i].target = targets[i];
+				clearAttachments[i].loadOp = LoadOp::Clear;
+				clearAttachments[i].storeOp = StoreOp::Store;
+				clearAttachments[i].clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+			}
+			RenderPassDescriptor clearDesc{};
+			clearDesc.colorAttachments = {clearAttachments[0], clearAttachments[1]};
+			clearDesc.width = ctx.viewportWidth;
+			clearDesc.height = ctx.viewportHeight;
+			renderingDevice->BeginRenderPass(clearDesc);
+			renderingDevice->EndRenderPass();
+			for (const Handle& target : targets)
+				renderingDevice->TransitionTexture(target, ImageLayout::ShaderReadOnly);
+			ctx.waterFoamTargetsNeedClear = false;
+		}
+
 		const float coverage = std::clamp(ctx.waterCameraCoverage, 0.0f, 1.0f);
 		const bool haveTargets = ctx.hdrColor.IsValid() && ctx.depthTarget.IsValid() &&
 			ctx.waterSceneColorCopy.IsValid() && ctx.waterDepthCopy.IsValid();
