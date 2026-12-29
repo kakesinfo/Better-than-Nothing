@@ -11,13 +11,15 @@ vec2 WaterCausticEntryXZ(vec2 worldXZ, float waterDepth, vec3 sunL) {
 }
 
 // Shared optical constants, helpers, and preset tables for every water
-// evaluator. The preset tables are moved verbatim: this include does not
-// convert or redefine their units.
+// evaluator.
 // waterMurkiness selects six equal intervals: clear lake (legacy), Jerlov
 // I, IA, IB, II, III, then humic lake (legacy) at 0, 1/6, ... 1.
-// Jerlov values are linear-sRGB beam-attenuation (sigma_t) and
-// single-scattering-albedo fits for D65 over 0.5-5 m, derived from the
-// Solonenko & Mobley (2015) spectral IOPs (jerlov 1.22.0 export).
+// Jerlov absorption values are linear-sRGB beam-attenuation (sigma_t) fits
+// for D65 over 0.5-5 m from Solonenko & Mobley (2015) spectral IOPs.
+// Jerlov scatter values below are converted from (c, omega0) to Morel-Prieur
+// bulk diffuse reflectance R_d = 0.33 * b_b / (a + b_b) (Rayleigh b_bw/b_w=0.5,
+// Petzold particulate b_bp/b_p=0.0183) so all seven presets share consistent
+// diffuse-reflectance units instead of mixing reflectance with total omega0.
 // Intermediate slider values are blends, not additional measured water types.
 vec3 WaterPresetValue(vec3 v0, vec3 v1, vec3 v2, vec3 v3, vec3 v4, vec3 v5, vec3 v6) {
     float preset = clamp(globalUniforms.waterMurkiness, 0.0, 1.0) * 6.0;
@@ -44,11 +46,11 @@ vec3 WaterAbsorptionCoeff() {
 vec3 WaterScatterAlbedo() {
     return WaterPresetValue(
         vec3(0.04, 0.18, 0.17),
-        vec3(0.00087495, 0.03031969, 0.25873884),
-        vec3(0.00422925, 0.06050365, 0.29374373),
-        vec3(0.10223881, 0.49189048, 0.80009996),
-        vec3(0.40031016, 0.86737271, 0.96636376),
-        vec3(0.66760350, 0.94486123, 0.97756868),
+        vec3(0.00014, 0.00508, 0.04904),
+        vec3(0.00048, 0.00651, 0.04043),
+        vec3(0.00114, 0.01167, 0.05351),
+        vec3(0.00443, 0.04018, 0.12894),
+        vec3(0.01213, 0.08220, 0.15255),
         vec3(0.10, 0.08, 0.04)
     );
 }

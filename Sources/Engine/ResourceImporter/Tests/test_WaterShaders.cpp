@@ -68,6 +68,8 @@ TEST(WaterShadersTest, OpticalPresetsAreSharedByEveryConsumer)
 	EXPECT_NE(source.find("vec3 WaterPresetValue("), std::string::npos);
 	EXPECT_NE(source.find("vec3 WaterAbsorptionCoeff("), std::string::npos);
 	EXPECT_NE(source.find("vec3 WaterScatterAlbedo("), std::string::npos);
+	EXPECT_EQ(source.find("0.97756868"), std::string::npos);
+	EXPECT_EQ(source.find("0.96636376"), std::string::npos);
 }
 
 TEST(WaterShadersTest, CausticsUseSnellEntryAndHoistInvariantWork)
