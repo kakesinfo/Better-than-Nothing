@@ -126,6 +126,9 @@ namespace BetterThanNothing
 		Handle	 m_prevDepthTarget{};
 		Handle	 m_prevNormalTarget{};
 		Handle	 m_hdrColor{};
+		// Dedicated volumetric cloud target (issue #52 phase 1 foundations,
+		// issue #63): RGBA16F, RGB = pre-exposed in-scatter, A = transmittance.
+		Handle	 m_cloudTarget{};
 		Handle	 m_waterSceneColorCopy{};
 		Handle	 m_waterDepthCopy{};
 		Handle	 m_waterUnderwaterColor{};
@@ -227,6 +230,8 @@ namespace BetterThanNothing
 		Handle								m_skyPrefilterDescriptorSet{};
 		Handle								m_forwardIblDescriptorSet{};
 		std::vector<Handle>					m_skyRenderDescriptorSets;
+		std::vector<Handle>					m_cloudRaymarchDescriptorSets;
+		std::vector<Handle>					m_cloudCompositeDescriptorSets;
 		std::vector<Handle>					m_waterDescriptorSets;
 		std::vector<Handle>					m_waterUnderwaterCompositeDescriptorSets;
 		Vector3								m_lightDirection{0.0f, -1.0f, 0.0f};

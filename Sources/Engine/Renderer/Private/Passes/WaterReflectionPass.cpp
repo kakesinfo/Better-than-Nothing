@@ -83,6 +83,12 @@ namespace BetterThanNothing
 		reflection.gbufferEmissive = ctx.waterReflectionTargets.gbufferEmissive;
 		reflection.prevDepthTarget = {};
 		reflection.prevNormalTarget = {};
+		// Clouds are main-view only (the reflection uniforms strip the
+		// VolumetricCloudsEnabled flag): invalidate the cloud target/sets
+		// inherited from the main context so the cloud dispatches skip.
+		reflection.cloudTarget = {};
+		reflection.cloudRaymarchDescriptorSet = {};
+		reflection.cloudCompositeDescriptorSet = {};
 		reflection.globalDescriptorSet = ctx.waterReflectionGlobalDescriptorSet;
 		reflection.deferredLightingDescriptorSet = ctx.waterReflectionDeferredDescriptorSet;
 		reflection.skyRenderDescriptorSet = ctx.waterReflectionSkyDescriptorSet;

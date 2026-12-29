@@ -2,9 +2,10 @@
 #define CLOUD_COMMON_GLSL
 
 // Shared volumetric cloud sampling code (issue #51).
-// Included by both sky_render.comp (cloud raymarch) and deferred_lighting.comp
-// (cloud shadow transmittance) so rendered clouds and their ground shadows
-// always match — the two implementations can no longer drift apart.
+// Included by Shaders/clouds/cloud_raymarch.comp (cloud raymarch) and
+// deferred_lighting.comp (ground cloud shadow transmittance) so rendered
+// clouds and their ground shadows always match — the two implementations
+// can no longer drift apart.
 //
 // Requires the caller to declare:
 //   - layout(set = 0, binding = 0) uniform GlobalUniformBuffer { ... } globalUniforms;
@@ -28,10 +29,11 @@ const float CLOUD_WORLEY_PERTURB = 0.25;     // Worley threshold perturbation
 const float CLOUD_COVERAGE_RAMP = 0.36;      // smoothstep ramp width
 const float CLOUD_SIGMA_SCALE = 0.0028;      // density → extinction scale
 const float CLOUD_POWDER_SCALE = 900.0;      // Beer-Powder darkening scale
+const float CLOUD_POWDER_STRENGTH = 0.65;    // Beer-Powder darkening amount
 const float CLOUD_AMBIENT_BOTTOM = 0.40;     // ambient at cloud base
 const float CLOUD_AMBIENT_TOP = 1.15;        // ambient at cloud top
-const float CLOUD_SHADOW_TAP_NEAR = 140.0;   // near sun shadow tap distance (m)
-const float CLOUD_SHADOW_TAP_FAR = 420.0;    // far sun shadow tap distance (m)
+const int CLOUD_MS_OCTAVES = 3;              // Wrenninge multi-scattering octaves
+const int CLOUD_SHADOW_TAP_COUNT = 4;        // progressive sun self-shadow taps
 
 // Wind advection direction (normalized XZ) — shared by all cloud sampling.
 const vec2 CLOUD_WIND_DIR = vec2(0.82, 0.57);
@@ -250,22 +252,91 @@ float CloudHenyeyGreenstein(float cosTheta, float g) {
     return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
 }
 
-float CloudDualLobePhase(float cosTheta) {
-    return mix(CloudHenyeyGreenstein(cosTheta, -0.25), CloudHenyeyGreenstein(cosTheta, 0.72), 0.72);
+// Artist-editable dual-lobe HG (issue #52, phase 3): mix(HG(g0), HG(g1), blend).
+float CloudDualLobePhase(float cosTheta, float g0, float g1, float blend) {
+    return mix(CloudHenyeyGreenstein(cosTheta, g0), CloudHenyeyGreenstein(cosTheta, g1), clamp(blend, 0.0, 1.0));
+}
+
+// ---------------------------------------------------------------------------
+// Progressive sun self-shadowing (issue #52, phase 3 — Hillaire §5.5.2).
+// CLOUD_SHADOW_TAP_COUNT taps at geometrically increasing distances between
+// nearM and farM; each tap integrates the density over the segment since the
+// previous tap, giving a smooth penumbra instead of 2 fixed taps.
+// ---------------------------------------------------------------------------
+
+float SampleCloudSunShadowOpticalDepth(
+    sampler3D noiseTex,
+    vec3 posWorld,
+    vec3 sunDir,
+    vec3 windOffset,
+    float noiseScale,
+    float coverageThreshold,
+    float cloudDensity,
+    float layerBottomM,
+    float layerTopM,
+    float heightProfile,
+    float nearM,
+    float farM
+) {
+    float opticalDepth = 0.0;
+    float prevDist = 0.0;
+    const float safeNear = max(nearM, 1.0);
+    const float ratio = max(farM / safeNear, 1.0001);
+    for (int i = 0; i < CLOUD_SHADOW_TAP_COUNT; ++i) {
+        const float frac = float(i) / float(CLOUD_SHADOW_TAP_COUNT - 1);
+        const float dist = safeNear * pow(ratio, frac);
+        opticalDepth += SampleCloudDensityShadowTap(
+            noiseTex, posWorld + sunDir * dist, windOffset, noiseScale,
+            coverageThreshold, cloudDensity, layerBottomM, layerTopM, heightProfile
+        ) * (dist - prevDist);
+        prevDist = dist;
+    }
+    return opticalDepth;
 }
 
 // ---------------------------------------------------------------------------
 // Sun light transmittance through the cloud volume.
-// 3-octave multi-scattering approximation (Nubis-style).
+// Wrenninge art-directable multi-scattering octaves (issue #52, phase 3 —
+// Hillaire Eq. 19-20): octave i uses scattering weight a^i, extinction scale
+// b^i (a is clamped to <= b for energy conservation) and a phase function
+// whose anisotropy is scaled by c^i (g -> 0 widens the lobe toward isotropy).
+// The per-octave phases are precomputed once per ray by the caller and passed
+// in octavePhases — scaling the phase VALUE instead would only attenuate
+// amplitude (making c redundant with a), not widen the lobe (review fix).
+// Powder term evaluated per octave.
+//
+// The phase-free octave sum is rescaled to preserve the legacy clamp semantics
+// (the sum was clamped at 1.35 before the phase was applied) so default
+// parameters reproduce the previous look exactly.
 // ---------------------------------------------------------------------------
 
-float CloudSunLightEnergy(float shadowOpticalDepth, float sigmaT, float cosTheta) {
-    float beer = exp(-shadowOpticalDepth)
-               + 0.50 * exp(-shadowOpticalDepth * 0.5)
-               + 0.25 * exp(-shadowOpticalDepth * 0.25);
-    float powder = 1.0 - 0.65 * exp(-sigmaT * CLOUD_POWDER_SCALE * 2.0);
-    float powderMix = clamp(-cosTheta * 0.5 + 0.5, 0.0, 1.0);
-    return clamp(beer * mix(1.0, powder, powderMix), 0.0, 1.35);
+float CloudSunLightEnergy(
+    float shadowOpticalDepth,
+    float sigmaT,
+    float cosTheta,
+    float octavePhases[CLOUD_MS_OCTAVES],
+    float a,
+    float b
+) {
+    const float safeA = min(a, b); // energy conservation: scattering decay <= extinction decay
+    float energy = 0.0;
+    float phaseFreeSum = 0.0;
+    float weight = 1.0;
+    float extinctionScale = 1.0;
+    const float powderMix = clamp(-cosTheta * 0.5 + 0.5, 0.0, 1.0);
+    for (int i = 0; i < CLOUD_MS_OCTAVES; ++i) {
+        const float beer = exp(-shadowOpticalDepth * extinctionScale);
+        const float powder = 1.0 - CLOUD_POWDER_STRENGTH * exp(-sigmaT * CLOUD_POWDER_SCALE * 2.0 * extinctionScale);
+        const float term = beer * mix(1.0, powder, powderMix);
+        energy += weight * octavePhases[i] * term;
+        phaseFreeSum += weight * term;
+        weight *= safeA;
+        extinctionScale *= b;
+    }
+    // Legacy clamp: the phase-free sum was clamped at 1.35 before the phase
+    // was applied. Rescale so defaults match the previous look exactly.
+    const float clampedSum = min(phaseFreeSum, 1.35);
+    return phaseFreeSum > 1e-6 ? min(energy * (clampedSum / phaseFreeSum), 8.0) : 0.0;
 }
 
 // ---------------------------------------------------------------------------

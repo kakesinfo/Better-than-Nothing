@@ -131,6 +131,21 @@ namespace BetterThanNothing
 		float cloudAmbientIntensity = 1.0f;
 		float cloudAmbientOcclusion = 0.8f;
 		float cloudDetailStrength = 0.28f;
+
+		// Volumetric clouds — artist-editable lighting model (issue #52, phase 3).
+		// Dual-lobe Henyey-Greenstein phase: mix(HG(g0), HG(g1), cloudPhaseBlend).
+		float cloudPhaseG0 = -0.25f;
+		float cloudPhaseG1 = 0.72f;
+		float cloudPhaseBlend = 0.72f;
+		// Wrenninge multi-scattering octaves (Hillaire Eq. 19-20): octave i uses
+		// scattering weight a^i, extinction scale b^i (keep a <= b for energy
+		// conservation) and phase scale c^i (c < 1 widens the scattered lobe).
+		float cloudMultiScatterA = 0.5f;
+		float cloudMultiScatterB = 0.5f;
+		float cloudMultiScatterC = 1.0f;
+		// Progressive sun self-shadowing tap range (Hillaire §5.5.2), meters.
+		float cloudShadowTapNearM = 140.0f;
+		float cloudShadowTapFarM = 420.0f;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -197,5 +212,13 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, cloudAmbientIntensity) == 628);
 	static_assert(offsetof(GlobalUniformData, cloudAmbientOcclusion) == 632);
 	static_assert(offsetof(GlobalUniformData, cloudDetailStrength) == 636);
-	static_assert(sizeof(GlobalUniformData) == 640);
+	static_assert(offsetof(GlobalUniformData, cloudPhaseG0) == 640);
+	static_assert(offsetof(GlobalUniformData, cloudPhaseG1) == 644);
+	static_assert(offsetof(GlobalUniformData, cloudPhaseBlend) == 648);
+	static_assert(offsetof(GlobalUniformData, cloudMultiScatterA) == 652);
+	static_assert(offsetof(GlobalUniformData, cloudMultiScatterB) == 656);
+	static_assert(offsetof(GlobalUniformData, cloudMultiScatterC) == 660);
+	static_assert(offsetof(GlobalUniformData, cloudShadowTapNearM) == 664);
+	static_assert(offsetof(GlobalUniformData, cloudShadowTapFarM) == 668);
+	static_assert(sizeof(GlobalUniformData) == 672);
 }

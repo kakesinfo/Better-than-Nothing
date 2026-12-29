@@ -286,6 +286,23 @@ namespace BetterThanNothing
 
 					if (presetActive)
 						ImGui::EndDisabled();
+
+					// Lighting model (issue #52, phase 3) — not weather-preset driven,
+					// stays editable even when a preset is active.
+					ImGui::SeparatorText("Lighting Model (issue #52)");
+					ImGui::SliderFloat("Phase G0 (back lobe)", &settings.cloudPhaseG0, -0.95f, 0.95f, "%.2f");
+					ImGui::SliderFloat("Phase G1 (forward lobe)", &settings.cloudPhaseG1, -0.95f, 0.95f, "%.2f");
+					ImGui::SliderFloat("Phase Blend", &settings.cloudPhaseBlend, 0.0f, 1.0f, "%.2f");
+					if (ImGui::SliderFloat("Multi-Scatter A (weight)", &settings.cloudMultiScatterA, 0.0f, 1.0f, "%.2f"))
+						settings.cloudMultiScatterB = std::max(settings.cloudMultiScatterB, settings.cloudMultiScatterA);
+					if (ImGui::SliderFloat("Multi-Scatter B (extinction)", &settings.cloudMultiScatterB, 0.05f, 1.0f, "%.2f"))
+						settings.cloudMultiScatterA = std::min(settings.cloudMultiScatterA, settings.cloudMultiScatterB);
+					ImGui::SliderFloat("Multi-Scatter C (phase)", &settings.cloudMultiScatterC, 0.0f, 1.0f, "%.2f");
+					ImGui::TextDisabled("A <= B enforced (energy conservation); C widens the scattered lobe.");
+					if (ImGui::SliderFloat("Shadow Tap Near", &settings.cloudShadowTapNearM, 20.0f, 1000.0f, "%.0f m"))
+						settings.cloudShadowTapFarM = std::max(settings.cloudShadowTapFarM, settings.cloudShadowTapNearM + 10.0f);
+					if (ImGui::SliderFloat("Shadow Tap Far", &settings.cloudShadowTapFarM, 50.0f, 3000.0f, "%.0f m"))
+						settings.cloudShadowTapNearM = std::min(settings.cloudShadowTapNearM, settings.cloudShadowTapFarM - 10.0f);
 				}
 
 				ImGui::EndTabItem();
