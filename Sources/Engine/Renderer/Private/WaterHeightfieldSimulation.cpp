@@ -52,8 +52,11 @@ namespace BetterThanNothing
 			return;
 		}
 		m_cellSize = std::max(cellSize, 0.05f);
-		// Keep c*dt/cellSize <= 1/sqrt(2), including custom small cells.
-		m_waveSpeed = std::min(2.0f, m_cellSize / (kFixedDeltaTime * std::sqrt(2.0f)));
+		// Keep c*dt/cellSize <= 0.90/sqrt(2), including minimum-sized cells.
+		// The safety margin keeps the clamp active instead of relying on the
+		// default 2 m/s cap happening to fit at the current fixed time step.
+		constexpr float cflSafetyFactor = 0.90f;
+		m_waveSpeed = std::min(2.0f, cflSafetyFactor * m_cellSize / (kFixedDeltaTime * std::sqrt(2.0f)));
 		int centerX = 0;
 		int centerZ = 0;
 		if (!CellCenter(cameraXZ.GetX(), m_cellSize, centerX) || !CellCenter(cameraXZ.GetY(), m_cellSize, centerZ))

@@ -169,6 +169,18 @@ TEST(WaterHeightfieldSimulationTest, MinimumCellSizeRemainsStableOverTenSeconds)
 	}
 }
 
+TEST(WaterHeightfieldSimulationTest, MinimumCellSizeExercisesCflClampWithSafetyMargin)
+{
+	WaterHeightfieldSimulation simulation{};
+	simulation.Reset(Vector2(0.0f, 0.0f), 0.01f);
+	ASSERT_FLOAT_EQ(simulation.GetCellSize(), 0.05f);
+	EXPECT_LT(simulation.GetWaveSpeed(), 2.0f);
+
+	const float cfl = simulation.GetWaveSpeed() * WaterHeightfieldSimulation::kFixedDeltaTime / simulation.GetCellSize();
+	EXPECT_NEAR(cfl, 0.90f / std::sqrt(2.0f), 1e-5f);
+	EXPECT_LE(cfl, 0.90f / std::sqrt(2.0f) + 1e-5f);
+}
+
 TEST(WaterHeightfieldSimulationTest, CflLimitAndSubstepCapPreventInstability)
 {
 	WaterHeightfieldSimulation simulation{};
