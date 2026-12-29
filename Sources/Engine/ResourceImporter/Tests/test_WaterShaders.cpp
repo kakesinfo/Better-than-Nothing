@@ -94,12 +94,21 @@ TEST(WaterShadersTest, CausticsUseSnellEntryAndHoistInvariantWork)
 	EXPECT_EQ(countOccurrences(deferred, "WaterCoverageAt(worldPos.xz, worldPos.y, globalUniforms.waterLevel, localWaterLevel)"), 1u);
 
 	const std::string waves = readText("Shaders/water/wave_common.glsl");
+	const std::size_t evalBegin = waves.find("void EvaluateWaterWaves(");
+	const std::size_t heightBegin = waves.find("float GerstnerHeight(");
 	const std::size_t orbitalBegin = waves.find("vec2 GerstnerOrbital(");
+	ASSERT_NE(evalBegin, std::string::npos);
+	ASSERT_NE(heightBegin, std::string::npos);
 	ASSERT_NE(orbitalBegin, std::string::npos);
+	const std::string evalBody = waves.substr(evalBegin, heightBegin - evalBegin);
+	const std::string heightBody = waves.substr(heightBegin, orbitalBegin - heightBegin);
 	const std::string orbital = waves.substr(orbitalBegin);
-	EXPECT_EQ(countOccurrences(orbital, "WaterDomainWarp("), 1u);
-	EXPECT_NE(orbital.find("WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth)"), std::string::npos);
-	EXPECT_EQ(orbital.find("WaterWavePhase(wave, xz, t, depth)"), std::string::npos);
+	for (const std::string& body : {evalBody, heightBody, orbital})
+	{
+		EXPECT_EQ(countOccurrences(body, "WaterDomainWarp("), 1u);
+		EXPECT_NE(body.find("WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth)"), std::string::npos);
+		EXPECT_EQ(body.find("WaterWavePhase(wave, xz, t, depth)"), std::string::npos);
+	}
 }
 
 TEST(WaterShadersTest, UnderwaterVisibilityUsesLocalFacingInsteadOfGlobalRayY)

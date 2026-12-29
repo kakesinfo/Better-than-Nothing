@@ -126,6 +126,7 @@ void EvaluateWaterWaves(
     disp = vec3(0.0);
     tangent = vec3(1.0, 0.0, 0.0);
     bitangent = vec3(0.0, 0.0, 1.0);
+    vec2 warpedXZ = xz + WaterDomainWarp(xz, t);
 
     for (int i = 0; i < WATER_WAVE_COUNT; ++i) {
         bool macro = IsMacroWaterWave(i);
@@ -136,7 +137,7 @@ void EvaluateWaterWaves(
         float lodFade = WaterMicroWaveFade(i, viewDist);
         float steepness = WaterSteepness(wave, xz, t, ampScale, depth, lodFade);
         float k = 2.0 * WATER_PI / wave.wavelength;
-        float f = WaterWavePhase(wave, xz, t, depth);
+        float f = WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth);
         float a = steepness / k;
         float sinF = sin(f);
         float cosF = cos(f);
@@ -172,6 +173,7 @@ vec3 GerstnerNormal(vec2 xz, float t, float ampScale, float depth, float viewDis
 
 float GerstnerHeight(vec2 xz, float t, float ampScale, float depth, float viewDist, int lod) {
     float h = 0.0;
+    vec2 warpedXZ = xz + WaterDomainWarp(xz, t);
     for (int i = 0; i < WATER_WAVE_COUNT; ++i) {
         bool macro = IsMacroWaterWave(i);
         if ((lod == WATER_LOD_MACRO && !macro) || (lod == WATER_LOD_MICRO && macro))
@@ -180,7 +182,7 @@ float GerstnerHeight(vec2 xz, float t, float ampScale, float depth, float viewDi
         float lodFade = WaterMicroWaveFade(i, viewDist);
         float steepness = WaterSteepness(wave, xz, t, ampScale, depth, lodFade);
         float k = 2.0 * WATER_PI / wave.wavelength;
-        float f = WaterWavePhase(wave, xz, t, depth);
+        float f = WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth);
         h += (steepness / k) * sin(f);
     }
     return h;
