@@ -36,6 +36,17 @@ namespace BetterThanNothing
 			return static_cast<std::size_t>(z) * WaterHeightfieldSimulation::kVerticesPerSide + x;
 		}
 
+		void ClearBoundaries(std::array<float, WaterHeightfieldSimulation::kValueCount>& values) noexcept
+		{
+			for (int i = 0; i < WaterHeightfieldSimulation::kVerticesPerSide; ++i)
+			{
+				values[Index(i, 0)] = 0.0f;
+				values[Index(i, WaterHeightfieldSimulation::kCells)] = 0.0f;
+				values[Index(0, i)] = 0.0f;
+				values[Index(WaterHeightfieldSimulation::kCells, i)] = 0.0f;
+			}
+		}
+
 		[[nodiscard]] float Smoothstep(const float edge0, const float edge1, const float x) noexcept
 		{
 			const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
@@ -123,6 +134,11 @@ namespace BetterThanNothing
 			m_heights.swap(m_scratchHeights);
 			m_velocities.swap(m_scratchVelocities);
 		}
+
+		// Newly exposed borders can contain copied interior values. Dirichlet
+		// borders must remain at rest before the next substep and GPU upload.
+		ClearBoundaries(m_heights);
+		ClearBoundaries(m_velocities);
 
 		m_centerCellX = newCenterX;
 		m_centerCellZ = newCenterZ;

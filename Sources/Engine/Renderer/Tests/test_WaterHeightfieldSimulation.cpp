@@ -33,6 +33,27 @@ TEST(WaterHeightfieldSimulationTest, FractionalMotionIsStableAndCellShiftReproje
 	EXPECT_FLOAT_EQ(simulation.GetVelocities()[Index(64, 64)], before[Index(65, 64)]);
 }
 
+TEST(WaterHeightfieldSimulationTest, ReprojectionKeepsEveryDirichletBorderAtRest)
+{
+	WaterHeightfieldSimulation simulation{};
+	simulation.Reset(Vector2(0.0f, 0.0f), 0.5f);
+	// Excite interior cell x=1. A +1-cell reprojection maps it onto x=0.
+	simulation.ApplyImpulse(Vector2(-31.4f, 0.0f), 2.0f);
+	const auto before = simulation.GetVelocities();
+	ASSERT_GT(before[Index(1, 64)], 0.0f);
+
+	simulation.Reproject(Vector2(0.5f, 0.0f));
+	for (int i = 0; i < WaterHeightfieldSimulation::kVerticesPerSide; ++i)
+	{
+		for (const std::size_t index : {Index(i, 0), Index(i, WaterHeightfieldSimulation::kCells),
+			Index(0, i), Index(WaterHeightfieldSimulation::kCells, i)})
+		{
+			EXPECT_FLOAT_EQ(simulation.GetHeights()[index], 0.0f);
+			EXPECT_FLOAT_EQ(simulation.GetVelocities()[index], 0.0f);
+		}
+	}
+}
+
 TEST(WaterHeightfieldSimulationTest, NegativeCoordinatesAndLargeTeleportResetCleanly)
 {
 	WaterHeightfieldSimulation simulation{};
