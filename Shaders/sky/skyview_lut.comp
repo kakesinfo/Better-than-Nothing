@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Hillaire (EGSR 2020) - Sky-View LUT (192 x 108)
 // Stores physical sky luminance [cd/m^2 = nits] with non-linear horizon elevation parameterization.
@@ -47,38 +48,7 @@ layout(set = 1, binding = 0) uniform sampler2D transmittanceLUT;
 layout(set = 1, binding = 1) uniform sampler2D multiScatteringLUT;
 layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D outSkyViewLUT;
 
-const float PI = 3.14159265359;
-const float GROUND_RADIUS_KM = 6360.0;
-const float ATMOSPHERE_RADIUS_KM = 6460.0;
-
-const vec3 RAYLEIGH_SCATTERING = vec3(5.802e-3, 13.558e-3, 33.1e-3);
-const float RAYLEIGH_SCALE_HEIGHT = 8.0;
-
-const vec3 MIE_SCATTERING = vec3(3.996e-3);
-const vec3 MIE_ABSORPTION = vec3(4.40e-3);
-const float MIE_SCALE_HEIGHT = 1.2;
-
-const vec3 OZONE_ABSORPTION = vec3(0.650e-3, 1.881e-3, 0.085e-3);
-
-float SafeSqrt(float x) {
-    return sqrt(max(x, 0.0));
-}
-
-float DistanceToTopAtmosphereBoundary(float r, float mu) {
-    float discriminant = r * r * (mu * mu - 1.0) + ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM;
-    return max(0.0, -r * mu + SafeSqrt(discriminant));
-}
-
-vec2 TransmittanceUV(float r, float mu) {
-    float H = SafeSqrt(ATMOSPHERE_RADIUS_KM * ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float rho = SafeSqrt(r * r - GROUND_RADIUS_KM * GROUND_RADIUS_KM);
-    float d = DistanceToTopAtmosphereBoundary(r, mu);
-    float d_min = ATMOSPHERE_RADIUS_KM - r;
-    float d_max = rho + H;
-    float x_mu = (d - d_min) / max(d_max - d_min, 1e-6);
-    float x_r = rho / H;
-    return clamp(vec2(x_mu, x_r), vec2(0.0), vec2(1.0));
-}
+#include "Shaders/sky/atmosphere_common.glsl"
 
 vec3 GetTransmittance(float r, float mu) {
     return textureLod(transmittanceLUT, TransmittanceUV(r, mu), 0.0).rgb;
@@ -87,60 +57,6 @@ vec3 GetTransmittance(float r, float mu) {
 vec3 GetMultiScattering(float altitudeKm, float muS) {
     vec2 uv = vec2(muS * 0.5 + 0.5, altitudeKm / (ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM));
     return textureLod(multiScatteringLUT, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
-}
-
-float RayIntersectSphere(vec3 ro, vec3 rd, float radius) {
-    float b = dot(ro, rd);
-    float c = dot(ro, ro) - radius * radius;
-    if (c > 0.0 && b > 0.0)
-        return -1.0;
-    float discr = b * b - c;
-    if (discr < 0.0)
-        return -1.0;
-    if (discr > b * b)
-        return (-b + sqrt(discr));
-    return -b - sqrt(discr);
-}
-
-float RayleighPhase(float cosTheta) {
-    return (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta);
-}
-
-// Cornette-Shanks phase function (Hillaire 2020)
-float MiePhase(float cosTheta, float g) {
-    float g2 = g * g;
-    float num = 3.0 * (1.0 - g2) * (1.0 + cosTheta * cosTheta);
-    float denom = 8.0 * PI * (2.0 + g2) * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4), 1.5);
-    return num / denom;
-}
-
-// Directional modulation of the isotropic multiple-scattering term (issue #43).
-// Restores the Earth-shadow cue and twilight forward/back asymmetry that the
-// isotropic Hillaire MS LUT misses (Bruneton 2008 fig. 6/7): the Earth's
-// shadow inside the atmosphere, correct twilight brightness distribution, and
-// brighter multiple scattering near the sun/horizon.
-// NOTE: artistic approximation, not derived from the radiative transfer
-// equation — the coefficients are empirical and not energy-renormalized.
-// Keep in sync with the copy in deferred_lighting.comp.
-float DirectionalMSModulation(float cosViewSun, vec3 sunTrans, float viewZenith) {
-    // Forward-scattering peak around the sun, dimmer anti-solar.
-    float fwd = max(cosViewSun, 0.0);
-    float back = max(-cosViewSun, 0.0);
-    float fwd2 = fwd * fwd;
-    float back2 = back * back;
-    float forwardLobe = 1.0 + 0.6 * fwd2 * fwd2 - 0.45 * back2;
-
-    // Earth-shadow: second-order scattering needs two sun-lit segments.
-    // Smoothstep keeps the factor at 1.0 in full daylight (sunLum >= 0.5) and
-    // only attenuates at twilight, unlike a plain sunLum^2 which darkened the
-    // MS term even at noon.
-    float sunLum = dot(sunTrans, vec3(0.2126, 0.7152, 0.0722));
-    float shadowFactor = mix(0.35, 1.0, smoothstep(0.05, 0.5, sunLum));
-
-    // Horizon path-length enhancement for grazing views.
-    float horizonBoost = 1.0 + 0.35 * (1.0 - viewZenith) * (1.0 - viewZenith);
-
-    return forwardLobe * shadowFactor * horizonBoost;
 }
 
 void main() {
@@ -207,15 +123,8 @@ void main() {
         float sampleR = length(samplePos);
         float altKm = max(sampleR - GROUND_RADIUS_KM, 0.0);
 
-        float rayleighDensity = exp(-altKm / RAYLEIGH_SCALE_HEIGHT) * densityScale;
-        float mieDensity = exp(-altKm / MIE_SCALE_HEIGHT) * densityScale;
-        float ozoneDensity = max(0.0, 1.0 - abs(altKm - 25.0) / 15.0) * densityScale;
-
-        vec3 rayleighScat = RAYLEIGH_SCATTERING * rayleighDensity;
-        vec3 mieScat = MIE_SCATTERING * mieDensity;
-        vec3 mieExt = (MIE_SCATTERING + MIE_ABSORPTION) * mieDensity;
-        vec3 ozoneExt = OZONE_ABSORPTION * ozoneDensity;
-        vec3 extinction = rayleighScat + mieExt + ozoneExt;
+        vec3 rayleighScat, mieScat, extinction;
+        SampleMedium(altKm, densityScale, rayleighScat, mieScat, extinction);
 
         vec3 up = samplePos / sampleR;
         float muS = dot(up, sunDir);
