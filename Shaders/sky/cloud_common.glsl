@@ -28,10 +28,11 @@ const float CLOUD_WORLEY_PERTURB = 0.25;     // Worley threshold perturbation
 const float CLOUD_COVERAGE_RAMP = 0.36;      // smoothstep ramp width
 const float CLOUD_SIGMA_SCALE = 0.0028;      // density → extinction scale
 const float CLOUD_POWDER_SCALE = 900.0;      // Beer-Powder darkening scale
+const float CLOUD_POWDER_STRENGTH = 0.65;    // Beer-Powder darkening amount
 const float CLOUD_AMBIENT_BOTTOM = 0.40;     // ambient at cloud base
 const float CLOUD_AMBIENT_TOP = 1.15;        // ambient at cloud top
-const float CLOUD_SHADOW_TAP_NEAR = 140.0;   // near sun shadow tap distance (m)
-const float CLOUD_SHADOW_TAP_FAR = 420.0;    // far sun shadow tap distance (m)
+const int CLOUD_MS_OCTAVES = 3;              // Wrenninge multi-scattering octaves
+const int CLOUD_SHADOW_TAP_COUNT = 4;        // progressive sun self-shadow taps
 
 // Wind advection direction (normalized XZ) — shared by all cloud sampling.
 const vec2 CLOUD_WIND_DIR = vec2(0.82, 0.57);
@@ -250,22 +251,82 @@ float CloudHenyeyGreenstein(float cosTheta, float g) {
     return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
 }
 
-float CloudDualLobePhase(float cosTheta) {
-    return mix(CloudHenyeyGreenstein(cosTheta, -0.25), CloudHenyeyGreenstein(cosTheta, 0.72), 0.72);
+// Artist-editable dual-lobe HG (issue #52, phase 3): mix(HG(g0), HG(g1), blend).
+float CloudDualLobePhase(float cosTheta, float g0, float g1, float blend) {
+    return mix(CloudHenyeyGreenstein(cosTheta, g0), CloudHenyeyGreenstein(cosTheta, g1), clamp(blend, 0.0, 1.0));
+}
+
+// ---------------------------------------------------------------------------
+// Progressive sun self-shadowing (issue #52, phase 3 — Hillaire §5.5.2).
+// CLOUD_SHADOW_TAP_COUNT taps at geometrically increasing distances between
+// nearM and farM; each tap integrates the density over the segment since the
+// previous tap, giving a smooth penumbra instead of 2 fixed taps.
+// ---------------------------------------------------------------------------
+
+float SampleCloudSunShadowOpticalDepth(
+    sampler3D noiseTex,
+    vec3 posWorld,
+    vec3 sunDir,
+    vec3 windOffset,
+    float noiseScale,
+    float coverageThreshold,
+    float cloudDensity,
+    float layerBottomM,
+    float layerTopM,
+    float heightProfile,
+    float nearM,
+    float farM
+) {
+    float opticalDepth = 0.0;
+    float prevDist = 0.0;
+    const float safeNear = max(nearM, 1.0);
+    const float ratio = max(farM / safeNear, 1.0001);
+    for (int i = 0; i < CLOUD_SHADOW_TAP_COUNT; ++i) {
+        const float frac = float(i) / float(CLOUD_SHADOW_TAP_COUNT - 1);
+        const float dist = safeNear * pow(ratio, frac);
+        opticalDepth += SampleCloudDensityShadowTap(
+            noiseTex, posWorld + sunDir * dist, windOffset, noiseScale,
+            coverageThreshold, cloudDensity, layerBottomM, layerTopM, heightProfile
+        ) * (dist - prevDist);
+        prevDist = dist;
+    }
+    return opticalDepth;
 }
 
 // ---------------------------------------------------------------------------
 // Sun light transmittance through the cloud volume.
-// 3-octave multi-scattering approximation (Nubis-style).
+// Wrenninge art-directable multi-scattering octaves (issue #52, phase 3 —
+// Hillaire Eq. 19-20): octave i uses scattering weight a^i, extinction scale
+// b^i (keep a <= b for energy conservation) and phase scale c^i (c < 1 widens
+// the multiply-scattered lobe). Powder term evaluated per octave.
+// The phase is folded in here (per octave); callers must NOT apply it again.
 // ---------------------------------------------------------------------------
 
-float CloudSunLightEnergy(float shadowOpticalDepth, float sigmaT, float cosTheta) {
-    float beer = exp(-shadowOpticalDepth)
-               + 0.50 * exp(-shadowOpticalDepth * 0.5)
-               + 0.25 * exp(-shadowOpticalDepth * 0.25);
-    float powder = 1.0 - 0.65 * exp(-sigmaT * CLOUD_POWDER_SCALE * 2.0);
-    float powderMix = clamp(-cosTheta * 0.5 + 0.5, 0.0, 1.0);
-    return clamp(beer * mix(1.0, powder, powderMix), 0.0, 1.35);
+float CloudSunLightEnergy(
+    float shadowOpticalDepth,
+    float sigmaT,
+    float cosTheta,
+    float basePhase,
+    float a,
+    float b,
+    float c
+) {
+    float energy = 0.0;
+    float weight = 1.0;
+    float extinctionScale = 1.0;
+    float phase = basePhase;
+    const float powderMix = clamp(-cosTheta * 0.5 + 0.5, 0.0, 1.0);
+    for (int i = 0; i < CLOUD_MS_OCTAVES; ++i) {
+        const float beer = exp(-shadowOpticalDepth * extinctionScale);
+        const float powder = 1.0 - CLOUD_POWDER_STRENGTH * exp(-sigmaT * CLOUD_POWDER_SCALE * 2.0 * extinctionScale);
+        energy += weight * phase * beer * mix(1.0, powder, powderMix);
+        weight *= a;
+        extinctionScale *= b;
+        phase *= c;
+    }
+    // Generous safety clamp against fireflies; artistic range is governed by
+    // the octave coefficients above.
+    return clamp(energy, 0.0, 8.0);
 }
 
 // ---------------------------------------------------------------------------

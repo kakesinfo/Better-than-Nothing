@@ -1,0 +1,310 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Dedicated volumetric cloud raymarch (issue #52 phase 1 foundations, issue #63).
+//
+// Runs for EVERY pixel (sky and geometry): the march is bounded by the scene
+// depth so clouds correctly occlude terrain when the camera is above or inside
+// the layer, and the result is composited into hdrColor after deferred lighting
+// by cloud_composite.comp (CloudCompositePass).
+//
+// Output (RGBA16F): RGB = pre-exposed in-scattered radiance [nits * exposure],
+// A = transmittance. Pixels where the march does not run write the identity
+// composite (0, 0, 0, 1).
+//
+// Issue #63 — aerial view support:
+//  - A: robust slab ray/layer intersection for all ray directions (up, down,
+//    horizontal, camera inside the layer).
+//  - B: depth-bounded march (tExit clamped to the linear scene distance) so
+//    clouds composite over scene geometry instead of sky pixels only.
+//  - C: horizon fade uses abs(rayDir.y) so down-rays are not masked out.
+//  - D: when the camera is above the layer, the sun transmittance for cloud
+//    lighting is evaluated at the layer top (unoccluded sun on cloud tops).
+//
+// Issue #52 phase 3 — lighting model:
+//  - Wrenninge multi-scattering octaves (a, b, c) with per-octave powder,
+//    phase folded in per octave.
+//  - Progressive 4-tap sun self-shadowing between cloudShadowTapNearM/FarM.
+//  - Artist-editable dual-lobe HG phase (g0, g1, blend).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
+    mat4 proj;
+    mat4 view;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+
+    vec3 lightDirection;
+    float sunAngularRadius;
+
+    vec3 lightColor;
+    float sunIlluminanceLux;
+
+    vec3 cameraPosition;
+    float cameraExposure;
+
+    uint pointLightsCount;
+    uint frameIndex;
+    uint screenWidth;
+    uint screenHeight;
+
+    uint debugView;
+    uint toneMapMode;
+    uint flags;
+    float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+
+    float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+} globalUniforms;
+
+layout(set = 1, binding = 0) uniform sampler2D depthTex;
+layout(set = 1, binding = 1) uniform sampler2D skyViewLUT;
+layout(set = 1, binding = 2) uniform sampler2D transmittanceLUT;
+layout(set = 1, binding = 3) uniform sampler2D cloudCoverageTex;
+layout(set = 1, binding = 4) uniform sampler3D cloudNoise3DTex;
+layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D outCloud;
+
+#include "Shaders/sky/atmosphere_common.glsl"
+#include "Shaders/sky/cloud_common.glsl"
+
+const uint FLAG_VOLUMETRIC_CLOUDS_ENABLED = 1u << 6;
+
+// Same reconstruction as deferred_lighting.comp ReconstructWorldPos.
+vec3 ReconstructWorldPos(vec2 uv, float depth, mat4 invViewProj)
+{
+    vec4 clipPos = vec4(uv * 2.0 - 1.0, depth, 1.0);
+    vec4 worldPos = invViewProj * clipPos;
+    return worldPos.xyz / max(abs(worldPos.w), 1e-6);
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(globalUniforms.screenWidth) || pixel.y >= int(globalUniforms.screenHeight))
+        return;
+
+    // Identity composite when clouds are inactive. The composite pass early-outs
+    // on the exact same conditions, so leaving the target untouched here is
+    // never observed as stale data.
+    if (globalUniforms.debugView != 0u
+        || (globalUniforms.flags & FLAG_VOLUMETRIC_CLOUDS_ENABLED) == 0u
+        || globalUniforms.cloudCoverage <= 0.01)
+        return;
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+    vec4 clipPos = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec4 worldPos = globalUniforms.invViewProj * clipPos;
+    vec3 rayDir = normalize(worldPos.xyz / worldPos.w - globalUniforms.cameraPosition);
+
+    const float layerBottom = globalUniforms.cloudLayerBottomM;
+    const float layerTop = globalUniforms.cloudLayerTopM;
+    const float camY = globalUniforms.cameraPosition.y;
+
+    // --- Issue #63-A: slab ray/layer intersection for all ray directions ---
+    float tEnter = 0.0;
+    float tExit = -1.0;
+    if (abs(rayDir.y) > 1e-4) {
+        const float t0 = (layerBottom - camY) / rayDir.y;
+        const float t1 = (layerTop - camY) / rayDir.y;
+        tEnter = max(min(t0, t1), 0.0);
+        tExit = max(t0, t1);
+    } else if (camY > layerBottom && camY < layerTop) {
+        // Horizontal ray while inside the layer: march until the distance cap.
+        tEnter = 0.0;
+        tExit = 38000.0;
+    }
+
+    if (tExit <= 0.0 || tEnter >= 38000.0)
+        return;
+
+    // --- Issue #63-B: depth-bounded march ---
+    // Clamp tExit to the first opaque surface so clouds composite over scene
+    // geometry (aerial views) instead of being restricted to sky pixels.
+    const float depth = textureLod(depthTex, uv, 0.0).r;
+    if (depth < 1.0) {
+        const vec3 scenePos = ReconstructWorldPos(uv, depth, globalUniforms.invViewProj);
+        const float sceneDist = dot(scenePos - globalUniforms.cameraPosition, rayDir);
+        tExit = min(tExit, sceneDist);
+    }
+
+    const float marchLen = min(tExit - tEnter, 16000.0);
+    if (marchLen <= 10.0)
+        return;
+
+    // --- Issue #63-C: horizon fade valid for up-rays AND down-rays ---
+    // Evaluated before the march: a fully faded ray produces the identity
+    // composite, so the march can be skipped entirely.
+    const float horizonFade = smoothstep(0.015, 0.16, abs(rayDir.y)) * exp(-tEnter * 0.000032);
+    if (horizonFade <= 0.001)
+        return;
+
+    vec3 sunDir = normalize(-globalUniforms.lightDirection);
+    float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
+
+    // --- Issue #63-D: above-cloud lighting ---
+    // When the camera is above the layer, cloud tops see an unoccluded sun:
+    // evaluate the atmospheric transmittance at the layer top altitude instead
+    // of the (lower) camera altitude. Ground-level behavior is unchanged.
+    float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(camY * 0.001, 0.0), 0.005);
+    float lightAltKm = camAltKm;
+    if (camY > layerTop)
+        lightAltKm = max(lightAltKm, globalUniforms.atmosphereAltitudeKm + layerTop * 0.001);
+    const float lightR = min(GROUND_RADIUS_KM + lightAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
+    vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(lightR, sunDir.y), 0.0).rgb * sunHorizonFade;
+
+    const int CLOUD_STEPS = 14;
+    const float stepSize = marchLen / float(CLOUD_STEPS);
+    const float jitter = CloudInterleavedGradientNoise(pixel, globalUniforms.frameIndex);
+
+    const float cosTheta = dot(rayDir, sunDir);
+    const float phase = CloudDualLobePhase(cosTheta,
+        globalUniforms.cloudPhaseG0, globalUniforms.cloudPhaseG1, globalUniforms.cloudPhaseBlend);
+
+    const vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
+
+    // Sky-lit ambient: sample zenith sky irradiance ONCE per ray (issue #51, item 3).
+    const vec3 zenithSkyNits = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
+
+    // Shared wind advection offset (matches ground shadow pass exactly)
+    const vec3 windOffset = CloudWindOffset(globalUniforms.time, globalUniforms.cloudSpeed);
+
+    vec3 cloudInScatterNits = vec3(0.0);
+    float cloudTransmittance = 1.0;
+    float t = tEnter + jitter * stepSize;
+
+    for (int i = 0; i < CLOUD_STEPS; ++i) {
+        const vec3 posWorld = globalUniforms.cameraPosition + rayDir * t;
+
+        float hFrac;
+        vec4 coverageMap;
+        const float sigmaT = SampleCloudDensity(
+            cloudNoise3DTex,
+            cloudCoverageTex,
+            posWorld,
+            windOffset,
+            globalUniforms.time,
+            globalUniforms.cloudSpeed,
+            globalUniforms.cloudCoverage,
+            globalUniforms.cloudDensity,
+            layerBottom,
+            layerTop,
+            globalUniforms.cloudCoverageMapScale,
+            globalUniforms.cloudCoverageContrast,
+            globalUniforms.cloudNoiseScale,
+            globalUniforms.cloudDetailStrength,
+            hFrac,
+            coverageMap
+        );
+
+        if (sigmaT > 1e-6) {
+            // Reuse the coverage map sample from SampleCloudDensity's out param
+            // (avoids a redundant texture fetch).
+            const float localCoverage = clamp(globalUniforms.cloudCoverage
+                + (coverageMap.r - 0.5) * CLOUD_COVERAGE_MAP_BIAS
+                * globalUniforms.cloudCoverageContrast, 0.0, 0.98);
+            const float coverageThreshold = 1.0 - localCoverage;
+            const float heightProfile = CloudHeightProfile(hFrac, coverageMap.g);
+
+            // Progressive sun self-shadowing (issue #52, phase 3)
+            const float shadowOpticalDepth = SampleCloudSunShadowOpticalDepth(
+                cloudNoise3DTex, posWorld, sunDir, windOffset,
+                globalUniforms.cloudNoiseScale, coverageThreshold,
+                globalUniforms.cloudDensity, layerBottom, layerTop, heightProfile,
+                globalUniforms.cloudShadowTapNearM, globalUniforms.cloudShadowTapFarM);
+
+            // Wrenninge multi-scattering octaves + Beer-Powder per octave,
+            // dual-lobe phase folded in per octave (issue #52, phase 3).
+            const float lightEnergy = CloudSunLightEnergy(
+                shadowOpticalDepth, sigmaT, cosTheta, phase,
+                globalUniforms.cloudMultiScatterA,
+                globalUniforms.cloudMultiScatterB,
+                globalUniforms.cloudMultiScatterC);
+
+            // Sky-lit ambient with height gradient + density occlusion (issue #51, item 3)
+            const float depthFromTop = max(layerTop - posWorld.y, 0.0);
+            const vec3 ambientCloudNits = CloudAmbientLighting(
+                zenithSkyNits, hFrac, sigmaT, depthFromTop,
+                globalUniforms.cloudAmbientIntensity,
+                globalUniforms.cloudAmbientOcclusion
+            );
+
+            const vec3 directCloudNits = sunIrradiance * lightEnergy;
+            const vec3 S = (directCloudNits + ambientCloudNits) * sigmaT;
+
+            const float stepTrans = exp(-sigmaT * stepSize);
+            cloudInScatterNits += cloudTransmittance * (S - S * stepTrans) / max(sigmaT, 1e-6);
+            cloudTransmittance *= stepTrans;
+
+            if (cloudTransmittance < 0.02)
+                break;
+        }
+
+        t += stepSize;
+    }
+
+    cloudTransmittance = mix(1.0, cloudTransmittance, horizonFade);
+    cloudInScatterNits *= horizonFade;
+
+    const vec3 preExposedInScatter = clamp(cloudInScatterNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
+    imageStore(outCloud, pixel, vec4(preExposedInScatter, cloudTransmittance));
+}

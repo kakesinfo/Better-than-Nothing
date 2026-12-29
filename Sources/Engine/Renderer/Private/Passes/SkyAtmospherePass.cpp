@@ -165,7 +165,9 @@ namespace BetterThanNothing
 			m_dirtyState.skyIblLutsDirty = false;
 		}
 
-		// Render sky, solar disk & volumetric clouds into hdrColor where depth >= 1.0 (and write sky motion vectors)
+		// Render sky & solar disk into hdrColor where depth >= 1.0 (and write sky
+		// motion vectors). Volumetric clouds moved to the dedicated cloud
+		// raymarch dispatch below (issue #52 phase 1 foundations, issue #63).
 		const uint32_t groupX = (ctx.viewportWidth + 7u) / 8u;
 		const uint32_t groupY = (ctx.viewportHeight + 7u) / 8u;
 		if (groupX > 0u && groupY > 0u)
@@ -181,6 +183,27 @@ namespace BetterThanNothing
 
 			renderingDevice->Dispatch(groupX, groupY, 1u);
 			renderingDevice->ComputeBarrier();
+		}
+
+		// Dedicated volumetric cloud raymarch into the cloud target (RGBA16F:
+		// RGB = pre-exposed in-scatter, A = transmittance), composited later by
+		// CloudCompositePass after deferred lighting. Main view only: offscreen
+		// water contexts carry no cloud target and skip this dispatch.
+		if (settings.enableClouds && ctx.cloudTarget.IsValid() && ctx.cloudRaymarchDescriptorSet.IsValid() && groupX > 0u && groupY > 0u)
+		{
+			renderingDevice->TransitionTexture(ctx.depthTarget, ImageLayout::ShaderReadOnly);
+			renderingDevice->TransitionTexture(ctx.cloudTarget, ImageLayout::General);
+
+			const PipelineResourceCache* cloudPipe = ctx.resourceManager->GetPipelineData("Clouds::Raymarch");
+			if (cloudPipe)
+			{
+				renderingDevice->BindComputePipeline(cloudPipe->pipeline);
+				const std::array<Handle, 2> cloudSets = {ctx.globalDescriptorSet, ctx.cloudRaymarchDescriptorSet};
+				renderingDevice->BindComputeDescriptorSets("Clouds::Raymarch", 0, cloudSets);
+
+				renderingDevice->Dispatch(groupX, groupY, 1u);
+				renderingDevice->ComputeBarrier();
+			}
 		}
 	}
 }

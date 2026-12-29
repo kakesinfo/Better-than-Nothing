@@ -93,6 +93,15 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudAmbientIntensity;
     float cloudAmbientOcclusion;
     float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D gbufferAlbedoTex;

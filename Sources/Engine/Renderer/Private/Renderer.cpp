@@ -24,6 +24,7 @@
 #include "Renderer/CloudNoiseGenerator.hpp"
 
 #include "Passes/DeferredLightingPass.hpp"
+#include "Passes/CloudCompositePass.hpp"
 #include "Passes/FfxShadowDenoiser.hpp"
 #include "Passes/AOPass.hpp"
 #include "Passes/EditorPass.hpp"
@@ -619,14 +620,16 @@ namespace BetterThanNothing
 		});
 		m_resourceManager->CreateComputePipeline("Sky::PrefilterEnv", m_resourceManager->LoadShader("Shaders/sky/prefilter_env.comp"), "Sky::PrefilterEnv");
 
-		const std::array<DescriptorBindingDesc, 7> skyRenderBindings = {{
+		// Sky render: 0=depth, 1=skyViewLUT, 2=transmittanceLUT,
+		// 3=hdrColor (storage), 4=gbufferMotion (storage).
+		// Volumetric clouds moved to the dedicated Clouds::Raymarch pipeline
+		// (issue #52 phase 1 foundations, issue #63).
+		const std::array<DescriptorBindingDesc, 5> skyRenderBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 3, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 4, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 5, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
-			{.binding = 6, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Sky::Render", skyRenderBindings);
 		m_renderingDevice->CreatePipelineLayout("Sky::Render", [&](PipelineLayoutBlueprint* blueprint) {
@@ -634,6 +637,37 @@ namespace BetterThanNothing
 			blueprint->AddDescriptorSetLayout("Sky::Render");
 		});
 		m_resourceManager->CreateComputePipeline("Sky::Render", m_resourceManager->LoadShader("Shaders/sky/sky_render.comp"), "Sky::Render");
+
+		// Dedicated volumetric cloud raymarch (issue #52 phase 1 foundations,
+		// issue #63): 0=depth, 1=skyViewLUT, 2=transmittanceLUT,
+		// 3=cloudCoverageTex, 4=cloudNoise3DTex, 5=cloudTarget (storage RGBA16F).
+		const std::array<DescriptorBindingDesc, 6> cloudRaymarchBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 4, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 5, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Clouds::Raymarch", cloudRaymarchBindings);
+		m_renderingDevice->CreatePipelineLayout("Clouds::Raymarch", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Clouds::Raymarch");
+		});
+		m_resourceManager->CreateComputePipeline("Clouds::Raymarch", m_resourceManager->LoadShader("Shaders/clouds/cloud_raymarch.comp"), "Clouds::Raymarch");
+
+		// Cloud composite into hdrColor after deferred lighting:
+		// 0=cloudTarget (sampled), 1=hdrColor (storage, read-write).
+		const std::array<DescriptorBindingDesc, 2> cloudCompositeBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Clouds::Composite", cloudCompositeBindings);
+		m_renderingDevice->CreatePipelineLayout("Clouds::Composite", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Clouds::Composite");
+		});
+		m_resourceManager->CreateComputePipeline("Clouds::Composite", m_resourceManager->LoadShader("Shaders/clouds/cloud_composite.comp"), "Clouds::Composite");
 
 		// Animated Water Surface: 0=depth, 1=sceneColor, 2=transmittance,
 		// 3=irradiance, 4=prefilteredEnv, 5=brdf, 6=planar reflection,
@@ -803,6 +837,10 @@ namespace BetterThanNothing
 		AddPass(std::make_unique<WaterReflectionPass>());
 		AddPass(std::make_unique<WaterRefractionPass>());
 		AddPass(std::make_unique<DeferredLightingPass>());
+		// Composite the dedicated cloud target over hdrColor right after the
+		// deferred lighting wrote the scene (issue #52 phase 1 foundations,
+		// issue #63: clouds over geometry in aerial views).
+		AddPass(std::make_unique<CloudCompositePass>());
 		AddPass(std::make_unique<ForwardTransparentPass>(true));
 		AddPass(std::make_unique<WaterPass>());
 		AddPass(std::make_unique<ForwardTransparentPass>());
@@ -1014,6 +1052,16 @@ namespace BetterThanNothing
 				m_renderingDevice->DestroyDescriptorSet(handle);
 		}
 		for (const Handle& handle : m_skyRenderDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_cloudRaymarchDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_cloudCompositeDescriptorSets)
 		{
 			if (handle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(handle);
@@ -1441,6 +1489,9 @@ namespace BetterThanNothing
 		m_prevDepthTarget = createTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_prevNormalTarget = createTarget(TextureFormat::R16G16_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_hdrColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
+		// Dedicated cloud raymarch target (issue #52 phase 1 foundations,
+		// issue #63): RGB = pre-exposed in-scatter, A = transmittance.
+		m_cloudTarget = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
 		m_waterSceneColorCopy = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_waterDepthCopy = createTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_waterUnderwaterColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
@@ -1615,8 +1666,6 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 2, m_transmittanceLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(skySet, 3, reflectionTargets.color);
 			m_renderingDevice->UpdateDescriptorStorageImage(skySet, 4, reflectionTargets.gbufferMotion);
-			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 5, m_cloudCoverageTex, m_cloudCoverageSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(skySet, 6, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 		}
 
 		if (m_waterRefractionDeferredDescriptorSets.size() != frameCount)
@@ -1880,8 +1929,33 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_transmittanceLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 3, m_hdrColor);
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 4, m_gbufferMotion);
-			m_renderingDevice->UpdateDescriptorCombinedImage(set, 5, m_cloudCoverageTex, m_cloudCoverageSampler);
-			m_renderingDevice->UpdateDescriptorCombinedImage(set, 6, m_cloudNoise3DTex, m_cloudNoise3DSampler);
+		}
+
+		// Dedicated cloud raymarch + composite descriptor sets (issue #52
+		// phase 1 foundations, issue #63). Main view only.
+		if (m_cloudRaymarchDescriptorSets.size() != frameCount)
+		{
+			m_cloudRaymarchDescriptorSets.resize(frameCount);
+			m_cloudCompositeDescriptorSets.resize(frameCount);
+			for (uint32_t i = 0; i < frameCount; ++i)
+			{
+				m_cloudRaymarchDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Clouds::Raymarch");
+				m_cloudCompositeDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Clouds::Composite");
+			}
+		}
+		for (uint32_t i = 0; i < frameCount; ++i)
+		{
+			const Handle raymarchSet = m_cloudRaymarchDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 0, m_depthTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 1, m_skyViewLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 2, m_transmittanceLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 3, m_cloudCoverageTex, m_cloudCoverageSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 4, m_cloudNoise3DTex, m_cloudNoise3DSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(raymarchSet, 5, m_cloudTarget);
+
+			const Handle compositeSet = m_cloudCompositeDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 0, m_cloudTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(compositeSet, 1, m_hdrColor);
 		}
 
 		if (m_waterDescriptorSets.size() != frameCount)
@@ -1941,6 +2015,7 @@ namespace BetterThanNothing
 		destroyIfValid(m_prevDepthTarget);
 		destroyIfValid(m_prevNormalTarget);
 		destroyIfValid(m_hdrColor);
+		destroyIfValid(m_cloudTarget);
 		destroyIfValid(m_waterSceneColorCopy);
 		destroyIfValid(m_waterDepthCopy);
 		destroyIfValid(m_waterUnderwaterColor);
@@ -2134,6 +2209,9 @@ namespace BetterThanNothing
 		ctx.skyGroundIrradianceDescriptorSet = m_skyGroundIrradianceDescriptorSet;
 		ctx.skyPrefilterDescriptorSet = m_skyPrefilterDescriptorSet;
 		ctx.skyRenderDescriptorSet = m_skyRenderDescriptorSets[frameIndex];
+		ctx.cloudTarget = m_cloudTarget;
+		ctx.cloudRaymarchDescriptorSet = m_cloudRaymarchDescriptorSets.size() > frameIndex ? m_cloudRaymarchDescriptorSets[frameIndex] : Handle{};
+		ctx.cloudCompositeDescriptorSet = m_cloudCompositeDescriptorSets.size() > frameIndex ? m_cloudCompositeDescriptorSets[frameIndex] : Handle{};
 		ctx.unjitteredViewProj = m_prevUnjitteredViewProj;
 		ctx.projection = m_denoiserProjection;
 		ctx.inverseProjection = m_denoiserInverseProjection;
@@ -2417,6 +2495,14 @@ namespace BetterThanNothing
 		globalUniform->cloudAmbientIntensity = settings.cloudAmbientIntensity;
 		globalUniform->cloudAmbientOcclusion = settings.cloudAmbientOcclusion;
 		globalUniform->cloudDetailStrength = settings.cloudDetailStrength;
+		globalUniform->cloudPhaseG0 = settings.cloudPhaseG0;
+		globalUniform->cloudPhaseG1 = settings.cloudPhaseG1;
+		globalUniform->cloudPhaseBlend = settings.cloudPhaseBlend;
+		globalUniform->cloudMultiScatterA = settings.cloudMultiScatterA;
+		globalUniform->cloudMultiScatterB = settings.cloudMultiScatterB;
+		globalUniform->cloudMultiScatterC = settings.cloudMultiScatterC;
+		globalUniform->cloudShadowTapNearM = settings.cloudShadowTapNearM;
+		globalUniform->cloudShadowTapFarM = settings.cloudShadowTapFarM;
 
 		// Main view never clips geometry. Offscreen water views use independent
 		// clip UBOs because all passes are recorded before the frame is submitted.

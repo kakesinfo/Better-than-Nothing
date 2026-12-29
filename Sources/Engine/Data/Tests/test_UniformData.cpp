@@ -10,7 +10,7 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(DynamicUniformData, model) == 0);
 	static_assert(offsetof(DynamicUniformData, prevModel) == 64);
 
-	static_assert(sizeof(GlobalUniformData) == 640);
+	static_assert(sizeof(GlobalUniformData) == 672);
 	static_assert(offsetof(GlobalUniformData, viewProj) == 128);
 	static_assert(offsetof(GlobalUniformData, invViewProj) == 192);
 	static_assert(offsetof(GlobalUniformData, unjitteredViewProj) == 256);
@@ -42,6 +42,14 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(GlobalUniformData, cloudAmbientIntensity) == 628);
 	static_assert(offsetof(GlobalUniformData, cloudAmbientOcclusion) == 632);
 	static_assert(offsetof(GlobalUniformData, cloudDetailStrength) == 636);
+	static_assert(offsetof(GlobalUniformData, cloudPhaseG0) == 640);
+	static_assert(offsetof(GlobalUniformData, cloudPhaseG1) == 644);
+	static_assert(offsetof(GlobalUniformData, cloudPhaseBlend) == 648);
+	static_assert(offsetof(GlobalUniformData, cloudMultiScatterA) == 652);
+	static_assert(offsetof(GlobalUniformData, cloudMultiScatterB) == 656);
+	static_assert(offsetof(GlobalUniformData, cloudMultiScatterC) == 660);
+	static_assert(offsetof(GlobalUniformData, cloudShadowTapNearM) == 664);
+	static_assert(offsetof(GlobalUniformData, cloudShadowTapFarM) == 668);
 
 	SUCCEED();
 }

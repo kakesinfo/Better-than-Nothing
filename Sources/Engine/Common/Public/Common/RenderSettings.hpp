@@ -134,6 +134,17 @@ namespace BetterThanNothing
 		float cloudAmbientOcclusion = 0.8f;
 		float cloudDetailStrength = 0.28f;
 
+		// Volumetric clouds — artist-editable lighting model (issue #52, phase 3).
+		// Not weather-preset driven: manual control only.
+		float cloudPhaseG0 = -0.25f;
+		float cloudPhaseG1 = 0.72f;
+		float cloudPhaseBlend = 0.72f;
+		float cloudMultiScatterA = 0.5f;
+		float cloudMultiScatterB = 0.5f;
+		float cloudMultiScatterC = 1.0f;
+		float cloudShadowTapNearM = 140.0f;
+		float cloudShadowTapFarM = 420.0f;
+
 		// Weather preset system: named states with smooth transitions.
 		// When a preset is selected (not Custom), the Renderer lerps the
 		// atmosphere + cloud parameters toward the preset targets each frame.

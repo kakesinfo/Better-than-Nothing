@@ -180,6 +180,13 @@ namespace BetterThanNothing
 		Handle skyGroundIrradianceDescriptorSet{};
 		Handle skyPrefilterDescriptorSet{};
 		Handle skyRenderDescriptorSet{};
+		// Dedicated volumetric cloud target + passes (issue #52 phase 1
+		// foundations, issue #63). RGBA16F: RGB = pre-exposed in-scattered
+		// radiance, A = transmittance. Main view only — offscreen water
+		// contexts carry invalid handles and skip the cloud dispatches.
+		Handle cloudTarget{};
+		Handle cloudRaymarchDescriptorSet{};
+		Handle cloudCompositeDescriptorSet{};
 
 		Matrix4 unjitteredViewProj = Matrix4::Identity;
 		Matrix4 projection = Matrix4::Identity;
