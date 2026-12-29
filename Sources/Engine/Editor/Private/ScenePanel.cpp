@@ -20,6 +20,7 @@
 
 #include "Editor/ScenePanel.hpp"
 #include <Editor/Panel.hpp>
+#include <Editor/UiTheme.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
@@ -29,8 +30,6 @@ namespace BetterThanNothing
 {
 	ScenePanel::ScenePanel() : Panel("Scene Panel")
 	{
-		SetPosition(0, 250);
-		SetSize(280, 450);
 	}
 
 	void ScenePanel::DrawEntityNode(Scene* scene, const entt::entity entity)
@@ -84,7 +83,7 @@ namespace BetterThanNothing
 
 		const SceneObject obj = scene->GetObject(m_selectedEntity);
 
-		ImGui::SeparatorText("Inspector");
+		UiTheme::SectionHeader("Inspector");
 		if (const auto* nameComp = obj.TryGetComponent<NameComponent>())
 			ImGui::Text("Name: %s", nameComp->name.c_str());
 
@@ -101,7 +100,7 @@ namespace BetterThanNothing
 
 		if (auto* dirLight = obj.TryGetComponent<DirectionalLightComponent>())
 		{
-			ImGui::SeparatorText("Directional Light");
+			UiTheme::SectionHeader("Directional Light");
 			float dir[3] = {dirLight->direction.GetX(), dirLight->direction.GetY(), dirLight->direction.GetZ()};
 			if (ImGui::DragFloat3("Direction", dir, 0.02f))
 				dirLight->direction = Vector3(dir[0], dir[1], dir[2]).Normalized();
@@ -126,7 +125,7 @@ namespace BetterThanNothing
 
 		if (auto* pointLight = obj.TryGetComponent<PointLightComponent>())
 		{
-			ImGui::SeparatorText("Point Light");
+			UiTheme::SectionHeader("Point Light");
 			float color[3] = {pointLight->color.GetX(), pointLight->color.GetY(), pointLight->color.GetZ()};
 			if (ImGui::ColorEdit3("Color", color))
 				pointLight->color = Vector3(color[0], color[1], color[2]);
@@ -139,7 +138,7 @@ namespace BetterThanNothing
 
 		if (const auto* meshComp = obj.TryGetComponent<MeshComponent>())
 		{
-			ImGui::SeparatorText("Mesh");
+			UiTheme::SectionHeader("Mesh");
 			ImGui::Text("Mesh ID: %llu", static_cast<unsigned long long>(meshComp->meshId));
 			ImGui::Text("Material ID: %llu", static_cast<unsigned long long>(meshComp->materialId));
 			ImGui::Text("Texture ID: %llu", static_cast<unsigned long long>(meshComp->textureId));
@@ -151,7 +150,7 @@ namespace BetterThanNothing
 		if (!scene)
 			return;
 
-		ImGui::SeparatorText("Hierarchy");
+		UiTheme::SectionHeader("Hierarchy");
 		const float hierarchyHeight = m_selectedEntity != entt::null ? ImGui::GetContentRegionAvail().y * 0.55f : 0.0f;
 		if (ImGui::BeginChild("SceneHierarchy", ImVec2(0.0f, hierarchyHeight), false))
 		{

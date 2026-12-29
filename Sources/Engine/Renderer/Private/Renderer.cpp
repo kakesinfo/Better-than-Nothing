@@ -45,6 +45,7 @@
 #include <Data/Graphics/DynamicUniformData.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Data/Graphics/VertexData.hpp>
+#include <Editor/Editor.hpp>
 #include <RenderingDevice/Blueprint/PipelineLayoutBlueprint.hpp>
 #include <RenderingDevice/BufferDescription.hpp>
 #include <RenderingDevice/DrawStream.hpp>
@@ -2072,6 +2073,46 @@ namespace BetterThanNothing
 
 		DestroyLightTileBuffers();
 		DestroyBloomTargets();
+		DestroyEditorViewportTarget();
+	}
+
+	void Renderer::EnsureEditorViewportTarget(const uint32_t width, const uint32_t height)
+	{
+		if (width == 0 || height == 0)
+		{
+			DestroyEditorViewportTarget();
+			return;
+		}
+
+		if (m_editorViewportTarget.IsValid() && m_editorViewportWidth == width && m_editorViewportHeight == height)
+			return;
+
+		DestroyEditorViewportTarget();
+
+		TextureCreateInfo desc{};
+		desc.width = width;
+		desc.height = height;
+		// TextureFormat::Undefined maps to the swapchain format, matching the
+		// tonemap pipeline output so the blit is format-compatible.
+		desc.format = TextureFormat::Undefined;
+		desc.usage = TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled;
+		desc.useMsaa = false;
+		desc.dedicated = true;
+		desc.mipLevels = 1;
+		m_editorViewportTarget = m_renderingDevice->CreateTexture(desc);
+		m_editorViewportWidth = width;
+		m_editorViewportHeight = height;
+	}
+
+	void Renderer::DestroyEditorViewportTarget()
+	{
+		if (m_editorViewportTarget.IsValid())
+		{
+			m_renderingDevice->DestroyTexture(m_editorViewportTarget);
+			m_editorViewportTarget = {};
+		}
+		m_editorViewportWidth = 0;
+		m_editorViewportHeight = 0;
 	}
 
 	void Renderer::RenderFrame(Scene* scene)
@@ -2084,6 +2125,36 @@ namespace BetterThanNothing
 			return;
 
 		EnsureRenderTargets();
+
+		// --- Editor viewport offscreen target (issue #60 C1/C3, debug only) ---
+		// When the editor is active, the scene renders to an offscreen target
+		// sized from the Viewport panel's content region (reported last frame).
+		// Release builds keep the direct-to-swapchain path (zero overhead).
+#ifndef NDEBUG
+		bool editorViewportActive = false;
+		if (m_editor)
+		{
+			const auto [reqWidth, reqHeight] = m_editor->GetRequestedViewportSize();
+			if (reqWidth > 0 && reqHeight > 0)
+			{
+				EnsureEditorViewportTarget(reqWidth, reqHeight);
+				editorViewportActive = m_editorViewportTarget.IsValid();
+			}
+			else
+			{
+				// First frame or minimized viewport: fall back to swapchain extent
+				// so the pipeline has a valid target while the layout settles.
+				const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
+				if (swWidth > 0 && swHeight > 0)
+				{
+					EnsureEditorViewportTarget(swWidth, swHeight);
+					editorViewportActive = m_editorViewportTarget.IsValid();
+				}
+			}
+		}
+#else
+		constexpr bool editorViewportActive = false;
+#endif
 
 		const uint32_t imageIndex = imageIndexOpt.value();
 		const uint32_t frameIndex = m_renderingDevice->GetCurrentFrameIndex();
@@ -2212,6 +2283,12 @@ namespace BetterThanNothing
 		ctx.cloudTarget = m_cloudTarget;
 		ctx.cloudRaymarchDescriptorSet = m_cloudRaymarchDescriptorSets.size() > frameIndex ? m_cloudRaymarchDescriptorSets[frameIndex] : Handle{};
 		ctx.cloudCompositeDescriptorSet = m_cloudCompositeDescriptorSets.size() > frameIndex ? m_cloudCompositeDescriptorSets[frameIndex] : Handle{};
+
+		// Editor viewport offscreen target (issue #60 C4)
+		ctx.editorViewportTarget = m_editorViewportTarget;
+		ctx.editorViewportWidth = m_editorViewportWidth;
+		ctx.editorViewportHeight = m_editorViewportHeight;
+		ctx.editorViewportActive = editorViewportActive;
 		ctx.unjitteredViewProj = m_prevUnjitteredViewProj;
 		ctx.projection = m_denoiserProjection;
 		ctx.inverseProjection = m_denoiserInverseProjection;

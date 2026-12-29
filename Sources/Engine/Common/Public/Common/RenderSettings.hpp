@@ -200,6 +200,13 @@ namespace BetterThanNothing
 		bool  sssIgnoreEdgePixels = false;
 		bool  sssBilinearOffsetMode = false;
 		bool  sssUseEarlyOut = true;
+
+		// Editor viewport input state (debug builds only, issue #60 C5).
+		// Updated by the Editor during RenderPanels; read by CameraControllerSystem
+		// to gate camera controls on the viewport being hovered/focused.
+		bool editorViewportHovered = false;
+		bool editorViewportFocused = false;
+		bool editorViewportActive = false; // true when the offscreen viewport path is in use
 	};
 
 	class RenderSettings

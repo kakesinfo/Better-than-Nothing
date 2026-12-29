@@ -22,19 +22,19 @@
 #include <Common/RenderSettings.hpp>
 #include <Editor/DebugPanel.hpp>
 #include <Editor/Panel.hpp>
+#include <Editor/UiTheme.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <imgui.h>
 
 namespace BetterThanNothing
 {
 	DebugPanel::DebugPanel() : Panel("Render Controls")
 	{
-		SetPosition(0, 0);
-		SetSize(350, 440);
 	}
 
 	void DebugPanel::OnRender(Scene* scene)
@@ -48,14 +48,19 @@ namespace BetterThanNothing
 
 		auto& settings = RenderSettings::Get();
 
-		// Always-visible compact header: FPS + Debug View quick selector
-		ImGui::Text("FPS: %d (%.2f ms) | Draws: %u (Culled: %u) | Lights: %u (Culled: %u)",
-					m_cachedMetrics.fps,
-					m_cachedMetrics.frameTime,
-					m_cachedMetrics.drawCalls,
-					m_cachedMetrics.culledDrawCalls,
-					m_cachedMetrics.pointLights,
-					m_cachedMetrics.culledLights);
+		// Top accent line (issue #60 A2)
+		UiTheme::DrawWindowTopAccent();
+
+		// Compact header: FPS + metrics as badges (issue #60 A3)
+		char fpsBadge[32], drawsBadge[32], lightsBadge[32];
+		std::snprintf(fpsBadge, sizeof(fpsBadge), "%d FPS", m_cachedMetrics.fps);
+		std::snprintf(drawsBadge, sizeof(drawsBadge), "%u draws", m_cachedMetrics.drawCalls);
+		std::snprintf(lightsBadge, sizeof(lightsBadge), "%u lights", m_cachedMetrics.pointLights);
+		UiTheme::BadgeAuto(fpsBadge, static_cast<float>(m_cachedMetrics.fps), 55.0f, 30.0f, true);
+		ImGui::SameLine();
+		UiTheme::Badge(drawsBadge, UiTheme::GetPalette().TextSecondary);
+		ImGui::SameLine();
+		UiTheme::Badge(lightsBadge, UiTheme::GetPalette().TextSecondary);
 
 		static constexpr const char* kDebugViewNames[] = {
 			"Final",
@@ -83,7 +88,7 @@ namespace BetterThanNothing
 			// --- Tab 1: General & Post-FX ---
 			if (ImGui::BeginTabItem("General"))
 			{
-				ImGui::SeparatorText("Performance");
+				UiTheme::SectionHeader("Performance");
 				static constexpr const char* kFpsLabels[] = {"VSync Only", "30 FPS", "60 FPS", "90 FPS", "120 FPS"};
 				static constexpr int		 kFpsValues[] = {0, 30, 60, 90, 120};
 				int							 fpsIdx = 2;
@@ -103,24 +108,24 @@ namespace BetterThanNothing
 									static_cast<unsigned long long>(m_cachedMetrics.totalDrawCalls));
 				ImGui::TextDisabled("Frame count: %u | VSync: MAILBOX", m_cachedMetrics.frameCount);
 
-				ImGui::SeparatorText("Post-Processing");
+				UiTheme::SectionHeader("Post-Processing");
 				static constexpr const char* kToneMapNames[] = {"AgX", "ACES", "Reinhard"};
 				int							 toneMapIdx = static_cast<int>(settings.toneMapMode);
 				if (ImGui::Combo("Tone Map", &toneMapIdx, kToneMapNames, IM_ARRAYSIZE(kToneMapNames)))
 					settings.toneMapMode = static_cast<EToneMapMode>(toneMapIdx);
 
-				ImGui::Checkbox("Enable TAA", &settings.enableTAA);
+				UiTheme::ToggleSwitch("Enable TAA", &settings.enableTAA);
 				if (settings.enableTAA)
 					ImGui::SliderFloat("TAA Blend", &settings.taaBlendFactor, 0.02f, 0.5f, "%.2f");
 
-				ImGui::Checkbox("Light Tiling (clustered cull)", &settings.enableLightTiling);
+				UiTheme::ToggleSwitch("Light Tiling (clustered cull)", &settings.enableLightTiling);
 				ImGui::SliderInt("Max Point Lights", &settings.maxPointLights, 64, 16384, "%d", ImGuiSliderFlags_Logarithmic);
 				ImGui::Checkbox("Exclude Heavy Meshes from RT", &settings.excludeHeavyMeshesFromRT);
 				if (settings.excludeHeavyMeshesFromRT)
 					ImGui::SliderInt("RT Heavy Mesh Threshold (tris)", &settings.rtHeavyMeshTriangleThreshold, 100000, 20000000, "%d", ImGuiSliderFlags_Logarithmic);
 
-				ImGui::SeparatorText("Emissive & Bloom");
-				ImGui::Checkbox("Enable Bloom", &settings.enableBloom);
+				UiTheme::SectionHeader("Emissive & Bloom");
+				UiTheme::ToggleSwitch("Enable Bloom", &settings.enableBloom);
 				if (settings.enableBloom)
 				{
 					ImGui::SliderFloat("Bloom Threshold", &settings.bloomThreshold, 0.0f, 10.0f, "%.2f");
@@ -128,8 +133,8 @@ namespace BetterThanNothing
 				}
 				ImGui::SliderFloat("Emissive Intensity", &settings.emissiveIntensity, 0.0f, 50000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
 
-				ImGui::SeparatorText("Native RCAS Sharpening");
-				ImGui::Checkbox("Enable Sharpening", &settings.fsrEnableSharpening);
+				UiTheme::SectionHeader("Native RCAS Sharpening");
+				UiTheme::ToggleSwitch("Enable Sharpening", &settings.fsrEnableSharpening);
 				if (settings.fsrEnableSharpening)
 					ImGui::SliderFloat("Sharpness", &settings.fsrSharpness, 0.0f, 2.0f, "%.2f");
 
@@ -160,7 +165,7 @@ namespace BetterThanNothing
 
 						ImGui::TextDisabled("EV100: %.2f  (Pre-Exp: %.2e)", cam->GetEV100(), cam->GetExposure());
 
-						ImGui::SeparatorText("Presets");
+						UiTheme::SectionHeader("Presets");
 						if (ImGui::SmallButton("Sunny 16"))
 							cam->SetPhysicalExposure(16.0f, 1.0f / 125.0f, 100.0f, 0.0f);
 						ImGui::SameLine();
@@ -178,7 +183,7 @@ namespace BetterThanNothing
 			// --- Tab 3: Sky & Atmosphere ---
 			if (ImGui::BeginTabItem("Sky"))
 			{
-				ImGui::SeparatorText("Sun");
+				UiTheme::SectionHeader("Sun");
 				if (scene)
 				{
 					if (auto dirView = scene->GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
@@ -210,7 +215,7 @@ namespace BetterThanNothing
 					}
 				}
 
-				ImGui::SeparatorText("Hillaire Atmosphere & IBL");
+				UiTheme::SectionHeader("Hillaire Atmosphere & IBL");
 				// Weather presets drive: skyLuminanceNits, irradianceIntensity,
 				// atmosphereMieAnisotropy, atmosphereMultiScatteringFactor,
 				// atmosphereDensityScale. Disable those sliders when a preset
@@ -232,7 +237,7 @@ namespace BetterThanNothing
 				if (atmoPresetActive)
 					ImGui::EndDisabled();
 
-				ImGui::SeparatorText("Weather Presets (issue #51)");
+				UiTheme::SectionHeader("Weather Presets (issue #51)");
 				{
 					static constexpr const char* kWeatherPresetNames[] = {
 						"Custom", "Clear", "Partly Cloudy", "Overcast", "Rain", "Fog"
@@ -248,8 +253,8 @@ namespace BetterThanNothing
 					}
 				}
 
-				ImGui::SeparatorText("Volumetric Clouds");
-				ImGui::Checkbox("Volumetric Clouds", &settings.enableClouds);
+				UiTheme::SectionHeader("Volumetric Clouds");
+				UiTheme::ToggleSwitch("Volumetric Clouds", &settings.enableClouds);
 				if (settings.enableClouds)
 				{
 					// When a weather preset is active, manual sliders would fight
@@ -266,7 +271,7 @@ namespace BetterThanNothing
 					ImGui::SliderFloat("Cloud Speed", &settings.cloudSpeed, 0.0f, 4.0f, "%.2f");
 					ImGui::SliderFloat("Ground Shadow", &settings.cloudShadowStrength, 0.0f, 1.0f, "%.2f");
 
-					ImGui::SeparatorText("Cloud Layer (weather-driven)");
+					UiTheme::SectionHeader("Cloud Layer (weather-driven)");
 					// Clamp so bottom < top always (prevents silent cloud disable
 					// when sliders cross each other).
 					if (ImGui::SliderFloat("Layer Bottom", &settings.cloudLayerBottomM, 200.0f, 3000.0f, "%.0f m"))
@@ -274,13 +279,13 @@ namespace BetterThanNothing
 					if (ImGui::SliderFloat("Layer Top", &settings.cloudLayerTopM, 1000.0f, 6000.0f, "%.0f m"))
 						settings.cloudLayerBottomM = std::min(settings.cloudLayerBottomM, settings.cloudLayerTopM - 100.0f);
 
-					ImGui::SeparatorText("Coverage Map & Noise (issue #51)");
+					UiTheme::SectionHeader("Coverage Map & Noise (issue #51)");
 					ImGui::SliderFloat("Coverage Map Scale", &settings.cloudCoverageMapScale, 0.00001f, 0.0005f, "%.6f", ImGuiSliderFlags_Logarithmic);
 					ImGui::SliderFloat("Coverage Contrast", &settings.cloudCoverageContrast, 0.0f, 3.0f, "%.2f");
 					ImGui::SliderFloat("Noise Scale", &settings.cloudNoiseScale, 0.0001f, 0.001f, "%.6f", ImGuiSliderFlags_Logarithmic);
 					ImGui::SliderFloat("Detail Strength", &settings.cloudDetailStrength, 0.0f, 0.6f, "%.2f");
 
-					ImGui::SeparatorText("Sky-Lit Ambient (issue #51)");
+					UiTheme::SectionHeader("Sky-Lit Ambient (issue #51)");
 					ImGui::SliderFloat("Ambient Intensity", &settings.cloudAmbientIntensity, 0.0f, 3.0f, "%.2f");
 					ImGui::SliderFloat("Ambient Occlusion", &settings.cloudAmbientOcclusion, 0.0f, 2.0f, "%.2f");
 
@@ -289,7 +294,7 @@ namespace BetterThanNothing
 
 					// Lighting model (issue #52, phase 3) — not weather-preset driven,
 					// stays editable even when a preset is active.
-					ImGui::SeparatorText("Lighting Model (issue #52)");
+					UiTheme::SectionHeader("Lighting Model (issue #52)");
 					ImGui::SliderFloat("Phase G0 (back lobe)", &settings.cloudPhaseG0, -0.95f, 0.95f, "%.2f");
 					ImGui::SliderFloat("Phase G1 (forward lobe)", &settings.cloudPhaseG1, -0.95f, 0.95f, "%.2f");
 					ImGui::SliderFloat("Phase Blend", &settings.cloudPhaseBlend, 0.0f, 1.0f, "%.2f");
@@ -311,10 +316,10 @@ namespace BetterThanNothing
 			// --- Tab 4: Shadows & AO ---
 			if (ImGui::BeginTabItem("Shadows"))
 			{
-				ImGui::SeparatorText("Ray-Traced Shadows");
+				UiTheme::SectionHeader("Ray-Traced Shadows");
 				if (settings.rtSupported)
 				{
-					ImGui::Checkbox("RT Shadows", &settings.enableRTShadows);
+					UiTheme::ToggleSwitch("RT Shadows", &settings.enableRTShadows);
 					if (settings.enableRTShadows)
 						ImGui::SliderFloat("Sun Radius", &settings.sunAngularRadius, 0.0f, 0.06f, "%.3f");
 					ImGui::Checkbox("RT Light Shadows (point/spot)", &settings.enableRTLightShadows);
@@ -326,7 +331,7 @@ namespace BetterThanNothing
 					ImGui::TextDisabled("HW Ray Query: unsupported");
 				}
 
-				ImGui::SeparatorText("Bend Studio SSS");
+				UiTheme::SectionHeader("Bend Studio SSS");
 				ImGui::Checkbox("Bend SSS", &settings.enableScreenSpaceShadows);
 				if (settings.enableScreenSpaceShadows)
 				{
@@ -342,7 +347,7 @@ namespace BetterThanNothing
 					}
 				}
 
-				ImGui::SeparatorText("Ambient Occlusion");
+				UiTheme::SectionHeader("Ambient Occlusion");
 				static constexpr const char* kAoModeNames[] = {"Off", "GTAO (Screen-Space)", "RTAO (Ray Query)"};
 				int							 aoModeIdx = static_cast<int>(settings.aoMode);
 				if (ImGui::Combo("AO Mode", &aoModeIdx, kAoModeNames, settings.rtSupported ? 3 : 2))
@@ -359,8 +364,8 @@ namespace BetterThanNothing
 			// --- Tab 5: Nature ---
 			if (ImGui::BeginTabItem("Nature"))
 			{
-				ImGui::SeparatorText("Procedural 3D Grass");
-				ImGui::Checkbox("Procedural Grass", &settings.enableProceduralGrass);
+				UiTheme::SectionHeader("Procedural 3D Grass");
+				UiTheme::ToggleSwitch("Procedural Grass", &settings.enableProceduralGrass);
 				if (settings.enableProceduralGrass)
 				{
 					ImGui::SliderFloat("Wind Strength", &settings.grassWindStrength, 0.0f, 3.0f, "%.2f");
@@ -368,7 +373,7 @@ namespace BetterThanNothing
 					ImGui::SliderFloat("Fade Distance", &settings.grassFadeDistance, 25.0f, 220.0f, "%.0f m");
 				}
 
-				ImGui::SeparatorText("Water Surface");
+				UiTheme::SectionHeader("Water Surface");
 				ImGui::SliderFloat("Wave Scale", &settings.waterWaveScale, 0.0f, 2.5f, "%.2f");
 				ImGui::SliderFloat("Foam", &settings.waterFoamIntensity, 0.0f, 2.0f, "%.2f");
 				ImGui::SliderFloat("Caustics", &settings.waterCausticsIntensity, 0.0f, 3.0f, "%.2f");

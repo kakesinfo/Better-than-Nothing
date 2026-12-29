@@ -4,7 +4,7 @@
  *
  *	This program is free software: you can redistribute it and/or modify
  *	it under the terms of the GNU General Public License as published by
- * 	the Free Software Foundation, either version 3 of the License, or
+ *	the Free Software Foundation, either version 3 of the License, or
  *	(at your option) any later version.
  *
  *	This program is distributed in the hope that it will be useful,
@@ -13,7 +13,7 @@
  *	GNU General Public License for more details.
  *
  *	You should have received a copy of the GNU General Public License
- * 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *	along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
@@ -22,6 +22,7 @@
 
 #include <Common/Metrics.hpp>
 #include <Editor/Panel.hpp>
+#include <Editor/UiTheme.hpp>
 #include <Scene/Scene.hpp>
 #include <algorithm>
 #include <cstdio>
@@ -33,7 +34,7 @@ namespace BetterThanNothing
 
 	void PerfPanel::OnRender(Scene* scene)
 	{
-		(void) scene;
+		(void)scene;
 
 		m_updateTimer += ImGui::GetIO().DeltaTime;
 		if (m_updateTimer > 0.1f)
@@ -45,6 +46,41 @@ namespace BetterThanNothing
 			m_historyOffset = (m_historyOffset + 1) % kHistorySize;
 		}
 
+		const auto& palette = UiTheme::GetPalette();
+
+		// --- FPS badge + metric cards row (issue #60 A3) ---
+		char fpsLabel[32];
+		std::snprintf(fpsLabel, sizeof(fpsLabel), "%d FPS", m_cachedMetrics.fps);
+		UiTheme::BadgeAuto(fpsLabel, static_cast<float>(m_cachedMetrics.fps), 55.0f, 30.0f, true);
+
+		ImGui::SameLine();
+
+		char frameTimeLabel[32];
+		std::snprintf(frameTimeLabel, sizeof(frameTimeLabel), "%.2f ms", m_cachedMetrics.frameTime);
+		UiTheme::BadgeAuto(frameTimeLabel, m_cachedMetrics.frameTime, 16.6f, 33.3f, false);
+
+		ImGui::Spacing();
+
+		// Metric cards row
+		char fpsValue[16], drawsValue[16], lightsValue[16];
+		std::snprintf(fpsValue, sizeof(fpsValue), "%d", m_cachedMetrics.fps);
+		std::snprintf(drawsValue, sizeof(drawsValue), "%u", m_cachedMetrics.drawCalls);
+		std::snprintf(lightsValue, sizeof(lightsValue), "%u", m_cachedMetrics.pointLights);
+
+		const float cardWidth = (ImGui::GetContentRegionAvail().x - 20.0f) / 3.0f;
+		const ImVec2 cardSize = ImVec2(cardWidth, 60.0f);
+
+		UiTheme::MetricCard("FPS", fpsValue, palette.Accent, cardSize);
+		ImGui::SameLine();
+		UiTheme::MetricCard("Draw Calls", drawsValue, palette.Success, cardSize);
+		ImGui::SameLine();
+		UiTheme::MetricCard("Lights", lightsValue, palette.Amber, cardSize);
+
+		ImGui::Spacing();
+
+		// --- FPS history plot ---
+		UiTheme::SectionHeader("FPS HISTORY");
+
 		const float maxRecorded = *std::ranges::max_element(m_fpsHistory);
 		const float scaleMax = std::max(60.0f, maxRecorded * 1.25f);
 
@@ -55,11 +91,25 @@ namespace BetterThanNothing
 		std::snprintf(overlay, sizeof(overlay), "FPS: %d", m_cachedMetrics.fps);
 		ImGui::PlotLines("##FPS", m_fpsHistory.data(), kHistorySize, m_historyOffset, overlay, 0.0f, scaleMax, ImVec2(-1.0f, 80.0f));
 
-		const float lineY = pos.y + size.y * 0.5f;
-		ImGui::GetWindowDrawList()->AddLine(ImVec2(pos.x, lineY), ImVec2(pos.x + size.x, lineY), IM_COL32(255, 255, 0, 100));
+		// 60 FPS reference line
+		const float lineY = pos.y + size.y * (1.0f - 60.0f / scaleMax);
+		ImGui::GetWindowDrawList()->AddLine(
+			ImVec2(pos.x, lineY),
+			ImVec2(pos.x + size.x, lineY),
+			IM_COL32(34, 197, 94, 100),
+			1.0f
+		);
+
+		ImGui::Spacing();
+
+		// --- Detailed metrics ---
+		UiTheme::SectionHeader("DETAILS");
 
 		ImGui::Text("Frame Time: %.3f ms", m_cachedMetrics.frameTime);
 		ImGui::Text("Draw Calls: %u (culled: %u)", m_cachedMetrics.drawCalls, m_cachedMetrics.culledDrawCalls);
 		ImGui::Text("Culled Lights: %u", m_cachedMetrics.culledLights);
+		ImGui::TextDisabled("Vertices: %u | Total draws: %llu",
+			m_cachedMetrics.verticesRendered,
+			static_cast<unsigned long long>(m_cachedMetrics.totalDrawCalls));
 	}
 }

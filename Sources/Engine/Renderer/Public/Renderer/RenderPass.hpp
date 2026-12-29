@@ -188,6 +188,15 @@ namespace BetterThanNothing
 		Handle cloudRaymarchDescriptorSet{};
 		Handle cloudCompositeDescriptorSet{};
 
+		// Editor viewport offscreen target (issue #60 C, debug builds only).
+		// When editorViewportActive is true, PostProcessPass writes the final
+		// tonemapped image here instead of the swapchain, and EditorPass
+		// displays it inside the docked Viewport window via ImGui::Image().
+		Handle	 editorViewportTarget{};
+		uint32_t editorViewportWidth = 0;
+		uint32_t editorViewportHeight = 0;
+		bool	 editorViewportActive = false;
+
 		Matrix4 unjitteredViewProj = Matrix4::Identity;
 		Matrix4 projection = Matrix4::Identity;
 		Matrix4 inverseProjection = Matrix4::Identity;

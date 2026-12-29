@@ -4,7 +4,7 @@
  *
  *	This program is free software: you can redistribute it and/or modify
  *	it under the terms of the GNU General Public License as published by
- * 	the Free Software Foundation, either version 3 of the License, or
+ *	the Free Software Foundation, either version 3 of the License, or
  *	(at your option) any later version.
  *
  *	This program is distributed in the hope that it will be useful,
@@ -13,7 +13,7 @@
  *	GNU General Public License for more details.
  *
  *	You should have received a copy of the GNU General Public License
- * 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *	along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
@@ -21,8 +21,10 @@
 #include <Editor/Editor.hpp>
 
 #include "Editor/Panel.hpp"
+#include "Editor/UiTheme.hpp"
 #include "Platform/Platform.hpp"
 #include "RenderingApi/Core/CommandBuffer.hpp"
+#include <Common/RenderSettings.hpp>
 #include <RenderingApi/Core/Device.hpp>
 #include <RenderingApi/Core/Instance.hpp>
 #include <RenderingApi/Core/Queue.hpp>
@@ -31,6 +33,7 @@
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 #include <vulkan/vulkan.h>
@@ -62,7 +65,10 @@ namespace BetterThanNothing
 
 		IMGUI_CHECKVERSION();
 		ImGui::CreateContext();
-		ImGui::StyleColorsDark();
+
+		// Apply the "Obsidian & Portal Cyan" theme (issue #60 A1)
+		UiTheme::ApplyTheme(1.0f);
+		UiTheme::LoadFonts(1.0f);
 
 		ImGuiIO& io = ImGui::GetIO();
 		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
@@ -94,22 +100,37 @@ namespace BetterThanNothing
 		if (!ImGui_ImplVulkan_Init(&initInfo))
 			throw std::runtime_error("failed to initialize ImGui");
 
-		m_platform->SetEventCallback([](const SDL_Event& event) -> bool {
+		m_platform->SetEventCallback([this](const SDL_Event& event) -> bool {
 			ImGui_ImplSDL3_ProcessEvent(&event);
 
 			const ImGuiIO& io = ImGui::GetIO();
 
 			// Do not block mouse motion or button release when the user is already dragging the 3D viewport camera
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && io.WantCaptureMouse)
-				return true;
+			{
+				// Issue #60 C5: when the viewport is hovered, let mouse button
+				// events through so the camera controller can receive them.
+				// Otherwise swallow them as before (clicking on panels must not
+				// start a camera drag).
+				if (!m_viewportHovered)
+					return true;
+			}
 			if (event.type == SDL_EVENT_MOUSE_WHEEL && io.WantCaptureMouse)
-				return true;
+			{
+				if (!m_viewportHovered)
+					return true;
+			}
 
 			// Always forward key releases so a key pressed in the viewport cannot
 			// remain latched when it is released over an ImGui panel.
 			const bool isCapturedKeyboardInput = (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT);
 			if (isCapturedKeyboardInput && io.WantCaptureKeyboard)
-				return true;
+			{
+				// Issue #60 C5: let keyboard through when the viewport is focused
+				// so WASD camera movement works while the viewport has focus.
+				if (!m_viewportFocused)
+					return true;
+			}
 
 			return false;
 		});
@@ -136,28 +157,75 @@ namespace BetterThanNothing
 		return std::make_unique<Editor>(platform, renderingDevice);
 	}
 
-	void Editor::RenderPanels(Scene* scene) const
+	void Editor::SetViewportTexture(const ImTextureID textureId, const uint32_t width, const uint32_t height)
+	{
+		m_viewportTextureId = textureId;
+		m_viewportTextureWidth = width;
+		m_viewportTextureHeight = height;
+	}
+
+	void Editor::BuildDefaultDockLayout(const ImGuiID dockspaceId)
+	{
+		ImGui::DockBuilderRemoveNode(dockspaceId);
+		ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+		ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->Size);
+
+		ImGuiID dockLeft = 0, dockRight = 0, dockBottom = 0, dockCenter = 0;
+		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Left, 0.22f, &dockLeft, &dockCenter);
+		ImGui::DockBuilderSplitNode(dockCenter, ImGuiDir_Right, 0.28f, &dockRight, &dockCenter);
+		ImGui::DockBuilderSplitNode(dockCenter, ImGuiDir_Down, 0.25f, &dockBottom, &dockCenter);
+
+		ImGui::DockBuilderDockWindow("Viewport", dockCenter);
+		ImGui::DockBuilderDockWindow("Scene Panel", dockLeft);
+		ImGui::DockBuilderDockWindow("Render Controls", dockRight);
+		ImGui::DockBuilderDockWindow("Performance Metrics", dockBottom);
+
+		ImGui::DockBuilderFinish(dockspaceId);
+		m_defaultLayoutBuilt = true;
+	}
+
+	void Editor::RenderPanels(Scene* scene)
 	{
 		ImGui_ImplVulkan_NewFrame();
 		ImGui_ImplSDL3_NewFrame();
 		ImGui::NewFrame();
+
+		// --- Fullscreen dockspace (issue #60 B1) ---
+		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace");
+		ImGui::DockSpaceOverViewport(dockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+
+		// Build the default layout on first run only (issue #60 B2).
+		// User layouts persist via imgui.ini — only apply the built-in default
+		// when no saved layout exists yet.
+		if (!m_defaultLayoutBuilt)
+		{
+			ImGui::DockBuilderRemoveNode(dockspaceId); // clear any implicit node
+			if (!ImGui::DockBuilderGetNode(dockspaceId))
+				BuildDefaultDockLayout(dockspaceId);
+			else
+				m_defaultLayoutBuilt = true;
+		}
+
+		// Reset per-frame viewport hover state; ViewportPanel re-reports it.
+		m_viewportHovered = false;
+		m_viewportFocused = false;
 
 		for (const auto& panel : m_panels)
 		{
 			if (!panel->IsOpen())
 				continue;
 
-			if (panel->HasSize())
-				ImGui::SetNextWindowSize(ImVec2(panel->GetWidth(), panel->GetHeight()), ImGuiCond_Appearing);
-
-			if (panel->HasPosition())
-				ImGui::SetNextWindowPos(ImVec2(panel->GetX(), panel->GetY()), ImGuiCond_Appearing);
-
 			if (ImGui::Begin(panel->GetName().c_str(), nullptr))
 				panel->OnRender(scene);
 
 			ImGui::End();
 		}
+
+		// Publish viewport input state for CameraControllerSystem (issue #60 C5)
+		auto& settings = RenderSettings::Get();
+		settings.editorViewportHovered = m_viewportHovered;
+		settings.editorViewportFocused = m_viewportFocused;
+		settings.editorViewportActive = HasViewportTexture();
 
 		ImGui::Render();
 	}

@@ -146,16 +146,38 @@ namespace BetterThanNothing
 
 		renderingDevice->UpdateDescriptorCombinedImage(ctx.tonemapDescriptorSet, 0, toneMapSource, ctx.linearClampSampler);
 
-		ColorAttachmentDesc swapAttachment{};
-		swapAttachment.useSwapChainImage = true;
-		swapAttachment.swapChainImageIndex = ctx.swapChainImageIndex;
-		swapAttachment.loadOp = LoadOp::DontCare;
-		swapAttachment.storeOp = StoreOp::Store;
+		// Issue #60 C4: when the editor viewport is active, the final tonemapped
+		// image goes to the offscreen viewport target instead of the swapchain.
+		// EditorPass then composites the dockspace UI (including the viewport
+		// image) to the swapchain. Release builds keep the direct path.
+		ColorAttachmentDesc outputAttachment{};
+		uint32_t outputWidth = ctx.viewportWidth;
+		uint32_t outputHeight = ctx.viewportHeight;
+
+		if (ctx.editorViewportActive && ctx.editorViewportTarget.IsValid())
+		{
+			outputAttachment.target = ctx.editorViewportTarget;
+			outputAttachment.useSwapChainImage = false;
+			outputAttachment.loadOp = LoadOp::DontCare;
+			outputAttachment.storeOp = StoreOp::Store;
+			outputWidth = ctx.editorViewportWidth;
+			outputHeight = ctx.editorViewportHeight;
+
+			// Ensure the target is in the right layout for rendering
+			renderingDevice->TransitionTexture(ctx.editorViewportTarget, ImageLayout::ColorAttachment);
+		}
+		else
+		{
+			outputAttachment.useSwapChainImage = true;
+			outputAttachment.swapChainImageIndex = ctx.swapChainImageIndex;
+			outputAttachment.loadOp = LoadOp::DontCare;
+			outputAttachment.storeOp = StoreOp::Store;
+		}
 
 		RenderPassDescriptor passDesc{};
-		passDesc.colorAttachments = {swapAttachment};
-		passDesc.width = ctx.viewportWidth;
-		passDesc.height = ctx.viewportHeight;
+		passDesc.colorAttachments = {outputAttachment};
+		passDesc.width = outputWidth;
+		passDesc.height = outputHeight;
 
 		const PipelineResourceCache* tonemapPipeline = ctx.resourceManager->GetPipelineData("PostProcess::ToneMap");
 		const std::array<Handle, 2>	 tonemapSets = {ctx.globalDescriptorSet, ctx.tonemapDescriptorSet};
@@ -163,5 +185,9 @@ namespace BetterThanNothing
 		renderingDevice->BeginRenderPass(passDesc);
 		renderingDevice->DrawFullscreenTriangle(tonemapPipeline->pipeline, "PostProcess::ToneMap", tonemapSets);
 		renderingDevice->EndRenderPass();
+
+		// Transition the viewport target to shader-read for ImGui sampling
+		if (ctx.editorViewportActive && ctx.editorViewportTarget.IsValid())
+			renderingDevice->TransitionTexture(ctx.editorViewportTarget, ImageLayout::ShaderReadOnly);
 	}
 }

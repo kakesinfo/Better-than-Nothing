@@ -99,6 +99,8 @@ namespace BetterThanNothing
 
 		void EnsureRenderTargets();
 		void DestroyRenderTargets();
+		void EnsureEditorViewportTarget(uint32_t width, uint32_t height);
+		void DestroyEditorViewportTarget();
 		void CreateAtmosphereLuts();
 		void DestroyAtmosphereLuts();
 		void CreateCloudTextures();
@@ -155,6 +157,13 @@ namespace BetterThanNothing
 		Handle	 m_brdfLUT{};
 		Handle	 m_cloudCoverageTex{};
 		Handle	 m_cloudNoise3DTex{};
+
+		// Editor viewport offscreen target (issue #60 C, debug builds only).
+		// Receives the final tonemapped scene when the editor is active;
+		// displayed inside the docked Viewport ImGui window.
+		Handle	 m_editorViewportTarget{};
+		uint32_t m_editorViewportWidth = 0;
+		uint32_t m_editorViewportHeight = 0;
 		uint32_t m_temporalReadIndex = 0;
 		uint64_t m_lastSwapChainGeneration = 0;
 		Matrix4	 m_prevUnjitteredViewProj = Matrix4::Identity;

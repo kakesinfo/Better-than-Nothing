@@ -29,9 +29,12 @@ target_link_libraries(${PROJECT_NAME}
         Engine::Data
         Engine::Editor
         Engine::Math
+        Engine::RenderingApi
         Engine::ResourceManager
         Engine::RenderingDevice
         Engine::Scene
+        imgui
+        Vulkan::Headers
 )
 
 set_target_properties(${PROJECT_NAME} PROPERTIES

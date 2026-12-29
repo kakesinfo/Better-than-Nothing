@@ -1,0 +1,692 @@
+/*
+ *	Better than Nothing
+ *	Copyright (C) 2026 kakesinfo
+ *
+ *	This program is free software: you can redistribute it and/or modify
+ *	it under the terms of the GNU General Public License as published by
+ *	the Free Software Foundation, either version 3 of the License, or
+ *	(at your option) any later version.
+ *
+ *	This program is distributed in the hope that it will be useful,
+ *	but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *	GNU General Public License for more details.
+ *
+ *	You should have received a copy of the GNU General Public License
+ *	along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include <Editor/UiTheme.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+namespace BetterThanNothing::UiTheme
+{
+	namespace
+	{
+		constexpr ImVec4 HexToImVec4(const char* hex, const float alpha = 1.0f)
+		{
+			unsigned int r = 0, g = 0, b = 0;
+			std::sscanf(hex, "%02x%02x%02x", &r, &g, &b);
+			return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, alpha);
+		}
+
+		constexpr ImU32 ImVec4ToU32(const ImVec4& v)
+		{
+			return IM_COL32(
+				static_cast<int>(v.x * 255.0f),
+				static_cast<int>(v.y * 255.0f),
+				static_cast<int>(v.z * 255.0f),
+				static_cast<int>(v.w * 255.0f)
+			);
+		}
+
+		Palette g_palette = {
+			// Backgrounds
+			HexToImVec4("0E1219"),						// BgBase
+			HexToImVec4("161C26"),						// BgSurface
+			HexToImVec4("1E2735"),						// BgElevated
+			HexToImVec4("283446"),						// BgHover
+			HexToImVec4("324157"),						// BgActive
+			// Accent
+			HexToImVec4("38BDF8"),						// Accent
+			HexToImVec4("5AC8FA"),						// AccentHover
+			HexToImVec4("0EA5E9"),						// AccentActive
+			// Semantic
+			HexToImVec4("F59E0B"),						// Amber
+			HexToImVec4("F59E0B", 0.16f),				// AmberSoft
+			HexToImVec4("22C55E"),						// Success
+			HexToImVec4("22C55E", 0.16f),				// SuccessSoft
+			HexToImVec4("EF4444"),						// Danger
+			HexToImVec4("EF4444", 0.16f),				// DangerSoft
+			// Text
+			HexToImVec4("F1F5F9"),						// TextPrimary
+			HexToImVec4("94A3B8"),						// TextSecondary
+			HexToImVec4("64748B"),						// TextMuted
+			// Border
+			HexToImVec4("283446"),						// Border
+		};
+
+		ThemeFonts g_fonts{};
+
+		float ClampDpiScale(const float scale)
+		{
+			return std::clamp(scale, 1.0f, 2.5f);
+		}
+
+		// Attempts to load the first available font from a list of candidate
+		// file paths. Returns nullptr if none are found.
+		ImFont* LoadFirstAvailableFont(ImGuiIO& io, const char* const* candidates, const int count, const float sizePixels)
+		{
+			for (int i = 0; i < count; ++i)
+			{
+				if (ImFont* font = io.Fonts->AddFontFromFileTTF(candidates[i], sizePixels))
+					return font;
+			}
+			return nullptr;
+		}
+	}
+
+	const Palette& GetPalette()
+	{
+		return g_palette;
+	}
+
+	const ThemeFonts& GetFonts()
+	{
+		return g_fonts;
+	}
+
+	void ApplyTheme(const float dpiScale)
+	{
+		const float scale = ClampDpiScale(dpiScale);
+		const Palette& p = g_palette;
+
+		ImGuiStyle& style = ImGui::GetStyle();
+		ImVec4* colors = style.Colors;
+
+		// --- Text ---
+		colors[ImGuiCol_Text] = p.TextPrimary;
+		colors[ImGuiCol_TextDisabled] = p.TextMuted;
+		colors[ImGuiCol_TextSelectedBg] = ImVec4(p.Accent.x, p.Accent.y, p.Accent.z, 0.35f);
+
+		// --- Windows ---
+		colors[ImGuiCol_WindowBg] = p.BgBase;
+		colors[ImGuiCol_ChildBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+		colors[ImGuiCol_PopupBg] = p.BgSurface;
+		colors[ImGuiCol_Border] = p.Border;
+		colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+
+		// --- Frames ---
+		colors[ImGuiCol_FrameBg] = p.BgElevated;
+		colors[ImGuiCol_FrameBgHovered] = p.BgHover;
+		colors[ImGuiCol_FrameBgActive] = p.BgActive;
+
+		// --- Title bar ---
+		colors[ImGuiCol_TitleBg] = p.BgBase;
+		colors[ImGuiCol_TitleBgActive] = p.BgSurface;
+		colors[ImGuiCol_TitleBgCollapsed] = p.BgBase;
+
+		// --- Menu bar ---
+		colors[ImGuiCol_MenuBarBg] = p.BgSurface;
+
+		// --- Scrollbar ---
+		colors[ImGuiCol_ScrollbarBg] = p.BgBase;
+		colors[ImGuiCol_ScrollbarGrab] = p.BgElevated;
+		colors[ImGuiCol_ScrollbarGrabHovered] = p.BgHover;
+		colors[ImGuiCol_ScrollbarGrabActive] = p.BgActive;
+
+		// --- Check / radio ---
+		colors[ImGuiCol_CheckMark] = p.Accent;
+
+		// --- Slider ---
+		colors[ImGuiCol_SliderGrab] = p.Accent;
+		colors[ImGuiCol_SliderGrabActive] = p.AccentActive;
+
+		// --- Buttons ---
+		colors[ImGuiCol_Button] = p.BgElevated;
+		colors[ImGuiCol_ButtonHovered] = p.BgHover;
+		colors[ImGuiCol_ButtonActive] = p.BgActive;
+
+		// --- Headers (collapsing, tree, menu) ---
+		colors[ImGuiCol_Header] = p.BgElevated;
+		colors[ImGuiCol_HeaderHovered] = p.BgHover;
+		colors[ImGuiCol_HeaderActive] = p.BgActive;
+
+		// --- Separator ---
+		colors[ImGuiCol_Separator] = p.Border;
+		colors[ImGuiCol_SeparatorHovered] = p.Accent;
+		colors[ImGuiCol_SeparatorActive] = p.AccentActive;
+
+		// --- Resize grip ---
+		colors[ImGuiCol_ResizeGrip] = ImVec4(p.Accent.x, p.Accent.y, p.Accent.z, 0.25f);
+		colors[ImGuiCol_ResizeGripHovered] = ImVec4(p.Accent.x, p.Accent.y, p.Accent.z, 0.60f);
+		colors[ImGuiCol_ResizeGripActive] = p.Accent;
+
+		// --- Tabs ---
+		colors[ImGuiCol_Tab] = p.BgSurface;
+		colors[ImGuiCol_TabHovered] = p.BgHover;
+		colors[ImGuiCol_TabSelected] = p.BgElevated;
+		colors[ImGuiCol_TabDimmed] = p.BgSurface;
+		colors[ImGuiCol_TabDimmedSelected] = p.BgElevated;
+		colors[ImGuiCol_TabSelectedOverline] = p.Accent;
+		colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(p.Accent.x, p.Accent.y, p.Accent.z, 0.50f);
+
+		// --- Docking ---
+		colors[ImGuiCol_DockingPreview] = ImVec4(p.Accent.x, p.Accent.y, p.Accent.z, 0.40f);
+		colors[ImGuiCol_DockingEmptyBg] = p.BgBase;
+
+		// --- Tables ---
+		colors[ImGuiCol_TableHeaderBg] = p.BgSurface;
+		colors[ImGuiCol_TableBorderStrong] = p.Border;
+		colors[ImGuiCol_TableBorderLight] = ImVec4(p.Border.x, p.Border.y, p.Border.z, 0.50f);
+		colors[ImGuiCol_TableRowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+		colors[ImGuiCol_TableRowBgAlt] = ImVec4(p.BgSurface.x, p.BgSurface.y, p.BgSurface.z, 0.50f);
+
+		// --- Plots ---
+		colors[ImGuiCol_PlotLines] = p.Accent;
+		colors[ImGuiCol_PlotLinesHovered] = p.AccentHover;
+		colors[ImGuiCol_PlotHistogram] = p.Accent;
+		colors[ImGuiCol_PlotHistogramHovered] = p.AccentHover;
+
+		// --- Misc ---
+		colors[ImGuiCol_DragDropTarget] = p.Accent;
+		colors[ImGuiCol_NavCursor] = p.Accent;
+		colors[ImGuiCol_NavWindowingHighlight] = ImVec4(p.Accent.x, p.Accent.y, p.Accent.z, 0.70f);
+		colors[ImGuiCol_NavWindowingDimBg] = ImVec4(p.BgBase.x, p.BgBase.y, p.BgBase.z, 0.80f);
+		colors[ImGuiCol_ModalWindowDimBg] = ImVec4(p.BgBase.x, p.BgBase.y, p.BgBase.z, 0.80f);
+
+		// --- Style: zero rounding everywhere (sharp corners) ---
+		style.WindowRounding = 0.0f;
+		style.ChildRounding = 0.0f;
+		style.FrameRounding = 0.0f;
+		style.PopupRounding = 0.0f;
+		style.ScrollbarRounding = 0.0f;
+		style.GrabRounding = 0.0f;
+		style.TabRounding = 0.0f;
+		style.TabBarOverlineSize = 2.0f;
+
+		// --- Style: 1px borders ---
+		style.WindowBorderSize = 1.0f;
+		style.ChildBorderSize = 1.0f;
+		style.PopupBorderSize = 1.0f;
+		style.FrameBorderSize = 1.0f;
+		style.TabBorderSize = 0.0f;
+
+		// --- Style: generous spacing ---
+		style.WindowPadding = ImVec2(16.0f, 14.0f);
+		style.FramePadding = ImVec2(10.0f, 6.0f);
+		style.ItemSpacing = ImVec2(10.0f, 8.0f);
+		style.ItemInnerSpacing = ImVec2(8.0f, 6.0f);
+		style.IndentSpacing = 20.0f;
+		style.ScrollbarSize = 10.0f;
+		style.GrabMinSize = 10.0f;
+
+		// --- Style: window appearance ---
+		style.WindowMenuButtonPosition = ImGuiDir_None;
+		style.WindowTitleAlign = ImVec2(0.0f, 0.5f);
+		style.WindowMinSize = ImVec2(160.0f, 60.0f);
+
+		// --- Style: anti-aliasing ---
+		style.AntiAliasedLines = true;
+		style.AntiAliasedLinesUseTex = true;
+		style.AntiAliasedFill = true;
+
+		// --- DPI scaling ---
+		if (scale > 1.0f)
+			style.ScaleAllSizes(scale);
+	}
+
+	void LoadFonts(const float dpiScale)
+	{
+		const float scale = ClampDpiScale(dpiScale);
+		ImGuiIO& io = ImGui::GetIO();
+		io.Fonts->Clear();
+
+		const float bodySize = 15.5f * scale;
+		const float headingSize = 19.0f * scale;
+		const float smallSize = 13.0f * scale;
+		const float monoSize = 14.0f * scale;
+
+		// Per-OS font fallback chains
+#if defined(_WIN32)
+		static const char* kBodyCandidates[] = {
+			"C:\\Windows\\Fonts\\segoeui.ttf",
+			"C:\\Windows\\Fonts\\arial.ttf",
+		};
+		static const char* kMonoCandidates[] = {
+			"C:\\Windows\\Fonts\\consola.ttf",
+			"C:\\Windows\\Fonts\\cour.ttf",
+		};
+#elif defined(__APPLE__)
+		static const char* kBodyCandidates[] = {
+			"/System/Library/Fonts/SFNS.ttf",
+			"/System/Library/Fonts/Helvetica.ttc",
+			"/Library/Fonts/Arial.ttf",
+		};
+		static const char* kMonoCandidates[] = {
+			"/System/Library/Fonts/Menlo.ttc",
+			"/System/Library/Fonts/Monaco.ttf",
+			"/Library/Fonts/Courier New.ttf",
+		};
+#else
+		// Linux: Inter -> Noto Sans -> DejaVu -> Liberation
+		static const char* kBodyCandidates[] = {
+			"/usr/share/fonts/Inter/Inter-Regular.ttf",
+			"/usr/share/fonts/opentype/inter/Inter-Regular.otf",
+			"/usr/share/fonts/truetype/inter-vf/Inter.var.ttf",
+			"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+			"/usr/share/fonts/TTF/NotoSans-Regular.ttf",
+			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+			"/usr/share/fonts/TTF/DejaVuSans.ttf",
+			"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+			"/usr/share/fonts/TTF/LiberationSans-Regular.ttf",
+		};
+		static const char* kMonoCandidates[] = {
+			"/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+			"/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+			"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+			"/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+			"/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+			"/usr/share/fonts/TTF/LiberationMono-Regular.ttf",
+		};
+#endif
+
+		ImFontConfig config;
+		config.OversampleH = 2;
+		config.OversampleV = 2;
+
+		// Body font (also becomes the default)
+		g_fonts.Body = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), bodySize);
+		if (!g_fonts.Body)
+		{
+			// Last resort: embed the default vector font
+			config.SizePixels = bodySize;
+			g_fonts.Body = io.Fonts->AddFontDefault(&config);
+			io.FontDefault = g_fonts.Body;
+		}
+		else
+		{
+			io.FontDefault = g_fonts.Body;
+		}
+
+		// Heading font (same family, larger size)
+		g_fonts.Heading = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), headingSize);
+		if (!g_fonts.Heading)
+			g_fonts.Heading = g_fonts.Body;
+
+		// Small font (same family, smaller size)
+		g_fonts.Small = LoadFirstAvailableFont(io, kBodyCandidates, IM_ARRAYSIZE(kBodyCandidates), smallSize);
+		if (!g_fonts.Small)
+			g_fonts.Small = g_fonts.Body;
+
+		// Mono font
+		g_fonts.Mono = LoadFirstAvailableFont(io, kMonoCandidates, IM_ARRAYSIZE(kMonoCandidates), monoSize);
+		if (!g_fonts.Mono)
+			g_fonts.Mono = g_fonts.Body;
+	}
+
+	// ---------------------------------------------------------------------------
+	// Custom widgets
+	// ---------------------------------------------------------------------------
+
+	bool ToggleSwitch(const char* label, bool* value)
+	{
+		const Palette& p = g_palette;
+		ImGuiIO& io = ImGui::GetIO();
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+		const float height = ImGui::GetFrameHeight();
+		const float width = height * 1.8f;
+		const float radius = height * 0.5f;
+
+		ImGui::BeginGroup();
+
+		const ImVec2 cursorPos = ImGui::GetCursorScreenPos();
+		const ImVec2 toggleMin = cursorPos;
+		const ImVec2 toggleMax = ImVec2(cursorPos.x + width, cursorPos.y + height);
+
+		// Invisible button for interaction
+		ImGui::InvisibleButton("##toggle", ImVec2(width, height));
+		const bool hovered = ImGui::IsItemHovered();
+		const bool clicked = ImGui::IsItemClicked();
+
+		if (clicked)
+			*value = !*value;
+
+		const bool changed = clicked;
+
+		// Track
+		const ImU32 trackColor = *value
+			? (hovered ? ImVec4ToU32(p.AccentHover) : ImVec4ToU32(p.Accent))
+			: (hovered ? ImVec4ToU32(p.BgHover) : ImVec4ToU32(p.BgElevated));
+		drawList->AddRectFilled(toggleMin, toggleMax, trackColor, radius);
+
+		// Border
+		const ImU32 borderColor = *value ? ImVec4ToU32(p.Accent) : ImVec4ToU32(p.Border);
+		drawList->AddRect(toggleMin, toggleMax, borderColor, radius, 0, 1.0f);
+
+		// Knob
+		const float knobRadius = (height - 4.0f) * 0.5f;
+		const float knobX = *value ? toggleMax.x - height * 0.5f : toggleMin.x + height * 0.5f;
+		const ImVec2 knobCenter = ImVec2(knobX, cursorPos.y + height * 0.5f);
+		drawList->AddCircleFilled(knobCenter, knobRadius, IM_COL32(255, 255, 255, 255));
+
+		// Label
+		if (label && label[0] != '#')
+		{
+			ImGui::SameLine();
+			ImGui::TextUnformatted(label);
+		}
+
+		ImGui::EndGroup();
+		(void)io;
+		return changed;
+	}
+
+	bool PrimaryButton(const char* label, const ImVec2& size)
+	{
+		const Palette& p = g_palette;
+		ImGui::PushStyleColor(ImGuiCol_Button, p.Accent);
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, p.AccentHover);
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, p.AccentActive);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.02f, 0.05f, 0.10f, 1.0f));
+		const bool clicked = ImGui::Button(label, size);
+		ImGui::PopStyleColor(4);
+		return clicked;
+	}
+
+	bool SecondaryButton(const char* label, const ImVec2& size)
+	{
+		const Palette& p = g_palette;
+		ImGui::PushStyleColor(ImGuiCol_Button, p.BgElevated);
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, p.BgHover);
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, p.BgActive);
+		ImGui::PushStyleColor(ImGuiCol_Border, p.Border);
+		const bool clicked = ImGui::Button(label, size);
+		ImGui::PopStyleColor(4);
+		return clicked;
+	}
+
+	bool DangerGhostButton(const char* label, const ImVec2& size)
+	{
+		const Palette& p = g_palette;
+		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, p.DangerSoft);
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(p.Danger.x, p.Danger.y, p.Danger.z, 0.30f));
+		ImGui::PushStyleColor(ImGuiCol_Text, p.Danger);
+		ImGui::PushStyleColor(ImGuiCol_Border, p.Danger);
+		ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+		const bool clicked = ImGui::Button(label, size);
+		ImGui::PopStyleVar(1);
+		ImGui::PopStyleColor(5);
+		return clicked;
+	}
+
+	void Badge(const char* label, const ImVec4& color)
+	{
+		const Palette& p = g_palette;
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		const ImVec2 textSize = ImGui::CalcTextSize(label);
+		const float paddingX = 8.0f;
+		const float paddingY = 3.0f;
+		const ImVec2 badgeSize = ImVec2(textSize.x + paddingX * 2.0f, textSize.y + paddingY * 2.0f);
+
+		const ImVec2 pos = ImGui::GetCursorScreenPos();
+		const ImVec2 badgeMax = ImVec2(pos.x + badgeSize.x, pos.y + badgeSize.y);
+
+		// Soft background
+		const ImVec4 bgColor = ImVec4(color.x, color.y, color.z, 0.16f);
+		drawList->AddRectFilled(pos, badgeMax, ImVec4ToU32(bgColor), 3.0f);
+
+		// Text
+		drawList->AddText(ImVec2(pos.x + paddingX, pos.y + paddingY), ImVec4ToU32(color), label);
+
+		// Advance cursor
+		ImGui::Dummy(badgeSize);
+		(void)p;
+	}
+
+	void BadgeAuto(const char* label, const float value, const float goodThreshold, const float warnThreshold, const bool higherIsBetter)
+	{
+		const Palette& p = g_palette;
+		ImVec4 color;
+		if (higherIsBetter)
+		{
+			if (value >= goodThreshold)
+				color = p.Success;
+			else if (value >= warnThreshold)
+				color = p.Amber;
+			else
+				color = p.Danger;
+		}
+		else
+		{
+			if (value <= goodThreshold)
+				color = p.Success;
+			else if (value <= warnThreshold)
+				color = p.Amber;
+			else
+				color = p.Danger;
+		}
+		Badge(label, color);
+	}
+
+	void MetricCard(const char* label, const char* value, const ImVec4& accentColor, const ImVec2& size)
+	{
+		const Palette& p = g_palette;
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+		const ImVec2 cardSize = ImVec2(
+			size.x > 0.0f ? size.x : 140.0f,
+			size.y > 0.0f ? size.y : 64.0f
+		);
+
+		const ImVec2 pos = ImGui::GetCursorScreenPos();
+		const ImVec2 cardMax = ImVec2(pos.x + cardSize.x, pos.y + cardSize.y);
+
+		// Card background
+		drawList->AddRectFilled(pos, cardMax, ImVec4ToU32(p.BgSurface), 0.0f);
+		drawList->AddRect(pos, cardMax, ImVec4ToU32(p.Border), 0.0f, 0, 1.0f);
+
+		// Left accent bar (3px)
+		drawList->AddRectFilled(pos, ImVec2(pos.x + 3.0f, cardMax.y), ImVec4ToU32(accentColor));
+
+		// Value (large, heading font)
+		const ThemeFonts& fonts = g_fonts;
+		if (fonts.Heading)
+			ImGui::PushFont(fonts.Heading);
+		const ImVec2 valueSize = ImGui::CalcTextSize(value);
+		drawList->AddText(
+			ImVec2(pos.x + 12.0f, pos.y + (cardSize.y - valueSize.y) * 0.5f - 6.0f),
+			ImVec4ToU32(p.TextPrimary),
+			value
+		);
+		if (fonts.Heading)
+			ImGui::PopFont();
+
+		// Label (small, muted)
+		if (fonts.Small)
+			ImGui::PushFont(fonts.Small);
+		drawList->AddText(
+			ImVec2(pos.x + 12.0f, pos.y + cardSize.y - 18.0f),
+			ImVec4ToU32(p.TextMuted),
+			label
+		);
+		if (fonts.Small)
+			ImGui::PopFont();
+
+		ImGui::Dummy(cardSize);
+	}
+
+	void ModernProgressBar(const float fraction, const ImVec2& size, const char* overlay)
+	{
+		const Palette& p = g_palette;
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+		const ImVec2 pos = ImGui::GetCursorScreenPos();
+		const ImVec2 barSize = ImVec2(
+			size.x < 0.0f ? ImGui::GetContentRegionAvail().x : size.x,
+			size.y > 0.0f ? size.y : ImGui::GetFrameHeight()
+		);
+		const ImVec2 barMax = ImVec2(pos.x + barSize.x, pos.y + barSize.y);
+
+		// Track
+		drawList->AddRectFilled(pos, barMax, ImVec4ToU32(p.BgElevated));
+		drawList->AddRect(pos, barMax, ImVec4ToU32(p.Border), 0.0f, 0, 1.0f);
+
+		// Fill with subtle gradient
+		const float clampedFraction = std::clamp(fraction, 0.0f, 1.0f);
+		if (clampedFraction > 0.0f)
+		{
+			const ImVec2 fillMax = ImVec2(pos.x + barSize.x * clampedFraction, barMax.y);
+			drawList->AddRectFilledMultiColor(
+				pos, fillMax,
+				ImVec4ToU32(p.AccentActive),
+				ImVec4ToU32(p.Accent),
+				ImVec4ToU32(p.AccentHover),
+				ImVec4ToU32(p.Accent)
+			);
+		}
+
+		// Percentage label
+		char defaultOverlay[16];
+		if (!overlay)
+		{
+			std::snprintf(defaultOverlay, sizeof(defaultOverlay), "%.0f%%", clampedFraction * 100.0f);
+			overlay = defaultOverlay;
+		}
+
+		const ImVec2 textSize = ImGui::CalcTextSize(overlay);
+		drawList->AddText(
+			ImVec2(pos.x + (barSize.x - textSize.x) * 0.5f, pos.y + (barSize.y - textSize.y) * 0.5f),
+			ImVec4ToU32(p.TextPrimary),
+			overlay
+		);
+
+		ImGui::Dummy(barSize);
+	}
+
+	void SectionHeader(const char* label)
+	{
+		const Palette& p = g_palette;
+		const ThemeFonts& fonts = g_fonts;
+
+		if (fonts.Small)
+			ImGui::PushFont(fonts.Small);
+
+		ImGui::PushStyleColor(ImGuiCol_Text, p.TextMuted);
+		ImGui::TextUnformatted(label);
+		ImGui::PopStyleColor();
+
+		if (fonts.Small)
+			ImGui::PopFont();
+
+		// 1px hairline
+		const ImVec2 pos = ImGui::GetCursorScreenPos();
+		const float width = ImGui::GetContentRegionAvail().x;
+		ImGui::GetWindowDrawList()->AddLine(
+			pos,
+			ImVec2(pos.x + width, pos.y),
+			ImVec4ToU32(p.Border),
+			1.0f
+		);
+		ImGui::Dummy(ImVec2(width, 4.0f));
+	}
+
+	bool BeginCard(const char* id, const ImVec2& size)
+	{
+		const Palette& p = g_palette;
+		ImGui::PushStyleColor(ImGuiCol_ChildBg, p.BgSurface);
+		ImGui::PushStyleColor(ImGuiCol_Border, p.Border);
+		ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+		const bool visible = ImGui::BeginChild(id, size, ImGuiChildFlags_Borders);
+		// Note: style colors/vars are popped in EndCard()
+		return visible;
+	}
+
+	void EndCard()
+	{
+		ImGui::EndChild();
+		ImGui::PopStyleVar(2);
+		ImGui::PopStyleColor(2);
+	}
+
+	void ErrorBanner(const char* title, const char* message, const char* details)
+	{
+		const Palette& p = g_palette;
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+		ImGui::BeginGroup();
+
+		const ImVec2 groupPos = ImGui::GetCursorScreenPos();
+
+		// Title row with danger icon
+		ImGui::PushStyleColor(ImGuiCol_Text, p.Danger);
+		ImGui::TextUnformatted(title);
+		ImGui::PopStyleColor();
+
+		// Message
+		ImGui::PushStyleColor(ImGuiCol_Text, p.TextSecondary);
+		ImGui::TextWrapped("%s", message);
+		ImGui::PopStyleColor();
+
+		// Collapsible details (monospace)
+		if (details && details[0] != '\0')
+		{
+			if (ImGui::TreeNodeEx("Details", ImGuiTreeNodeFlags_SpanAvailWidth))
+			{
+				if (g_fonts.Mono)
+					ImGui::PushFont(g_fonts.Mono);
+				ImGui::PushStyleColor(ImGuiCol_Text, p.TextMuted);
+				ImGui::TextUnformatted(details);
+				ImGui::PopStyleColor();
+				if (g_fonts.Mono)
+					ImGui::PopFont();
+				ImGui::TreePop();
+			}
+		}
+
+		ImGui::EndGroup();
+
+		// Draw the red-tinted background behind the group
+		const ImVec2 groupSize = ImGui::GetItemRectSize();
+		const ImVec2 groupMax = ImVec2(groupPos.x + groupSize.x + 16.0f, groupPos.y + groupSize.y + 12.0f);
+		drawList->AddRectFilled(
+			ImVec2(groupPos.x - 8.0f, groupPos.y - 6.0f),
+			groupMax,
+			ImVec4ToU32(p.DangerSoft)
+		);
+		drawList->AddRect(
+			ImVec2(groupPos.x - 8.0f, groupPos.y - 6.0f),
+			groupMax,
+			ImVec4ToU32(p.Danger),
+			0.0f, 0, 1.0f
+		);
+	}
+
+	void DrawWindowTopAccent()
+	{
+		const Palette& p = g_palette;
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		const ImVec2 winPos = ImGui::GetWindowPos();
+		const ImVec2 winSize = ImGui::GetWindowSize();
+
+		drawList->AddRectFilledMultiColor(
+			ImVec2(winPos.x, winPos.y),
+			ImVec2(winPos.x + winSize.x, winPos.y + 2.0f),
+			ImVec4ToU32(p.AccentActive),
+			ImVec4ToU32(p.Accent),
+			ImVec4ToU32(p.Accent),
+			ImVec4ToU32(p.AccentActive)
+		);
+	}
+}

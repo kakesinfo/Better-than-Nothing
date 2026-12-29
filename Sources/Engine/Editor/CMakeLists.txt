@@ -25,12 +25,12 @@ target_link_libraries(${PROJECT_NAME}
         PUBLIC
             Engine::Common
             Engine::Scene
+            imgui
         PRIVATE
             Engine::Math
             Engine::Platform
             Engine::RenderingApi
             Engine::RenderingDevice
-            imgui
             Vulkan::Headers
 )
 
