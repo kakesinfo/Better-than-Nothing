@@ -294,7 +294,7 @@ void main() {
     float bedHeight = globalUniforms.waterLevel - max(inDepthHint, 0.0);
     float waterY;
     float hitCoverage = WaterCoverageAt(inBaseWorldXZ, bedHeight, globalUniforms.waterLevel, waterY);
-    float waveDepth = max(waterY - bedHeight, 0.05);
+    float waveDepth = max(waterY - bedHeight, 0.0);
     float t = globalUniforms.time;
     float ampScale = WaveShoalingScale(waveDepth, globalUniforms.waterWaveScale);
 
