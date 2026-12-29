@@ -154,7 +154,7 @@ namespace BetterThanNothing
 
 	bool RenderingDevice::StageDataToBuffer(const Handle& dstBufferHandle, const void* data, const size_t size)
 	{
-		if (data == nullptr || size == 0)
+		if (data == nullptr || size == 0 || !m_self->buffers.Has(dstBufferHandle))
 			return false;
 
 		Internal_EnsureUploadBuffer(size, 4);
@@ -173,7 +173,7 @@ namespace BetterThanNothing
 
 	bool RenderingDevice::CopyDataToBuffer(const Handle& dstBufferHandle, const void* data, const size_t size)
 	{
-		if (data == nullptr || size == 0)
+		if (data == nullptr || size == 0 || !m_self->buffers.Has(dstBufferHandle))
 			return false;
 
 		const RenderingApi::Buffer* buffer = m_self->buffers.Get(dstBufferHandle);
@@ -187,6 +187,9 @@ namespace BetterThanNothing
 
 	bool RenderingDevice::FlushBuffer(const Handle& bufferHandle, const size_t offset, const size_t size)
 	{
+		if (!m_self->buffers.Has(bufferHandle))
+			return false;
+
 		const RenderingApi::Buffer* buffer = m_self->buffers.Get(bufferHandle);
 		if (buffer->allocInfo.pMappedData == nullptr || size == 0 || offset > buffer->size || size > buffer->size - offset)
 			return false;
