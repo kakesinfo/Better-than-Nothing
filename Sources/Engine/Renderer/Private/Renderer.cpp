@@ -2136,46 +2136,54 @@ namespace BetterThanNothing
 		if (!scene || !scene->HasCamera())
 			return;
 
-		// --- Determine active render dimensions BEFORE BeginFrame (issue #60 C3) ---
-		// When the editor viewport is active, ALL render targets and the camera
-		// projection use the viewport's dimensions (not the swapchain extent) so
-		// the aspect ratio stays correct regardless of the docked viewport shape.
-		// Release builds always use the swapchain extent (zero overhead).
-		// IMPORTANT: dimension validation must happen BEFORE BeginFrame() —
-		// returning after BeginFrame() without EndFrame() would leave the
-		// frame fence unsignaled and deadlock the next frame.
-		uint32_t renderWidth = 0, renderHeight = 0;
+		// --- Determine editor viewport state BEFORE BeginFrame ---
+		// We only need to know IF the editor viewport is active here;
+		// the actual dimensions are read AFTER BeginFrame (see below).
 		m_editorViewportActive = false;
-
 #ifndef NDEBUG
 		if (m_editor)
 		{
 			const auto [reqWidth, reqHeight] = m_editor->GetRequestedViewportSize();
 			if (reqWidth > 0 && reqHeight > 0)
-			{
-				renderWidth = reqWidth;
-				renderHeight = reqHeight;
 				m_editorViewportActive = true;
-			}
 		}
 #endif
 
-		if (renderWidth == 0 || renderHeight == 0)
-		{
-			// No editor viewport (release build, first frame, or minimized):
-			// fall back to swapchain extent.
-			const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
-			renderWidth = swWidth;
-			renderHeight = swHeight;
-			m_editorViewportActive = false;
-		}
-
-		if (renderWidth == 0 || renderHeight == 0)
-			return; // Safe: BeginFrame() not yet called, no fence to leak
-
+		// BeginFrame() MUST be called before reading the swapchain extent:
+		// it recreates the swapchain on OS window resize, so an extent read
+		// before BeginFrame would be stale (causing renderArea larger than
+		// the swapchain image → Vulkan validation errors).
+		// BeginFrame returns nullopt when the window is minimized, in which
+		// case no fence is acquired and returning is safe.
 		const auto imageIndexOpt = m_renderingDevice->BeginFrame();
 		if (!imageIndexOpt)
 			return;
+
+		const uint32_t imageIndex = imageIndexOpt.value();
+
+		// --- Read active render dimensions (post-BeginFrame) ---
+		uint32_t renderWidth = 0, renderHeight = 0;
+		if (m_editorViewportActive)
+		{
+			const auto [reqWidth, reqHeight] = m_editor->GetRequestedViewportSize();
+			renderWidth = reqWidth;
+			renderHeight = reqHeight;
+		}
+		else
+		{
+			// Read the CURRENT swapchain extent (post-BeginFrame, post-recreate)
+			const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
+			renderWidth = swWidth;
+			renderHeight = swHeight;
+		}
+
+		if (renderWidth == 0 || renderHeight == 0)
+		{
+			// Unexpected after a successful BeginFrame, but ensure the frame
+			// is properly ended to avoid leaking the fence.
+			m_renderingDevice->EndFrame(imageIndex);
+			return;
+		}
 
 		EnsureRenderTargets(renderWidth, renderHeight);
 
@@ -2191,7 +2199,6 @@ namespace BetterThanNothing
 		DestroyEditorViewportTarget();
 #endif
 
-		const uint32_t imageIndex = imageIndexOpt.value();
 		const uint32_t frameIndex = m_renderingDevice->GetCurrentFrameIndex();
 		const uint32_t viewportWidth = renderWidth;
 		const uint32_t viewportHeight = renderHeight;
