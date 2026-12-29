@@ -31,7 +31,7 @@ namespace BetterThanNothing
 	class CameraSystem final : public ISystem
 	{
 	public:
-		void Update(Scene& scene, float deltaTime) override;
+		void						   Update(Scene& scene, float deltaTime) override;
 		[[nodiscard]] std::string_view GetName() const override { return "CameraSystem"; }
 
 		// Recomputes the cached view state of a single camera entity.

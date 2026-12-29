@@ -8,11 +8,11 @@ using namespace BetterThanNothing;
 
 TEST(UpdateSystemTest, CallbackIsInvokedWithDeltaTime)
 {
-	Scene scene(nullptr);
+	Scene		 scene(nullptr);
 	UpdateSystem system;
 
-	int callCount = 0;
-	float receivedDeltaTime = 0.0f;
+	int			callCount = 0;
+	float		receivedDeltaTime = 0.0f;
 	SceneObject obj = scene.CreateObject("spinner");
 	obj.AddComponent<UpdateComponent>().onUpdate = [&](SceneObject&, const float deltaTime) {
 		++callCount;
@@ -27,7 +27,7 @@ TEST(UpdateSystemTest, CallbackIsInvokedWithDeltaTime)
 
 TEST(UpdateSystemTest, EntitiesWithoutUpdateComponentAreSkipped)
 {
-	Scene scene(nullptr);
+	Scene		 scene(nullptr);
 	UpdateSystem system;
 
 	scene.CreateObject("plain");
@@ -36,11 +36,11 @@ TEST(UpdateSystemTest, EntitiesWithoutUpdateComponentAreSkipped)
 
 TEST(UpdateSystemTest, CallbackSpawningEntitiesDoesNotRunThemUntilNextFrame)
 {
-	Scene scene(nullptr);
+	Scene		 scene(nullptr);
 	UpdateSystem system;
 
-	int spawnerCalls = 0;
-	int spawnedCalls = 0;
+	int			spawnerCalls = 0;
+	int			spawnedCalls = 0;
 	SceneObject spawner = scene.CreateObject("spawner");
 	spawner.AddComponent<UpdateComponent>().onUpdate = [&](SceneObject& obj, float) {
 		++spawnerCalls;
@@ -64,13 +64,13 @@ TEST(UpdateSystemTest, CallbackSpawningEntitiesDoesNotRunThemUntilNextFrame)
 
 TEST(UpdateSystemTest, CallbackDestroyingEntitiesIsSafe)
 {
-	Scene scene(nullptr);
+	Scene		 scene(nullptr);
 	UpdateSystem system;
 
-	int destroyerCalls = 0;
-	int victimCalls = 0;
-	SceneObject destroyer = scene.CreateObject("destroyer");
-	SceneObject victim = scene.CreateObject("victim");
+	int				   destroyerCalls = 0;
+	int				   victimCalls = 0;
+	SceneObject		   destroyer = scene.CreateObject("destroyer");
+	SceneObject		   victim = scene.CreateObject("victim");
 	const entt::entity victimEntity = victim.GetEntity();
 
 	destroyer.AddComponent<UpdateComponent>().onUpdate = [&](SceneObject& obj, float) {

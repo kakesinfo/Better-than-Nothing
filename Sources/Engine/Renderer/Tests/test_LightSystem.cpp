@@ -37,10 +37,10 @@ TEST(LightSystemTest, CollectsLightsInsideFrustumAndCullsOthers)
 {
 	Scene scene(nullptr);
 	AddPointLightAt(scene, Vector3(0.0f, 0.0f, -10.0f)); // in front of the camera
-	AddPointLightAt(scene, Vector3(0.0f, 0.0f, 10.0f));  // behind the camera
+	AddPointLightAt(scene, Vector3(0.0f, 0.0f, 10.0f));	 // behind the camera
 	TransformSystem::UpdateTransforms(scene.GetRegistry());
 
-	LightSystem system;
+	LightSystem			  system;
 	const LightFrameData& frame = system.Update(scene, MakeViewProj(), Vector3::Zero);
 
 	ASSERT_EQ(frame.Count(), 1u);
@@ -50,7 +50,7 @@ TEST(LightSystemTest, CollectsLightsInsideFrustumAndCullsOthers)
 
 TEST(LightSystemTest, EmptySceneProducesEmptyFrameData)
 {
-	Scene scene(nullptr);
+	Scene		scene(nullptr);
 	LightSystem system;
 
 	const LightFrameData& frame = system.Update(scene, MakeViewProj(), Vector3::Zero);
@@ -59,7 +59,7 @@ TEST(LightSystemTest, EmptySceneProducesEmptyFrameData)
 
 TEST(LightSystemTest, SpotLightDirectionComesFromWorldMinusZAxis)
 {
-	Scene scene(nullptr);
+	Scene		scene(nullptr);
 	SceneObject spot = scene.CreateObject("spot");
 	spot.GetTransform().SetPosition(Vector3(0.0f, 0.0f, -10.0f));
 	// +90° yaw about Up maps the node's -Z axis to world -X.
@@ -69,7 +69,7 @@ TEST(LightSystemTest, SpotLightDirectionComesFromWorldMinusZAxis)
 	light.outerConeAngle = 0.5f;
 	TransformSystem::UpdateTransforms(scene.GetRegistry());
 
-	LightSystem system;
+	LightSystem			  system;
 	const LightFrameData& frame = system.Update(scene, MakeViewProj(), Vector3::Zero);
 
 	ASSERT_EQ(frame.Count(), 1u);
@@ -84,8 +84,8 @@ TEST(LightSystemTest, SpotLightDirectionComesFromWorldMinusZAxis)
 
 TEST(LightSystemTest, CapsUploadToTheNearestLights)
 {
-	Scene scene(nullptr);
-	auto& settings = RenderSettings::Get();
+	Scene	  scene(nullptr);
+	auto&	  settings = RenderSettings::Get();
 	const int previousMax = settings.maxPointLights;
 	settings.maxPointLights = 2;
 
@@ -94,7 +94,7 @@ TEST(LightSystemTest, CapsUploadToTheNearestLights)
 	AddPointLightAt(scene, Vector3(0.0f, 0.0f, -50.0f));
 	TransformSystem::UpdateTransforms(scene.GetRegistry());
 
-	LightSystem system;
+	LightSystem			  system;
 	const LightFrameData& frame = system.Update(scene, MakeViewProj(), Vector3::Zero);
 
 	ASSERT_EQ(frame.Count(), 2u);

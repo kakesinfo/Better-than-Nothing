@@ -41,7 +41,7 @@ namespace BetterThanNothing
 		{
 			static_assert(std::is_base_of_v<ISystem, T>, "AddSystem requires an ISystem subclass");
 			auto system = std::make_unique<T>(std::forward<Args>(args)...);
-			T& result = *system;
+			T&	 result = *system;
 			m_systems.push_back(std::move(system));
 			return result;
 		}

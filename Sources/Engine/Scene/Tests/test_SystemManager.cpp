@@ -27,14 +27,14 @@ namespace
 
 	private:
 		std::vector<std::string>* m_log;
-		std::string m_name;
+		std::string				  m_name;
 	};
 }
 
 TEST(SystemManagerTest, SystemsRunInRegistrationOrder)
 {
-	Scene scene(nullptr);
-	SystemManager manager;
+	Scene					 scene(nullptr);
+	SystemManager			 manager;
 	std::vector<std::string> log;
 
 	manager.AddSystem<RecordingSystem>(&log, "first");
@@ -48,8 +48,8 @@ TEST(SystemManagerTest, SystemsRunInRegistrationOrder)
 
 TEST(SystemManagerTest, DisabledSystemsAreSkipped)
 {
-	Scene scene(nullptr);
-	SystemManager manager;
+	Scene					 scene(nullptr);
+	SystemManager			 manager;
 	std::vector<std::string> log;
 
 	manager.AddSystem<RecordingSystem>(&log, "first");
@@ -73,8 +73,8 @@ TEST(SystemManagerTest, SetEnabledReturnsFalseForUnknownName)
 
 TEST(SystemManagerTest, DeltaTimeIsPropagatedToSystems)
 {
-	Scene scene(nullptr);
-	SystemManager manager;
+	Scene					 scene(nullptr);
+	SystemManager			 manager;
 	std::vector<std::string> log;
 
 	RecordingSystem& system = manager.AddSystem<RecordingSystem>(&log, "recorder");
@@ -85,8 +85,8 @@ TEST(SystemManagerTest, DeltaTimeIsPropagatedToSystems)
 
 TEST(SystemManagerTest, GetSystemReturnsRegisteredInstance)
 {
-	Scene scene(nullptr);
-	SystemManager manager;
+	Scene					 scene(nullptr);
+	SystemManager			 manager;
 	std::vector<std::string> log;
 
 	RecordingSystem& added = manager.AddSystem<RecordingSystem>(&log, "recorder");

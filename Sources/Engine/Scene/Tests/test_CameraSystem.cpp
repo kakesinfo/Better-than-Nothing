@@ -35,7 +35,7 @@ namespace
 
 TEST(CameraSystemTest, RootCameraViewMatrixMatchesLegacyFormula)
 {
-	entt::registry registry;
+	entt::registry	   registry;
 	const entt::entity entity = registry.create();
 	auto&			   transform = registry.emplace<TransformComponent>(entity);
 	registry.emplace<HierarchyComponent>(entity);
@@ -57,7 +57,7 @@ TEST(CameraSystemTest, RootCameraViewMatrixMatchesLegacyFormula)
 
 TEST(CameraSystemTest, WorldPositionIsCachedFromWorldMatrix)
 {
-	entt::registry registry;
+	entt::registry	   registry;
 	const entt::entity parent = registry.create();
 	registry.emplace<TransformComponent>(parent).SetPosition(Vector3(10.0f, 0.0f, 0.0f));
 	registry.emplace<HierarchyComponent>(parent);
@@ -83,7 +83,7 @@ TEST(CameraSystemTest, WorldPositionIsCachedFromWorldMatrix)
 
 TEST(CameraSystemTest, UpdateProcessesEveryCameraEntity)
 {
-	Scene scene(nullptr);
+	Scene		 scene(nullptr);
 	CameraSystem system;
 
 	SceneObject camera = scene.InitCamera(55.0f, 0.1f, 1000.0f);

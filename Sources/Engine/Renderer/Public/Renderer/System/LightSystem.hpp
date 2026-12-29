@@ -53,16 +53,16 @@ namespace BetterThanNothing
 	class LightSystem
 	{
 	public:
-		const LightFrameData& Update(const Scene& scene, const Matrix4& unjitteredViewProj, const Vector3& cameraPosition);
+		const LightFrameData&				Update(const Scene& scene, const Matrix4& unjitteredViewProj, const Vector3& cameraPosition);
 		[[nodiscard]] const LightFrameData& GetFrameData() const { return m_frameData; }
 
 	private:
-		LightFrameData			   m_frameData;
-		std::vector<LightData>	   m_collectedScratch;
-		std::vector<uint32_t>	   m_entityIdsScratch;
-		std::vector<uint32_t>	   m_selectionScratch;
-		std::vector<LightData>	   m_selectedScratch;
+		LightFrameData				 m_frameData;
+		std::vector<LightData>		 m_collectedScratch;
+		std::vector<uint32_t>		 m_entityIdsScratch;
+		std::vector<uint32_t>		 m_selectionScratch;
+		std::vector<LightData>		 m_selectedScratch;
 		std::unordered_set<uint32_t> m_prevSelectedEntities;
-		bool					   m_warnedLightLimit = false;
+		bool						 m_warnedLightLimit = false;
 	};
 }

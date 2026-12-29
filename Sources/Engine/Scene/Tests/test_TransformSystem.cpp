@@ -41,7 +41,7 @@ namespace
 
 TEST(TransformSystemTest, RootWorldMatrixEqualsLocalTRS)
 {
-	entt::registry registry;
+	entt::registry	   registry;
 	const entt::entity root = CreateTransformEntity(registry, Vector3(1.0f, 2.0f, 3.0f));
 
 	TransformSystem::UpdateTransforms(registry);
@@ -56,7 +56,7 @@ TEST(TransformSystemTest, RootWorldMatrixEqualsLocalTRS)
 
 TEST(TransformSystemTest, ChildWorldMatrixComposesParentWorld)
 {
-	entt::registry registry;
+	entt::registry	   registry;
 	const entt::entity parent = CreateTransformEntity(registry, Vector3(10.0f, 0.0f, 0.0f));
 	const entt::entity child = CreateTransformEntity(registry, Vector3(0.0f, 1.0f, 0.0f));
 	LinkParent(registry, child, parent);
@@ -69,7 +69,7 @@ TEST(TransformSystemTest, ChildWorldMatrixComposesParentWorld)
 
 TEST(TransformSystemTest, ParentMovePropagatesDirtyToChildren)
 {
-	entt::registry registry;
+	entt::registry	   registry;
 	const entt::entity parent = CreateTransformEntity(registry, Vector3(10.0f, 0.0f, 0.0f));
 	const entt::entity child = CreateTransformEntity(registry, Vector3(0.0f, 1.0f, 0.0f));
 	LinkParent(registry, child, parent);
@@ -90,7 +90,7 @@ TEST(TransformSystemTest, ParentMovePropagatesDirtyToChildren)
 
 TEST(TransformSystemTest, CleanSubtreeKeepsPreviousWorldMatrix)
 {
-	entt::registry registry;
+	entt::registry	   registry;
 	const entt::entity root = CreateTransformEntity(registry, Vector3(1.0f, 2.0f, 3.0f));
 
 	TransformSystem::UpdateTransforms(registry);
@@ -107,12 +107,12 @@ TEST(TransformSystemTest, CleanSubtreeKeepsPreviousWorldMatrix)
 
 TEST(TransformSystemTest, InverseWorldMatrixIsMaintained)
 {
-	entt::registry registry;
+	entt::registry	   registry;
 	const entt::entity root = CreateTransformEntity(registry, Vector3(5.0f, 0.0f, 0.0f));
 
 	TransformSystem::UpdateTransforms(registry);
 
-	const auto& transform = registry.get<TransformComponent>(root);
+	const auto&	  transform = registry.get<TransformComponent>(root);
 	const Matrix4 product = transform.worldMatrix * transform.inverseWorldMatrix;
 	ExpectTranslation(product, 0.0f, 0.0f, 0.0f);
 	EXPECT_FLOAT_EQ(product.Value()[0][0], 1.0f);

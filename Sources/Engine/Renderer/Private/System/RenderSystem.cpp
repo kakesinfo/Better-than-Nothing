@@ -52,7 +52,7 @@ namespace BetterThanNothing
 		m_tlasInstancesScratch.clear();
 
 		const auto& registry = scene.GetRegistry();
-		const auto  meshView = scene.GetView<TransformComponent, MeshComponent>();
+		const auto	meshView = scene.GetView<TransformComponent, MeshComponent>();
 		for (auto [entity, transform, meshComp] : meshView.each())
 		{
 			if (meshComp.meshId == InvalidResourceId)
@@ -75,8 +75,7 @@ namespace BetterThanNothing
 
 			// Skip very heavy meshes (e.g. the 19.5M-triangle merged candle mesh): building
 			// and storing their BLAS dominates the RT cost without visible benefit.
-			if (settings.excludeHeavyMeshesFromRT &&
-				meshData->indexCount / 3u > static_cast<uint32_t>(std::max(settings.rtHeavyMeshTriangleThreshold, 0)))
+			if (settings.excludeHeavyMeshesFromRT && meshData->indexCount / 3u > static_cast<uint32_t>(std::max(settings.rtHeavyMeshTriangleThreshold, 0)))
 				continue;
 
 			m_tlasInstancesScratch.push_back(TlasInstanceInput{meshComp.meshId, transform.worldMatrix});
@@ -115,8 +114,8 @@ namespace BetterThanNothing
 			// Cull the main and mirrored views independently: geometry behind the
 			// main camera can still be visible in a lake reflection.
 			const bool inMainView = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-			const bool inReflectionView = context.reflectionEnabled &&
-				waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
+			const bool inReflectionView =
+				context.reflectionEnabled && waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
 			if (!inMainView && !inReflectionView)
 			{
 				Metrics::AddCulledDrawCall();
@@ -128,7 +127,7 @@ namespace BetterThanNothing
 				const PipelineResourceCache* waterPipe = m_resourceManager->GetPipelineData("Water::Surface");
 				if (!waterPipe)
 					continue;
-				DrawPacket					 packet{};
+				DrawPacket packet{};
 				packet.pipeline = waterPipe->pipeline;
 				packet.pipelineLayoutName = waterPipe->layoutName;
 				packet.vertexBuffer = meshData->vertexBuffer;
@@ -243,7 +242,7 @@ namespace BetterThanNothing
 				if (inMainView)
 				{
 					const WaterBoundsY bounds = ComputeWorldBoundsY(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-					const bool cameraAboveWater = context.waterCameraCoverage < 0.5f;
+					const bool		   cameraAboveWater = context.waterCameraCoverage < 0.5f;
 					if (ShouldRenderTransparentBeforeWater(bounds, cameraAboveWater, settings.waterLevel))
 						m_transparentBeforeWaterDrawStream->Draw(packet);
 					else

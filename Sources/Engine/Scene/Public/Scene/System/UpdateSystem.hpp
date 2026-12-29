@@ -31,7 +31,7 @@ namespace BetterThanNothing
 	class UpdateSystem final : public ISystem
 	{
 	public:
-		void Update(Scene& scene, float deltaTime) override;
+		void						   Update(Scene& scene, float deltaTime) override;
 		[[nodiscard]] std::string_view GetName() const override { return "UpdateSystem"; }
 
 	private:

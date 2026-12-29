@@ -32,10 +32,10 @@ namespace BetterThanNothing
 	public:
 		virtual ~ISystem() = default;
 
-		virtual void Update(Scene& scene, float deltaTime) = 0;
+		virtual void						   Update(Scene& scene, float deltaTime) = 0;
 		[[nodiscard]] virtual std::string_view GetName() const = 0;
 
-		void SetEnabled(const bool enabled) { m_enabled = enabled; }
+		void			   SetEnabled(const bool enabled) { m_enabled = enabled; }
 		[[nodiscard]] bool IsEnabled() const { return m_enabled; }
 
 	private:

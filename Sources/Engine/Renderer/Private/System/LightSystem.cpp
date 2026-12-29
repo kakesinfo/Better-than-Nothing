@@ -90,8 +90,8 @@ namespace BetterThanNothing
 			// Emission direction = the node's world -Z axis (glTF convention), so
 			// rotating the node rotates the beam.
 			const glm::mat4& worldMat = transform.worldMatrix.Value();
-			const glm::vec3  dirGlm = glm::vec3(worldMat * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
-			const float	  dirLen = glm::length(dirGlm);
+			const glm::vec3	 dirGlm = glm::vec3(worldMat * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
+			const float		 dirLen = glm::length(dirGlm);
 
 			LightData data{};
 			data.position = position;
@@ -117,13 +117,7 @@ namespace BetterThanNothing
 			// Hysteresis: lights selected by the previous upload get a distance bonus,
 			// so a light hovering around the cap boundary stays in the set instead of
 			// flickering (see LightSelection.hpp).
-			m_selectionScratch = SelectNearestLightIndices(
-				m_collectedScratch,
-				m_entityIdsScratch,
-				cameraPosition,
-				maxLights,
-				LIGHT_SELECTION_HYSTERESIS_KEEP,
-				m_prevSelectedEntities);
+			m_selectionScratch = SelectNearestLightIndices(m_collectedScratch, m_entityIdsScratch, cameraPosition, maxLights, LIGHT_SELECTION_HYSTERESIS_KEEP, m_prevSelectedEntities);
 
 			m_selectedScratch.clear();
 			m_selectedScratch.reserve(maxLights);

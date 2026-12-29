@@ -46,7 +46,7 @@ namespace BetterThanNothing
 	// frustums from them), view flags/positions and descriptor set handles.
 	struct RenderViewContext
 	{
-		Matrix4 mainViewProj = Matrix4::Identity;       // TAA-jittered, mesh culling
+		Matrix4 mainViewProj = Matrix4::Identity;		// TAA-jittered, mesh culling
 		Matrix4 reflectionViewProj = Matrix4::Identity; // mirrored water view
 		bool	reflectionEnabled = false;
 		bool	refractionEnabled = false;
@@ -76,7 +76,7 @@ namespace BetterThanNothing
 	public:
 		explicit RenderSystem(ResourceManager* resourceManager);
 
-		void CollectTlasInstances(Scene& scene);
+		void												CollectTlasInstances(Scene& scene);
 		[[nodiscard]] const std::vector<TlasInstanceInput>& GetTlasInstances() const { return m_tlasInstancesScratch; }
 
 		void BuildDrawStreams(Scene& scene, const RenderViewContext& context);

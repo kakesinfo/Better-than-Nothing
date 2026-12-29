@@ -15,13 +15,13 @@ namespace
 	{
 	protected:
 		ResourceManager m_resourceManager{nullptr};
-		RenderSystem	 m_renderSystem{&m_resourceManager};
-		Scene			 m_scene{nullptr};
+		RenderSystem	m_renderSystem{&m_resourceManager};
+		Scene			m_scene{nullptr};
 
 		SceneObject AddMeshEntity(const ResourceId meshId)
 		{
 			SceneObject obj = m_scene.CreateObject("mesh");
-			auto&		  meshComp = obj.AddComponent<MeshComponent>();
+			auto&		meshComp = obj.AddComponent<MeshComponent>();
 			meshComp.meshId = meshId;
 			return obj;
 		}

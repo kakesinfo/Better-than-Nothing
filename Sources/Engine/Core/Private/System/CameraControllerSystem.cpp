@@ -44,15 +44,15 @@ namespace BetterThanNothing
 				const Vector2 delta = LegacyInputManager::GetMouseDelta();
 				if (delta.GetX() != 0.0f || delta.GetY() != 0.0f)
 				{
-					controller.SetYawPitch(controller.yaw - delta.GetX() * controller.rotateSpeed,
-						controller.pitch - delta.GetY() * controller.rotateSpeed);
+					controller
+						.SetYawPitch(controller.yaw - delta.GetX() * controller.rotateSpeed, controller.pitch - delta.GetY() * controller.rotateSpeed);
 					controller.ApplyRotation(transform);
 				}
 			}
 
-			const float	 moveSpeed = controller.moveSpeed * deltaTime;
+			const float		 moveSpeed = controller.moveSpeed * deltaTime;
 			const Quaternion rotation = controller.ComputeRotation();
-			auto		 deltaPos = Vector3::Zero;
+			auto			 deltaPos = Vector3::Zero;
 
 			if (LegacyInputManager::IsKeyPressed(EKey::W))
 				deltaPos += rotation * Vector3::Forward * moveSpeed;
