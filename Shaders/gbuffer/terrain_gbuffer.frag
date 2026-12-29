@@ -280,12 +280,15 @@ void main() {
     float heightAboveWater = inWorldPos.y - globalUniforms.waterLevel;
     heightAboveWater += (ValueNoise(inWorldPos.xz * 1.7) - 0.5) * 0.05;
     float sandWetMask = smoothstep(0.05, 0.65, wSand);
-    float dampEdge = (1.0 - smoothstep(0.02, 0.32, heightAboveWater)) * sandWetMask;
-    float soakedEdge = (1.0 - smoothstep(-0.18, 0.02, heightAboveWater)) * sandWetMask;
+    float dampState = 1.0 - smoothstep(0.02, 0.32, heightAboveWater);
+    float soakedState = 1.0 - smoothstep(-0.18, 0.02, heightAboveWater);
     vec3 dryAlbedo = albedo;
-    albedo = mix(albedo, dryAlbedo * 0.70, dampEdge);
-    albedo = mix(albedo, dryAlbedo * 0.40, soakedEdge);
-    float wetRoughness = clamp(dampEdge * 0.35 + soakedEdge * 0.55, 0.0, 0.75);
+    vec3 wetAlbedo = mix(dryAlbedo, dryAlbedo * 0.70, dampState);
+    wetAlbedo = mix(wetAlbedo, dryAlbedo * 0.40, soakedState);
+    // Apply the layer mask once. Including it in both state edges applied the
+    // wet darkening twice on partial-sand pixels.
+    albedo = mix(dryAlbedo, wetAlbedo, sandWetMask);
+    float wetRoughness = clamp(dampState * 0.35 + soakedState * 0.55, 0.0, 0.75) * sandWetMask;
     roughness = mix(clamp(roughness, 0.78, 0.99), 0.68, wetRoughness);
 
     vec3 N = ApplyTangentNormal(geomN, inWorldPos, uv, normalize(normalTS));
