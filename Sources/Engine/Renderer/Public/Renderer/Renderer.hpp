@@ -21,7 +21,6 @@
 #include "RenderPass.hpp"
 #include "RenderingDevice/Handle.hpp"
 #include <Common/ResourceId.hpp>
-#include <Data/Graphics/LightData.hpp>
 #include <Data/Graphics/WaterViewData.hpp>
 #include <Math/Matrix4.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
@@ -30,7 +29,6 @@
 #include <chrono>
 #include <memory>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace BetterThanNothing
@@ -39,8 +37,8 @@ namespace BetterThanNothing
 	class RenderingDevice;
 	class Scene;
 	class Editor;
-	class DrawStream;
-	class Frustum;
+	class LightSystem;
+	class RenderSystem;
 	struct GlobalUniformData;
 	struct TlasInstanceDesc;
 
@@ -75,7 +73,6 @@ namespace BetterThanNothing
 		[[nodiscard]] static AtmosphereLutSpec GetIrradianceLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetPrefilteredEnvLutSpec();
 		[[nodiscard]] static AtmosphereLutSpec GetBrdfLutSpec();
-		[[nodiscard]] static bool			   ShouldIncludeInAccelerationStructure(bool isGrassChunk) noexcept { return !isGrassChunk; }
 
 		void AddPass(std::unique_ptr<IRenderPass> pass);
 		void RenderFrame(Scene* scene);
@@ -103,21 +100,12 @@ namespace BetterThanNothing
 
 		void	 BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
 		bool	 BuildAccelerationStructures(Scene* scene, uint32_t frameIndex);
-		uint32_t UploadLights(const Scene* scene, uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const;
 
 		RenderingDevice*			m_renderingDevice = nullptr;
 		ResourceManager*			m_resourceManager = nullptr;
 		Editor*						m_editor = nullptr;
-		std::unique_ptr<DrawStream> m_opaqueDrawStream;
-		std::unique_ptr<DrawStream> m_transparentDrawStream;
-		std::unique_ptr<DrawStream> m_transparentBeforeWaterDrawStream;
-		std::unique_ptr<DrawStream> m_waterDrawStream;
-		std::unique_ptr<DrawStream> m_underwaterDrawStream;
-		std::unique_ptr<DrawStream> m_waterReflectionDrawStream;
-		std::unique_ptr<DrawStream> m_waterReflectionTransparentDrawStream;
-		std::unique_ptr<DrawStream> m_waterRefractionDrawStream;
-		std::unique_ptr<DrawStream> m_waterRefractionTransparentDrawStream;
-		std::unique_ptr<DrawStream> m_waterFoamDrawStream;
+		std::unique_ptr<RenderSystem> m_renderSystem;
+		std::unique_ptr<LightSystem> m_lightSystem;
 
 		std::vector<std::unique_ptr<IRenderPass>> m_passes;
 
@@ -236,15 +224,6 @@ namespace BetterThanNothing
 		Handle								m_waterFoamSampler{};
 		Handle								m_pointBorderWhiteSampler{};
 		Handle								m_skyViewSampler{};
-		mutable std::vector<LightData> m_pointLightsScratch;
-		// Nearest-N upload selection with hysteresis (anti-popping): entity ids
-		// parallel to the scratch list, selection indices, contiguous staging for
-		// the chosen lights and the previous upload's selected set.
-		mutable std::vector<uint32_t>		 m_pointLightEntitiesScratch;
-		mutable std::vector<uint32_t>		 m_pointLightSelectionScratch;
-		mutable std::vector<LightData> m_pointLightsSelectedScratch;
-		mutable std::unordered_set<uint32_t> m_prevSelectedLightEntities;
-		mutable bool						m_warnedLightLimit = false;
 
 		bool								  m_rtSupported = false;
 		std::unordered_map<ResourceId, Handle> m_blasCache;

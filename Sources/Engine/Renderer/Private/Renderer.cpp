@@ -43,7 +43,6 @@
 #include <Data/Graphics/DynamicUniformData.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Data/Graphics/VertexData.hpp>
-#include <Math/Frustum.hpp>
 #include <RenderingDevice/Blueprint/PipelineLayoutBlueprint.hpp>
 #include <RenderingDevice/BufferDescription.hpp>
 #include <RenderingDevice/DrawStream.hpp>
@@ -53,7 +52,8 @@
 #include <ResourceManager/PipelineBlueprint.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
-#include <Scene/Camera.hpp>
+#include <Renderer/System/LightSystem.hpp>
+#include <Renderer/System/RenderSystem.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
@@ -62,18 +62,10 @@
 
 namespace BetterThanNothing
 {
-	// GPU buffer capacity ceiling; the actual uploaded count is the live
-	// RenderSettings::maxPointLights value (nearest-to-camera selection) on the
-	// tiled path, or every frustum-passing light on the light BVH path.
-	constexpr uint32_t MAX_LIGHT_CAPACITY = 16384;
 	constexpr uint32_t LIGHT_TILE_SIZE_PX = 16;
 	// Tiles that exceed this fall back to the full light list (overflow flag in
 	// light_cull.comp) instead of dropping lights.
 	constexpr uint32_t MAX_LIGHTS_PER_TILE = 256;
-	// Nearest-N selection hysteresis: a light selected by the previous upload has
-	// its distance sort key scaled by this factor, so lights hovering around the
-	// cap boundary do not pop in and out between frames.
-	constexpr float LIGHT_SELECTION_HYSTERESIS_KEEP = 0.5f;
 
 	Renderer::Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
 		: m_renderingDevice(renderingDevice), m_resourceManager(resourceManager), m_editor(editor)
@@ -757,16 +749,10 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		m_opaqueDrawStream = std::make_unique<DrawStream>();
-		m_transparentDrawStream = std::make_unique<DrawStream>();
-		m_transparentBeforeWaterDrawStream = std::make_unique<DrawStream>();
-		m_waterDrawStream = std::make_unique<DrawStream>();
-		m_underwaterDrawStream = std::make_unique<DrawStream>();
-		m_waterReflectionDrawStream = std::make_unique<DrawStream>();
-		m_waterReflectionTransparentDrawStream = std::make_unique<DrawStream>();
-		m_waterRefractionDrawStream = std::make_unique<DrawStream>();
-		m_waterRefractionTransparentDrawStream = std::make_unique<DrawStream>();
-		m_waterFoamDrawStream = std::make_unique<DrawStream>();
+		// Draw streams and mesh/TLAS collection live in the RenderSystem; the
+		// renderer consumes the streams for pass execution.
+		m_renderSystem = std::make_unique<RenderSystem>(m_resourceManager);
+		m_lightSystem = std::make_unique<LightSystem>();
 
 		m_waterFoamTextureId = m_resourceManager->LoadTexture("Assets/Textures/Water/foam_photo.png", 1024, false);
 		if (const TextureResourceCache* foamTexture = m_resourceManager->GetTextureData(m_waterFoamTextureId))
@@ -1810,19 +1796,19 @@ namespace BetterThanNothing
 		ctx.waterReflectionInverseProjection = m_waterReflectionInverseProjection;
 		ctx.waterReflectionInverseViewProj = m_waterReflectionInverseViewProj;
 		ctx.waterReflectionCameraPosition = m_waterReflectionCameraPosition;
-		ctx.waterReflectionStream = m_waterReflectionDrawStream.get();
-		ctx.waterReflectionTransparentStream = m_waterReflectionTransparentDrawStream.get();
+		ctx.waterReflectionStream = m_renderSystem->GetWaterReflectionStream();
+		ctx.waterReflectionTransparentStream = m_renderSystem->GetWaterReflectionTransparentStream();
 		ctx.waterReflectionEnabled = m_waterReflectionEnabled;
 		ctx.waterRefractionTargets = m_waterRefractionTargets;
 		ctx.waterRefractionGlobalDescriptorSet = m_waterRefractionGlobalDescriptorSets.size() > frameIndex ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
 		ctx.waterRefractionDeferredDescriptorSet = m_waterRefractionDeferredDescriptorSets.size() > frameIndex ? m_waterRefractionDeferredDescriptorSets[frameIndex] : Handle{};
-		ctx.waterRefractionStream = m_waterRefractionDrawStream.get();
-		ctx.waterRefractionTransparentStream = m_waterRefractionTransparentDrawStream.get();
+		ctx.waterRefractionStream = m_renderSystem->GetWaterRefractionStream();
+		ctx.waterRefractionTransparentStream = m_renderSystem->GetWaterRefractionTransparentStream();
 		ctx.waterRefractionEnabled = m_waterRefractionEnabled;
 		ctx.waterFoamCurrent = m_waterFoamCurrent;
 		ctx.waterFoamHistory = m_waterFoamHistory;
 		ctx.waterFoamTargetsNeedClear = m_waterFoamTargetsNeedClear;
-		ctx.waterFoamStream = m_waterFoamDrawStream.get();
+		ctx.waterFoamStream = m_renderSystem->GetWaterFoamStream();
 		ctx.taaHistoryRead = m_taaHistory[readIdx];
 		ctx.taaResolved = m_taaHistory[writeIdx];
 		ctx.rtShadowDenoiser = m_rtShadowDenoiser;
@@ -1893,11 +1879,11 @@ namespace BetterThanNothing
 		ctx.waterCameraCoverage = GetWaterClipBuffer(0, frameIndex)->camera.GetX();
 		ctx.resetShadowHistory = m_resetShadowHistory;
 		ctx.lightDirection = m_lightDirection;
-		ctx.opaqueStream = m_opaqueDrawStream.get();
-		ctx.transparentStream = m_transparentDrawStream.get();
-		ctx.transparentBeforeWaterStream = m_transparentBeforeWaterDrawStream.get();
-		ctx.waterStream = m_waterDrawStream.get();
-		ctx.waterUnderwaterStream = m_underwaterDrawStream.get();
+		ctx.opaqueStream = m_renderSystem->GetOpaqueStream();
+		ctx.transparentStream = m_renderSystem->GetTransparentStream();
+		ctx.transparentBeforeWaterStream = m_renderSystem->GetTransparentBeforeWaterStream();
+		ctx.waterStream = m_renderSystem->GetWaterStream();
+		ctx.waterUnderwaterStream = m_renderSystem->GetUnderwaterStream();
 
 		for (const auto& pass : m_passes)
 			pass->Execute(ctx);
@@ -1926,43 +1912,30 @@ namespace BetterThanNothing
 		if (!needTlas)
 			return false;
 
+		// RenderSystem collects and filters the TLAS instances (grass/water/alpha/
+		// heavy-mesh rules); the renderer keeps the GPU work: BLAS cache lookups,
+		// BLAS creation and the TLAS build itself.
+		m_renderSystem->CollectTlasInstances(*scene);
+		const auto& instances = m_renderSystem->GetTlasInstances();
+		if (instances.empty())
+			return false;
+
 		m_tlasInstancesScratch.clear();
-
-		const auto& registry = scene->GetRegistry();
-		const auto	meshView = scene->GetView<TransformComponent, MeshComponent>();
-		for (auto [entity, transform, meshComp] : meshView.each())
+		for (const TlasInstanceInput& input : instances)
 		{
-			if (meshComp.meshId == InvalidResourceId)
-				continue;
-
-			const bool isGrass = registry.all_of<GrassChunkComponent>(entity);
-			if (!ShouldIncludeInAccelerationStructure(isGrass) || registry.all_of<WaterChunkComponent>(entity))
-				continue;
-
-			if (meshComp.materialId != InvalidResourceId)
-			{
-				const MaterialResourceCache* material = m_resourceManager->GetMaterialData(meshComp.materialId);
-				if (material && material->alphaMode == EAlphaMode::Blend)
-					continue;
-			}
-
-			const MeshResourceCache* meshData = m_resourceManager->GetMeshData(meshComp.meshId);
-			if (!meshData || !meshData->vertexBuffer.IsValid() || !meshData->indexBuffer.IsValid() || meshData->indexCount == 0)
-				continue;
-
-			// Skip very heavy meshes (e.g. the 19.5M-triangle merged candle mesh): building
-			// and storing their BLAS dominates the RT cost without visible benefit.
-			if (settings.excludeHeavyMeshesFromRT &&
-				meshData->indexCount / 3u > static_cast<uint32_t>(std::max(settings.rtHeavyMeshTriangleThreshold, 0)))
-				continue;
-
 			Handle blasHandle{};
-			if (const auto it = m_blasCache.find(meshComp.meshId); it != m_blasCache.end())
+			if (const auto it = m_blasCache.find(input.meshId); it != m_blasCache.end())
 			{
 				blasHandle = it->second;
 			}
 			else
 			{
+				// Mesh data is only needed when creating a missing BLAS, not on
+				// every cache hit. CollectTlasInstances already validated it.
+				const MeshResourceCache* meshData = m_resourceManager->GetMeshData(input.meshId);
+				if (!meshData)
+					continue;
+
 				blasHandle = m_renderingDevice->CreateBlas(
 					meshData->vertexBuffer,
 					meshData->vertexCount,
@@ -1970,13 +1943,13 @@ namespace BetterThanNothing
 					meshData->indexBuffer,
 					meshData->indexCount
 				);
-				m_blasCache[meshComp.meshId] = blasHandle;
+				m_blasCache[input.meshId] = blasHandle;
 			}
 
 			if (!blasHandle.IsValid())
 				continue;
 
-			const glm::mat4& m = transform.worldMatrix.Value();
+			const glm::mat4& m = input.worldMatrix.Value();
 			TlasInstanceDesc inst{};
 			inst.blasHandle = blasHandle;
 			inst.instanceCustomIndex = static_cast<uint32_t>(m_tlasInstancesScratch.size());
@@ -2012,7 +1985,9 @@ namespace BetterThanNothing
 	void Renderer::BuildDrawStreams(Scene* scene, const uint32_t frameIndex, const bool tlasValid)
 	{
 		const float	  aspectRatio = m_renderingDevice->GetAspectRatio();
-		const Camera* camera = scene->GetCamera();
+		// The camera is a scene entity; CameraSystem caches its view state every frame.
+		const SceneObject	   cameraObject = scene->GetCamera();
+		const CameraComponent* camera = &cameraObject.GetComponent<CameraComponent>();
 
 		Vector3 dirLightDirection = Vector3(0.0f, -1.0f, 0.0f);
 		Vector3 dirLightColor = Vector3::One;
@@ -2028,14 +2003,18 @@ namespace BetterThanNothing
 		const auto&	   settings = RenderSettings::Get();
 		const auto [swapW, swapH] = m_renderingDevice->GetSwapChainExtent();
 
-		const Matrix4& viewMatrix = camera->GetViewMatrix();
+		const Matrix4& viewMatrix = camera->viewMatrix;
 		const Matrix4  projMatrix = camera->GetProjectionMatrix(aspectRatio);
 		const Matrix4  unjitteredViewProj = projMatrix * viewMatrix;
 
 		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
 		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
-		const Frustum  lightCullFrustum = Frustum::FromViewProjection(unjitteredViewProj);
-		const uint32_t pointLightCount = UploadLights(scene, frameIndex, lightCullFrustum, camera->GetPosition());
+		// LightSystem collects/culls/selects the frame's lights; the renderer only
+		// uploads the resulting LightFrameData to the GPU light buffer.
+		const LightFrameData& lightFrame = m_lightSystem->Update(*scene, unjitteredViewProj, camera->worldPosition);
+		const uint32_t		 pointLightCount = lightFrame.Count();
+		if (pointLightCount > 0)
+			m_renderingDevice->CopyDataToBuffer(m_pointLightBuffer.at(frameIndex), lightFrame.lights.data(), pointLightCount * sizeof(LightData));
 		Metrics::SetPointLightCount(pointLightCount);
 
 		m_denoiserPreviousView = m_denoiserCurrentView;
@@ -2043,7 +2022,7 @@ namespace BetterThanNothing
 		m_denoiserProjection = projMatrix;
 		m_denoiserInverseProjection = projMatrix.Inverted();
 		m_denoiserInverseViewProj = unjitteredViewProj.Inverted();
-		m_denoiserCameraPosition = camera->GetPosition();
+		m_denoiserCameraPosition = camera->worldPosition;
 		Matrix4		   jitteredProj = projMatrix;
 		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && swapW > 0 && swapH > 0)
 		{
@@ -2053,7 +2032,6 @@ namespace BetterThanNothing
 			jitteredProj = Matrix4::Identity.Translate(jitterX, jitterY, 0.0f) * projMatrix;
 		}
 		const Matrix4 viewProj = jitteredProj * viewMatrix;
-		const Frustum frustum = Frustum::FromViewProjection(viewProj);
 
 		const auto globalUniform = GetGlobalUniformBuffer(frameIndex);
 		globalUniform->view = viewMatrix;
@@ -2066,7 +2044,7 @@ namespace BetterThanNothing
 		globalUniform->sunAngularRadius = settings.sunAngularRadius;
 		globalUniform->lightColor = dirLightColor;
 		globalUniform->sunIlluminanceLux = dirLightIntensity;
-		globalUniform->cameraPosition = camera->GetPosition();
+		globalUniform->cameraPosition = camera->worldPosition;
 		globalUniform->cameraExposure = camera->GetExposure();
 		globalUniform->pointLightCount = pointLightCount;
 		globalUniform->tileCountX = m_lightTileCountX;
@@ -2092,7 +2070,7 @@ namespace BetterThanNothing
 		if (waterSystemView.begin() != waterSystemView.end())
 			waterSystem = &waterSystemView.get<WaterSystemComponent>(*waterSystemView.begin());
 		const WaterCameraEvaluation waterCamera = EvaluateWaterCameraCoverage(
-			camera->GetPosition(), elapsedTime, settings.waterLevel, settings.waterWaveScale,
+			camera->worldPosition, elapsedTime, settings.waterLevel, settings.waterWaveScale,
 			settings.waterSubmersionBlendWidth, waterSystem);
 		if (waterCamera.coverage > 0.001f)
 			m_waterFoamHistoryValid = false; // never accumulate half-submerged foam
@@ -2100,7 +2078,7 @@ namespace BetterThanNothing
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
 		if (sunMoved)
 			m_resetShadowHistory = true;
-		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, camera->GetPosition()) > 100.0f)
+		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, camera->worldPosition) > 100.0f)
 			m_waterFoamHistoryValid = false; // camera cut/teleport: do not reproject stale foam
 
 		uint32_t flags = 0u;
@@ -2172,7 +2150,7 @@ namespace BetterThanNothing
 		const bool waterDebugAllowed = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
 		m_waterReflectionEnabled = waterDebugAllowed && settings.enableWaterPlanarReflection && settings.waterPlanarReflectionStrength > 0.001f &&
 			waterCamera.coverage < 0.999f && m_waterReflectionTargets.IsValid() && m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
-		Frustum waterReflectionFrustum = Frustum::FromViewProjection(unjitteredViewProj);
+		Matrix4 waterReflectionCullViewProj = unjitteredViewProj;
 		WaterViewData waterView{};
 		waterView.params = Vector4(0.0f, 0.0f, static_cast<float>(std::max(1u, m_waterRefractionTargets.width)),
 			static_cast<float>(std::max(1u, m_waterRefractionTargets.height)));
@@ -2188,8 +2166,8 @@ namespace BetterThanNothing
 			m_waterReflectionViewProj = m_waterReflectionProjection * reflectedView;
 			m_waterReflectionInverseProjection = m_waterReflectionProjection.Inverted();
 			m_waterReflectionInverseViewProj = m_waterReflectionViewProj.Inverted();
-			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera->GetPosition(), settings.waterLevel);
-			waterReflectionFrustum = Frustum::FromViewProjection(projMatrix * reflectedView);
+			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera->worldPosition, settings.waterLevel);
+			waterReflectionCullViewProj = projMatrix * reflectedView;
 
 			const auto reflectionUniform = GetWaterReflectionUniformBuffer(frameIndex);
 			*reflectionUniform = *globalUniform;
@@ -2221,7 +2199,7 @@ namespace BetterThanNothing
 			m_waterReflectionProjection = Matrix4::Identity;
 			m_waterReflectionInverseProjection = Matrix4::Identity;
 			m_waterReflectionInverseViewProj = Matrix4::Identity;
-			m_waterReflectionCameraPosition = camera->GetPosition();
+			m_waterReflectionCameraPosition = camera->worldPosition;
 		}
 
 		m_waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
@@ -2274,345 +2252,36 @@ namespace BetterThanNothing
 		m_prevUnjitteredViewProj = unjitteredViewProj;
 		++m_frameIndex;
 
-		Metrics::SetCameraCoordinates(camera->GetPosition().GetX(), camera->GetPosition().GetY(), camera->GetPosition().GetZ());
-
-		const auto meshView = scene->GetView<TransformComponent, MeshComponent>();
-		const auto estimatedCount = static_cast<uint32_t>(meshView.size_hint());
-		m_opaqueDrawStream->Reset(estimatedCount);
-		m_transparentDrawStream->Reset(estimatedCount / 4);
-		m_transparentBeforeWaterDrawStream->Reset(estimatedCount / 4);
-		m_waterDrawStream->Reset(estimatedCount / 8);
-		m_underwaterDrawStream->Reset(estimatedCount / 8);
-		m_waterReflectionDrawStream->Reset(estimatedCount);
-		m_waterReflectionTransparentDrawStream->Reset(estimatedCount / 4);
-		m_waterRefractionDrawStream->Reset(estimatedCount);
-		m_waterRefractionTransparentDrawStream->Reset(estimatedCount / 4);
-		m_waterFoamDrawStream->Reset(estimatedCount / 8);
-
-		const Handle  globalSetHandle = m_globalDescriptorSets[frameIndex];
-		const Handle  reflectionGlobalSetHandle = m_waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
-		const Handle  refractionGlobalSetHandle = m_waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
-		const Handle  pointLightSetHandle = m_pointLightDescriptorSets[frameIndex];
-		const Vector3 cameraPos = camera->GetPosition();
+		Metrics::SetCameraCoordinates(camera->worldPosition.GetX(), camera->worldPosition.GetY(), camera->worldPosition.GetZ());
 
 		// Bind the TLAS to the forward PointLights set for opt-in per-light RT
 		// shadow rays. Always written: VK_NULL_HANDLE when the feature is off
 		// or the TLAS is invalid, so validation layers see a written descriptor.
 		// The shader gates tracing behind the RTLightShadowsEnabled flag.
+		const Handle pointLightSetHandle = m_pointLightDescriptorSets[frameIndex];
 		if (pointLightSetHandle.IsValid() && m_renderingDevice->IsRayQuerySupported())
 		{
 			const Handle tlasHandle = (tlasValid && settings.enableRTLightShadows) ? m_tlasHandles[frameIndex] : Handle{};
 			m_renderingDevice->UpdateDescriptorAccelerationStructure(pointLightSetHandle, 3, tlasHandle);
 		}
 
-		for (auto [entity, transform, meshComp] : meshView.each())
-		{
-			if (meshComp.meshId == InvalidResourceId)
-				continue;
-
-			const MeshResourceCache* meshData = m_resourceManager->GetMeshData(meshComp.meshId);
-			if (!meshData)
-				continue;
-
-			// Cull the main and mirrored views independently: geometry behind the
-			// main camera can still be visible in a lake reflection.
-			const bool inMainView = frustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-			const bool inReflectionView = m_waterReflectionEnabled &&
-				waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-			if (!inMainView && !inReflectionView)
-			{
-				Metrics::AddCulledDrawCall();
-				continue;
-			}
-
-			if (scene->GetRegistry().all_of<WaterChunkComponent>(entity))
-			{
-				const PipelineResourceCache* waterPipe = m_resourceManager->GetPipelineData("Water::Surface");
-				if (!waterPipe)
-					continue;
-				DrawPacket					 packet{};
-				packet.pipeline = waterPipe->pipeline;
-				packet.pipelineLayoutName = waterPipe->layoutName;
-				packet.vertexBuffer = meshData->vertexBuffer;
-				packet.indexBuffer = meshData->indexBuffer;
-				packet.indexCount = meshData->indexCount;
-				packet.descriptorSets[0] = globalSetHandle;
-				packet.descriptorSets[1] = m_waterDescriptorSets[frameIndex];
-				packet.descriptorSetCount = 2;
-				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
-				packet.distanceToCamera = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
-				if (inMainView)
-				{
-					m_waterDrawStream->Draw(packet);
-					const PipelineResourceCache* underwaterPipe = m_resourceManager->GetPipelineData("Water::Underwater");
-					if (underwaterPipe)
-					{
-						DrawPacket underwaterPacket = packet;
-						underwaterPacket.pipeline = underwaterPipe->pipeline;
-						underwaterPacket.pipelineLayoutName = underwaterPipe->layoutName;
-						m_underwaterDrawStream->Draw(underwaterPacket);
-					}
-					const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData("Water::Foam");
-					if (foamPipe)
-					{
-						DrawPacket foamPacket = packet;
-						foamPacket.pipeline = foamPipe->pipeline;
-						foamPacket.pipelineLayoutName = foamPipe->layoutName;
-						m_waterFoamDrawStream->Draw(foamPacket);
-					}
-				}
-				continue;
-			}
-
-			if (scene->GetRegistry().all_of<GrassChunkComponent>(entity))
-			{
-				if (!settings.enableProceduralGrass)
-					continue;
-				const PipelineResourceCache* grassPipe = m_resourceManager->GetPipelineData("GBuffer::Grass");
-				DrawPacket					 packet{};
-				packet.pipeline = grassPipe->pipeline;
-				packet.pipelineLayoutName = grassPipe->layoutName;
-				packet.vertexBuffer = meshData->vertexBuffer;
-				packet.indexBuffer = meshData->indexBuffer;
-				packet.indexCount = meshData->indexCount;
-				packet.descriptorSets[0] = globalSetHandle;
-				packet.descriptorSetCount = 1;
-				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
-				packet.distanceToCamera = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
-				if (inMainView)
-					m_opaqueDrawStream->Draw(packet);
-				if (inReflectionView)
-				{
-					DrawPacket reflectionPacket = packet;
-					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
-					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
-					m_waterReflectionDrawStream->Draw(reflectionPacket);
-				}
-				if (inMainView && m_waterRefractionEnabled)
-				{
-					DrawPacket refractionPacket = packet;
-					refractionPacket.descriptorSets[0] = refractionGlobalSetHandle;
-					m_waterRefractionDrawStream->Draw(refractionPacket);
-				}
-				continue;
-			}
-
-			// Resolve Material (lazy fallback to default material if entity only set textureId)
-			ResourceId materialId = meshComp.materialId;
-			if (materialId == InvalidResourceId)
-			{
-				MaterialCreateInfo fallbackMat{};
-				fallbackMat.diffuseTextureId = meshComp.textureId;
-				materialId = m_resourceManager->CreateMaterial(fallbackMat);
-				meshComp.materialId = materialId;
-			}
-
-			const MaterialResourceCache* material = m_resourceManager->GetMaterialData(materialId);
-			const PipelineResourceCache* pipeline = m_resourceManager->GetPipelineData(material->pipelineName);
-
-			const float distance = Vector3::Distance2(cameraPos, transform.GetWorldPosition());
-			const bool	isTransparent = (material->alphaMode == EAlphaMode::Blend);
-
-			DrawPacket packet{};
-			packet.pipeline = pipeline->pipeline;
-			packet.pipelineLayoutName = pipeline->layoutName;
-			packet.vertexBuffer = meshData->vertexBuffer;
-			packet.indexBuffer = meshData->indexBuffer;
-			packet.indexCount = meshData->indexCount;
-			packet.descriptorSets[0] = globalSetHandle;
-			packet.descriptorSets[1] = material->descriptorSetHandle;
-			if (pipeline->layoutName == "GBuffer::Terrain")
-			{
-				packet.descriptorSetCount = 2;
-			}
-			else if (pipeline->layoutName == "Forward::PBR")
-			{
-				packet.descriptorSets[2] = pointLightSetHandle;
-				packet.descriptorSets[3] = m_forwardIblDescriptorSet;
-				packet.descriptorSetCount = 4;
-			}
-			else
-			{
-				packet.descriptorSets[2] = pointLightSetHandle;
-				packet.descriptorSetCount = 3;
-			}
-			packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
-			packet.distanceToCamera = distance;
-			packet.sortBackToFront = isTransparent;
-
-			if (isTransparent)
-			{
-				if (inMainView)
-				{
-					const WaterBoundsY bounds = ComputeWorldBoundsY(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-					const bool cameraAboveWater = waterCamera.coverage < 0.5f;
-					if (ShouldRenderTransparentBeforeWater(bounds, cameraAboveWater, settings.waterLevel))
-						m_transparentBeforeWaterDrawStream->Draw(packet);
-					else
-						m_transparentDrawStream->Draw(packet);
-				}
-				if (inReflectionView)
-				{
-					DrawPacket reflectionPacket = packet;
-					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
-					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
-					reflectionPacket.sortBackToFront = true;
-					m_waterReflectionTransparentDrawStream->Draw(reflectionPacket);
-				}
-				if (inMainView && m_waterRefractionEnabled)
-				{
-					DrawPacket refractionPacket = packet;
-					refractionPacket.descriptorSets[0] = refractionGlobalSetHandle;
-					refractionPacket.sortBackToFront = true;
-					m_waterRefractionTransparentDrawStream->Draw(refractionPacket);
-				}
-			}
-			else
-			{
-				if (inMainView)
-					m_opaqueDrawStream->Draw(packet);
-				if (inReflectionView)
-				{
-					DrawPacket reflectionPacket = packet;
-					reflectionPacket.descriptorSets[0] = reflectionGlobalSetHandle;
-					reflectionPacket.distanceToCamera = Vector3::Distance2(m_waterReflectionCameraPosition, transform.GetWorldPosition());
-					reflectionPacket.sortBackToFront = false;
-					m_waterReflectionDrawStream->Draw(reflectionPacket);
-				}
-				if (inMainView && m_waterRefractionEnabled)
-				{
-					DrawPacket refractionPacket = packet;
-					refractionPacket.descriptorSets[0] = refractionGlobalSetHandle;
-					refractionPacket.sortBackToFront = false;
-					m_waterRefractionDrawStream->Draw(refractionPacket);
-				}
-			}
-
-			if (inMainView)
-				Metrics::AddDrawCall(meshData->vertexCount);
-		}
-	}
-
-	// Uploads the frame's punctual lights (points AND spots share the LightData
-	// buffer) and returns the uploaded count. Frustum-culls against the unjittered
-	// frustum, then caps the upload to the nearest maxPointLights lights (with
-	// hysteresis against popping). The cull compute pass builds the per-tile lists
-	// consumed by the deferred and forward shaders from this buffer.
-	uint32_t Renderer::UploadLights(const Scene* scene, const uint32_t frameIndex, const Frustum& cullFrustum, const Vector3& cameraPosition) const
-	{
-		m_pointLightsScratch.clear();
-		m_pointLightEntitiesScratch.clear();
-
-		// Conservative margin: a light slightly outside the frustum can still illuminate
-		// visible pixels near the screen edges; culling it would cause popping.
-		constexpr float kCullRadiusMargin = 1.5f;
-
-		const auto lightView = scene->GetView<TransformComponent, PointLightComponent>();
-		for (auto [entity, transform, light] : lightView.each())
-		{
-			const Vector3 position = transform.GetWorldPosition();
-
-			if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
-			{
-				Metrics::AddCulledLight();
-				continue;
-			}
-
-			LightData data{};
-			data.position = position;
-			data.radius = light.radius;
-			data.color = light.color;
-			data.luminousPowerLm = light.luminousPowerLm;
-			data.type = ELightType::Point;
-			m_pointLightsScratch.push_back(data);
-			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
-		}
-
-		// Spot lights share the same upload buffer as point lights: LightData carries
-		// the cone parameters and the shaders branch on LightData::type. The cull is
-		// the same conservative sphere test (the cone only shapes the beam at shading).
-		const auto spotView = scene->GetView<TransformComponent, SpotLightComponent>();
-		for (auto [entity, transform, light] : spotView.each())
-		{
-			const Vector3 position = transform.GetWorldPosition();
-
-			if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
-			{
-				Metrics::AddCulledLight();
-				continue;
-			}
-
-			// Emission direction = the node's world -Z axis (glTF convention), so
-			// rotating the node rotates the beam.
-			const glm::mat4& worldMat = transform.worldMatrix.Value();
-			const glm::vec3  dirGlm = glm::vec3(worldMat * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
-			const float	  dirLen = glm::length(dirGlm);
-
-			LightData data{};
-			data.position = position;
-			data.radius = light.radius;
-			data.color = light.color;
-			data.luminousPowerLm = light.luminousPowerLm;
-			data.direction = dirLen > 1e-6f ? Vector3(dirGlm / dirLen) : Vector3(0.0f, -1.0f, 0.0f);
-			data.cosInnerCone = std::cos(light.innerConeAngle);
-			data.cosOuterCone = std::cos(light.outerConeAngle);
-			data.type = ELightType::Spot;
-			m_pointLightsScratch.push_back(data);
-			m_pointLightEntitiesScratch.push_back(static_cast<uint32_t>(entity));
-		}
-
-		// Cap the upload to the lights NEAREST the camera: with thousands of candles,
-		// keeping the first N in entity order would light an arbitrary region of the
-		// scene while the visible area stays dark. The cap is a live render setting.
-		const uint32_t maxLights = std::clamp(static_cast<uint32_t>(std::max(RenderSettings::Get().maxPointLights, 1)), 1u, MAX_LIGHT_CAPACITY);
-		const uint32_t collectedCount = static_cast<uint32_t>(m_pointLightsScratch.size());
-
-		const std::vector<LightData>* selectedLights = &m_pointLightsScratch;
-		const LightData*			  uploadData = m_pointLightsScratch.data();
-		uint32_t					  count = collectedCount;
-
-		if (collectedCount > maxLights)
-		{
-			// Hysteresis: lights selected by the previous upload get a distance bonus,
-			// so a light hovering around the cap boundary stays in the set instead of
-			// flickering (see LightSelection.hpp).
-			m_pointLightSelectionScratch = SelectNearestLightIndices(
-				m_pointLightsScratch,
-				m_pointLightEntitiesScratch,
-				cameraPosition,
-				maxLights,
-				LIGHT_SELECTION_HYSTERESIS_KEEP,
-				m_prevSelectedLightEntities);
-
-			m_pointLightsSelectedScratch.clear();
-			m_pointLightsSelectedScratch.reserve(maxLights);
-			for (const uint32_t index : m_pointLightSelectionScratch)
-				m_pointLightsSelectedScratch.push_back(m_pointLightsScratch[index]);
-			uploadData = m_pointLightsSelectedScratch.data();
-			selectedLights = &m_pointLightsSelectedScratch;
-			count = maxLights;
-
-			if (!m_warnedLightLimit)
-			{
-				Logger::Log<WARNING>("Point light count exceeds the upload cap ({}); only the nearest lights are uploaded", maxLights);
-				m_warnedLightLimit = true;
-			}
-		}
-		else
-		{
-			// Everything fits: refresh the hysteresis set with the full selection.
-			m_prevSelectedLightEntities.clear();
-			for (const uint32_t entityId : m_pointLightEntitiesScratch)
-				m_prevSelectedLightEntities.insert(entityId);
-		}
-
-		if (count > 0)
-		{
-			const auto handle = m_pointLightBuffer.at(frameIndex);
-			m_renderingDevice->CopyDataToBuffer(handle, uploadData, count * sizeof(LightData));
-		}
-
-		return count;
+		// RenderSystem collects the draw packets (mesh filtering + frustum culling)
+		// into its streams; the renderer consumes them for pass execution.
+		RenderViewContext viewContext{};
+		viewContext.mainViewProj = viewProj;
+		viewContext.reflectionViewProj = waterReflectionCullViewProj;
+		viewContext.reflectionEnabled = m_waterReflectionEnabled;
+		viewContext.refractionEnabled = m_waterRefractionEnabled;
+		viewContext.cameraPosition = camera->worldPosition;
+		viewContext.reflectionCameraPosition = m_waterReflectionCameraPosition;
+		viewContext.waterCameraCoverage = waterCamera.coverage;
+		viewContext.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
+		viewContext.reflectionGlobalDescriptorSet = m_waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
+		viewContext.refractionGlobalDescriptorSet = m_waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
+		viewContext.pointLightDescriptorSet = pointLightSetHandle;
+		viewContext.waterDescriptorSet = m_waterDescriptorSets[frameIndex];
+		viewContext.forwardIblDescriptorSet = m_forwardIblDescriptorSet;
+		m_renderSystem->BuildDrawStreams(*scene, viewContext);
 	}
 
 	void Renderer::CreateGlobalUniformBuffers()

@@ -22,6 +22,8 @@
 #include <Math/Matrix4.hpp>
 #include <Math/Quaternion.hpp>
 #include <Math/Vector3.hpp>
+#include <algorithm>
+#include <cmath>
 #include <entt/entt.hpp>
 #include <functional>
 #include <string>
@@ -200,5 +202,97 @@ namespace BetterThanNothing
 		std::vector<WaterBodyDescriptor> bodies;
 		std::function<float(float, float)> sampleHeight;
 		std::function<float(float, float)> sampleWaterDepth;
+	};
+
+	// Camera state as a regular ECS component: the camera is an entity in the
+	// registry (its TransformComponent holds position/rotation), which makes it
+	// visible to the editor and to views. CameraSystem refreshes the cached view
+	// state (viewMatrix/worldPosition) once per frame after TransformSystem ran.
+	// Projection stays a pure function of the viewport aspect ratio.
+	struct CameraComponent : Component
+	{
+		float fov = 55.0f;
+		float nearPlane = 0.1f;
+		float farPlane = 1000.0f;
+
+		// Physical exposure (photometric camera model).
+		float aperture = 11.0f;
+		float shutterSpeed = 1.0f / 125.0f;
+		float iso = 100.0f;
+		float evCompensation = 0.0f;
+
+		// Cached view state, refreshed by CameraSystem each frame.
+		Matrix4 viewMatrix = Matrix4::Identity;
+		Vector3 worldPosition = Vector3::Zero;
+
+		void SetExposure(const float exposure)
+		{
+			const float clamped = std::max(1e-6f, exposure);
+			const float baseEv100 = std::log2((aperture * aperture) / shutterSpeed * (100.0f / iso));
+			const float targetEv100 = std::log2(1.0f / (1.2f * clamped));
+			evCompensation = baseEv100 - targetEv100;
+		}
+
+		void SetPhysicalExposure(const float newAperture, const float newShutterSpeed, const float newIso, const float newEvCompensation = 0.0f)
+		{
+			aperture = std::max(0.7f, newAperture);
+			shutterSpeed = std::max(1e-6f, newShutterSpeed);
+			iso = std::max(10.0f, newIso);
+			evCompensation = newEvCompensation;
+		}
+
+		[[nodiscard]] float GetEV100() const
+		{
+			return std::log2((aperture * aperture) / shutterSpeed * (100.0f / iso)) - evCompensation;
+		}
+
+		[[nodiscard]] float GetExposure() const
+		{
+			return 1.0f / (1.2f * std::exp2(GetEV100()));
+		}
+
+		[[nodiscard]] Matrix4 GetProjectionMatrix(const float aspectRatio) const
+		{
+			return Matrix4::Perspective(fov, aspectRatio, nearPlane, farPlane);
+		}
+	};
+
+	// Fly-camera controller state, driven by CameraControllerSystem from the
+	// legacy input manager. yaw/pitch are kept explicitly (degrees) so the pitch
+	// clamping matches the legacy camera behavior.
+	struct CameraControllerComponent : Component
+	{
+		static constexpr float MaxPitchDegrees = 89.0f;
+
+		float moveSpeed = 12.0f;  // units per second
+		float rotateSpeed = 0.1f; // degrees per pixel of mouse delta
+		float yaw = 0.0f;
+		float pitch = 0.0f;
+
+		void SetYawPitch(const float newYaw, const float newPitch)
+		{
+			yaw = newYaw;
+			pitch = std::clamp(newPitch, -MaxPitchDegrees, MaxPitchDegrees);
+		}
+
+		// Updates yaw/pitch and synchronizes the transform immediately. Use this
+		// overload when initializing or changing the controller outside the system.
+		void SetYawPitch(TransformComponent& transform, const float newYaw, const float newPitch)
+		{
+			SetYawPitch(newYaw, newPitch);
+			ApplyRotation(transform);
+		}
+
+		[[nodiscard]] Quaternion ComputeRotation() const
+		{
+			const Quaternion qYaw = Quaternion::AngleAxis(yaw, Vector3::Up);
+			const Quaternion qPitch = Quaternion::AngleAxis(pitch, Vector3::Right);
+			return (qYaw * qPitch).Normalized();
+		}
+
+		void ApplyRotation(TransformComponent& transform) const
+		{
+			transform.SetRotation(ComputeRotation());
+		}
 	};
 }

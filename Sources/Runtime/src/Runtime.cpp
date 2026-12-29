@@ -22,9 +22,9 @@
 #include <Common/Logger.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Platform/LegacyInputManager.hpp>
-#include <Scene/Camera.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
+#include <Scene/SceneObject_Components.hpp>
 
 #include <Common/EKey.hpp>
 #include <Common/EMouseButton.hpp>
@@ -125,10 +125,15 @@ namespace BetterThanNothing
 				cameraEvComp = *ev;
 		}
 
-		scene->InitCamera(cameraFov, cameraNear, cameraFar);
-		scene->GetCamera()->SetPhysicalExposure(cameraAperture, cameraShutter, cameraIso, cameraEvComp);
-		scene->GetCamera()->SetPosition(cameraPosition);
-		scene->GetCamera()->Rotate(cameraYaw, cameraPitch);
+		// The camera is a regular scene entity: TransformComponent holds its
+		// position/rotation, CameraComponent its lens/exposure state, and the
+		// CameraControllerComponent makes the engine's CameraControllerSystem
+		// drive it from the input manager every frame (fly-cam).
+		SceneObject camera = scene->InitCamera(cameraFov, cameraNear, cameraFar);
+		camera.GetComponent<CameraComponent>().SetPhysicalExposure(cameraAperture, cameraShutter, cameraIso, cameraEvComp);
+		camera.GetTransform().SetPosition(cameraPosition);
+		auto& controller = camera.AddComponent<CameraControllerComponent>();
+		controller.SetYawPitch(camera.GetTransform(), cameraYaw, cameraPitch);
 
 		DirectionalLightData directionalLight{};
 		directionalLight.revDirection = Vector3(0.55f, -0.40f, 0.72f).Normalized();
@@ -249,6 +254,11 @@ namespace BetterThanNothing
 
 	void Runtime::OnUpdate(Scene* scene, const float deltaTime)
 	{
+		// Fly-cam input moved to the engine's CameraControllerSystem; this app
+		// only keeps its water-heightfield debug tooling here.
+		(void)scene;
+		(void)deltaTime;
+
 		auto& renderSettings = RenderSettings::Get();
 		if (LegacyInputManager::WasKeyPressedThisFrame(EKey::H))
 		{
@@ -268,32 +278,6 @@ namespace BetterThanNothing
 			renderSettings.waterHeightfieldRightMousePressX = pressPosition.GetX();
 			renderSettings.waterHeightfieldRightMousePressY = pressPosition.GetY();
 		}
-
-		if (LegacyInputManager::IsMouseButtonPressed(EMouseButton::Left))
-		{
-			constexpr float rotateSpeed = 0.1f;
-			const Vector2	delta = LegacyInputManager::GetMouseDelta();
-			scene->GetCamera()->Rotate(-delta.GetX() * rotateSpeed, -delta.GetY() * rotateSpeed);
-		}
-
-		const float moveSpeed = 12.0f * deltaTime;
-
-		auto deltaPos = Vector3::Zero;
-
-		if (LegacyInputManager::IsKeyPressed(EKey::W))
-			deltaPos += scene->GetCamera()->GetForward() * moveSpeed;
-		if (LegacyInputManager::IsKeyPressed(EKey::S))
-			deltaPos -= scene->GetCamera()->GetForward() * moveSpeed;
-		if (LegacyInputManager::IsKeyPressed(EKey::D))
-			deltaPos += scene->GetCamera()->GetRight() * moveSpeed;
-		if (LegacyInputManager::IsKeyPressed(EKey::A))
-			deltaPos -= scene->GetCamera()->GetRight() * moveSpeed;
-		if (LegacyInputManager::IsKeyPressed(EKey::Space))
-			deltaPos += Vector3::Up * moveSpeed;
-		if (LegacyInputManager::IsKeyPressed(EKey::LeftShift))
-			deltaPos -= Vector3::Up * moveSpeed;
-
-		scene->GetCamera()->Move(deltaPos);
 	}
 
 	void Runtime::OnDisable()

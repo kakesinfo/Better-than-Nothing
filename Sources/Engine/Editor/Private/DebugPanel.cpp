@@ -22,8 +22,8 @@
 #include <Common/RenderSettings.hpp>
 #include <Editor/DebugPanel.hpp>
 #include <Editor/Panel.hpp>
-#include <Scene/Camera.hpp>
 #include <Scene/Scene.hpp>
+#include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
 #include <algorithm>
 #include <cmath>
@@ -142,31 +142,34 @@ namespace BetterThanNothing
 				ImGui::Text("Pos: x=%.1f y=%.1f z=%.1f", m_cachedMetrics.cameraX, m_cachedMetrics.cameraY, m_cachedMetrics.cameraZ);
 				if (scene && scene->HasCamera())
 				{
-					Camera* cam = scene->GetCamera();
-					float	aperture = cam->GetAperture();
-					float	shutterDenom = 1.0f / cam->GetShutterSpeed();
-					float	iso = cam->GetISO();
-					float	evComp = cam->GetEVCompensation();
+					CameraComponent* cam = scene->GetCamera().TryGetComponent<CameraComponent>();
+					if (cam)
+					{
+						float aperture = cam->aperture;
+						float shutterDenom = 1.0f / cam->shutterSpeed;
+						float iso = cam->iso;
+						float evComp = cam->evCompensation;
 
-					bool exposureChanged = false;
-					exposureChanged |= ImGui::SliderFloat("Aperture", &aperture, 1.4f, 22.0f, "f/%.1f");
-					exposureChanged |= ImGui::SliderFloat("Shutter", &shutterDenom, 1.0f, 4000.0f, "1/%.0f s", ImGuiSliderFlags_Logarithmic);
-					exposureChanged |= ImGui::SliderFloat("ISO", &iso, 50.0f, 6400.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
-					exposureChanged |= ImGui::SliderFloat("EV Comp", &evComp, -5.0f, 5.0f, "%+.2f EV");
-					if (exposureChanged)
-						cam->SetPhysicalExposure(aperture, 1.0f / shutterDenom, iso, evComp);
+						bool exposureChanged = false;
+						exposureChanged |= ImGui::SliderFloat("Aperture", &aperture, 1.4f, 22.0f, "f/%.1f");
+						exposureChanged |= ImGui::SliderFloat("Shutter", &shutterDenom, 1.0f, 4000.0f, "1/%.0f s", ImGuiSliderFlags_Logarithmic);
+						exposureChanged |= ImGui::SliderFloat("ISO", &iso, 50.0f, 6400.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+						exposureChanged |= ImGui::SliderFloat("EV Comp", &evComp, -5.0f, 5.0f, "%+.2f EV");
+						if (exposureChanged)
+							cam->SetPhysicalExposure(aperture, 1.0f / shutterDenom, iso, evComp);
 
-					ImGui::TextDisabled("EV100: %.2f  (Pre-Exp: %.2e)", cam->GetEV100(), cam->GetExposure());
+						ImGui::TextDisabled("EV100: %.2f  (Pre-Exp: %.2e)", cam->GetEV100(), cam->GetExposure());
 
-					ImGui::SeparatorText("Presets");
-					if (ImGui::SmallButton("Sunny 16"))
-						cam->SetPhysicalExposure(16.0f, 1.0f / 125.0f, 100.0f, 0.0f);
-					ImGui::SameLine();
-					if (ImGui::SmallButton("Courtyard"))
-						cam->SetPhysicalExposure(11.0f, 1.0f / 125.0f, 100.0f, 0.0f);
-					ImGui::SameLine();
-					if (ImGui::SmallButton("Indoor"))
-						cam->SetPhysicalExposure(2.8f, 1.0f / 60.0f, 400.0f, 0.0f);
+						ImGui::SeparatorText("Presets");
+						if (ImGui::SmallButton("Sunny 16"))
+							cam->SetPhysicalExposure(16.0f, 1.0f / 125.0f, 100.0f, 0.0f);
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Courtyard"))
+							cam->SetPhysicalExposure(11.0f, 1.0f / 125.0f, 100.0f, 0.0f);
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Indoor"))
+							cam->SetPhysicalExposure(2.8f, 1.0f / 60.0f, 400.0f, 0.0f);
+					}
 				}
 
 				ImGui::EndTabItem();

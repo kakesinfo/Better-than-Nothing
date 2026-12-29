@@ -17,8 +17,8 @@
  */
 
 #include "Scene/Scene.hpp"
-#include "Scene/Camera.hpp"
 #include "Scene/SceneObject.hpp"
+#include "Scene/SceneObject_Components.hpp"
 #include <ResourceManager/ResourceManager.hpp>
 #include <filesystem>
 #include <functional>
@@ -76,16 +76,36 @@ namespace BetterThanNothing
 		return std::make_unique<Scene>(resourceManager);
 	}
 
-	void Scene::InitCamera(const float fov, const float nearPlane, const float farPlane)
+	SceneObject Scene::InitCamera(const float fov, const float nearPlane, const float farPlane)
 	{
-		m_camera = std::make_unique<Camera>(fov, nearPlane, farPlane);
+		// Destroy the previous entity even if its camera components were removed.
+		if (m_cameraEntity != entt::null && m_registry.valid(m_cameraEntity))
+			DestroyEntity(m_cameraEntity);
+
+		SceneObject camera = CreateObject("Camera");
+		auto&		cameraComp = camera.AddComponent<CameraComponent>();
+		cameraComp.fov = fov;
+		cameraComp.nearPlane = nearPlane;
+		cameraComp.farPlane = farPlane;
+		m_cameraEntity = camera.GetEntity();
+		return camera;
 	}
 
-	Camera* Scene::GetCamera() const
+	SceneObject Scene::GetCamera()
 	{
-		if (!m_camera)
-			throw std::runtime_error("No camera initialized in Scene");
-		return m_camera.get();
+		if (!HasCamera())
+			return {};
+		return GetObject(m_cameraEntity);
+	}
+
+	bool Scene::HasCamera() const
+	{
+		if (m_cameraEntity == entt::null || !m_registry.valid(m_cameraEntity))
+			return false;
+
+		// The entity must still be a usable camera: RenderFrame and CameraSystem
+		// require both components, which callers may remove independently.
+		return m_registry.all_of<CameraComponent>(m_cameraEntity) && m_registry.all_of<TransformComponent>(m_cameraEntity);
 	}
 
 	SceneObject Scene::CreateObject(const std::string_view name)
@@ -114,6 +134,11 @@ namespace BetterThanNothing
 	{
 		if (entity == entt::null || !m_registry.valid(entity))
 			return;
+
+		// Do not keep a stale handle to the primary camera. Recursive destruction
+		// reaches this branch when the camera is destroyed through one of its parents.
+		if (entity == m_cameraEntity)
+			m_cameraEntity = entt::null;
 
 		// Recursively destroy all children first
 		if (const auto* hierarchy = m_registry.try_get<HierarchyComponent>(entity))
@@ -383,88 +408,5 @@ namespace BetterThanNothing
 		light.luminousPowerLm = data.luminousPowerLm;
 		light.radius = data.radius;
 		return obj;
-	}
-
-	void Scene::Update(const float deltaTime)
-	{
-		// Snapshot update entities so callbacks may safely spawn/destroy entities
-		m_updateEntitiesScratch.clear();
-		const auto updateView = m_registry.view<UpdateComponent>();
-		m_updateEntitiesScratch.reserve(updateView.size());
-		for (const entt::entity entity : updateView)
-			m_updateEntitiesScratch.push_back(entity);
-
-		for (const entt::entity entity : m_updateEntitiesScratch)
-		{
-			if (!m_registry.valid(entity))
-				continue;
-
-			auto* update = m_registry.try_get<UpdateComponent>(entity);
-			if (update && update->onUpdate)
-			{
-				SceneObject obj = GetObject(entity);
-				update->onUpdate(obj, deltaTime);
-			}
-		}
-
-		UpdateTransforms();
-	}
-
-	void Scene::UpdateTransforms()
-	{
-		const auto view = m_registry.view<TransformComponent>();
-		for (const entt::entity entity : view)
-		{
-			auto& transform = view.get<TransformComponent>(entity);
-			if (transform.hasPrevWorldMatrix)
-				transform.prevWorldMatrix = transform.worldMatrix;
-		}
-
-		for (const entt::entity entity : view)
-		{
-			const auto* hierarchy = m_registry.try_get<HierarchyComponent>(entity);
-			if (hierarchy && hierarchy->parent != entt::null)
-				continue;
-
-			UpdateTransformRecursive(entity, Matrix4::Identity, false);
-		}
-	}
-
-	void Scene::UpdateTransformRecursive(const entt::entity entity, const Matrix4& parentWorldMatrix, const bool parentDirty)
-	{
-		auto* transform = m_registry.try_get<TransformComponent>(entity);
-		if (!transform)
-			return;
-
-		const bool needsUpdate = transform->dirty || parentDirty;
-		if (needsUpdate)
-		{
-			if (transform->dirty)
-				transform->localMatrix = Matrix4::TRS(transform->position, transform->rotation, transform->scale);
-
-			transform->worldMatrix = parentWorldMatrix * transform->localMatrix;
-			transform->inverseWorldMatrix = transform->worldMatrix.Inverted();
-			transform->dirty = false;
-		}
-
-		if (!transform->hasPrevWorldMatrix)
-		{
-			transform->prevWorldMatrix = transform->worldMatrix;
-			transform->hasPrevWorldMatrix = true;
-		}
-
-		if (const auto* hierarchy = m_registry.try_get<HierarchyComponent>(entity))
-		{
-			entt::entity child = hierarchy->firstChild;
-			while (child != entt::null && m_registry.valid(child))
-			{
-				entt::entity nextSibling = entt::null;
-				if (const auto* childHierarchy = m_registry.try_get<HierarchyComponent>(child))
-					nextSibling = childHierarchy->nextSibling;
-
-				UpdateTransformRecursive(child, transform->worldMatrix, needsUpdate);
-				child = nextSibling;
-			}
-		}
 	}
 }

@@ -24,13 +24,10 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace BetterThanNothing
 {
 	class ResourceManager;
-	class Camera;
-	class Matrix4;
 	class SceneObject;
 
 	class Scene
@@ -46,9 +43,12 @@ namespace BetterThanNothing
 
 		static std::unique_ptr<Scene> Create(ResourceManager* resourceManager);
 
-		void				  InitCamera(float fov, float nearPlane, float farPlane);
-		[[nodiscard]] Camera* GetCamera() const;
-		[[nodiscard]] bool	  HasCamera() const { return m_camera != nullptr; }
+		// Creates the camera as a regular entity (TransformComponent +
+		// CameraComponent) and returns it. Any previous camera entity is destroyed.
+		SceneObject InitCamera(float fov, float nearPlane, float farPlane);
+		// Lookup helper for the primary camera entity; invalid if none exists.
+		[[nodiscard]] SceneObject GetCamera();
+		[[nodiscard]] bool	  HasCamera() const;
 
 		SceneObject CreateObject(std::string_view name = "");
 		SceneObject GetObject(entt::entity entity);
@@ -63,9 +63,6 @@ namespace BetterThanNothing
 
 		SceneObject SetDirectionalLight(const DirectionalLightData& data, std::string_view name = "Directional Light");
 		SceneObject AddPointLight(const LightData& data, std::string_view name = "Point Light");
-
-		void Update(float deltaTime);
-		void UpdateTransforms();
 
 		[[nodiscard]] entt::registry&		GetRegistry() { return m_registry; }
 		[[nodiscard]] const entt::registry& GetRegistry() const { return m_registry; }
@@ -84,13 +81,11 @@ namespace BetterThanNothing
 		}
 
 	private:
-		void UpdateTransformRecursive(entt::entity entity, const Matrix4& parentWorldMatrix, bool parentDirty);
 		void DetachFromParent(entt::entity child);
 
-		ResourceManager*		  m_resourceManager = nullptr;
-		entt::registry			  m_registry;
-		std::unique_ptr<Camera>	  m_camera;
-		uint32_t				  m_pointLightCounter = 0;
-		std::vector<entt::entity> m_updateEntitiesScratch;
+		ResourceManager*	 m_resourceManager = nullptr;
+		entt::registry		 m_registry;
+		entt::entity		 m_cameraEntity = entt::null;
+		uint32_t			 m_pointLightCounter = 0;
 	};
 }
