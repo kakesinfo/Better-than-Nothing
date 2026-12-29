@@ -828,7 +828,10 @@ namespace BetterThanNothing
 		CreatePointLightDescriptorSets();
 		CreateAtmosphereLuts();
 		CreateCloudTextures();
-		EnsureRenderTargets();
+		{
+			const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
+			EnsureRenderTargets(swWidth, swHeight);
+		}
 
 		AddPass(std::make_unique<GBufferPass>());
 		AddPass(std::make_unique<RTShadowPass>());
@@ -1452,18 +1455,22 @@ namespace BetterThanNothing
 		m_passes.push_back(std::move(pass));
 	}
 
-	void Renderer::EnsureRenderTargets()
+	void Renderer::EnsureRenderTargets(const uint32_t width, const uint32_t height)
 	{
 		const uint64_t currentGen = m_renderingDevice->GetSwapChainGeneration();
-		if (currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid() && m_waterReflectionTargets.IsValid() && m_waterRefractionTargets.IsValid() &&
+		const bool dimensionsChanged = (width != m_renderWidth || height != m_renderHeight);
+		if (!dimensionsChanged && currentGen == m_lastSwapChainGeneration && m_depthTarget.IsValid() && m_waterReflectionTargets.IsValid() && m_waterRefractionTargets.IsValid() &&
 			m_waterUnderwaterColor.IsValid() && m_waterUnderwaterDepth.IsValid() && m_waterFoamCurrent.IsValid() && m_waterFoamHistory.IsValid())
 			return;
 
 		DestroyRenderTargets();
 
-		const auto [width, height] = m_renderingDevice->GetSwapChainExtent();
 		if (width == 0 || height == 0)
 			return;
+
+		m_renderWidth = width;
+		m_renderHeight = height;
+		m_lastSwapChainGeneration = currentGen;
 
 		const bool useMsaa = m_renderingDevice->IsMsaaEnabled();
 		if (useMsaa)
@@ -2124,41 +2131,58 @@ namespace BetterThanNothing
 		if (!imageIndexOpt)
 			return;
 
-		EnsureRenderTargets();
+		// --- Determine active render dimensions (issue #60 C3) ---
+		// When the editor viewport is active, ALL render targets and the camera
+		// projection use the viewport's dimensions (not the swapchain extent) so
+		// the aspect ratio stays correct regardless of the docked viewport shape.
+		// Release builds always use the swapchain extent (zero overhead).
+		uint32_t renderWidth = 0, renderHeight = 0;
+		m_editorViewportActive = false;
 
-		// --- Editor viewport offscreen target (issue #60 C1/C3, debug only) ---
-		// When the editor is active, the scene renders to an offscreen target
-		// sized from the Viewport panel's content region (reported last frame).
-		// Release builds keep the direct-to-swapchain path (zero overhead).
 #ifndef NDEBUG
-		bool editorViewportActive = false;
 		if (m_editor)
 		{
 			const auto [reqWidth, reqHeight] = m_editor->GetRequestedViewportSize();
 			if (reqWidth > 0 && reqHeight > 0)
 			{
-				EnsureEditorViewportTarget(reqWidth, reqHeight);
-				editorViewportActive = m_editorViewportTarget.IsValid();
-			}
-			else
-			{
-				// First frame or minimized viewport: fall back to swapchain extent
-				// so the pipeline has a valid target while the layout settles.
-				const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
-				if (swWidth > 0 && swHeight > 0)
-				{
-					EnsureEditorViewportTarget(swWidth, swHeight);
-					editorViewportActive = m_editorViewportTarget.IsValid();
-				}
+				renderWidth = reqWidth;
+				renderHeight = reqHeight;
+				m_editorViewportActive = true;
 			}
 		}
+#endif
+
+		if (renderWidth == 0 || renderHeight == 0)
+		{
+			// No editor viewport (release build, first frame, or minimized):
+			// fall back to swapchain extent.
+			const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
+			renderWidth = swWidth;
+			renderHeight = swHeight;
+			m_editorViewportActive = false;
+		}
+
+		if (renderWidth == 0 || renderHeight == 0)
+			return;
+
+		EnsureRenderTargets(renderWidth, renderHeight);
+
+		// --- Editor viewport final output target (issue #60 C1, debug only) ---
+		// The tonemap pass writes the final LDR image here instead of the
+		// swapchain; EditorPass displays it inside the docked Viewport window.
+#ifndef NDEBUG
+		if (m_editorViewportActive)
+			EnsureEditorViewportTarget(renderWidth, renderHeight);
+		else
+			DestroyEditorViewportTarget();
 #else
-		constexpr bool editorViewportActive = false;
+		DestroyEditorViewportTarget();
 #endif
 
 		const uint32_t imageIndex = imageIndexOpt.value();
 		const uint32_t frameIndex = m_renderingDevice->GetCurrentFrameIndex();
-		const auto [viewportWidth, viewportHeight] = m_renderingDevice->GetSwapChainExtent();
+		const uint32_t viewportWidth = renderWidth;
+		const uint32_t viewportHeight = renderHeight;
 
 		const bool tlasValid = BuildAccelerationStructures(scene, frameIndex);
 		BuildDrawStreams(scene, frameIndex, tlasValid);
@@ -2288,7 +2312,7 @@ namespace BetterThanNothing
 		ctx.editorViewportTarget = m_editorViewportTarget;
 		ctx.editorViewportWidth = m_editorViewportWidth;
 		ctx.editorViewportHeight = m_editorViewportHeight;
-		ctx.editorViewportActive = editorViewportActive;
+		ctx.editorViewportActive = m_editorViewportActive;
 		ctx.unjitteredViewProj = m_prevUnjitteredViewProj;
 		ctx.projection = m_denoiserProjection;
 		ctx.inverseProjection = m_denoiserInverseProjection;
@@ -2403,7 +2427,13 @@ namespace BetterThanNothing
 
 	void Renderer::BuildDrawStreams(Scene* scene, const uint32_t frameIndex, const bool tlasValid)
 	{
-		const float	  aspectRatio = m_renderingDevice->GetAspectRatio();
+		// Issue #60 C3: use the active render dimensions (viewport when editor
+		// is active, swapchain otherwise) for the camera projection aspect ratio.
+		// This keeps the rendered image undistorted regardless of the docked
+		// viewport's shape.
+		const float aspectRatio = (m_renderHeight > 0)
+			? static_cast<float>(m_renderWidth) / static_cast<float>(m_renderHeight)
+			: m_renderingDevice->GetAspectRatio();
 
 		// Compute deltaTime early so weather preset transitions can be applied
 		// before any settings are read (issue #51).

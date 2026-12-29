@@ -97,7 +97,7 @@ namespace BetterThanNothing
 		void CreateBloomTargets(uint32_t width, uint32_t height);
 		void DestroyBloomTargets();
 
-		void EnsureRenderTargets();
+		void EnsureRenderTargets(uint32_t width, uint32_t height);
 		void DestroyRenderTargets();
 		void EnsureEditorViewportTarget(uint32_t width, uint32_t height);
 		void DestroyEditorViewportTarget();
@@ -164,6 +164,14 @@ namespace BetterThanNothing
 		Handle	 m_editorViewportTarget{};
 		uint32_t m_editorViewportWidth = 0;
 		uint32_t m_editorViewportHeight = 0;
+
+		// Active render dimensions (issue #60 C3): when the editor viewport is
+		// active, all render targets and the camera projection use the viewport
+		// dimensions instead of the swapchain extent, so the aspect ratio stays
+		// correct regardless of the docked viewport's shape.
+		uint32_t m_renderWidth = 0;
+		uint32_t m_renderHeight = 0;
+		bool	 m_editorViewportActive = false;
 		uint32_t m_temporalReadIndex = 0;
 		uint64_t m_lastSwapChainGeneration = 0;
 		Matrix4	 m_prevUnjitteredViewProj = Matrix4::Identity;
