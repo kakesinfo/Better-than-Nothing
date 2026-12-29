@@ -29,9 +29,9 @@ TEST(WaterWaveBankTest, CpuHeightMatchesIndependentDeepWaterEvaluation)
 {
 	// Expected values calculated independently from WaterWaveTable.inc at
 	// x=3.2, z=-4.1, t=2.5, ampScale=0.8, depth=3. Breaking is zero here.
-	EXPECT_NEAR(WaterWaves::Height(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::All), -0.03997558f, 1e-6f);
-	EXPECT_NEAR(WaterWaves::Height(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Macro), -0.04058037f, 1e-6f);
-	EXPECT_NEAR(WaterWaves::Height(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Micro), 0.00060479f, 1e-6f);
+	EXPECT_NEAR(WaterWaves::Height(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::All), -0.02407214f, 1e-6f);
+	EXPECT_NEAR(WaterWaves::Height(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Macro), -0.02467834f, 1e-6f);
+	EXPECT_NEAR(WaterWaves::Height(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Micro), 0.00060620f, 1e-6f);
 }
 
 TEST(WaterWaveBankTest, CpuHorizontalDisplacementMatchesIndependentDeepWaterEvaluation)
@@ -39,14 +39,24 @@ TEST(WaterWaveBankTest, CpuHorizontalDisplacementMatchesIndependentDeepWaterEval
 	// Independent evaluation of WaterWaveTable.inc at the same point as the
 	// height test: x=3.2, z=-4.1, t=2.5, ampScale=0.8, depth=3.
 	const WaterWaves::Displacement2D all = WaterWaves::HorizontalDisplacement(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::All);
-	EXPECT_NEAR(all.x, 0.01866287f, 1e-6f);
-	EXPECT_NEAR(all.z, -0.00425537f, 1e-6f);
+	EXPECT_NEAR(all.x, 0.02225084f, 1e-6f);
+	EXPECT_NEAR(all.z, -0.00333048f, 1e-6f);
 	const WaterWaves::Displacement2D macro = WaterWaves::HorizontalDisplacement(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Macro);
-	EXPECT_NEAR(macro.x, 0.01939952f, 1e-6f);
-	EXPECT_NEAR(macro.z, -0.00033929f, 1e-6f);
+	EXPECT_NEAR(macro.x, 0.02298725f, 1e-6f);
+	EXPECT_NEAR(macro.z, 0.00058486f, 1e-6f);
 	const WaterWaves::Displacement2D micro = WaterWaves::HorizontalDisplacement(3.2f, -4.1f, 2.5f, 0.8f, 3.0f, WaterWaves::Lod::Micro);
-	EXPECT_NEAR(micro.x, -0.00073665f, 1e-6f);
-	EXPECT_NEAR(micro.z, -0.00391609f, 1e-6f);
+	EXPECT_NEAR(micro.x, -0.00073641f, 1e-6f);
+	EXPECT_NEAR(micro.z, -0.00391534f, 1e-6f);
+}
+
+TEST(WaterWaveBankTest, PhaseHasNoSecularDepthGradient)
+{
+	for (const auto& wave : WaterWaves::kWaves)
+	{
+		const float shallow = WaterWaves::Phase(wave, 3.2f, -4.1f, 1000.0f, 0.4f);
+		const float deep = WaterWaves::Phase(wave, 3.2f, -4.1f, 1000.0f, 3.5f);
+		EXPECT_FLOAT_EQ(shallow, deep);
+	}
 }
 
 TEST(WaterWaveBankTest, BreakingFactorMatchesPreviousEffectiveModel)

@@ -104,15 +104,18 @@ namespace BetterThanNothing::WaterWaves
 
 	[[nodiscard]] inline float Phase(const Wave& wave, const float x, const float z, const float t, const float depth) noexcept
 	{
+		(void)depth;
 		const float k = 2.0f * Pi() / wave.wavelength;
-		const float c = PhaseSpeed(k, depth);
+		// Keep angular frequency independent of local depth so sloped beds cannot
+		// accumulate a secular phase gradient k * t * c'(h) * grad(h) over time.
+		const float omega = std::sqrt(9.81f * k);
 		const float a = x * 0.083f + z * 0.061f;
 		const float b = -x * 0.047f + z * 0.097f;
 		const float warpX = 0.18f * (std::sin(a + t * 0.037f) + 0.45f * std::sin(b - t * 0.059f));
 		const float warpZ = 0.18f * (std::cos(b + t * 0.043f) + 0.45f * std::cos(a - t * 0.071f));
 		const float phaseModulation = 0.18f * std::sin(t * 0.041f + wave.phase * 1.3f)
 			+ 0.09f * std::sin(t * 0.067f + wave.phase * 2.1f);
-		return k * (wave.directionX * (x + warpX) + wave.directionZ * (z + warpZ) - c * t) + wave.phase + phaseModulation;
+		return k * (wave.directionX * (x + warpX) + wave.directionZ * (z + warpZ)) - omega * t + wave.phase + phaseModulation;
 	}
 
 	struct Displacement2D

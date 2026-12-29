@@ -294,9 +294,9 @@ TEST(WaterCoverageTest, WaveInversionKeepsBestIterateWhenIdentityIsWorse)
 		return std::clamp(1.5f + 1.5f * x + 0.4f * z, 0.05f, 4.0f);
 	};
 	system.sampleWaterDepth = depthAt;
-	constexpr float worldX = -0.125145f;
-	constexpr float worldZ = 1.416798f;
-	constexpr float time = 18.848461f;
+	constexpr float worldX = -0.75f;
+	constexpr float worldZ = 0.25f;
+	constexpr float time = 22.9f;
 	constexpr float waveScale = 2.5f;
 	const Vector3 camera(worldX, -1.0f, worldZ);
 
@@ -307,6 +307,25 @@ TEST(WaterCoverageTest, WaveInversionKeepsBestIterateWhenIdentityIsWorse)
 	EXPECT_LT(resultResidual, 0.2f);
 	EXPECT_LT(resultResidual, identityResidual * 0.5f);
 	EXPECT_NEAR(result.inversionResidual, resultResidual, 1e-4f);
+}
+
+TEST(WaterCoverageTest, WaveInversionStaysAccurateAtLargeTime)
+{
+	WaterSystemComponent system{};
+	auto depthAt = [](const float x, const float z) {
+		return std::clamp(1.5f + 1.5f * x + 0.4f * z, 0.05f, 4.0f);
+	};
+	system.sampleWaterDepth = depthAt;
+	constexpr float worldX = 0.15f;
+	constexpr float worldZ = -0.35f;
+	constexpr float time = 1000.0f;
+	constexpr float waveScale = 1.0f;
+	const Vector3 camera(worldX, -1.0f, worldZ);
+
+	const WaterCameraEvaluation result = EvaluateWaterCameraCoverage(camera, time, 0.0f, waveScale, 0.35f, &system);
+	const float residual = ForwardWaveResidual(result.baseX, result.baseZ, worldX, worldZ, time, waveScale, depthAt(result.baseX, result.baseZ));
+	EXPECT_LT(residual, 0.01f);
+	EXPECT_NEAR(result.inversionResidual, residual, 1e-4f);
 }
 
 TEST(WaterCoverageTest, WaveInversionUsesIdentityIncludingFiniteDifferenceJacobian)

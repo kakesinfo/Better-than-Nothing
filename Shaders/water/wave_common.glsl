@@ -99,10 +99,12 @@ float WaterSteepness(WaterWave wave, vec2 xz, float t, float ampScale, float dep
 
 float WaterWavePhaseFromWarpedXZ(WaterWave wave, vec2 warpedXZ, float t, float depth) {
     float k = 2.0 * WATER_PI / wave.wavelength;
-    float c = WavePhaseSpeed(k, depth);
+    // Keep angular frequency independent of local depth so sloped beds cannot
+    // accumulate a secular phase gradient k * t * c'(h) * grad(h) over time.
+    float omega = sqrt(9.81 * k);
     float phaseModulation = 0.18 * sin(t * 0.041 + wave.phase * 1.3)
                           + 0.09 * sin(t * 0.067 + wave.phase * 2.1);
-    return k * (dot(wave.direction, warpedXZ) - c * t) + wave.phase + phaseModulation;
+    return k * dot(wave.direction, warpedXZ) - omega * t + wave.phase + phaseModulation;
 }
 
 float WaterWavePhase(WaterWave wave, vec2 xz, float t, float depth) {
