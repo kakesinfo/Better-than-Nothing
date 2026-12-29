@@ -28,6 +28,7 @@
 #include <Core/IEngineApplication.hpp>
 #include <Core/System/CameraControllerSystem.hpp>
 #include <Editor/Editor.hpp>
+#include <Editor/LogPanel.hpp>
 #include <Editor/PerfPanel.hpp>
 #include <Editor/ScenePanel.hpp>
 #include <Editor/SettingsPanel.hpp>
@@ -139,6 +140,7 @@ namespace BetterThanNothing
 		m_editor->AddPanel<SettingsPanel>();
 		m_editor->AddPanel<WorldSettingsPanel>();
 		m_editor->AddPanel<PerfPanel>();
+		m_editor->AddPanel<LogPanel>();
 #endif
 
 		m_renderer = Renderer::Create(m_renderingDevice.get(), m_resourceManager.get(), m_editor.get());

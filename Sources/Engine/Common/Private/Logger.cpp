@@ -33,6 +33,13 @@ namespace BetterThanNothing
 {
 	uint8_t	   Logger::s_currentLogLevel = INFO;
 	std::mutex Logger::s_printMutex{};
+	Logger::LogCallback Logger::s_logCallback{};
+
+	void Logger::SetLogCallback(LogCallback callback)
+	{
+		std::lock_guard lock(s_printMutex);
+		s_logCallback = std::move(callback);
+	}
 
 	std::string Logger::GetTimestamp()
 	{
@@ -147,5 +154,16 @@ namespace BetterThanNothing
 
 		Print_Windows(level, levelStr, location, message);
 		Print_Linux(level, levelStr, location, message);
+
+		// Notify the log capture callback (e.g. editor LogPanel)
+		if (s_logCallback)
+		{
+			LogEntry entry{};
+			entry.level = level;
+			entry.timestamp = GetTimestamp();
+			entry.source = FormatSourceFile(location);
+			entry.message = SanitizeMessage(message);
+			s_logCallback(entry);
+		}
 	}
 }

@@ -182,6 +182,7 @@ namespace BetterThanNothing
 		ImGui::DockBuilderDockWindow("Settings", dockRight);
 		ImGui::DockBuilderDockWindow("World Settings", dockRight);
 		ImGui::DockBuilderDockWindow("Performance Metrics", dockBottom);
+		ImGui::DockBuilderDockWindow("Log", dockBottom);
 
 		ImGui::DockBuilderFinish(dockspaceId);
 		m_defaultLayoutBuilt = true;

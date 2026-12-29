@@ -27,8 +27,10 @@
 
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <source_location>
+#include <string>
 #include <string_view>
 
 namespace BetterThanNothing
@@ -49,6 +51,15 @@ namespace BetterThanNothing
 		{}
 	};
 
+	// A single captured log entry (for in-editor log panel display).
+	struct LogEntry
+	{
+		uint8_t		 level = INFO;
+		std::string  timestamp;
+		std::string  source;
+		std::string  message;
+	};
+
 	class Logger
 	{
 	public:
@@ -62,6 +73,12 @@ namespace BetterThanNothing
 
 		static void SetLogLevel(const uint8_t level) { s_currentLogLevel = level; }
 
+		// Log capture callback — called for every printed message (in addition
+		// to console output). Used by the editor LogPanel to display logs
+		// in-game. The callback is invoked under the print mutex.
+		using LogCallback = std::function<void(const LogEntry&)>;
+		static void SetLogCallback(LogCallback callback);
+
 	private:
 		static std::string GetTimestamp();
 		static std::string FormatSourceFile(const std::source_location& location);
@@ -73,5 +90,6 @@ namespace BetterThanNothing
 
 		static uint8_t	  s_currentLogLevel;
 		static std::mutex s_printMutex;
+		static LogCallback s_logCallback;
 	};
 }
