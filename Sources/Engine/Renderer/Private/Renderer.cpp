@@ -1508,7 +1508,6 @@ namespace BetterThanNothing
 		desc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
 		desc.mipLevels = static_cast<uint8_t>(m_cloudShadowMapMipLevels);
 		m_cloudShadowMap = m_renderingDevice->CreateTexture(desc);
-		m_renderingDevice->TransitionTexture(m_cloudShadowMap, ImageLayout::ShaderReadOnly);
 
 		m_cloudShadowMapDescriptorSet = m_renderingDevice->CreateDescriptorSet("Clouds::ShadowMap");
 		m_renderingDevice->UpdateDescriptorCombinedImage(m_cloudShadowMapDescriptorSet, 0, m_cloudCoverageTex, m_cloudCoverageSampler);
@@ -1564,10 +1563,7 @@ namespace BetterThanNothing
 		desc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
 		desc.mipLevels = 1u;
 		for (int i = 0; i < 2; ++i)
-		{
 			m_apFroxelVolume[i] = m_renderingDevice->CreateTexture(desc);
-			m_renderingDevice->TransitionTexture(m_apFroxelVolume[i], ImageLayout::ShaderReadOnly);
-		}
 		m_apFroxelDescriptorSets.resize(2);
 		for (int i = 0; i < 2; ++i)
 		{
@@ -1610,10 +1606,7 @@ namespace BetterThanNothing
 		desc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
 		desc.mipLevels = 1u;
 		for (int i = 0; i < 2; ++i)
-		{
 			m_waterReflectionCloudTargets[i] = m_renderingDevice->CreateTexture(desc);
-			m_renderingDevice->TransitionTexture(m_waterReflectionCloudTargets[i], ImageLayout::ShaderReadOnly);
-		}
 		m_waterReflectionCloudDescriptorSets.resize(2);
 		for (int i = 0; i < 2; ++i)
 			m_waterReflectionCloudDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Clouds::WaterReflection");
@@ -1861,14 +1854,6 @@ namespace BetterThanNothing
 			m_cloudHalfDepthTarget = m_renderingDevice->CreateTexture(halfDesc);
 			m_cloudHistoryDepth[0] = m_renderingDevice->CreateTexture(halfDesc);
 			m_cloudHistoryDepth[1] = m_renderingDevice->CreateTexture(halfDesc);
-
-			m_renderingDevice->TransitionTexture(m_cloudHalfTarget, ImageLayout::ShaderReadOnly);
-			m_renderingDevice->TransitionTexture(m_cloudHalfDepthTarget, ImageLayout::ShaderReadOnly);
-			for (int i = 0; i < 2; ++i)
-			{
-				m_renderingDevice->TransitionTexture(m_cloudHistory[i], ImageLayout::ShaderReadOnly);
-				m_renderingDevice->TransitionTexture(m_cloudHistoryDepth[i], ImageLayout::ShaderReadOnly);
-			}
 		}
 		m_cloudHistoryValid = false;
 		m_waterSceneColorCopy = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
