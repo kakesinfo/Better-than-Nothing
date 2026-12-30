@@ -60,7 +60,8 @@ namespace BetterThanNothing
 		int32_t	 chunkMinZ = -16;
 		int32_t	 chunkMaxZ = 15;
 		float	 chunkSize = 64.0f;
-		uint32_t quadsPerChunk = 32u;
+		uint32_t quadsPerChunk = 8u;
+		uint32_t heightfieldResolution = 1024u;
 		float	 waterLevel = -1.60f;
 		float	 hillAmplitude = 9.5f;
 		float	 mountainAmplitude = 60.0f;
@@ -79,7 +80,8 @@ namespace BetterThanNothing
 			cfg.chunkMinZ = -16;
 			cfg.chunkMaxZ = 15;
 			cfg.chunkSize = 64.0f;
-			cfg.quadsPerChunk = 32u;
+			cfg.quadsPerChunk = 8u;
+			cfg.heightfieldResolution = 1024u;
 			cfg.waterLevel = -1.60f;
 			cfg.hillAmplitude = 9.5f;
 			cfg.mountainAmplitude = 60.0f;

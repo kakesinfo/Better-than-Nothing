@@ -162,8 +162,16 @@ namespace BetterThanNothing
 			return fallback;
 		};
 
+		const TerrainHeightfieldData heightfield = m_generator.BakeHeightfield();
+		RenderSettings::Get().terrainHeightfieldOriginX = heightfield.originX;
+		RenderSettings::Get().terrainHeightfieldOriginZ = heightfield.originZ;
+		RenderSettings::Get().terrainHeightfieldExtentX = heightfield.extentX;
+		RenderSettings::Get().terrainHeightfieldExtentZ = heightfield.extentZ;
+		const ResourceId heightfieldTexId = rm->CreateFloatTexture("TerrainHeightfield", heightfield.heights.data(), heightfield.width, heightfield.height);
+
 		TerrainMaterialCreateInfo matInfo{};
 		matInfo.name = "SponzaTerrainMaterial";
+		matInfo.heightfieldTexture = heightfieldTexId;
 		for (size_t i = 0; i < m_config.layers.size(); ++i)
 		{
 			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
@@ -191,6 +199,7 @@ namespace BetterThanNothing
 					MeshComponent& mc = obj.AddComponent<MeshComponent>();
 					mc.meshId = rm->CreateMesh(terrainMesh);
 					mc.materialId = terrainMatId;
+					obj.AddComponent<TerrainChunkComponent>(TerrainChunkComponent{.chunkX = cx, .chunkZ = cz});
 				}
 
 				const MeshData grassMesh = m_generator.GenerateGrassChunkMesh(cx, cz);

@@ -169,6 +169,12 @@ namespace BetterThanNothing
 		std::function<void(SceneObject&, float)> onUpdate;
 	};
 
+	struct TerrainChunkComponent : Component
+	{
+		int32_t chunkX = 0;
+		int32_t chunkZ = 0;
+	};
+
 	struct GrassChunkComponent : Component
 	{
 		int32_t chunkX = 0;

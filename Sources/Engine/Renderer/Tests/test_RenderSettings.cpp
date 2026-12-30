@@ -32,6 +32,12 @@ TEST(RenderSettingsTest, ReturnsSameSingletonInstanceWithExpectedDefaults)
 	EXPECT_FLOAT_EQ(a.waterSubmersionBlendWidth, 0.35f);
 	EXPECT_FLOAT_EQ(a.cloudDensity, 1.0f);
 	EXPECT_EQ(a.targetFps, 0);
+	EXPECT_FALSE(a.tessellationSupported);
+	EXPECT_TRUE(a.enableTessellation);
+	EXPECT_FLOAT_EQ(a.tessMinDistance, 16.0f);
+	EXPECT_FLOAT_EQ(a.tessMaxDistance, 320.0f);
+	EXPECT_FLOAT_EQ(a.tessMaxFactor, 8.0f);
+	EXPECT_FLOAT_EQ(a.waterTessMaxFactor, 4.0f);
 }
 
 TEST(RenderSettingsTest, ApplyCloudQualityPresetsSetsExpectedValues)

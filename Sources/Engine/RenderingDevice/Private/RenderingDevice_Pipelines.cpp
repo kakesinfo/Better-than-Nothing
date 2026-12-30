@@ -30,6 +30,12 @@ namespace BetterThanNothing
 		{
 			case EShaderType::Vertex:
 				return VK_SHADER_STAGE_VERTEX_BIT;
+			case EShaderType::TessellationControl:
+				return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
+			case EShaderType::TessellationEvaluation:
+				return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+			case EShaderType::Geometry:
+				return VK_SHADER_STAGE_GEOMETRY_BIT;
 			case EShaderType::Fragment:
 				return VK_SHADER_STAGE_FRAGMENT_BIT;
 			default:
@@ -146,8 +152,14 @@ namespace BetterThanNothing
 
 		VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
 		inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-		inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+		inputAssembly.topology = (desc.topology == PrimitiveTopology::PatchList)
+			? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST
+			: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 		inputAssembly.primitiveRestartEnable = VK_FALSE;
+
+		VkPipelineTessellationStateCreateInfo tessellationState{};
+		tessellationState.sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO;
+		tessellationState.patchControlPoints = desc.patchControlPoints;
 
 		std::vector dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
 
@@ -240,6 +252,7 @@ namespace BetterThanNothing
 		pipelineInfo.pStages = shaderStages.data();
 		pipelineInfo.pVertexInputState = &vertexInputInfo;
 		pipelineInfo.pInputAssemblyState = &inputAssembly;
+		pipelineInfo.pTessellationState = (desc.patchControlPoints > 0u) ? &tessellationState : nullptr;
 		pipelineInfo.pViewportState = &viewportState;
 		pipelineInfo.pRasterizationState = &rasterizer;
 		pipelineInfo.pMultisampleState = &multisampling;

@@ -52,3 +52,35 @@ TEST(TerrainShadersTest, CompilePersistentFoamShader)
 	EXPECT_EQ(frag.type, EShaderType::Fragment);
 	EXPECT_FALSE(frag.spirv.empty());
 }
+
+TEST(TerrainShadersTest, CompileTerrainTessellationShaders)
+{
+	ResourceImporter	 importer;
+	const ImportedShader vert = importer.ImportShader(AssetPath::Resolve("Shaders/gbuffer/terrain_tess.vert"));
+	EXPECT_EQ(vert.type, EShaderType::Vertex);
+	EXPECT_FALSE(vert.spirv.empty());
+
+	const ImportedShader tesc = importer.ImportShader(AssetPath::Resolve("Shaders/gbuffer/terrain_tess.tesc"));
+	EXPECT_EQ(tesc.type, EShaderType::TessellationControl);
+	EXPECT_FALSE(tesc.spirv.empty());
+
+	const ImportedShader tese = importer.ImportShader(AssetPath::Resolve("Shaders/gbuffer/terrain_tess.tese"));
+	EXPECT_EQ(tese.type, EShaderType::TessellationEvaluation);
+	EXPECT_FALSE(tese.spirv.empty());
+}
+
+TEST(TerrainShadersTest, CompileWaterTessellationShaders)
+{
+	ResourceImporter	 importer;
+	const ImportedShader vert = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_tess.vert"));
+	EXPECT_EQ(vert.type, EShaderType::Vertex);
+	EXPECT_FALSE(vert.spirv.empty());
+
+	const ImportedShader tesc = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_tess.tesc"));
+	EXPECT_EQ(tesc.type, EShaderType::TessellationControl);
+	EXPECT_FALSE(tesc.spirv.empty());
+
+	const ImportedShader tese = importer.ImportShader(AssetPath::Resolve("Shaders/water/water_tess.tese"));
+	EXPECT_EQ(tese.type, EShaderType::TessellationEvaluation);
+	EXPECT_FALSE(tese.spirv.empty());
+}

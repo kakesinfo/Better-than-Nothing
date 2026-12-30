@@ -43,5 +43,7 @@ namespace BetterThanNothing
 		bool				blendEnable = true;
 		bool				alphaToCoverage = true;
 		CullMode			cullMode = CullMode::Back;
+		PrimitiveTopology	topology = PrimitiveTopology::TriangleList;
+		uint32_t			patchControlPoints = 0;
 	};
 }

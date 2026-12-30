@@ -79,6 +79,8 @@ namespace BetterThanNothing
 	{
 		m_rtSupported = m_renderingDevice->IsRayQuerySupported();
 		RenderSettings::Get().rtSupported = m_rtSupported;
+		m_tessellationSupported = m_renderingDevice->IsTessellationSupported();
+		RenderSettings::Get().tessellationSupported = m_tessellationSupported;
 		if (!m_rtSupported && RenderSettings::Get().aoMode == EAOMode::RTAO)
 			RenderSettings::Get().aoMode = EAOMode::GTAO;
 
@@ -90,9 +92,11 @@ namespace BetterThanNothing
 		// Set 0: Global per-frame uniforms (camera + directional light + counts).
 		// Binding 1 is a tiny per-view clip plane for offscreen water targets;
 		// keeping it separate preserves the established GlobalUniformData layout.
+		const ShaderStageFlags globalStages = ShaderStageFlags::Vertex | ShaderStageFlags::TessellationControl |
+											  ShaderStageFlags::TessellationEvaluation | ShaderStageFlags::Fragment | ShaderStageFlags::Compute;
 		const std::array<DescriptorBindingDesc, 2> globalBindings = {{
-			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment | ShaderStageFlags::Compute},
-			{.binding = 1, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment | ShaderStageFlags::Compute},
+			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = globalStages},
+			{.binding = 1, .type = DescriptorType::UniformBuffer, .count = 1, .stages = globalStages},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("GlobalUniforms", globalBindings);
 
@@ -243,9 +247,10 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		std::array<DescriptorBindingDesc, 24> terrainBindings{};
+		std::array<DescriptorBindingDesc, 25> terrainBindings{};
 		for (uint32_t b = 0; b < 24u; ++b)
 			terrainBindings[b] = {.binding = b, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment};
+		terrainBindings[24] = {.binding = 24, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::TessellationEvaluation | ShaderStageFlags::Fragment};
 		m_renderingDevice->CreateDescriptorSetLayout("TerrainMaterial", terrainBindings);
 		m_renderingDevice->CreatePipelineLayout("GBuffer::Terrain", [&](PipelineLayoutBlueprint* blueprint) {
 			blueprint->AddDescriptorSetLayout("GlobalUniforms");
@@ -267,6 +272,30 @@ namespace BetterThanNothing
 				->SetDepthWrite(true)
 				->SetCullMode(CullMode::Back);
 		});
+		if (m_tessellationSupported)
+		{
+			const auto terrainTessVert = m_resourceManager->LoadShader("Shaders/gbuffer/terrain_tess.vert");
+			const auto terrainTessCtrl = m_resourceManager->LoadShader("Shaders/gbuffer/terrain_tess.tesc");
+			const auto terrainTessEval = m_resourceManager->LoadShader("Shaders/gbuffer/terrain_tess.tese");
+			m_resourceManager->CreatePipeline("GBuffer::TerrainTess", [&](PipelineBlueprint* blueprint) {
+				blueprint->SetVertexLayout(vertexLayout)
+					->AddShader(terrainTessVert)
+					->AddShader(terrainTessCtrl)
+					->AddShader(terrainTessEval)
+					->AddShader(terrainFrag)
+					->SetPipelineLayout("GBuffer::Terrain")
+					->SetColorFormats(gbufferFormats)
+					->SetDepthFormat(TextureFormat::D32_SFLOAT)
+					->SetUseMsaa(false)
+					->SetBlendEnable(false)
+					->SetAlphaToCoverage(false)
+					->SetDepthTest(true)
+					->SetDepthWrite(true)
+					->SetCullMode(CullMode::Back)
+					->SetTopology(PrimitiveTopology::PatchList)
+					->SetPatchControlPoints(3u);
+			});
+		}
 
 		m_renderingDevice->CreatePipelineLayout("GBuffer::Grass", [&](PipelineLayoutBlueprint* blueprint) {
 			blueprint->AddDescriptorSetLayout("GlobalUniforms");
@@ -890,6 +919,67 @@ namespace BetterThanNothing
 				->SetDepthWrite(true)
 				->SetCullMode(CullMode::None);
 		});
+
+		if (m_tessellationSupported)
+		{
+			const auto waterTessVert = m_resourceManager->LoadShader("Shaders/water/water_tess.vert");
+			const auto waterTessCtrl = m_resourceManager->LoadShader("Shaders/water/water_tess.tesc");
+			const auto waterTessEval = m_resourceManager->LoadShader("Shaders/water/water_tess.tese");
+			m_resourceManager->CreatePipeline("Water::SurfaceTess", [&](PipelineBlueprint* blueprint) {
+				blueprint->SetVertexLayout(vertexLayout)
+					->AddShader(waterTessVert)
+					->AddShader(waterTessCtrl)
+					->AddShader(waterTessEval)
+					->AddShader(waterFrag)
+					->SetPipelineLayout("Water::Surface")
+					->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
+					->SetDepthFormat(TextureFormat::D32_SFLOAT)
+					->SetUseMsaa(false)
+					->SetBlendEnable(true)
+					->SetAlphaToCoverage(false)
+					->SetDepthTest(true)
+					->SetDepthWrite(false)
+					->SetCullMode(CullMode::None)
+					->SetTopology(PrimitiveTopology::PatchList)
+					->SetPatchControlPoints(3u);
+			});
+			m_resourceManager->CreatePipeline("Water::FoamTess", [&](PipelineBlueprint* blueprint) {
+				blueprint->SetVertexLayout(vertexLayout)
+					->AddShader(waterTessVert)
+					->AddShader(waterTessCtrl)
+					->AddShader(waterTessEval)
+					->AddShader(waterFoamFrag)
+					->SetPipelineLayout("Water::Surface")
+					->SetColorFormat(TextureFormat::R16_SFLOAT)
+					->SetDepthFormat(TextureFormat::D32_SFLOAT)
+					->SetUseMsaa(false)
+					->SetBlendEnable(false)
+					->SetAlphaToCoverage(false)
+					->SetDepthTest(true)
+					->SetDepthWrite(false)
+					->SetCullMode(CullMode::None)
+					->SetTopology(PrimitiveTopology::PatchList)
+					->SetPatchControlPoints(3u);
+			});
+			m_resourceManager->CreatePipeline("Water::UnderwaterTess", [&](PipelineBlueprint* blueprint) {
+				blueprint->SetVertexLayout(vertexLayout)
+					->AddShader(waterTessVert)
+					->AddShader(waterTessCtrl)
+					->AddShader(waterTessEval)
+					->AddShader(waterUnderwaterFrag)
+					->SetPipelineLayout("Water::Surface")
+					->SetColorFormat(TextureFormat::R16G16B16A16_SFLOAT)
+					->SetDepthFormat(TextureFormat::D32_SFLOAT)
+					->SetUseMsaa(false)
+					->SetBlendEnable(false)
+					->SetAlphaToCoverage(false)
+					->SetDepthTest(true)
+					->SetDepthWrite(true)
+					->SetCullMode(CullMode::None)
+					->SetTopology(PrimitiveTopology::PatchList)
+					->SetPatchControlPoints(3u);
+			});
+		}
 
 		const auto underwaterCompositeVert = m_resourceManager->LoadShader("Shaders/postprocess/tonemap.vert");
 		const auto underwaterCompositeFrag = m_resourceManager->LoadShader("Shaders/water/water_underwater_composite.frag");
@@ -3327,7 +3417,21 @@ namespace BetterThanNothing
 			flags |= GlobalRenderFlags::CloudLightShaftsEnabled;
 		if (m_cloudHistoryValid && !m_resetShadowHistory)
 			flags |= GlobalRenderFlags::CloudHistoryValid;
+		if (m_tessellationSupported && settings.enableTessellation)
+			flags |= GlobalRenderFlags::TessellationEnabled;
 		globalUniform->flags = flags;
+
+		const float deviceMaxTess = m_tessellationSupported
+			? std::max(1.0f, static_cast<float>(m_renderingDevice->GetMaxTessellationGenerationLevel()))
+			: 1.0f;
+		globalUniform->terrainHeightfieldOriginX = settings.terrainHeightfieldOriginX;
+		globalUniform->terrainHeightfieldOriginZ = settings.terrainHeightfieldOriginZ;
+		globalUniform->terrainHeightfieldExtentX = std::max(settings.terrainHeightfieldExtentX, 1.0f);
+		globalUniform->terrainHeightfieldExtentZ = std::max(settings.terrainHeightfieldExtentZ, 1.0f);
+		globalUniform->tessMinDistance = std::max(settings.tessMinDistance, 0.0f);
+		globalUniform->tessMaxDistance = std::max(settings.tessMaxDistance, globalUniform->tessMinDistance + 1.0f);
+		globalUniform->tessMaxFactor = std::clamp(settings.tessMaxFactor, 1.0f, deviceMaxTess);
+		globalUniform->waterTessMaxFactor = std::clamp(settings.waterTessMaxFactor, 1.0f, deviceMaxTess);
 
 		globalUniform->cloudSilverIntensity = settings.cloudSilverIntensity;
 		globalUniform->cloudSilverSpread = settings.cloudSilverSpread;

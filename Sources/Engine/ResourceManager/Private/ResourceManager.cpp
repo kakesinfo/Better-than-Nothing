@@ -272,6 +272,51 @@ namespace BetterThanNothing
 		return materialId;
 	}
 
+	ResourceId ResourceManager::CreateFloatTexture(const std::string& cacheKey, const float* data, const uint32_t width, const uint32_t height)
+	{
+		if (const auto it = m_texturesLUT.find(cacheKey); it != m_texturesLUT.end())
+			return it->second;
+
+		if (!data || width == 0u || height == 0u)
+			throw std::runtime_error("Invalid float texture data for: " + cacheKey);
+
+		const size_t dataSize = static_cast<size_t>(width) * static_cast<size_t>(height) * sizeof(float);
+
+		auto gpuData = std::make_unique<TextureResourceCache>();
+		gpuData->width = static_cast<int32_t>(width);
+		gpuData->height = static_cast<int32_t>(height);
+		gpuData->channels = 1;
+		gpuData->size = static_cast<int32_t>(dataSize);
+
+		TextureFromDataDescription desc{};
+		desc.data = data;
+		desc.dataSize = dataSize;
+		desc.width = width;
+		desc.height = height;
+		desc.channels = 1;
+		desc.format = TextureFormat::R32_SFLOAT;
+		desc.generateMipmaps = false;
+
+		gpuData->textureHandle = m_renderingDevice->CreateTextureFromData(desc);
+
+		const bool			linearOk = m_renderingDevice->IsFormatLinearFilterSupported(TextureFormat::R32_SFLOAT);
+		SamplerDescription	samplerDesc{};
+		samplerDesc.magFilter = linearOk ? SamplerFilter::Linear : SamplerFilter::Nearest;
+		samplerDesc.minFilter = linearOk ? SamplerFilter::Linear : SamplerFilter::Nearest;
+		samplerDesc.mipmapMode = SamplerMipmapMode::Nearest;
+		samplerDesc.addressModeU = SamplerAddressMode::ClampToEdge;
+		samplerDesc.addressModeV = SamplerAddressMode::ClampToEdge;
+		samplerDesc.addressModeW = SamplerAddressMode::ClampToEdge;
+		samplerDesc.anisotropyEnable = false;
+		samplerDesc.maxLod = 0.0f;
+		gpuData->samplerHandle = m_renderingDevice->GetOrCreateTextureSampler(samplerDesc);
+
+		const ResourceId textureId = GenerateUniqueResourceId();
+		m_textures[textureId] = std::move(gpuData);
+		m_texturesLUT[cacheKey] = textureId;
+		return textureId;
+	}
+
 	ResourceId ResourceManager::CreateTerrainMaterial(const TerrainMaterialCreateInfo& info)
 	{
 		const std::string matName = info.name.empty() ? "TerrainMaterial" : info.name;
@@ -293,6 +338,15 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(descriptorSet, layer * 3u + 1u, nrmTex->textureHandle, nrmTex->samplerHandle);
 			m_renderingDevice->UpdateDescriptorCombinedImage(descriptorSet, layer * 3u + 2u, rghTex->textureHandle, rghTex->samplerHandle);
 		}
+
+		ResourceId hfId = info.heightfieldTexture;
+		if (hfId == InvalidResourceId)
+		{
+			constexpr float zeroHeight = 0.0f;
+			hfId = CreateFloatTexture("__builtin_zero_r32f__", &zeroHeight, 1u, 1u);
+		}
+		const TextureResourceCache* hfTex = GetTextureData(hfId);
+		m_renderingDevice->UpdateDescriptorCombinedImage(descriptorSet, 24u, hfTex->textureHandle, hfTex->samplerHandle);
 
 		auto material = std::make_unique<MaterialResourceCache>();
 		material->name = matName;
@@ -670,6 +724,8 @@ namespace BetterThanNothing
 		desc.colorFormat = blueprint.GetColorFormat();
 		desc.depthFormat = blueprint.GetDepthFormat();
 		desc.colorFormats = blueprint.GetColorFormats();
+		desc.topology = blueprint.GetTopology();
+		desc.patchControlPoints = blueprint.GetPatchControlPoints();
 		desc.shaders.reserve(blueprint.GetShaders().size());
 		for (const auto& shaderId : blueprint.GetShaders())
 			desc.shaders.push_back(GetShaderData(shaderId)->module);

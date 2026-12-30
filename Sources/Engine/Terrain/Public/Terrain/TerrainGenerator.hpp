@@ -24,9 +24,21 @@
 #include <Terrain/TerrainConfig.hpp>
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace BetterThanNothing
 {
+	struct TerrainHeightfieldData
+	{
+		uint32_t		   width = 0;
+		uint32_t		   height = 0;
+		float			   originX = 0.0f;
+		float			   originZ = 0.0f;
+		float			   extentX = 0.0f;
+		float			   extentZ = 0.0f;
+		std::vector<float> heights;
+	};
+
 	class TerrainGenerator
 	{
 	public:
@@ -47,6 +59,7 @@ namespace BetterThanNothing
 		[[nodiscard]] MeshData GenerateChunkMesh(int32_t chunkX, int32_t chunkZ) const;
 		[[nodiscard]] MeshData GenerateWaterChunkMesh(int32_t chunkX, int32_t chunkZ) const;
 		[[nodiscard]] MeshData GenerateGrassChunkMesh(int32_t chunkX, int32_t chunkZ) const;
+		[[nodiscard]] TerrainHeightfieldData BakeHeightfield() const;
 
 	private:
 		TerrainConfig m_config;

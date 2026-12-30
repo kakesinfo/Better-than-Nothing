@@ -118,6 +118,8 @@ namespace BetterThanNothing::RenderingApi
 		[[nodiscard]] bool					  IsRayQuerySupported() const;
 		[[nodiscard]] bool					  IsNullDescriptorSupported() const;
 		[[nodiscard]] bool					  IsDrawIndirectCountSupported() const;
+		[[nodiscard]] bool					  IsTessellationSupported() const;
+		[[nodiscard]] uint32_t				  GetMaxTessellationGenerationLevel() const;
 		[[nodiscard]] uint32_t				  GetMinAccelerationStructureScratchOffsetAlignment() const;
 		[[nodiscard]] bool					  HasAccelerationStructureFunctions() const;
 		[[nodiscard]] VkDeviceAddress		  GetBufferDeviceAddress(VkBuffer buffer) const;
@@ -146,6 +148,8 @@ namespace BetterThanNothing::RenderingApi
 		bool				  m_rayQuerySupported = false;
 		bool				  m_nullDescriptorSupported = false;
 		bool				  m_drawIndirectCountSupported = false;
+		bool				  m_tessellationSupported = false;
+		uint32_t			  m_maxTessellationGenerationLevel = 0;
 		uint32_t			  m_minAccelerationStructureScratchOffsetAlignment = 256;
 
 		PFN_vkCreateAccelerationStructureKHR		   m_vkCreateAccelerationStructureKHR = nullptr;

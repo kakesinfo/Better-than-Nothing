@@ -45,6 +45,7 @@ namespace BetterThanNothing
 		inline constexpr uint32_t CloudCirrusEnabled = 1u << 15;
 		inline constexpr uint32_t CloudLightShaftsEnabled = 1u << 16;
 		inline constexpr uint32_t CloudHistoryValid = 1u << 17;
+		inline constexpr uint32_t TessellationEnabled = 1u << 18;
 	}
 
 	struct GlobalUniformData
@@ -173,6 +174,16 @@ namespace BetterThanNothing
 		float				cloudShadowMapWorldSizeM = 16000.0f;
 		float				apFroxelMaxDistM = 32000.0f;
 		alignas(16) Matrix4 cloudShadowViewProj = Matrix4::Identity;
+
+		// Hardware tessellation & terrain heightfield bounds (issue #75).
+		float terrainHeightfieldOriginX = -1024.0f;
+		float terrainHeightfieldOriginZ = -1024.0f;
+		float terrainHeightfieldExtentX = 2048.0f;
+		float terrainHeightfieldExtentZ = 2048.0f;
+		float tessMinDistance = 16.0f;
+		float tessMaxDistance = 320.0f;
+		float tessMaxFactor = 8.0f;
+		float waterTessMaxFactor = 4.0f;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -264,5 +275,13 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, cloudShadowMapWorldSizeM) == 728);
 	static_assert(offsetof(GlobalUniformData, apFroxelMaxDistM) == 732);
 	static_assert(offsetof(GlobalUniformData, cloudShadowViewProj) == 736);
-	static_assert(sizeof(GlobalUniformData) == 800);
+	static_assert(offsetof(GlobalUniformData, terrainHeightfieldOriginX) == 800);
+	static_assert(offsetof(GlobalUniformData, terrainHeightfieldOriginZ) == 804);
+	static_assert(offsetof(GlobalUniformData, terrainHeightfieldExtentX) == 808);
+	static_assert(offsetof(GlobalUniformData, terrainHeightfieldExtentZ) == 812);
+	static_assert(offsetof(GlobalUniformData, tessMinDistance) == 816);
+	static_assert(offsetof(GlobalUniformData, tessMaxDistance) == 820);
+	static_assert(offsetof(GlobalUniformData, tessMaxFactor) == 824);
+	static_assert(offsetof(GlobalUniformData, waterTessMaxFactor) == 828);
+	static_assert(sizeof(GlobalUniformData) == 832);
 }

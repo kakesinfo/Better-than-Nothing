@@ -45,6 +45,8 @@ namespace BetterThanNothing
 		PipelineBlueprint* SetColorFormat(TextureFormat format);
 		PipelineBlueprint* SetDepthFormat(TextureFormat format);
 		PipelineBlueprint* SetColorFormats(std::vector<TextureFormat> formats);
+		PipelineBlueprint* SetTopology(PrimitiveTopology topology);
+		PipelineBlueprint* SetPatchControlPoints(uint32_t controlPoints);
 
 		[[nodiscard]] std::vector<ResourceId>		  GetShaders() const;
 		[[nodiscard]] std::string					  GetPipelineLayout() const;
@@ -59,6 +61,8 @@ namespace BetterThanNothing
 		[[nodiscard]] TextureFormat					  GetColorFormat() const { return m_colorFormat; }
 		[[nodiscard]] TextureFormat					  GetDepthFormat() const { return m_depthFormat; }
 		[[nodiscard]] const std::vector<TextureFormat>& GetColorFormats() const { return m_colorFormats; }
+		[[nodiscard]] PrimitiveTopology				  GetTopology() const { return m_topology; }
+		[[nodiscard]] uint32_t						  GetPatchControlPoints() const { return m_patchControlPoints; }
 
 	private:
 		std::vector<ResourceId>	   m_shaders;
@@ -76,5 +80,7 @@ namespace BetterThanNothing
 		// pass without a depth attachment explicitly selects Undefined.
 		TextureFormat			   m_depthFormat = TextureFormat::D32_SFLOAT;
 		std::vector<TextureFormat> m_colorFormats;
+		PrimitiveTopology		   m_topology = PrimitiveTopology::TriangleList;
+		uint32_t				   m_patchControlPoints = 0;
 	};
 }

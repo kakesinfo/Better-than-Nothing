@@ -85,6 +85,8 @@ namespace BetterThanNothing
 
 		[[nodiscard]] static bool	  ShouldIncludeInAccelerationStructure(const bool isGrassChunk) noexcept { return !isGrassChunk; }
 		[[nodiscard]] static uint32_t CompareCpuVsGpuVisibility(std::span<const uint8_t> cpuVisible, std::span<const uint32_t> gpuVisible, bool hiZEnabled) noexcept;
+		[[nodiscard]] static float	  ComputeTessellationFactor(float distance, float minDistance, float maxDistance, float maxFactor) noexcept;
+		[[nodiscard]] static uint32_t EstimateTessellatedTriangles(uint32_t baseTriangles, float tessFactor) noexcept;
 
 		[[nodiscard]] const std::vector<GpuCullObjectData>& GetGpuObjects() const { return m_gpuObjects; }
 		[[nodiscard]] bool									ConsumeGpuObjectsDirty();

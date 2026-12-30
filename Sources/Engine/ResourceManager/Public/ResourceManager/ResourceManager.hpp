@@ -69,6 +69,7 @@ namespace BetterThanNothing
 		std::array<ResourceId, 8> albedoTextures{};
 		std::array<ResourceId, 8> normalTextures{};
 		std::array<ResourceId, 8> roughnessTextures{};
+		ResourceId				   heightfieldTexture = InvalidResourceId;
 	};
 
 	enum class EModelLightType : uint8_t
@@ -141,6 +142,7 @@ namespace BetterThanNothing
 		ResourceId GetDefaultAOTexture();
 		ResourceId CreateMaterial(const MaterialCreateInfo& info);
 		ResourceId CreateTerrainMaterial(const TerrainMaterialCreateInfo& info);
+		ResourceId CreateFloatTexture(const std::string& cacheKey, const float* data, uint32_t width, uint32_t height);
 		ResourceId LoadShader(const std::string& path);
 		ResourceId CreateMesh(const MeshData& meshData);
 		ResourceId CreatePipeline(const std::string& name, const std::function<void(PipelineBlueprint*)>& callback);

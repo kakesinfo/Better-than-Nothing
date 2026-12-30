@@ -25,6 +25,7 @@
 #include "RenderingApi/Resources/Texture.hpp"
 #include "RenderingDevice/Blueprint/PipelineLayoutBlueprint.hpp"
 #include "RenderingDevice/DrawStream.hpp"
+#include "RenderingDevice_FormatUtils.hpp"
 #include "RenderingDevice_Internals.hpp"
 #include "StagingBuffer.hpp"
 
@@ -58,6 +59,10 @@ namespace BetterThanNothing
 		VkShaderStageFlags flags = 0;
 		if (stages & ShaderStageFlags::Vertex)
 			flags |= VK_SHADER_STAGE_VERTEX_BIT;
+		if (stages & ShaderStageFlags::TessellationControl)
+			flags |= VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
+		if (stages & ShaderStageFlags::TessellationEvaluation)
+			flags |= VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 		if (stages & ShaderStageFlags::Geometry)
 			flags |= VK_SHADER_STAGE_GEOMETRY_BIT;
 		if (stages & ShaderStageFlags::Fragment)
@@ -810,6 +815,22 @@ namespace BetterThanNothing
 	bool RenderingDevice::IsDrawIndirectCountSupported() const
 	{
 		return m_self->device->IsDrawIndirectCountSupported();
+	}
+
+	bool RenderingDevice::IsTessellationSupported() const
+	{
+		return m_self->device->IsTessellationSupported();
+	}
+
+	uint32_t RenderingDevice::GetMaxTessellationGenerationLevel() const
+	{
+		return m_self->device->GetMaxTessellationGenerationLevel();
+	}
+
+	bool RenderingDevice::IsFormatLinearFilterSupported(const TextureFormat format) const
+	{
+		const VkFormat vkFormat = ToVkFormat(format, m_self->swapChain->GetImageFormat());
+		return m_self->device->IsSupportedFormatFeature(vkFormat, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
 	}
 
 	RenderingApi::CommandBuffer* RenderingDevice::GetCurrentCommandBuffer() const

@@ -305,6 +305,7 @@ namespace BetterThanNothing
 		Handle				m_cloudNoise3DSampler{};
 
 		bool								   m_rtSupported = false;
+		bool								   m_tessellationSupported = false;
 		std::unordered_map<ResourceId, Handle> m_blasCache;
 		std::vector<Handle>					   m_tlasHandles;
 		std::vector<Handle>					   m_tlasScratchBuffers;

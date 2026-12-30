@@ -401,4 +401,30 @@ namespace BetterThanNothing
 
 		return mesh;
 	}
+
+	TerrainHeightfieldData TerrainGenerator::BakeHeightfield() const
+	{
+		TerrainHeightfieldData hf{};
+		const uint32_t		   res = std::max(m_config.heightfieldResolution, 2u);
+		hf.width = res;
+		hf.height = res;
+		hf.originX = static_cast<float>(m_config.chunkMinX) * m_config.chunkSize;
+		hf.originZ = static_cast<float>(m_config.chunkMinZ) * m_config.chunkSize;
+		hf.extentX = static_cast<float>(m_config.chunkMaxX - m_config.chunkMinX + 1) * m_config.chunkSize;
+		hf.extentZ = static_cast<float>(m_config.chunkMaxZ - m_config.chunkMinZ + 1) * m_config.chunkSize;
+		hf.heights.resize(static_cast<size_t>(res) * static_cast<size_t>(res));
+
+		const float invRes = 1.0f / static_cast<float>(res - 1u);
+		for (uint32_t z = 0; z < res; ++z)
+		{
+			const float wz = hf.originZ + static_cast<float>(z) * invRes * hf.extentZ;
+			for (uint32_t x = 0; x < res; ++x)
+			{
+				const float wx = hf.originX + static_cast<float>(x) * invRes * hf.extentX;
+				hf.heights[static_cast<size_t>(z) * res + x] = SampleHeight(wx, wz);
+			}
+		}
+
+		return hf;
+	}
 }

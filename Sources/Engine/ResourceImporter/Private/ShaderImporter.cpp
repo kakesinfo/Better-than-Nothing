@@ -152,6 +152,10 @@ namespace BetterThanNothing
 		const std::string ext = std::filesystem::path(path).extension().string();
 		if (ext == ".vert")
 			return EShaderType::Vertex;
+		if (ext == ".tesc")
+			return EShaderType::TessellationControl;
+		if (ext == ".tese")
+			return EShaderType::TessellationEvaluation;
 		if (ext == ".frag")
 			return EShaderType::Fragment;
 		if (ext == ".geom")
@@ -167,6 +171,10 @@ namespace BetterThanNothing
 		{
 			case EShaderType::Vertex:
 				return GLSLANG_STAGE_VERTEX;
+			case EShaderType::TessellationControl:
+				return GLSLANG_STAGE_TESSCONTROL;
+			case EShaderType::TessellationEvaluation:
+				return GLSLANG_STAGE_TESSEVALUATION;
 			case EShaderType::Fragment:
 				return GLSLANG_STAGE_FRAGMENT;
 			case EShaderType::Geometry:

@@ -251,6 +251,9 @@ namespace BetterThanNothing
 		[[nodiscard]] bool						  IsMsaaEnabled() const;
 		[[nodiscard]] bool						  IsRayQuerySupported() const;
 		[[nodiscard]] bool						  IsDrawIndirectCountSupported() const;
+		[[nodiscard]] bool						  IsTessellationSupported() const;
+		[[nodiscard]] uint32_t					  GetMaxTessellationGenerationLevel() const;
+		[[nodiscard]] bool						  IsFormatLinearFilterSupported(TextureFormat format) const;
 
 		// Acceleration Structures (Hardware Ray Query)
 		[[nodiscard]] Handle							   CreateBlas(const Handle& vertexBuffer, uint32_t vertexCount, uint32_t vertexStride, const Handle& indexBuffer, uint32_t indexCount);

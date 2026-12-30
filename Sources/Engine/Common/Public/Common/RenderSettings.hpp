@@ -243,6 +243,18 @@ namespace BetterThanNothing
 		int	  hiZDebugMip = 0;
 		float hiZDepthBias = 0.00001f;
 
+		// Hardware tessellation for terrain & water procedural grids (issue #75).
+		bool  tessellationSupported = false;
+		bool  enableTessellation = true;
+		float tessMinDistance = 16.0f;
+		float tessMaxDistance = 320.0f;
+		float tessMaxFactor = 8.0f;
+		float waterTessMaxFactor = 4.0f;
+		float terrainHeightfieldOriginX = -1024.0f;
+		float terrainHeightfieldOriginZ = -1024.0f;
+		float terrainHeightfieldExtentX = 2048.0f;
+		float terrainHeightfieldExtentZ = 2048.0f;
+
 		// Editor viewport input state (debug builds only, issue #60 C5).
 		// Updated by the Editor during RenderPanels; read by CameraControllerSystem
 		// to gate camera controls on the viewport being hovered/focused.

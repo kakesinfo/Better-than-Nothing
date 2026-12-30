@@ -71,6 +71,11 @@ namespace BetterThanNothing::RenderingApi
 		m_maxTexture2DSize = deviceProperties.limits.maxImageDimension2D;
 		m_maxTexture3DSize = deviceProperties.limits.maxImageDimension3D;
 		m_maxTextureCubeSize = deviceProperties.limits.maxImageDimensionCube;
+		m_maxTessellationGenerationLevel = deviceProperties.limits.maxTessellationGenerationLevel;
+
+		VkPhysicalDeviceFeatures supportedFeatures{};
+		vkGetPhysicalDeviceFeatures(m_physicalDevice, &supportedFeatures);
+		m_tessellationSupported = (supportedFeatures.tessellationShader == VK_TRUE);
 
 		const VkSampleCountFlags counts = deviceProperties.limits.framebufferColorSampleCounts & deviceProperties.limits.framebufferDepthSampleCounts;
 
@@ -171,6 +176,7 @@ namespace BetterThanNothing::RenderingApi
 		deviceFeatures.sampleRateShading = VK_TRUE; // Enable sample shading for better quality MSAA
 		deviceFeatures.shaderStorageImageExtendedFormats = VK_TRUE;
 		deviceFeatures.shaderClipDistance = VK_TRUE; // Offscreen water reflection/refraction clip planes
+		deviceFeatures.tessellationShader = m_tessellationSupported ? VK_TRUE : VK_FALSE;
 
 		// Vulkan forbids chaining VkPhysicalDeviceVulkan12Features alongside individual
 		// 1.2 feature structs (VUID-VkDeviceCreateInfo-pNext-02830), so consolidate
@@ -271,6 +277,11 @@ namespace BetterThanNothing::RenderingApi
 			Logger::Log<SUCCESS>("Vulkan drawIndirectCount: ok");
 		else
 			Logger::Log<INFO>("Vulkan drawIndirectCount: not supported");
+
+		if (m_tessellationSupported)
+			Logger::Log<SUCCESS>("Vulkan hardware tessellation: ok (max level {})", m_maxTessellationGenerationLevel);
+		else
+			Logger::Log<INFO>("Vulkan hardware tessellation: not supported");
 	}
 
 	std::unique_ptr<Queue> Device::CreateGraphicsQueue() const
@@ -641,6 +652,16 @@ namespace BetterThanNothing::RenderingApi
 	bool Device::IsDrawIndirectCountSupported() const
 	{
 		return m_drawIndirectCountSupported;
+	}
+
+	bool Device::IsTessellationSupported() const
+	{
+		return m_tessellationSupported;
+	}
+
+	uint32_t Device::GetMaxTessellationGenerationLevel() const
+	{
+		return m_maxTessellationGenerationLevel;
 	}
 
 	uint32_t Device::GetMinAccelerationStructureScratchOffsetAlignment() const
