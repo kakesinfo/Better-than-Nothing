@@ -41,19 +41,19 @@ TEST(RenderSettingsTest, ApplyCloudQualityPresetsSetsExpectedValues)
 	RenderSettings::ApplyCloudQualityPreset(s, ECloudQualityPreset::Low);
 	EXPECT_EQ(s.cloudQualityPreset, ECloudQualityPreset::Low);
 	EXPECT_EQ(s.cloudMaxSteps, 32u);
-	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.85f);
+	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.78f);
 	EXPECT_EQ(s.cloudShadowMapResolution, 256u);
 
 	RenderSettings::ApplyCloudQualityPreset(s, ECloudQualityPreset::Medium);
 	EXPECT_EQ(s.cloudQualityPreset, ECloudQualityPreset::Medium);
 	EXPECT_EQ(s.cloudMaxSteps, 48u);
-	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.90f);
+	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.82f);
 	EXPECT_EQ(s.cloudShadowMapResolution, 512u);
 
 	RenderSettings::ApplyCloudQualityPreset(s, ECloudQualityPreset::High);
 	EXPECT_EQ(s.cloudQualityPreset, ECloudQualityPreset::High);
 	EXPECT_EQ(s.cloudMaxSteps, 64u);
-	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.93f);
+	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.85f);
 	EXPECT_EQ(s.cloudShadowMapResolution, 768u);
 }
 

@@ -172,7 +172,7 @@ namespace BetterThanNothing
 		float				cloudCirrusCoverage = 0.20f;
 		float				cloudCirrusScale = 0.00004f;
 		float				cloudLightShaftIntensity = 0.35f;
-		float				cloudTemporalBlend = 0.90f;
+		float				cloudTemporalBlend = 0.85f;
 		uint32_t			cloudMaxSteps = 64u;
 		uint32_t			cloudShadowMapResolution = 768u;
 		float				cloudShadowMapWorldSizeM = 16000.0f;
@@ -267,18 +267,18 @@ namespace BetterThanNothing
 			{
 				case ECloudQualityPreset::Low:
 					settings.cloudMaxSteps = 32u;
-					settings.cloudTemporalBlend = 0.85f;
+					settings.cloudTemporalBlend = 0.78f;
 					settings.cloudShadowMapResolution = 256u;
 					break;
 				case ECloudQualityPreset::Medium:
 					settings.cloudMaxSteps = 48u;
-					settings.cloudTemporalBlend = 0.90f;
+					settings.cloudTemporalBlend = 0.82f;
 					settings.cloudShadowMapResolution = 512u;
 					break;
 				case ECloudQualityPreset::High:
 				default:
 					settings.cloudMaxSteps = 64u;
-					settings.cloudTemporalBlend = 0.93f;
+					settings.cloudTemporalBlend = 0.85f;
 					settings.cloudShadowMapResolution = 768u;
 					break;
 			}
