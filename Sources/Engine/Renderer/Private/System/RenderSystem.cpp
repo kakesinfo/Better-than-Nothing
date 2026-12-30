@@ -106,11 +106,7 @@ namespace BetterThanNothing
 
 		const auto& registry = scene.GetRegistry();
 		const auto	meshView = scene.GetView<TransformComponent, MeshComponent>();
-		const bool useTess = settings.tessellationSupported && settings.enableTessellation;
-		uint32_t   tessBaseTriangles = 0u;
-		uint32_t   tessSubdividedTriangles = 0u;
-		uint32_t   tessTerrainChunks = 0u;
-		uint32_t   tessWaterChunks = 0u;
+		const bool	useTess = settings.tessellationSupported && settings.enableTessellation;
 
 		for (auto [entity, transform, meshComp] : meshView.each())
 		{
@@ -119,6 +115,14 @@ namespace BetterThanNothing
 
 			const bool isGrass = registry.all_of<GrassChunkComponent>(entity);
 			if (!ShouldIncludeInAccelerationStructure(isGrass) || registry.all_of<WaterChunkComponent>(entity))
+				continue;
+
+			// When hardware tessellation displaces the terrain away from the coarse 8x8
+			// base mesh, the undisplaced BLAS hovers above concave valleys/shorelines and
+			// causes RT shadow and RTAO self-intersection blotches. Sponza, trees, and
+			// other geometry still cast RT shadows/AO onto the tessellated terrain, while
+			// screen-space shadows handle terrain self-shadowing from the live depth buffer.
+			if (useTess && registry.all_of<TerrainChunkComponent>(entity))
 				continue;
 
 			if (meshComp.materialId != InvalidResourceId)

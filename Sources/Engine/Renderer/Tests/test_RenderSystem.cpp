@@ -1,3 +1,4 @@
+#include <Common/RenderSettings.hpp>
 #include <Renderer/System/RenderSystem.hpp>
 #include <ResourceManager/ResourceManager.hpp>
 #include <Scene/Scene.hpp>
@@ -56,6 +57,26 @@ TEST_F(RenderSystemTest, CollectTlasInstancesExcludesGrassAndWaterChunks)
 
 	m_renderSystem.CollectTlasInstances(m_scene);
 	EXPECT_TRUE(m_renderSystem.GetTlasInstances().empty());
+}
+
+TEST_F(RenderSystemTest, CollectTlasInstancesExcludesTessellatedTerrainChunks)
+{
+	auto& settings = RenderSettings::Get();
+	const bool prevSupported = settings.tessellationSupported;
+	const bool prevEnabled = settings.enableTessellation;
+	settings.tessellationSupported = true;
+	settings.enableTessellation = true;
+
+	// If the terrain chunk were not skipped before GetMeshData(), this test would
+	// throw because ResourceManager has no mesh registered for id 44.
+	SceneObject terrain = AddMeshEntity(44u);
+	terrain.AddComponent<TerrainChunkComponent>();
+
+	EXPECT_NO_THROW(m_renderSystem.CollectTlasInstances(m_scene));
+	EXPECT_TRUE(m_renderSystem.GetTlasInstances().empty());
+
+	settings.tessellationSupported = prevSupported;
+	settings.enableTessellation = prevEnabled;
 }
 
 TEST_F(RenderSystemTest, BuildDrawStreamsEmptySceneProducesNoPackets)
