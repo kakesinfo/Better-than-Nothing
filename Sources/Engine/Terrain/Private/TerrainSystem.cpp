@@ -137,29 +137,9 @@ namespace BetterThanNothing
 		waterSystem.sampleHeight = [generator = m_generator](const float x, const float z) { return generator.SampleHeight(x, z); };
 		waterSystem.sampleWaterDepth = [generator = m_generator](const float x, const float z) { return generator.SampleWaterDepth(x, z); };
 
-		std::vector<TexturePreloadRequest> textureRequests;
-		textureRequests.reserve(m_config.layers.size() * 3u);
-		for (size_t i = 0; i < m_config.layers.size(); ++i)
-		{
-			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
-			if (!albedoPath.empty() && std::filesystem::exists(AssetPath::Resolve(albedoPath)))
-				textureRequests.push_back({albedoPath, 1024u, true});
-			for (const std::string& p : {m_config.layers[i].normalPath, m_config.layers[i].roughnessPath})
-			{
-				if (!p.empty() && std::filesystem::exists(AssetPath::Resolve(p)))
-					textureRequests.push_back({p, 1024u, false});
-			}
-		}
-		if (!textureRequests.empty())
-			rm->PreloadTexturesParallel(textureRequests);
-
-		auto loadOrDefault = [&](const std::string& path, const ResourceId fallback, const bool isSRGB = true) -> ResourceId {
-			if (!path.empty() && std::filesystem::exists(AssetPath::Resolve(path)))
-				return rm->LoadTexture(path, 1024, isSRGB);
-			return fallback;
-		};
-
-		// Generate heightfield and all terrain/grass/water chunk meshes in parallel on CPU.
+		// Prepare chunk coordinates and kick off CPU heightfield + chunk mesh
+		// generation BEFORE loading/uploading terrain textures so CPU terrain
+		// synthesis overlaps with disk decode and GPU texture uploads.
 		struct ChunkCoords
 		{
 			int32_t cx = 0;
@@ -185,6 +165,8 @@ namespace BetterThanNothing
 		TerrainHeightfieldData	 heightfield{};
 		std::vector<ChunkMeshes> generatedChunks(chunkCoords.size());
 		JobSystem*				 jobSystem = rm->GetJobSystem();
+		JobCounter				 terrainGenCounter;
+		bool					 asyncTerrainGenStarted = false;
 
 		auto generateChunkAt = [&](const size_t i) {
 			const auto [cx, cz] = chunkCoords[i];
@@ -193,12 +175,58 @@ namespace BetterThanNothing
 			generatedChunks[i].water = m_generator.GenerateWaterChunkMesh(cx, cz);
 		};
 
+		struct TerrainGenGuard
+		{
+			JobSystem*	jobSystem = nullptr;
+			JobCounter* counter = nullptr;
+			bool		active = false;
+
+			void Wait() noexcept
+			{
+				if (active && jobSystem && counter)
+				{
+					jobSystem->Wait(*counter);
+					active = false;
+				}
+			}
+
+			~TerrainGenGuard() { Wait(); }
+		};
+		TerrainGenGuard terrainGenGuard{jobSystem, &terrainGenCounter, false};
+
 		if (jobSystem && !chunkCoords.empty())
 		{
-			JobCounter counter;
-			jobSystem->Submit([&]() { heightfield = m_generator.BakeHeightfield(jobSystem); }, &counter);
-			jobSystem->Dispatch(static_cast<uint32_t>(chunkCoords.size()), [&](const uint32_t i) { generateChunkAt(i); }, &counter);
-			jobSystem->Wait(counter);
+			asyncTerrainGenStarted = true;
+			terrainGenGuard.active = true;
+			jobSystem->Submit([&]() { heightfield = m_generator.BakeHeightfield(jobSystem); }, &terrainGenCounter);
+			jobSystem->Dispatch(static_cast<uint32_t>(chunkCoords.size()), [&](const uint32_t i) { generateChunkAt(i); }, &terrainGenCounter);
+		}
+
+		std::vector<TexturePreloadRequest> textureRequests;
+		textureRequests.reserve(m_config.layers.size() * 3u);
+		for (size_t i = 0; i < m_config.layers.size(); ++i)
+		{
+			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
+			if (!albedoPath.empty() && std::filesystem::exists(AssetPath::Resolve(albedoPath)))
+				textureRequests.push_back({albedoPath, 1024u, true});
+			for (const std::string& p : {m_config.layers[i].normalPath, m_config.layers[i].roughnessPath})
+			{
+				if (!p.empty() && std::filesystem::exists(AssetPath::Resolve(p)))
+					textureRequests.push_back({p, 1024u, false});
+			}
+		}
+		if (!textureRequests.empty())
+			rm->PreloadTexturesParallel(textureRequests);
+
+		auto loadOrDefault = [&](const std::string& path, const ResourceId fallback, const bool isSRGB = true) -> ResourceId {
+			if (!path.empty() && std::filesystem::exists(AssetPath::Resolve(path)))
+				return rm->LoadTexture(path, 1024, isSRGB);
+			return fallback;
+		};
+
+		if (asyncTerrainGenStarted)
+		{
+			terrainGenGuard.Wait();
 		}
 		else
 		{

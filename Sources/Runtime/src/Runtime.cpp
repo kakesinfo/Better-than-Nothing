@@ -165,11 +165,11 @@ namespace BetterThanNothing
 		scene->AddPointLight(greenLight);
 		scene->AddPointLight(blueLight);
 
-		TerrainSystem terrainSystem;
-		terrainSystem.BuildTerrainAndWater(scene);
-
-		// Preload all startup models (and their textures) in parallel before scattering/spawning entities.
-		if (ResourceManager* rm = scene->GetResourceManager())
+		// Kick off async CPU model parsing/optimization BEFORE building terrain &
+		// water so model prep overlaps with terrain generation and GPU uploads.
+		ResourceManager*	 rm = scene->GetResourceManager();
+		AsyncModelPreloadPtr modelPreload;
+		if (rm)
 		{
 			const ModelPreloadRequest startupModels[] = {
 				{".assets/tree_elm/scene.gltf", true, 1.0f},
@@ -179,8 +179,14 @@ namespace BetterThanNothing
 				{".assets/robot/robot.obj", true, 1.0f},
 				{".assets/survival_guitar_backpack/scene.gltf", true, 1.0f},
 			};
-			rm->PreloadModelsParallel(startupModels);
+			modelPreload = rm->StartPreloadModelsAsync(startupModels);
 		}
+
+		TerrainSystem terrainSystem;
+		terrainSystem.BuildTerrainAndWater(scene);
+
+		if (rm && modelPreload)
+			rm->FinishPreloadModelsAsync(std::move(modelPreload));
 
 		terrainSystem.ScatterTrees(scene);
 

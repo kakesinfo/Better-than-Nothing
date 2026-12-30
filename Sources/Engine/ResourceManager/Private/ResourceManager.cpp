@@ -79,6 +79,53 @@ namespace BetterThanNothing
 			m_renderingDevice->EndUploadBatch();
 	}
 
+	ResourceManager::PipelineBatchScope::PipelineBatchScope(ResourceManager* resourceManager) : m_resourceManager(resourceManager)
+	{
+		if (m_resourceManager)
+			m_resourceManager->BeginPipelineBatch();
+	}
+
+	ResourceManager::PipelineBatchScope::~PipelineBatchScope()
+	{
+		if (m_resourceManager)
+		{
+			try
+			{
+				m_resourceManager->EndPipelineBatch();
+			}
+			catch (const std::exception& e)
+			{
+				Logger::Log<ERROR>("PipelineBatchScope failed during EndPipelineBatch: {}", e.what());
+			}
+			catch (...)
+			{
+				Logger::Log<ERROR>("PipelineBatchScope failed with unknown exception during EndPipelineBatch");
+			}
+		}
+	}
+
+	struct AsyncModelPreload
+	{
+		struct PendingModel
+		{
+			std::string resolvedPath;
+			std::string cacheKey;
+			bool		preTransform = true;
+			float		lightIntensityScale = 1.0f;
+		};
+		struct ImportedResult
+		{
+			ImportedModel model;
+			bool		  ok = false;
+		};
+
+		std::vector<PendingModel>	pending;
+		std::vector<ImportedResult> results;
+		std::unique_ptr<JobSystem>	fallbackPool;
+		JobSystem*					pool = nullptr;
+		JobCounter					counter;
+	};
+
 	ResourceManager::ResourceManager(RenderingDevice* renderingDevice, JobSystem* jobSystem) : m_renderingDevice(renderingDevice), m_jobSystem(jobSystem)
 	{
 		m_importer = std::make_unique<ResourceImporter>();
@@ -665,17 +712,18 @@ namespace BetterThanNothing
 		return UploadImportedModel(cacheKey, resolvedPath, importedModel);
 	}
 
-	void ResourceManager::PreloadModelsParallel(const std::span<const ModelPreloadRequest> requests)
+	void AsyncModelPreloadDeleter::operator()(AsyncModelPreload* ptr) const noexcept
 	{
-		struct PendingModel
-		{
-			std::string resolvedPath;
-			std::string cacheKey;
-			bool		preTransform = true;
-			float		lightIntensityScale = 1.0f;
-		};
+		if (!ptr)
+			return;
+		if (ptr->pool && !ptr->counter.IsComplete())
+			ptr->pool->Wait(ptr->counter);
+		delete ptr;
+	}
 
-		std::vector<PendingModel>		pending;
+	std::unique_ptr<AsyncModelPreload, AsyncModelPreloadDeleter> ResourceManager::StartPreloadModelsAsync(const std::span<const ModelPreloadRequest> requests)
+	{
+		AsyncModelPreloadPtr preload(new AsyncModelPreload());
 		std::unordered_set<std::string> seen;
 		{
 			std::shared_lock lock(m_resourceMutex);
@@ -693,46 +741,53 @@ namespace BetterThanNothing
 				const std::string cacheKey = MakeModelCacheKey(resolved, req.preTransform, req.lightIntensityScale);
 				if (m_modelsLUT.contains(cacheKey) || !seen.insert(cacheKey).second)
 					continue;
-				pending.push_back({resolved, cacheKey, req.preTransform, req.lightIntensityScale});
+				preload->pending.push_back({resolved, cacheKey, req.preTransform, req.lightIntensityScale});
 			}
 		}
 
-		if (pending.empty())
+		if (preload->pending.empty())
+			return preload;
+
+		preload->results.resize(preload->pending.size());
+		preload->pool = m_jobSystem;
+		if (!preload->pool)
+		{
+			preload->fallbackPool = std::make_unique<JobSystem>();
+			preload->pool = preload->fallbackPool.get();
+		}
+
+		// Parse and optimize all models in parallel (with nested parallel meshoptimizer).
+		AsyncModelPreload* raw = preload.get();
+		raw->pool->Dispatch(
+			static_cast<uint32_t>(raw->pending.size()),
+			[this, raw](const uint32_t index) {
+				const AsyncModelPreload::PendingModel& item = raw->pending[index];
+				try
+				{
+					raw->results[index].model = m_importer->ImportModel(item.resolvedPath, item.preTransform, item.lightIntensityScale, raw->pool);
+					raw->results[index].ok = true;
+				}
+				catch (const std::exception& e)
+				{
+					Logger::Log<WARNING>("Failed to preload model {}: {}", item.resolvedPath, e.what());
+				}
+			},
+			&raw->counter
+		);
+		return preload;
+	}
+
+	void ResourceManager::FinishPreloadModelsAsync(AsyncModelPreloadPtr preload)
+	{
+		if (!preload || preload->pending.empty())
 			return;
 
-		struct ImportedResult
-		{
-			ImportedModel model;
-			bool		  ok = false;
-		};
-
-		std::vector<ImportedResult> results(pending.size());
-		std::unique_ptr<JobSystem>	fallbackPool;
-		JobSystem*					pool = m_jobSystem;
-		if (!pool)
-		{
-			fallbackPool = std::make_unique<JobSystem>();
-			pool = fallbackPool.get();
-		}
-
-		// 1. Parse and optimize all models in parallel (with nested parallel meshoptimizer).
-		pool->ParallelFor(static_cast<uint32_t>(pending.size()), [this, &pending, &results, pool](const uint32_t index) {
-			const PendingModel& item = pending[index];
-			try
-			{
-				results[index].model = m_importer->ImportModel(item.resolvedPath, item.preTransform, item.lightIntensityScale, pool);
-				results[index].ok = true;
-			}
-			catch (const std::exception& e)
-			{
-				Logger::Log<WARNING>("Failed to preload model {}: {}", item.resolvedPath, e.what());
-			}
-		});
+		preload->pool->Wait(preload->counter);
 		CacheManager::FlushFileHashCache();
 
-		// 2. Collect all unique textures (sRGB + Linear) across all loaded models and decode in one batch.
+		// Collect all unique textures (sRGB + Linear) across all loaded models and decode in one batch.
 		std::vector<TexturePreloadRequest> texRequests;
-		for (const auto& res : results)
+		for (const auto& res : preload->results)
 		{
 			if (res.ok)
 				CollectModelTextureRequests(res.model, texRequests);
@@ -740,14 +795,19 @@ namespace BetterThanNothing
 		if (!texRequests.empty())
 			PreloadTexturesParallel(texRequests);
 
-		// 3. Upload all meshes and materials on the calling thread in a single GPU upload batch.
+		// Upload all meshes and materials on the calling thread in a single GPU upload batch.
 		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
-		for (size_t i = 0; i < pending.size(); ++i)
+		for (size_t i = 0; i < preload->pending.size(); ++i)
 		{
-			if (!results[i].ok)
+			if (!preload->results[i].ok)
 				continue;
-			UploadImportedModel(pending[i].cacheKey, pending[i].resolvedPath, results[i].model);
+			UploadImportedModel(preload->pending[i].cacheKey, preload->pending[i].resolvedPath, preload->results[i].model);
 		}
+	}
+
+	void ResourceManager::PreloadModelsParallel(const std::span<const ModelPreloadRequest> requests)
+	{
+		FinishPreloadModelsAsync(StartPreloadModelsAsync(requests));
 	}
 
 	ResourceId ResourceManager::LoadTexture(const std::string& path, const uint32_t maxDimension, const bool isSRGB)
@@ -1066,6 +1126,72 @@ namespace BetterThanNothing
 		return shaderId;
 	}
 
+	void ResourceManager::BeginPipelineBatch()
+	{
+		std::unique_lock lock(m_resourceMutex);
+		++m_pipelineBatchDepth;
+	}
+
+	void ResourceManager::EndPipelineBatch()
+	{
+		std::vector<ResourceId>					  pendingGraphicsIds;
+		std::vector<PipelineDescription>		  pendingGraphics;
+		std::vector<ResourceId>					  pendingComputeIds;
+		std::vector<ComputePipelineCreateRequest> pendingCompute;
+
+		{
+			std::unique_lock lock(m_resourceMutex);
+			if (m_pipelineBatchDepth == 0)
+				return;
+			if (--m_pipelineBatchDepth > 0)
+				return;
+
+			pendingGraphicsIds = std::move(m_pendingGraphicsPipelineIds);
+			pendingGraphics = std::move(m_pendingGraphicsPipelines);
+			pendingComputeIds = std::move(m_pendingComputePipelineIds);
+			pendingCompute = std::move(m_pendingComputePipelines);
+			m_pendingGraphicsPipelineIds.clear();
+			m_pendingGraphicsPipelines.clear();
+			m_pendingComputePipelineIds.clear();
+			m_pendingComputePipelines.clear();
+		}
+
+		if (!m_renderingDevice)
+			return;
+
+		bool createdAny = false;
+		if (!pendingGraphics.empty())
+		{
+			const std::vector<Handle> handles = m_renderingDevice->CreatePipelinesBatch(pendingGraphics, m_jobSystem);
+			std::unique_lock		  lock(m_resourceMutex);
+			for (size_t i = 0; i < handles.size(); ++i)
+			{
+				const ResourceId id = pendingGraphicsIds[i];
+				if (id < m_pipelines.size() && m_pipelines[static_cast<size_t>(id)])
+					m_pipelines[static_cast<size_t>(id)]->pipeline = handles[i];
+			}
+			Logger::Log<INFO>("Batched creation of {} graphics pipelines", handles.size());
+			createdAny = true;
+		}
+
+		if (!pendingCompute.empty())
+		{
+			const std::vector<Handle> handles = m_renderingDevice->CreateComputePipelinesBatch(pendingCompute, m_jobSystem);
+			std::unique_lock		  lock(m_resourceMutex);
+			for (size_t i = 0; i < handles.size(); ++i)
+			{
+				const ResourceId id = pendingComputeIds[i];
+				if (id < m_pipelines.size() && m_pipelines[static_cast<size_t>(id)])
+					m_pipelines[static_cast<size_t>(id)]->pipeline = handles[i];
+			}
+			Logger::Log<INFO>("Batched creation of {} compute pipelines", handles.size());
+			createdAny = true;
+		}
+
+		if (createdAny)
+			m_renderingDevice->SavePipelineCache();
+	}
+
 	ResourceId ResourceManager::CreatePipeline(const std::string& name, const std::function<void(PipelineBlueprint*)>& callback)
 	{
 		{
@@ -1099,9 +1225,25 @@ namespace BetterThanNothing
 		auto cache = std::make_unique<PipelineResourceCache>();
 		cache->name = name;
 		cache->layoutName = desc.layoutName;
-		cache->pipeline = m_renderingDevice->CreatePipeline(desc);
 		cache->pipelineLayout = m_renderingDevice->GetPipelineLayoutHandle(desc.layoutName);
 		cache->bindingKind = ClassifyPipelineLayoutBindingKind(desc.layoutName);
+
+		{
+			std::unique_lock lock(m_resourceMutex);
+			if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
+				return it->second;
+			if (m_pipelineBatchDepth > 0)
+			{
+				const ResourceId pipelineId = GenerateUniqueResourceId();
+				StoreDense(m_pipelines, pipelineId, std::move(cache));
+				m_pipelinesLUT[name] = pipelineId;
+				m_pendingGraphicsPipelineIds.push_back(pipelineId);
+				m_pendingGraphicsPipelines.push_back(std::move(desc));
+				return pipelineId;
+			}
+		}
+
+		cache->pipeline = m_renderingDevice->CreatePipeline(desc);
 
 		ResourceId pipelineId = InvalidResourceId;
 		{
@@ -1132,9 +1274,26 @@ namespace BetterThanNothing
 		auto cache = std::make_unique<PipelineResourceCache>();
 		cache->name = name;
 		cache->layoutName = layoutName;
-		cache->pipeline = m_renderingDevice->CreateComputePipeline(GetShaderData(shaderId)->module, layoutName);
 		cache->pipelineLayout = m_renderingDevice->GetPipelineLayoutHandle(layoutName);
 		cache->bindingKind = ClassifyPipelineLayoutBindingKind(layoutName);
+		const Handle shaderModule = GetShaderData(shaderId)->module;
+
+		{
+			std::unique_lock lock(m_resourceMutex);
+			if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
+				return it->second;
+			if (m_pipelineBatchDepth > 0)
+			{
+				const ResourceId pipelineId = GenerateUniqueResourceId();
+				StoreDense(m_pipelines, pipelineId, std::move(cache));
+				m_pipelinesLUT[name] = pipelineId;
+				m_pendingComputePipelineIds.push_back(pipelineId);
+				m_pendingComputePipelines.push_back(ComputePipelineCreateRequest{shaderModule, layoutName});
+				return pipelineId;
+			}
+		}
+
+		cache->pipeline = m_renderingDevice->CreateComputePipeline(shaderModule, layoutName);
 
 		ResourceId pipelineId = InvalidResourceId;
 		{

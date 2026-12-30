@@ -18,6 +18,7 @@ TEST(BlasApi, RenderingDeviceExposesBlasMethods)
 {
 	static_assert(std::is_same_v<decltype(&RenderingDevice::IsRayQuerySupported), bool (RenderingDevice::*)() const>);
 	static_assert(std::is_same_v<decltype(&RenderingDevice::CreateBlas), Handle (RenderingDevice::*)(const Handle&, uint32_t, uint32_t, const Handle&, uint32_t)>);
+	static_assert(std::is_same_v<decltype(&RenderingDevice::CreateBlasBatch), std::vector<Handle> (RenderingDevice::*)(std::span<const BlasBuildRequest>)>);
 	static_assert(std::is_same_v<decltype(&RenderingDevice::DestroyAccelerationStructure), void (RenderingDevice::*)(const Handle&)>);
 	static_assert(std::is_same_v<decltype(&RenderingDevice::GetAccelerationStructure), RenderingApi::AccelerationStructure* (RenderingDevice::*)(const Handle&)>);
 	SUCCEED();

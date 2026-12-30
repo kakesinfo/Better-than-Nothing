@@ -58,6 +58,7 @@
 #include <RenderingDevice/Types.hpp>
 #include <RenderingDevice/VertexLayout.hpp>
 #include <ResourceManager/PipelineBlueprint.hpp>
+#include <unordered_set>
 #include <ResourceManager/ResourceManager.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
 #include <Scene/Scene.hpp>
@@ -218,6 +219,11 @@ namespace BetterThanNothing
 
 		const auto vertShader = m_resourceManager->LoadShader("Shaders/main/main.vert");
 		const auto fragShader = m_resourceManager->LoadShader("Shaders/main/main.frag");
+
+		// Batch all startup graphics & compute pipeline creation into parallel
+		// worker VkPipelineCaches merged into the persistent device cache.
+		{
+			ResourceManager::PipelineBatchScope pipelineBatch(m_resourceManager);
 
 		m_resourceManager->CreatePipeline("Forward::Opaque", [&](PipelineBlueprint* blueprint) {
 			blueprint->SetVertexLayout(vertexLayout)
@@ -1099,6 +1105,7 @@ namespace BetterThanNothing
 				->SetAlphaToCoverage(false)
 				->SetCullMode(CullMode::None);
 		});
+		} // end PipelineBatchScope
 
 		// Draw streams and mesh/TLAS collection live in the RenderSystem; the
 		// renderer consumes the streams for pass execution.
@@ -3139,27 +3146,48 @@ namespace BetterThanNothing
 		if (instances.empty())
 			return false;
 
+		// Batch all missing BLAS builds into a single GPU command buffer submission
+		// with a shared scratch buffer (eliminates ~36+ frame-0 GPU stalls).
+		// Release the ResourceManager ReadView BEFORE CreateBlasBatch so any
+		// upload flush + fence wait never blocks writers.
+		{
+			std::vector<ResourceId>		   missingMeshIds;
+			std::vector<BlasBuildRequest>  blasRequests;
+			std::unordered_set<ResourceId> seenMissing;
+			{
+				const auto readView = m_resourceManager->AcquireReadView();
+				for (const TlasInstanceInput& input : instances)
+				{
+					if (m_blasCache.contains(input.meshId) || !seenMissing.insert(input.meshId).second)
+						continue;
+					const MeshResourceCache* meshData = readView.FindMesh(input.meshId);
+					if (!meshData)
+						continue;
+					missingMeshIds.push_back(input.meshId);
+					blasRequests.push_back(BlasBuildRequest{
+						meshData->vertexBuffer,
+						meshData->vertexCount,
+						sizeof(VertexData),
+						meshData->indexBuffer,
+						meshData->indexCount,
+					});
+				}
+			}
+			if (!blasRequests.empty())
+			{
+				const std::vector<Handle> createdBlas = m_renderingDevice->CreateBlasBatch(blasRequests);
+				for (size_t i = 0; i < missingMeshIds.size(); ++i)
+					m_blasCache[missingMeshIds[i]] = createdBlas[i];
+			}
+		}
+
 		m_tlasInstancesScratch.clear();
 		for (const TlasInstanceInput& input : instances)
 		{
-			Handle blasHandle{};
-			if (const auto it = m_blasCache.find(input.meshId); it != m_blasCache.end())
-			{
-				blasHandle = it->second;
-			}
-			else
-			{
-				// Mesh data is only needed when creating a missing BLAS, not on
-				// every cache hit. CollectTlasInstances already validated it.
-				const MeshResourceCache* meshData = m_resourceManager->GetMeshData(input.meshId);
-				if (!meshData)
-					continue;
-
-				blasHandle =
-					m_renderingDevice
-						->CreateBlas(meshData->vertexBuffer, meshData->vertexCount, sizeof(VertexData), meshData->indexBuffer, meshData->indexCount);
-				m_blasCache[input.meshId] = blasHandle;
-			}
+			const auto it = m_blasCache.find(input.meshId);
+			if (it == m_blasCache.end())
+				continue;
+			const Handle blasHandle = it->second;
 
 			if (!blasHandle.IsValid())
 				continue;

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <array>
 #include <optional>
 #include <vector>
 #include <memory>
@@ -109,6 +110,10 @@ namespace BetterThanNothing::RenderingApi
 		[[nodiscard]] std::string			  GetVendorName() const;
 		[[nodiscard]] std::string			  GetDeviceName() const;
 		[[nodiscard]] std::string			  GetApiVersion() const;
+		[[nodiscard]] uint32_t				  GetVendorId() const noexcept { return m_vendorId; }
+		[[nodiscard]] uint32_t				  GetDeviceId() const noexcept { return m_deviceId; }
+		[[nodiscard]] uint32_t				  GetDriverVersion() const noexcept { return m_driverVersion; }
+		[[nodiscard]] const std::array<uint8_t, VK_UUID_SIZE>& GetPipelineCacheUUID() const noexcept { return m_pipelineCacheUUID; }
 		[[nodiscard]] uint32_t				  GetMinUniformBufferOffsetAlignment() const;
 		[[nodiscard]] VkSampleCountFlagBits	  GetMaxMsaaSamples() const;
 		[[nodiscard]] float					  GetMaxAnisotropy() const;
@@ -139,6 +144,10 @@ namespace BetterThanNothing::RenderingApi
 		std::string			  m_vendorName;
 		std::string			  m_deviceName;
 		std::string			  m_apiVersion;
+		uint32_t			  m_vendorId = 0;
+		uint32_t			  m_deviceId = 0;
+		uint32_t			  m_driverVersion = 0;
+		std::array<uint8_t, VK_UUID_SIZE> m_pipelineCacheUUID{};
 		uint32_t			  m_minUniformBufferOffsetAlignment = 0;
 		VkSampleCountFlagBits m_maxMsaaSamples = VK_SAMPLE_COUNT_1_BIT;
 		float				  m_maxAnisotropy = 1;

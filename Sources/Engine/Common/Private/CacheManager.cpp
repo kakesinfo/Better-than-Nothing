@@ -530,6 +530,60 @@ namespace BetterThanNothing
 		return true;
 	}
 
+	bool CacheManager::TryReadStream(const std::string& category, const std::string& key, const std::string& extension, const std::function<bool(std::ifstream&, size_t)>& reader)
+	{
+		if (!s_enabled || !reader)
+			return false;
+
+		const std::filesystem::path path = GetCachePath(category, key, extension);
+		std::error_code			   ec;
+		if (!std::filesystem::exists(path, ec))
+			return false;
+
+		std::ifstream file(path, std::ios::binary | std::ios::ate);
+		if (!file.is_open())
+			return false;
+
+		const std::streampos endPos = file.tellg();
+		if (endPos < static_cast<std::streampos>(sizeof(CacheFileHeader)))
+		{
+			Logger::Log<WARNING>("Cache entry truncated (too small): {}", path.string());
+			return false;
+		}
+
+		const auto fileSize = static_cast<size_t>(endPos);
+		file.seekg(0, std::ios::beg);
+
+		CacheFileHeader header{};
+		file.read(reinterpret_cast<char*>(&header), sizeof(header));
+		if (!file)
+		{
+			Logger::Log<WARNING>("Cache entry unreadable header: {}", path.string());
+			return false;
+		}
+
+		if (header.magic != CACHE_FILE_MAGIC)
+		{
+			Logger::Log<WARNING>("Cache entry invalid magic: {}", path.string());
+			return false;
+		}
+
+		const uint64_t expectedKeyHash = HashString(category + "/" + key + extension);
+		if (header.keyHash != expectedKeyHash)
+		{
+			Logger::Log<WARNING>("Cache entry key mismatch: {}", path.string());
+			return false;
+		}
+
+		if (header.dataSize == 0 || header.dataSize > fileSize - sizeof(CacheFileHeader))
+		{
+			Logger::Log<WARNING>("Cache entry invalid data size: {}", path.string());
+			return false;
+		}
+
+		return reader(file, static_cast<size_t>(header.dataSize));
+	}
+
 	bool CacheManager::TryWrite(const std::string& category, const std::string& key, const std::string& extension, const void* data, const size_t size)
 	{
 		if (!s_enabled || size == 0)

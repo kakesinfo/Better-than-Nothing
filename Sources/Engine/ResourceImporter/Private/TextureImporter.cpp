@@ -21,6 +21,7 @@
 #include <Common/AssetPath.hpp>
 #include <Common/CacheManager.hpp>
 #include <Common/Logger.hpp>
+#include <ResourceImporter/Bc7Ktx2Header.hpp>
 #include <ResourceImporter/Importer.hpp>
 #include <ResourceImporter/ResourceImporter_Types.hpp>
 #include <algorithm>
@@ -333,17 +334,61 @@ namespace BetterThanNothing
 
 		if (CacheManager::IsEnabled())
 		{
-			std::vector<uint8_t> cachedData;
-			if (CacheManager::TryRead("Textures", cacheKey, "ktx2", cachedData))
-			{
+			bool cacheHit = false;
+			bool usedFastPath = false;
+			const bool opened = CacheManager::TryReadStream("Textures", cacheKey, "ktx2", [&](std::ifstream& file, const size_t payloadSize) -> bool {
+				const std::streampos payloadStart = file.tellg();
+				uint8_t				 headerBuf[104];
+				if (payloadSize >= sizeof(headerBuf))
+				{
+					file.read(reinterpret_cast<char*>(headerBuf), static_cast<std::streamsize>(sizeof(headerBuf)));
+					Bc7Ktx2HeaderInfo info{};
+					if (file && ParseUncompressedBC7Ktx2Header(headerBuf, payloadSize, info))
+					{
+						file.seekg(payloadStart + static_cast<std::streamoff>(info.dataOffset), std::ios::beg);
+						ImportedTexture fastTexture{};
+						fastTexture.width = info.width;
+						fastTexture.height = info.height;
+						fastTexture.channels = 4;
+						fastTexture.format = EImportedTextureFormat::BC7;
+						fastTexture.isCompressed = true;
+						fastTexture.isSRGB = info.isSRGB;
+						fastTexture.size = static_cast<uint32_t>(info.dataSize);
+						fastTexture.data.resize(static_cast<size_t>(info.dataSize));
+						file.read(reinterpret_cast<char*>(fastTexture.data.data()), static_cast<std::streamsize>(info.dataSize));
+						if (file)
+						{
+							texture = std::move(fastTexture);
+							cacheHit = true;
+							usedFastPath = true;
+							return true;
+						}
+					}
+				}
+
+				// Fallback for non-fast-path KTX2 payloads (e.g. supercompressed or multi-level).
+				file.clear();
+				file.seekg(payloadStart, std::ios::beg);
+				std::vector<uint8_t> cachedData(payloadSize);
+				file.read(reinterpret_cast<char*>(cachedData.data()), static_cast<std::streamsize>(payloadSize));
+				if (!file)
+					return false;
 				if (ExtractBC7FromKtx2(cachedData, texture))
 				{
-					Logger::Log<INFO>("Texture cache hit (BC7): {} (key: {}, {}x{}, {} bytes)",
-						resolvedPath, cacheKey, texture.width, texture.height, texture.size);
-					return texture;
+					cacheHit = true;
+					return true;
 				}
-				Logger::Log<WARNING>("Texture cache entry invalid, redecoding: {}", resolvedPath);
+				return false;
+			});
+
+			if (cacheHit)
+			{
+				Logger::Log<INFO>("Texture cache hit (BC7{}): {} (key: {}, {}x{}, {} bytes)",
+					usedFastPath ? ", direct" : "", resolvedPath, cacheKey, texture.width, texture.height, texture.size);
+				return texture;
 			}
+			if (opened == false && std::filesystem::exists(CacheManager::GetCachePath("Textures", cacheKey, "ktx2")))
+				Logger::Log<WARNING>("Texture cache entry invalid, redecoding: {}", resolvedPath);
 		}
 
 		// === Cache miss: load from source ===

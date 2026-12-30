@@ -115,6 +115,14 @@ namespace BetterThanNothing
 	};
 
 	struct ImportedModel;
+	struct PipelineDescription;
+	struct ComputePipelineCreateRequest;
+	struct AsyncModelPreload;
+	struct AsyncModelPreloadDeleter
+	{
+		void operator()(AsyncModelPreload* ptr) const noexcept;
+	};
+	using AsyncModelPreloadPtr = std::unique_ptr<AsyncModelPreload, AsyncModelPreloadDeleter>;
 	enum class EShaderType : uint32_t;
 	class JobSystem;
 	class RenderingDevice;
@@ -151,6 +159,19 @@ namespace BetterThanNothing
 			RenderingDevice* m_renderingDevice = nullptr;
 		};
 
+		class PipelineBatchScope
+		{
+		public:
+			explicit PipelineBatchScope(ResourceManager* resourceManager);
+			~PipelineBatchScope();
+
+			PipelineBatchScope(const PipelineBatchScope&) = delete;
+			PipelineBatchScope& operator=(const PipelineBatchScope&) = delete;
+
+		private:
+			ResourceManager* m_resourceManager = nullptr;
+		};
+
 		explicit ResourceManager(RenderingDevice* renderingDevice, JobSystem* jobSystem = nullptr);
 		~ResourceManager();
 
@@ -169,6 +190,10 @@ namespace BetterThanNothing
 	public:
 		ResourceId LoadModel(const std::string& path, bool preTransform = true, float lightIntensityScale = 1.0f);
 		void	   PreloadModelsParallel(std::span<const ModelPreloadRequest> requests);
+		[[nodiscard]] AsyncModelPreloadPtr StartPreloadModelsAsync(std::span<const ModelPreloadRequest> requests);
+		void							   FinishPreloadModelsAsync(AsyncModelPreloadPtr preload);
+		void											 BeginPipelineBatch();
+		void											 EndPipelineBatch();
 		ResourceId LoadTexture(const std::string& path, uint32_t maxDimension = 2048, bool isSRGB = true);
 		void	   PreloadTexturesParallel(const std::vector<std::string>& paths, uint32_t maxDimension = 2048, bool isSRGB = true);
 		void	   PreloadTexturesParallel(std::span<const TexturePreloadRequest> requests);
@@ -264,5 +289,11 @@ namespace BetterThanNothing
 		std::vector<ResourceId>													m_freeIds;
 		ResourceId																m_nextResourceId = 0;
 		size_t																	m_materialCount = 0;
+
+		uint32_t								  m_pipelineBatchDepth = 0;
+		std::vector<ResourceId>					  m_pendingGraphicsPipelineIds;
+		std::vector<PipelineDescription>		  m_pendingGraphicsPipelines;
+		std::vector<ResourceId>					  m_pendingComputePipelineIds;
+		std::vector<ComputePipelineCreateRequest> m_pendingComputePipelines;
 	};
 }

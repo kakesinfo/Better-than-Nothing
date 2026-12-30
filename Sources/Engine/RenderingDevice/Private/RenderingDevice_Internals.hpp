@@ -120,5 +120,9 @@ namespace BetterThanNothing
 		std::unordered_map<SamplerDescription, Handle, SamplerDescriptionHash, SamplerDescriptionEqual> samplersLUT;
 		std::vector<DescriptorSetUpdateRequest>															descriptorsUpdateRequests;
 		std::vector<VkWriteDescriptorSet>																descriptorsWrites;
+
+		VkPipelineCache		 pipelineCache = VK_NULL_HANDLE;
+		std::string			 pipelineCacheKeyName;
+		std::vector<uint8_t> initialPipelineCacheData;
 	};
 }
