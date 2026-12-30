@@ -403,6 +403,7 @@ namespace BetterThanNothing
 		m_renderingDevice->CreatePipelineLayout("PostProcess::TAA", [&](PipelineLayoutBlueprint* blueprint) {
 			blueprint->AddDescriptorSetLayout("GlobalUniforms");
 			blueprint->AddDescriptorSetLayout("PostProcess::TAA");
+			blueprint->AddPushConstant<TaaPushConstants>(EShaderType::Compute);
 		});
 		const auto taaComp = m_resourceManager->LoadShader("Shaders/postprocess/taa.comp");
 		m_resourceManager->CreateComputePipeline("PostProcess::TAA", taaComp, "PostProcess::TAA");
@@ -1125,6 +1126,17 @@ namespace BetterThanNothing
 			index /= base;
 		}
 		return r;
+	}
+
+	Vector2 Renderer::ComputeTaaJitterNdc(const uint32_t frameIndex, const uint32_t width, const uint32_t height)
+	{
+		if (width == 0u || height == 0u)
+			return Vector2::Zero;
+
+		const uint32_t sampleIdx = (frameIndex % 16u) + 1u;
+		const float	   jitterX = (Halton(sampleIdx, 2u) - 0.5f) * (2.0f / static_cast<float>(width));
+		const float	   jitterY = (Halton(sampleIdx, 3u) - 0.5f) * (2.0f / static_cast<float>(height));
+		return Vector2(jitterX, jitterY);
 	}
 
 	uint32_t Renderer::ComputeRTShadowTileCount(const uint32_t width, const uint32_t height)
@@ -2543,6 +2555,8 @@ namespace BetterThanNothing
 		ctx.bloomBlurHDescriptorSet = m_bloomBlurHDescriptorSets.size() > frameIndex ? m_bloomBlurHDescriptorSets[frameIndex] : Handle{};
 		ctx.bloomBlurVDescriptorSet = m_bloomBlurVDescriptorSets.size() > frameIndex ? m_bloomBlurVDescriptorSets[frameIndex] : Handle{};
 		ctx.taaDescriptorSet = m_taaDescriptorSets[readIdx][frameIndex];
+		ctx.taaJitterOffsetUvX = m_taaJitterOffsetUvX;
+		ctx.taaJitterOffsetUvY = m_taaJitterOffsetUvY;
 		ctx.tonemapDescriptorSet = m_tonemapDescriptorSets[readIdx][frameIndex];
 		ctx.rcasResolved = m_rcasResolved;
 		ctx.rcasDescriptorSet = m_rcasDescriptorSets[readIdx][frameIndex];
@@ -2711,6 +2725,9 @@ namespace BetterThanNothing
 
 	void Renderer::BuildDrawStreams(Scene* scene, const uint32_t frameIndex, const bool tlasValid)
 	{
+		m_taaJitterOffsetUvX = 0.0f;
+		m_taaJitterOffsetUvY = 0.0f;
+
 		// Issue #60 C3: use the active render dimensions (viewport when editor
 		// is active, swapchain otherwise) for the camera projection aspect ratio.
 		// This keeps the rendered image undistorted regardless of the docked
@@ -2772,10 +2789,10 @@ namespace BetterThanNothing
 		Matrix4 jitteredProj = projMatrix;
 		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && swapW > 0 && swapH > 0)
 		{
-			const uint32_t sampleIdx = (m_frameIndex % 16u) + 1u;
-			const float	   jitterX = (Halton(sampleIdx, 2u) - 0.5f) * (2.0f / static_cast<float>(swapW));
-			const float	   jitterY = (Halton(sampleIdx, 3u) - 0.5f) * (2.0f / static_cast<float>(swapH));
-			jitteredProj = Matrix4::Identity.Translate(jitterX, jitterY, 0.0f) * projMatrix;
+			const Vector2 jitterNdc = ComputeTaaJitterNdc(m_frameIndex, swapW, swapH);
+			jitteredProj = Matrix4::Identity.Translate(jitterNdc.GetX(), jitterNdc.GetY(), 0.0f) * projMatrix;
+			m_taaJitterOffsetUvX = jitterNdc.GetX() * 0.5f;
+			m_taaJitterOffsetUvY = jitterNdc.GetY() * 0.5f;
 		}
 		const Matrix4 viewProj = jitteredProj * viewMatrix;
 

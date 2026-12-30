@@ -25,6 +25,7 @@
 #include <Data/Graphics/GpuCullData.hpp>
 #include <Data/Graphics/WaterViewData.hpp>
 #include <Math/Matrix4.hpp>
+#include <Math/Vector2.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
 #include <RenderingDevice/Types.hpp>
 #include <array>
@@ -65,6 +66,7 @@ namespace BetterThanNothing
 		static std::unique_ptr<Renderer> Create(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor);
 
 		[[nodiscard]] static float				Halton(uint32_t index, uint32_t base);
+		[[nodiscard]] static Vector2			ComputeTaaJitterNdc(uint32_t frameIndex, uint32_t width, uint32_t height);
 		[[nodiscard]] static uint32_t			ComputeRTShadowTileCount(uint32_t width, uint32_t height);
 		[[nodiscard]] static SamplerDescription MakePointBorderWhiteSamplerDesc();
 		[[nodiscard]] static SamplerDescription MakeSkyViewSamplerDesc();
@@ -188,6 +190,8 @@ namespace BetterThanNothing
 		uint32_t				  m_temporalReadIndex = 0;
 		uint64_t				  m_lastSwapChainGeneration = 0;
 		Matrix4					  m_prevUnjitteredViewProj = Matrix4::Identity;
+		float					  m_taaJitterOffsetUvX = 0.0f;
+		float					  m_taaJitterOffsetUvY = 0.0f;
 		Matrix4					  m_denoiserProjection = Matrix4::Identity;
 		Matrix4					  m_denoiserInverseProjection = Matrix4::Identity;
 		Matrix4					  m_denoiserInverseViewProj = Matrix4::Identity;

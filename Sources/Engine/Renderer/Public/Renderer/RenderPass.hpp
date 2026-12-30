@@ -173,6 +173,8 @@ namespace BetterThanNothing
 		Handle bloomBlurHDescriptorSet{};
 		Handle bloomBlurVDescriptorSet{};
 		Handle taaDescriptorSet{};
+		float  taaJitterOffsetUvX = 0.0f;
+		float  taaJitterOffsetUvY = 0.0f;
 		Handle tonemapDescriptorSet{};
 		Handle rcasResolved{};
 		Handle rcasDescriptorSet{};

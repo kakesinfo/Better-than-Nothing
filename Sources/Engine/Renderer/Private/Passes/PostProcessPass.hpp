@@ -22,6 +22,16 @@
 
 namespace BetterThanNothing
 {
+	// Matches the TaaPushConstants block in Shaders/postprocess/taa.comp (std430).
+	struct TaaPushConstants
+	{
+		float jitterOffsetUvX = 0.0f;
+		float jitterOffsetUvY = 0.0f;
+		float padding[2] = {0.0f, 0.0f};
+	};
+
+	static_assert(sizeof(TaaPushConstants) == 16);
+
 	struct RcasPushConstants
 	{
 		float sharpness = 0.70f;
