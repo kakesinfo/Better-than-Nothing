@@ -175,9 +175,29 @@ namespace BetterThanNothing
 			generatedChunks[i].water = m_generator.GenerateWaterChunkMesh(cx, cz);
 		};
 
+		struct TerrainGenGuard
+		{
+			JobSystem*	jobSystem = nullptr;
+			JobCounter* counter = nullptr;
+			bool		active = false;
+
+			void Wait() noexcept
+			{
+				if (active && jobSystem && counter)
+				{
+					jobSystem->Wait(*counter);
+					active = false;
+				}
+			}
+
+			~TerrainGenGuard() { Wait(); }
+		};
+		TerrainGenGuard terrainGenGuard{jobSystem, &terrainGenCounter, false};
+
 		if (jobSystem && !chunkCoords.empty())
 		{
 			asyncTerrainGenStarted = true;
+			terrainGenGuard.active = true;
 			jobSystem->Submit([&]() { heightfield = m_generator.BakeHeightfield(jobSystem); }, &terrainGenCounter);
 			jobSystem->Dispatch(static_cast<uint32_t>(chunkCoords.size()), [&](const uint32_t i) { generateChunkAt(i); }, &terrainGenCounter);
 		}
@@ -206,7 +226,7 @@ namespace BetterThanNothing
 
 		if (asyncTerrainGenStarted)
 		{
-			jobSystem->Wait(terrainGenCounter);
+			terrainGenGuard.Wait();
 		}
 		else
 		{

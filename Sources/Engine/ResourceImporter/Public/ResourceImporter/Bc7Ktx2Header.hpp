@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 
 namespace BetterThanNothing
@@ -51,6 +52,7 @@ namespace BetterThanNothing
 			return false;
 
 		uint32_t vkFormat = 0;
+		uint32_t typeSize = 0;
 		uint32_t pixelWidth = 0;
 		uint32_t pixelHeight = 0;
 		uint32_t pixelDepth = 0;
@@ -59,6 +61,7 @@ namespace BetterThanNothing
 		uint32_t levelCount = 0;
 		uint32_t supercompressionScheme = 0;
 		std::memcpy(&vkFormat, headerBytes.data() + 12, sizeof(uint32_t));
+		std::memcpy(&typeSize, headerBytes.data() + 16, sizeof(uint32_t));
 		std::memcpy(&pixelWidth, headerBytes.data() + 20, sizeof(uint32_t));
 		std::memcpy(&pixelHeight, headerBytes.data() + 24, sizeof(uint32_t));
 		std::memcpy(&pixelDepth, headerBytes.data() + 28, sizeof(uint32_t));
@@ -68,6 +71,8 @@ namespace BetterThanNothing
 		std::memcpy(&supercompressionScheme, headerBytes.data() + 44, sizeof(uint32_t));
 
 		if (vkFormat != kVkFormatBC7UnormBlock && vkFormat != kVkFormatBC7SrgbBlock)
+			return false;
+		if (typeSize != 1u)
 			return false;
 		if (pixelWidth == 0 || pixelHeight == 0 || pixelDepth != 0)
 			return false;
@@ -83,7 +88,15 @@ namespace BetterThanNothing
 		std::memcpy(&byteLength, headerBytes.data() + 88, sizeof(uint64_t));
 		std::memcpy(&uncompressedByteLength, headerBytes.data() + 96, sizeof(uint64_t));
 
-		if (byteLength == 0 || byteLength != uncompressedByteLength)
+		// Cross-check BC7 block byte size against dimensions so a corrupted cache
+		// entry can never trigger an OOB GPU read during vkCmdCopyBufferToImage.
+		const uint64_t blocksX = (static_cast<uint64_t>(pixelWidth) + 3ull) / 4ull;
+		const uint64_t blocksY = (static_cast<uint64_t>(pixelHeight) + 3ull) / 4ull;
+		const uint64_t expectedBytes = blocksX * blocksY * 16ull;
+
+		if (byteLength == 0 || byteLength != uncompressedByteLength || byteLength != expectedBytes)
+			return false;
+		if (byteLength > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
 			return false;
 		if (byteOffset < kKtx2HeaderAndLevel0Size || byteOffset > payloadSize || byteLength > payloadSize - byteOffset)
 			return false;

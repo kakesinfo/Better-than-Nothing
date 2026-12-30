@@ -546,22 +546,40 @@ namespace BetterThanNothing
 
 		const std::streampos endPos = file.tellg();
 		if (endPos < static_cast<std::streampos>(sizeof(CacheFileHeader)))
+		{
+			Logger::Log<WARNING>("Cache entry truncated (too small): {}", path.string());
 			return false;
+		}
 
 		const auto fileSize = static_cast<size_t>(endPos);
 		file.seekg(0, std::ios::beg);
 
 		CacheFileHeader header{};
 		file.read(reinterpret_cast<char*>(&header), sizeof(header));
-		if (!file || header.magic != CACHE_FILE_MAGIC)
+		if (!file)
+		{
+			Logger::Log<WARNING>("Cache entry unreadable header: {}", path.string());
 			return false;
+		}
+
+		if (header.magic != CACHE_FILE_MAGIC)
+		{
+			Logger::Log<WARNING>("Cache entry invalid magic: {}", path.string());
+			return false;
+		}
 
 		const uint64_t expectedKeyHash = HashString(category + "/" + key + extension);
 		if (header.keyHash != expectedKeyHash)
+		{
+			Logger::Log<WARNING>("Cache entry key mismatch: {}", path.string());
 			return false;
+		}
 
 		if (header.dataSize == 0 || header.dataSize > fileSize - sizeof(CacheFileHeader))
+		{
+			Logger::Log<WARNING>("Cache entry invalid data size: {}", path.string());
 			return false;
+		}
 
 		return reader(file, static_cast<size_t>(header.dataSize));
 	}

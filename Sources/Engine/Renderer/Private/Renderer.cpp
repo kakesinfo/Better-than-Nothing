@@ -3148,26 +3148,30 @@ namespace BetterThanNothing
 
 		// Batch all missing BLAS builds into a single GPU command buffer submission
 		// with a shared scratch buffer (eliminates ~36+ frame-0 GPU stalls).
+		// Release the ResourceManager ReadView BEFORE CreateBlasBatch so any
+		// upload flush + fence wait never blocks writers.
 		{
-			std::vector<ResourceId>		  missingMeshIds;
-			std::vector<BlasBuildRequest> blasRequests;
+			std::vector<ResourceId>		   missingMeshIds;
+			std::vector<BlasBuildRequest>  blasRequests;
 			std::unordered_set<ResourceId> seenMissing;
-			const auto					  readView = m_resourceManager->AcquireReadView();
-			for (const TlasInstanceInput& input : instances)
 			{
-				if (m_blasCache.contains(input.meshId) || !seenMissing.insert(input.meshId).second)
-					continue;
-				const MeshResourceCache* meshData = readView.FindMesh(input.meshId);
-				if (!meshData)
-					continue;
-				missingMeshIds.push_back(input.meshId);
-				blasRequests.push_back(BlasBuildRequest{
-					meshData->vertexBuffer,
-					meshData->vertexCount,
-					sizeof(VertexData),
-					meshData->indexBuffer,
-					meshData->indexCount,
-				});
+				const auto readView = m_resourceManager->AcquireReadView();
+				for (const TlasInstanceInput& input : instances)
+				{
+					if (m_blasCache.contains(input.meshId) || !seenMissing.insert(input.meshId).second)
+						continue;
+					const MeshResourceCache* meshData = readView.FindMesh(input.meshId);
+					if (!meshData)
+						continue;
+					missingMeshIds.push_back(input.meshId);
+					blasRequests.push_back(BlasBuildRequest{
+						meshData->vertexBuffer,
+						meshData->vertexCount,
+						sizeof(VertexData),
+						meshData->indexBuffer,
+						meshData->indexCount,
+					});
+				}
 			}
 			if (!blasRequests.empty())
 			{

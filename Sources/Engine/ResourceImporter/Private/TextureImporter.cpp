@@ -346,23 +346,23 @@ namespace BetterThanNothing
 					if (file && ParseUncompressedBC7Ktx2Header(headerBuf, payloadSize, info))
 					{
 						file.seekg(payloadStart + static_cast<std::streamoff>(info.dataOffset), std::ios::beg);
-						texture.width = info.width;
-						texture.height = info.height;
-						texture.channels = 4;
-						texture.format = EImportedTextureFormat::BC7;
-						texture.isCompressed = true;
-						texture.isSRGB = info.isSRGB;
-						texture.size = static_cast<uint32_t>(info.dataSize);
-						texture.data.resize(static_cast<size_t>(info.dataSize));
-						file.read(reinterpret_cast<char*>(texture.data.data()), static_cast<std::streamsize>(info.dataSize));
+						ImportedTexture fastTexture{};
+						fastTexture.width = info.width;
+						fastTexture.height = info.height;
+						fastTexture.channels = 4;
+						fastTexture.format = EImportedTextureFormat::BC7;
+						fastTexture.isCompressed = true;
+						fastTexture.isSRGB = info.isSRGB;
+						fastTexture.size = static_cast<uint32_t>(info.dataSize);
+						fastTexture.data.resize(static_cast<size_t>(info.dataSize));
+						file.read(reinterpret_cast<char*>(fastTexture.data.data()), static_cast<std::streamsize>(info.dataSize));
 						if (file)
 						{
+							texture = std::move(fastTexture);
 							cacheHit = true;
 							usedFastPath = true;
 							return true;
 						}
-						texture.data.clear();
-						return false;
 					}
 				}
 

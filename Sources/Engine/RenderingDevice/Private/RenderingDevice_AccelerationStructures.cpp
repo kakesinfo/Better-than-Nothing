@@ -65,6 +65,32 @@ namespace BetterThanNothing
 		scratchOffsets.reserve(requests.size());
 		requestIndices.reserve(requests.size());
 
+		// Ensure any allocated AS handle/backing buffer is cleaned up if a
+		// later iteration or scratch buffer allocation throws.
+		bool		   committed = false;
+		auto		   cleanupAllocated = [&]() noexcept {
+			if (committed)
+				return;
+			for (const size_t reqIdx : requestIndices)
+			{
+				const Handle handle = outHandles[reqIdx];
+				if (!handle.IsValid() || !m_self->accelerationStructures.Has(handle))
+					continue;
+				RenderingApi::AccelerationStructure* as = m_self->accelerationStructures.Get(handle);
+				if (as->handle != VK_NULL_HANDLE)
+					m_self->device->DestroyAccelerationStructure(as->handle);
+				if (as->buffer != VK_NULL_HANDLE)
+					m_self->allocator->DestroyBuffer(as->buffer, as->allocation);
+				m_self->accelerationStructures.Destroy(handle);
+				outHandles[reqIdx] = {};
+			}
+		};
+		struct ScopeGuard
+		{
+			decltype(cleanupAllocated)& fn;
+			~ScopeGuard() { fn(); }
+		} cleanupGuard{cleanupAllocated};
+
 		VkDeviceSize totalScratchBytes = 0;
 
 		for (size_t i = 0; i < requests.size(); ++i)
@@ -181,18 +207,7 @@ namespace BetterThanNothing
 		scratchAllocInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
 
 		if (m_self->allocator->CreateBuffer(&scratchBufferInfo, &scratchAllocInfo, &scratchBuffer, &scratchAllocation, nullptr) != VK_SUCCESS)
-		{
-			for (const size_t reqIdx : requestIndices)
-			{
-				const Handle						 handle = outHandles[reqIdx];
-				RenderingApi::AccelerationStructure* as = m_self->accelerationStructures.Get(handle);
-				m_self->device->DestroyAccelerationStructure(as->handle);
-				m_self->allocator->DestroyBuffer(as->buffer, as->allocation);
-				m_self->accelerationStructures.Destroy(handle);
-				outHandles[reqIdx] = {};
-			}
 			throw std::runtime_error("Failed to create shared BLAS scratch buffer");
-		}
 
 		const VkDeviceAddress alignedScratchBase = AlignUpDeviceSize(m_self->device->GetBufferDeviceAddress(scratchBuffer), scratchAlignment);
 		std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangeInfoPtrs(rangeInfos.size());
@@ -224,6 +239,7 @@ namespace BetterThanNothing
 			as->deviceAddress = m_self->device->GetAccelerationStructureDeviceAddress(as->handle);
 		}
 
+		committed = true;
 		return outHandles;
 	}
 

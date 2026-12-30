@@ -26,6 +26,7 @@
 #include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <algorithm>
+#include <exception>
 #include <vector>
 
 namespace BetterThanNothing
@@ -343,7 +344,6 @@ namespace BetterThanNothing
 		};
 
 		std::vector<ResolvedInputs> resolved(count);
-		std::vector<Handle>			handles(count);
 		for (size_t i = 0; i < count; ++i)
 		{
 			const auto layoutIt = m_self->pipelineLayoutLUT.find(descs[i].layoutName);
@@ -359,8 +359,12 @@ namespace BetterThanNothing
 				resolved[i].modules.push_back(shader->module);
 				resolved[i].types.push_back(shader->type);
 			}
-			handles[i] = m_self->pipelines.Allocate();
 		}
+
+		// Allocate pool handles only after every layout and shader validated.
+		std::vector<Handle> handles(count);
+		for (size_t i = 0; i < count; ++i)
+			handles[i] = m_self->pipelines.Allocate();
 
 		const VkDevice				vkDevice = m_self->device->Handle();
 		const VkSampleCountFlagBits maxMsaa = m_self->device->GetMaxMsaaSamples();
@@ -369,13 +373,15 @@ namespace BetterThanNothing
 
 		std::vector<VkPipeline> created(count, VK_NULL_HANDLE);
 		std::atomic<bool>		anyFailed{false};
+		std::exception_ptr		firstException = nullptr;
 
 		if (jobSystem && jobSystem->GetWorkerCount() > 0 && count >= 4u)
 		{
 			const size_t numChunks = std::min<size_t>(static_cast<size_t>(jobSystem->GetWorkerCount()) + 1u, count);
 			const size_t chunkSize = (count + numChunks - 1u) / numChunks;
 
-			std::vector<VkPipelineCache> workerCaches(numChunks, VK_NULL_HANDLE);
+			std::vector<VkPipelineCache>	workerCaches(numChunks, VK_NULL_HANDLE);
+			std::vector<std::exception_ptr> workerExceptions(numChunks);
 			for (size_t c = 0; c < numChunks; ++c)
 			{
 				VkPipelineCacheCreateInfo cacheInfo{};
@@ -389,26 +395,43 @@ namespace BetterThanNothing
 			jobSystem->ParallelFor(
 				static_cast<uint32_t>(numChunks),
 				[&](const uint32_t chunkIdx) {
-					const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
-					if (begin >= count)
-						return;
-					const size_t end = std::min(begin + chunkSize, count);
-					const size_t sliceCount = end - begin;
-
-					std::vector<PreparedGraphicsPipeline>		prepared(sliceCount);
-					std::vector<VkGraphicsPipelineCreateInfo>	createInfos(sliceCount);
-					for (size_t k = 0; k < sliceCount; ++k)
+					try
 					{
-						const size_t idx = begin + k;
-						BuildGraphicsPipelineCreateInfo(prepared[k], descs[idx], resolved[idx].modules, resolved[idx].types, resolved[idx].layout, maxMsaa, swapFmt, depthFmt);
-						createInfos[k] = prepared[k].createInfo;
-					}
+						const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+						if (begin >= count)
+							return;
+						const size_t end = std::min(begin + chunkSize, count);
+						const size_t sliceCount = end - begin;
 
-					if (vkCreateGraphicsPipelines(vkDevice, workerCaches[chunkIdx], static_cast<uint32_t>(sliceCount), createInfos.data(), nullptr, created.data() + begin) != VK_SUCCESS)
+						std::vector<PreparedGraphicsPipeline>	  prepared(sliceCount);
+						std::vector<VkGraphicsPipelineCreateInfo> createInfos(sliceCount);
+						for (size_t k = 0; k < sliceCount; ++k)
+						{
+							const size_t idx = begin + k;
+							BuildGraphicsPipelineCreateInfo(prepared[k], descs[idx], resolved[idx].modules, resolved[idx].types, resolved[idx].layout, maxMsaa, swapFmt, depthFmt);
+							createInfos[k] = prepared[k].createInfo;
+						}
+
+						if (vkCreateGraphicsPipelines(vkDevice, workerCaches[chunkIdx], static_cast<uint32_t>(sliceCount), createInfos.data(), nullptr, created.data() + begin) != VK_SUCCESS)
+							anyFailed.store(true, std::memory_order_relaxed);
+					}
+					catch (...)
+					{
+						workerExceptions[chunkIdx] = std::current_exception();
 						anyFailed.store(true, std::memory_order_relaxed);
+					}
 				},
 				1u
 			);
+
+			for (const auto& ex : workerExceptions)
+			{
+				if (ex)
+				{
+					firstException = ex;
+					break;
+				}
+			}
 
 			if (m_self->pipelineCache != VK_NULL_HANDLE)
 			{
@@ -420,7 +443,11 @@ namespace BetterThanNothing
 						validCaches.push_back(c);
 				}
 				if (!validCaches.empty())
-					vkMergePipelineCaches(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(validCaches.size()), validCaches.data());
+				{
+					const VkResult mergeRes = vkMergePipelineCaches(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(validCaches.size()), validCaches.data());
+					if (mergeRes != VK_SUCCESS)
+						Logger::Log<WARNING>("vkMergePipelineCaches failed for graphics batch (VkResult={})", static_cast<int>(mergeRes));
+				}
 			}
 			for (VkPipelineCache c : workerCaches)
 			{
@@ -430,18 +457,36 @@ namespace BetterThanNothing
 		}
 		else
 		{
-			std::vector<PreparedGraphicsPipeline>		prepared(count);
-			std::vector<VkGraphicsPipelineCreateInfo>	createInfos(count);
-			for (size_t i = 0; i < count; ++i)
+			try
 			{
-				BuildGraphicsPipelineCreateInfo(prepared[i], descs[i], resolved[i].modules, resolved[i].types, resolved[i].layout, maxMsaa, swapFmt, depthFmt);
-				createInfos[i] = prepared[i].createInfo;
+				std::vector<PreparedGraphicsPipeline>	  prepared(count);
+				std::vector<VkGraphicsPipelineCreateInfo> createInfos(count);
+				for (size_t i = 0; i < count; ++i)
+				{
+					BuildGraphicsPipelineCreateInfo(prepared[i], descs[i], resolved[i].modules, resolved[i].types, resolved[i].layout, maxMsaa, swapFmt, depthFmt);
+					createInfos[i] = prepared[i].createInfo;
+				}
+				if (vkCreateGraphicsPipelines(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(count), createInfos.data(), nullptr, created.data()) != VK_SUCCESS)
+					anyFailed.store(true, std::memory_order_relaxed);
 			}
-			if (vkCreateGraphicsPipelines(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(count), createInfos.data(), nullptr, created.data()) != VK_SUCCESS)
+			catch (...)
+			{
+				firstException = std::current_exception();
 				anyFailed.store(true, std::memory_order_relaxed);
+			}
 		}
 
-		if (anyFailed.load(std::memory_order_relaxed))
+		bool hasNullPipeline = false;
+		for (const VkPipeline p : created)
+		{
+			if (p == VK_NULL_HANDLE)
+			{
+				hasNullPipeline = true;
+				break;
+			}
+		}
+
+		if (anyFailed.load(std::memory_order_relaxed) || hasNullPipeline)
 		{
 			for (size_t i = 0; i < count; ++i)
 			{
@@ -449,6 +494,8 @@ namespace BetterThanNothing
 					vkDestroyPipeline(vkDevice, created[i], nullptr);
 				m_self->pipelines.Destroy(handles[i]);
 			}
+			if (firstException)
+				std::rethrow_exception(firstException);
 			throw std::runtime_error("Failed to create graphics pipeline batch");
 		}
 
@@ -491,7 +538,6 @@ namespace BetterThanNothing
 			return {};
 
 		std::vector<VkComputePipelineCreateInfo> createInfos(count);
-		std::vector<Handle>						 handles(count);
 		for (size_t i = 0; i < count; ++i)
 		{
 			const auto layoutIt = m_self->pipelineLayoutLUT.find(requests[i].layoutName);
@@ -507,19 +553,25 @@ namespace BetterThanNothing
 			info.stage.pName = "main";
 			info.layout = m_self->pipelineLayoutStorage[layoutIt->second]->Handle();
 			createInfos[i] = info;
-			handles[i] = m_self->pipelines.Allocate();
 		}
+
+		// Allocate pool handles only after every layout and shader validated.
+		std::vector<Handle> handles(count);
+		for (size_t i = 0; i < count; ++i)
+			handles[i] = m_self->pipelines.Allocate();
 
 		const VkDevice			vkDevice = m_self->device->Handle();
 		std::vector<VkPipeline> created(count, VK_NULL_HANDLE);
 		std::atomic<bool>		anyFailed{false};
+		std::exception_ptr		firstException = nullptr;
 
 		if (jobSystem && jobSystem->GetWorkerCount() > 0 && count >= 4u)
 		{
 			const size_t numChunks = std::min<size_t>(static_cast<size_t>(jobSystem->GetWorkerCount()) + 1u, count);
 			const size_t chunkSize = (count + numChunks - 1u) / numChunks;
 
-			std::vector<VkPipelineCache> workerCaches(numChunks, VK_NULL_HANDLE);
+			std::vector<VkPipelineCache>	workerCaches(numChunks, VK_NULL_HANDLE);
+			std::vector<std::exception_ptr> workerExceptions(numChunks);
 			for (size_t c = 0; c < numChunks; ++c)
 			{
 				VkPipelineCacheCreateInfo cacheInfo{};
@@ -533,16 +585,33 @@ namespace BetterThanNothing
 			jobSystem->ParallelFor(
 				static_cast<uint32_t>(numChunks),
 				[&](const uint32_t chunkIdx) {
-					const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
-					if (begin >= count)
-						return;
-					const size_t end = std::min(begin + chunkSize, count);
-					const size_t sliceCount = end - begin;
-					if (vkCreateComputePipelines(vkDevice, workerCaches[chunkIdx], static_cast<uint32_t>(sliceCount), createInfos.data() + begin, nullptr, created.data() + begin) != VK_SUCCESS)
+					try
+					{
+						const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+						if (begin >= count)
+							return;
+						const size_t end = std::min(begin + chunkSize, count);
+						const size_t sliceCount = end - begin;
+						if (vkCreateComputePipelines(vkDevice, workerCaches[chunkIdx], static_cast<uint32_t>(sliceCount), createInfos.data() + begin, nullptr, created.data() + begin) != VK_SUCCESS)
+							anyFailed.store(true, std::memory_order_relaxed);
+					}
+					catch (...)
+					{
+						workerExceptions[chunkIdx] = std::current_exception();
 						anyFailed.store(true, std::memory_order_relaxed);
+					}
 				},
 				1u
 			);
+
+			for (const auto& ex : workerExceptions)
+			{
+				if (ex)
+				{
+					firstException = ex;
+					break;
+				}
+			}
 
 			if (m_self->pipelineCache != VK_NULL_HANDLE)
 			{
@@ -554,7 +623,11 @@ namespace BetterThanNothing
 						validCaches.push_back(c);
 				}
 				if (!validCaches.empty())
-					vkMergePipelineCaches(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(validCaches.size()), validCaches.data());
+				{
+					const VkResult mergeRes = vkMergePipelineCaches(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(validCaches.size()), validCaches.data());
+					if (mergeRes != VK_SUCCESS)
+						Logger::Log<WARNING>("vkMergePipelineCaches failed for compute batch (VkResult={})", static_cast<int>(mergeRes));
+				}
 			}
 			for (VkPipelineCache c : workerCaches)
 			{
@@ -568,7 +641,17 @@ namespace BetterThanNothing
 				anyFailed.store(true, std::memory_order_relaxed);
 		}
 
-		if (anyFailed.load(std::memory_order_relaxed))
+		bool hasNullPipeline = false;
+		for (const VkPipeline p : created)
+		{
+			if (p == VK_NULL_HANDLE)
+			{
+				hasNullPipeline = true;
+				break;
+			}
+		}
+
+		if (anyFailed.load(std::memory_order_relaxed) || hasNullPipeline)
 		{
 			for (size_t i = 0; i < count; ++i)
 			{
@@ -576,6 +659,8 @@ namespace BetterThanNothing
 					vkDestroyPipeline(vkDevice, created[i], nullptr);
 				m_self->pipelines.Destroy(handles[i]);
 			}
+			if (firstException)
+				std::rethrow_exception(firstException);
 			throw std::runtime_error("Failed to create compute pipeline batch");
 		}
 
@@ -585,6 +670,8 @@ namespace BetterThanNothing
 		return handles;
 	}
 
+	// Note: vkGetPipelineCacheData requires external synchronization on pipelineCache.
+	// Only call this when no other thread is creating pipelines with the device cache.
 	void RenderingDevice::SavePipelineCache() const
 	{
 		if (!CacheManager::IsEnabled() || m_self->pipelineCache == VK_NULL_HANDLE || m_self->pipelineCacheKeyName.empty())

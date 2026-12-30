@@ -16,8 +16,9 @@ TEST(Bc7Ktx2HeaderTest, ParsesValidUncompressedBC7AndRejectsInvalid)
 
 	std::vector<uint8_t> buf(kDataOffset + kDataSize, 0x5A);
 	std::memcpy(buf.data(), kMagic, sizeof(kMagic));
-	const uint32_t w = 4u, h = 4u, d = 0u, layers = 0u, faces = 1u, levels = 1u, supercomp = 0u;
+	const uint32_t w = 4u, h = 4u, d = 0u, layers = 0u, faces = 1u, levels = 1u, supercomp = 0u, typeSize = 1u;
 	std::memcpy(buf.data() + 12, &kVkFormatBC7Srgb, 4);
+	std::memcpy(buf.data() + 16, &typeSize, 4);
 	std::memcpy(buf.data() + 20, &w, 4);
 	std::memcpy(buf.data() + 24, &h, 4);
 	std::memcpy(buf.data() + 28, &d, 4);
@@ -43,12 +44,38 @@ TEST(Bc7Ktx2HeaderTest, ParsesValidUncompressedBC7AndRejectsInvalid)
 	std::memcpy(superBuf.data() + 44, &zstd, 4);
 	EXPECT_FALSE(ParseUncompressedBC7Ktx2Header(superBuf, superBuf.size(), info));
 
+	// Reject invalid typeSize != 1
+	auto badTypeSizeBuf = buf;
+	const uint32_t badTypeSize = 4u;
+	std::memcpy(badTypeSizeBuf.data() + 16, &badTypeSize, 4);
+	EXPECT_FALSE(ParseUncompressedBC7Ktx2Header(badTypeSizeBuf, badTypeSizeBuf.size(), info));
+
+	// Reject mismatched BC7 byteLength vs dimensions (e.g. 8x8 expects 64 bytes, not 16)
+	auto badSizeBuf = buf;
+	const uint32_t w8 = 8u, h8 = 8u;
+	std::memcpy(badSizeBuf.data() + 20, &w8, 4);
+	std::memcpy(badSizeBuf.data() + 24, &h8, 4);
+	EXPECT_FALSE(ParseUncompressedBC7Ktx2Header(badSizeBuf, badSizeBuf.size(), info));
+
 	// Verify CacheManager::TryReadStream round-trip directly into destination buffer.
-	const std::filesystem::path prevRoot = CacheManager::GetCacheRoot();
-	const std::filesystem::path tempRoot = std::filesystem::temp_directory_path() / "btn_bc7_header_test";
-	std::error_code				ec;
-	std::filesystem::remove_all(tempRoot, ec);
-	CacheManager::SetCacheRoot(tempRoot.string());
+	struct ScopedCacheRoot
+	{
+		std::filesystem::path prev;
+		std::filesystem::path temp;
+		explicit ScopedCacheRoot(const std::filesystem::path& tempDir) : prev(CacheManager::GetCacheRoot()), temp(tempDir)
+		{
+			std::error_code ec;
+			std::filesystem::remove_all(temp, ec);
+			CacheManager::SetCacheRoot(temp.string());
+		}
+		~ScopedCacheRoot()
+		{
+			CacheManager::SetCacheRoot(prev.string());
+			std::error_code ec;
+			std::filesystem::remove_all(temp, ec);
+		}
+	};
+	ScopedCacheRoot cacheGuard(std::filesystem::temp_directory_path() / "btn_bc7_header_test");
 
 	ASSERT_TRUE(CacheManager::TryWrite("Textures", "unit_test_bc7", "ktx2", buf.data(), buf.size()));
 	std::vector<uint8_t> readPixels;
@@ -68,7 +95,4 @@ TEST(Bc7Ktx2HeaderTest, ParsesValidUncompressedBC7AndRejectsInvalid)
 	EXPECT_EQ(readPixels.size(), kDataSize);
 	for (uint8_t b : readPixels)
 		EXPECT_EQ(b, 0x5A);
-
-	CacheManager::SetCacheRoot(prevRoot.string());
-	std::filesystem::remove_all(tempRoot, ec);
 }

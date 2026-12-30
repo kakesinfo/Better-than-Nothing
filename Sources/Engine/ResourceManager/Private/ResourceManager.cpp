@@ -88,7 +88,20 @@ namespace BetterThanNothing
 	ResourceManager::PipelineBatchScope::~PipelineBatchScope()
 	{
 		if (m_resourceManager)
-			m_resourceManager->EndPipelineBatch();
+		{
+			try
+			{
+				m_resourceManager->EndPipelineBatch();
+			}
+			catch (const std::exception& e)
+			{
+				Logger::Log<ERROR>("PipelineBatchScope failed during EndPipelineBatch: {}", e.what());
+			}
+			catch (...)
+			{
+				Logger::Log<ERROR>("PipelineBatchScope failed with unknown exception during EndPipelineBatch");
+			}
+		}
 	}
 
 	struct AsyncModelPreload
@@ -701,6 +714,10 @@ namespace BetterThanNothing
 
 	void AsyncModelPreloadDeleter::operator()(AsyncModelPreload* ptr) const noexcept
 	{
+		if (!ptr)
+			return;
+		if (ptr->pool && !ptr->counter.IsComplete())
+			ptr->pool->Wait(ptr->counter);
 		delete ptr;
 	}
 
@@ -1111,55 +1128,63 @@ namespace BetterThanNothing
 
 	void ResourceManager::BeginPipelineBatch()
 	{
+		std::unique_lock lock(m_resourceMutex);
 		++m_pipelineBatchDepth;
 	}
 
 	void ResourceManager::EndPipelineBatch()
 	{
-		if (m_pipelineBatchDepth == 0)
-			return;
-		if (--m_pipelineBatchDepth > 0)
-			return;
+		std::vector<ResourceId>					  pendingGraphicsIds;
+		std::vector<PipelineDescription>		  pendingGraphics;
+		std::vector<ResourceId>					  pendingComputeIds;
+		std::vector<ComputePipelineCreateRequest> pendingCompute;
 
-		if (!m_renderingDevice)
 		{
+			std::unique_lock lock(m_resourceMutex);
+			if (m_pipelineBatchDepth == 0)
+				return;
+			if (--m_pipelineBatchDepth > 0)
+				return;
+
+			pendingGraphicsIds = std::move(m_pendingGraphicsPipelineIds);
+			pendingGraphics = std::move(m_pendingGraphicsPipelines);
+			pendingComputeIds = std::move(m_pendingComputePipelineIds);
+			pendingCompute = std::move(m_pendingComputePipelines);
 			m_pendingGraphicsPipelineIds.clear();
 			m_pendingGraphicsPipelines.clear();
 			m_pendingComputePipelineIds.clear();
 			m_pendingComputePipelines.clear();
-			return;
 		}
 
+		if (!m_renderingDevice)
+			return;
+
 		bool createdAny = false;
-		if (!m_pendingGraphicsPipelines.empty())
+		if (!pendingGraphics.empty())
 		{
-			const std::vector<Handle> handles = m_renderingDevice->CreatePipelinesBatch(m_pendingGraphicsPipelines, m_jobSystem);
-			std::unique_lock lock(m_resourceMutex);
+			const std::vector<Handle> handles = m_renderingDevice->CreatePipelinesBatch(pendingGraphics, m_jobSystem);
+			std::unique_lock		  lock(m_resourceMutex);
 			for (size_t i = 0; i < handles.size(); ++i)
 			{
-				const ResourceId id = m_pendingGraphicsPipelineIds[i];
+				const ResourceId id = pendingGraphicsIds[i];
 				if (id < m_pipelines.size() && m_pipelines[static_cast<size_t>(id)])
 					m_pipelines[static_cast<size_t>(id)]->pipeline = handles[i];
 			}
 			Logger::Log<INFO>("Batched creation of {} graphics pipelines", handles.size());
-			m_pendingGraphicsPipelineIds.clear();
-			m_pendingGraphicsPipelines.clear();
 			createdAny = true;
 		}
 
-		if (!m_pendingComputePipelines.empty())
+		if (!pendingCompute.empty())
 		{
-			const std::vector<Handle> handles = m_renderingDevice->CreateComputePipelinesBatch(m_pendingComputePipelines, m_jobSystem);
-			std::unique_lock lock(m_resourceMutex);
+			const std::vector<Handle> handles = m_renderingDevice->CreateComputePipelinesBatch(pendingCompute, m_jobSystem);
+			std::unique_lock		  lock(m_resourceMutex);
 			for (size_t i = 0; i < handles.size(); ++i)
 			{
-				const ResourceId id = m_pendingComputePipelineIds[i];
+				const ResourceId id = pendingComputeIds[i];
 				if (id < m_pipelines.size() && m_pipelines[static_cast<size_t>(id)])
 					m_pipelines[static_cast<size_t>(id)]->pipeline = handles[i];
 			}
 			Logger::Log<INFO>("Batched creation of {} compute pipelines", handles.size());
-			m_pendingComputePipelineIds.clear();
-			m_pendingComputePipelines.clear();
 			createdAny = true;
 		}
 
@@ -1203,17 +1228,19 @@ namespace BetterThanNothing
 		cache->pipelineLayout = m_renderingDevice->GetPipelineLayoutHandle(desc.layoutName);
 		cache->bindingKind = ClassifyPipelineLayoutBindingKind(desc.layoutName);
 
-		if (m_pipelineBatchDepth > 0)
 		{
 			std::unique_lock lock(m_resourceMutex);
 			if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
 				return it->second;
-			const ResourceId pipelineId = GenerateUniqueResourceId();
-			StoreDense(m_pipelines, pipelineId, std::move(cache));
-			m_pipelinesLUT[name] = pipelineId;
-			m_pendingGraphicsPipelineIds.push_back(pipelineId);
-			m_pendingGraphicsPipelines.push_back(std::move(desc));
-			return pipelineId;
+			if (m_pipelineBatchDepth > 0)
+			{
+				const ResourceId pipelineId = GenerateUniqueResourceId();
+				StoreDense(m_pipelines, pipelineId, std::move(cache));
+				m_pipelinesLUT[name] = pipelineId;
+				m_pendingGraphicsPipelineIds.push_back(pipelineId);
+				m_pendingGraphicsPipelines.push_back(std::move(desc));
+				return pipelineId;
+			}
 		}
 
 		cache->pipeline = m_renderingDevice->CreatePipeline(desc);
@@ -1251,17 +1278,19 @@ namespace BetterThanNothing
 		cache->bindingKind = ClassifyPipelineLayoutBindingKind(layoutName);
 		const Handle shaderModule = GetShaderData(shaderId)->module;
 
-		if (m_pipelineBatchDepth > 0)
 		{
 			std::unique_lock lock(m_resourceMutex);
 			if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
 				return it->second;
-			const ResourceId pipelineId = GenerateUniqueResourceId();
-			StoreDense(m_pipelines, pipelineId, std::move(cache));
-			m_pipelinesLUT[name] = pipelineId;
-			m_pendingComputePipelineIds.push_back(pipelineId);
-			m_pendingComputePipelines.push_back(ComputePipelineCreateRequest{shaderModule, layoutName});
-			return pipelineId;
+			if (m_pipelineBatchDepth > 0)
+			{
+				const ResourceId pipelineId = GenerateUniqueResourceId();
+				StoreDense(m_pipelines, pipelineId, std::move(cache));
+				m_pipelinesLUT[name] = pipelineId;
+				m_pendingComputePipelineIds.push_back(pipelineId);
+				m_pendingComputePipelines.push_back(ComputePipelineCreateRequest{shaderModule, layoutName});
+				return pipelineId;
+			}
 		}
 
 		cache->pipeline = m_renderingDevice->CreateComputePipeline(shaderModule, layoutName);
