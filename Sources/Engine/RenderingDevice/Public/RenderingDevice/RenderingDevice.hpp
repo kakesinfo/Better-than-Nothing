@@ -195,7 +195,7 @@ namespace BetterThanNothing
 		[[nodiscard]] bool Internal_HasPendingUploads() const;
 		void Internal_EnsureUploadBuffer(uint64_t requiredStagingBytes, uint64_t alignment = 4);
 		void Internal_FlushUploadBuffer();
-		void Internal_SyncCachedSwapChainExtent();
+		void Internal_SyncCachedSwapChainState();
 		void Internal_EnqueueDeletion(std::function<void()>&& deletor);
 
 	public:

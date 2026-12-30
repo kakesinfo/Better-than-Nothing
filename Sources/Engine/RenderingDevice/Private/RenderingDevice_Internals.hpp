@@ -98,7 +98,8 @@ namespace BetterThanNothing
 		std::unique_ptr<DescriptorAllocator>		   descriptorAllocator;
 		mutable std::mutex							   queueSubmitMutex;
 		mutable std::mutex							   deletionQueueMutex;
-		VkFormat									   cachedSwapChainFormat = VK_FORMAT_UNDEFINED;
+		mutable std::mutex							   descriptorsUpdateMutex;
+		std::atomic<VkFormat>						   cachedSwapChainFormat{VK_FORMAT_UNDEFINED};
 		std::atomic<uint32_t>						   cachedSwapChainWidth{0};
 		std::atomic<uint32_t>						   cachedSwapChainHeight{0};
 

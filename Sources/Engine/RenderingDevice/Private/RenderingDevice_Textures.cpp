@@ -69,7 +69,7 @@ namespace BetterThanNothing
 
 	static VkFormat Internal_ToVkFormat(const TextureFormat format, const RenderingDeviceInternals* self)
 	{
-		return ToVkFormat(format, self->cachedSwapChainFormat);
+		return ToVkFormat(format, self->cachedSwapChainFormat.load(std::memory_order_acquire));
 	}
 
 	static VkImageUsageFlags Internal_ToVkTextureUsage(const TextureUsageFlags usage)

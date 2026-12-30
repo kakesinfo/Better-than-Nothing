@@ -135,3 +135,41 @@ TEST(StartupProgressTest, ConcurrentPollingWithJobSystemIsRaceFree)
 	EXPECT_FALSE(finalSample.active);
 	EXPECT_FLOAT_EQ(finalSample.progress, 1.0f);
 }
+
+TEST(StartupProgressTest, HandlesNullTrackerZeroTotalAndUnpairedCalls)
+{
+	// StageScope with nullptr tracker must be a safe no-op.
+	{
+		StartupProgressTracker::StageScope noop(nullptr, "Noop", 0.0f, 1.0f);
+		(void)noop;
+	}
+
+	StartupProgressTracker tracker;
+	// EndStage without BeginStage must keep progress valid and active.
+	tracker.EndStage();
+	EXPECT_TRUE(tracker.Sample().active);
+	EXPECT_FLOAT_EQ(tracker.Sample().progress, 0.0f);
+
+	// Non-null counter with totalUnits == 0 must not produce detail text or divide by zero.
+	JobCounter emptyCounter(0u);
+	tracker.BeginStage("Empty stage", 0.25f, 0.15f, &emptyCounter, 0u, "items");
+	const auto emptySample = tracker.Sample();
+	EXPECT_EQ(emptySample.completedUnits, 0u);
+	EXPECT_EQ(emptySample.totalUnits, 0u);
+	EXPECT_TRUE(emptySample.detailLabel.empty());
+	EXPECT_NEAR(emptySample.progress, 0.25f, 1e-5f);
+
+	// Nested BeginStage overwrites active stage while keeping progress monotonic.
+	tracker.BeginStage("Outer", 0.40f, 0.40f);
+	tracker.AdvanceProgress(0.55f);
+	tracker.BeginStage("Inner", 0.45f, 0.10f);
+	EXPECT_NEAR(tracker.Sample().progress, 0.55f, 1e-5f);
+	EXPECT_EQ(tracker.Sample().stepLabel, "Inner");
+
+	// MarkFinished mid-stage finishes cleanly.
+	tracker.MarkFinished();
+	const auto finished = tracker.Sample();
+	EXPECT_FALSE(finished.active);
+	EXPECT_FLOAT_EQ(finished.progress, 1.0f);
+	EXPECT_EQ(finished.stepLabel, "Ready");
+}

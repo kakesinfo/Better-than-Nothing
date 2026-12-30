@@ -22,6 +22,7 @@
 #include <Math/Matrix4.hpp>
 #include <Math/Vector4.hpp>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -183,8 +184,8 @@ namespace BetterThanNothing
 
 		static std::unique_ptr<ResourceManager> Create(RenderingDevice* renderingDevice, JobSystem* jobSystem = nullptr);
 		[[nodiscard]] JobSystem*				GetJobSystem() const noexcept { return m_jobSystem; }
-		void									SetStartupProgress(StartupProgressTracker* progress) noexcept { m_startupProgress = progress; }
-		[[nodiscard]] StartupProgressTracker*	GetStartupProgress() const noexcept { return m_startupProgress; }
+		void									SetStartupProgress(StartupProgressTracker* progress) noexcept { m_startupProgress.store(progress, std::memory_order_release); }
+		[[nodiscard]] StartupProgressTracker*	GetStartupProgress() const noexcept { return m_startupProgress.load(std::memory_order_acquire); }
 
 	private:
 		ResourceId GenerateUniqueResourceId();
@@ -276,7 +277,7 @@ namespace BetterThanNothing
 
 		RenderingDevice*														m_renderingDevice;
 		JobSystem*																m_jobSystem = nullptr;
-		StartupProgressTracker*													m_startupProgress = nullptr;
+		std::atomic<StartupProgressTracker*>									m_startupProgress{nullptr};
 		std::unique_ptr<ResourceImporter>										m_importer;
 		mutable std::shared_mutex												m_resourceMutex;
 		std::vector<std::unique_ptr<MeshResourceCache>>							m_meshes;

@@ -187,8 +187,8 @@ namespace BetterThanNothing
 
 		// Fast time-to-window (issue #66): show the editor UI immediately while
 		// shaders, pipelines, and scene assets initialize asynchronously.
-		m_platform->ShowWindow();
 		m_renderer = Renderer::Create(m_renderingDevice.get(), m_resourceManager.get(), m_editor.get(), /*deferInit=*/true);
+		m_platform->ShowWindow();
 #else
 		m_renderer = Renderer::Create(m_renderingDevice.get(), m_resourceManager.get(), m_editor.get(), /*deferInit=*/false);
 #endif
@@ -391,15 +391,17 @@ namespace BetterThanNothing
 
 					   if (!stopRequested.load(std::memory_order_acquire))
 					   {
-						   startupProgress.BeginStage("Loading scene assets...", 0.70f, 0.30f);
-						   m_application->SetCommandLine(&m_cmdLine);
-						   onEnableCalled.store(true, std::memory_order_release);
-						   m_application->OnEnable(m_defaultScene.get());
+						   {
+							   StartupProgressTracker::StageScope sceneStage(&startupProgress, "Loading scene assets...", 0.70f, 0.30f);
+							   m_application->SetCommandLine(&m_cmdLine);
+							   onEnableCalled.store(true, std::memory_order_release);
+							   m_application->OnEnable(m_defaultScene.get());
 
-						   startupProgress.SetStepLabel("Finalizing scene...");
-						   startupProgress.AdvanceProgress(0.95f);
-						   TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
-						   CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
+							   startupProgress.SetStepLabel("Finalizing scene...");
+							   startupProgress.AdvanceProgress(0.95f);
+							   TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
+							   CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
+						   }
 						   m_renderingDevice->FlushPendingUploads();
 						   startupProgress.MarkFinished();
 
@@ -540,6 +542,7 @@ namespace BetterThanNothing
 
 		// Main thread: SDL event pumping, window ownership, and ImGui UI build (Debug).
 		bool tickReceived = true;
+		bool publishedLoadingComplete = false;
 		auto lastUiBuildTime = std::chrono::steady_clock::now();
 		while (!stopRequested.load(std::memory_order_acquire))
 		{
@@ -557,17 +560,28 @@ namespace BetterThanNothing
 				const auto now = std::chrono::steady_clock::now();
 				if (hadEvents || tickReceived || (now - lastUiBuildTime) >= std::chrono::milliseconds(16))
 				{
-					if (!startupComplete.load(std::memory_order_acquire))
+					if (!publishedLoadingComplete)
 					{
-						const StartupProgressSample sample = startupProgress.Sample();
-						m_editor->PublishLoadingSnapshot(EditorLoadingSnapshot{
-							.active = sample.active,
-							.progress = sample.progress,
-							.completedUnits = sample.completedUnits,
-							.totalUnits = sample.totalUnits,
-							.stepLabel = sample.stepLabel,
-							.detailLabel = sample.detailLabel,
-						});
+						if (startupComplete.load(std::memory_order_acquire))
+						{
+							m_editor->PublishLoadingSnapshot(EditorLoadingSnapshot{
+								.active = false,
+								.progress = 1.0f,
+							});
+							publishedLoadingComplete = true;
+						}
+						else
+						{
+							const StartupProgressSample sample = startupProgress.Sample();
+							m_editor->PublishLoadingSnapshot(EditorLoadingSnapshot{
+								.active = sample.active,
+								.progress = sample.progress,
+								.completedUnits = sample.completedUnits,
+								.totalUnits = sample.totalUnits,
+								.stepLabel = sample.stepLabel,
+								.detailLabel = sample.detailLabel,
+							});
+						}
 					}
 					m_editor->BuildUiFrame();
 					lastUiBuildTime = now;

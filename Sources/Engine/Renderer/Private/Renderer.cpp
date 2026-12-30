@@ -1459,9 +1459,6 @@ namespace BetterThanNothing
 
 		const uint32_t imageIndex = imageIndexOpt.value();
 
-		if (m_editor->HasViewportTexture())
-			m_editor->RegisterViewportTexture(Handle{}, Handle{}, 0, 0);
-
 		const auto [swapWidth, swapHeight] = m_renderingDevice->GetSwapChainExtent();
 
 		ColorAttachmentDesc colorAttachment{};

@@ -309,7 +309,7 @@ namespace BetterThanNothing
 			types,
 			self->pipelineLayoutStorage[layoutIt->second]->Handle(),
 			self->device->GetMaxMsaaSamples(),
-			self->cachedSwapChainFormat,
+			self->cachedSwapChainFormat.load(std::memory_order_acquire),
 			self->device->FindDepthFormat()
 		);
 
@@ -368,7 +368,7 @@ namespace BetterThanNothing
 
 		const VkDevice				vkDevice = m_self->device->Handle();
 		const VkSampleCountFlagBits maxMsaa = m_self->device->GetMaxMsaaSamples();
-		const VkFormat				swapFmt = m_self->cachedSwapChainFormat;
+		const VkFormat				swapFmt = m_self->cachedSwapChainFormat.load(std::memory_order_acquire);
 		const VkFormat				depthFmt = m_self->device->FindDepthFormat();
 
 		std::vector<VkPipeline> created(count, VK_NULL_HANDLE);

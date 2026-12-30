@@ -147,8 +147,7 @@ namespace BetterThanNothing
 			static_cast<uint32_t>(windowHeight),
 			createInfo.bufferingMode,
 		});
-		m_self->cachedSwapChainFormat = m_self->swapChain->GetImageFormat();
-		Internal_SyncCachedSwapChainExtent();
+		Internal_SyncCachedSwapChainState();
 
 		m_maxFramesInFlight = m_self->swapChain->GetImageCount();
 		m_self->frameDeletionQueues.resize(m_maxFramesInFlight);
@@ -294,11 +293,12 @@ namespace BetterThanNothing
 		m_self->frameDeletionQueues[m_currentFrameIndex.load(std::memory_order_acquire)].Push(std::move(deletor));
 	}
 
-	void RenderingDevice::Internal_SyncCachedSwapChainExtent()
+	void RenderingDevice::Internal_SyncCachedSwapChainState()
 	{
 		const VkExtent2D ext = m_self->swapChain->GetExtent();
 		m_self->cachedSwapChainWidth.store(ext.width, std::memory_order_release);
 		m_self->cachedSwapChainHeight.store(ext.height, std::memory_order_release);
+		m_self->cachedSwapChainFormat.store(m_self->swapChain->GetImageFormat(), std::memory_order_release);
 	}
 
 	void RenderingDevice::FlushPendingUploads()
@@ -539,7 +539,7 @@ namespace BetterThanNothing
 			std::lock_guard lock(m_self->queueSubmitMutex);
 			m_self->device->WaitIdle();
 			m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
-			Internal_SyncCachedSwapChainExtent();
+			Internal_SyncCachedSwapChainState();
 			m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
 		}
 
@@ -561,7 +561,7 @@ namespace BetterThanNothing
 			std::lock_guard lock(m_self->queueSubmitMutex);
 			m_self->device->WaitIdle();
 			m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
-			Internal_SyncCachedSwapChainExtent();
+			Internal_SyncCachedSwapChainState();
 			m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
 			return std::nullopt;
 		}
@@ -629,7 +629,7 @@ namespace BetterThanNothing
 				std::lock_guard lock(m_self->queueSubmitMutex);
 				m_self->device->WaitIdle();
 				m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
-				Internal_SyncCachedSwapChainExtent();
+				Internal_SyncCachedSwapChainState();
 				m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
 			}
 		}
@@ -1009,7 +1009,7 @@ namespace BetterThanNothing
 
 	bool RenderingDevice::IsFormatLinearFilterSupported(const TextureFormat format) const
 	{
-		const VkFormat vkFormat = ToVkFormat(format, m_self->cachedSwapChainFormat);
+		const VkFormat vkFormat = ToVkFormat(format, m_self->cachedSwapChainFormat.load(std::memory_order_acquire));
 		return m_self->device->IsSupportedFormatFeature(vkFormat, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
 	}
 

@@ -41,6 +41,14 @@ namespace BetterThanNothing
 	// Thread-safe startup progress aggregator combining an atomic step label
 	// with an optional active JobCounter for lock-free worker updates and
 	// mutex-guarded snapshot polling by the UI thread.
+	//
+	// Lifetime & contract:
+	// - stepLabel and unitName pointers MUST have static storage duration
+	//   (e.g. string literals).
+	// - A StageScope (and its active JobCounter*) MUST be destroyed before the
+	//   JobCounter it references.
+	// - BeginStage() replaces any currently active stage while preserving
+	//   monotonic progress via std::max.
 	class StartupProgressTracker
 	{
 	public:

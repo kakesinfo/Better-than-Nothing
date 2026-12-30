@@ -785,7 +785,7 @@ namespace BetterThanNothing
 
 		{
 			StartupProgressTracker::StageScope stage(
-				m_startupProgress,
+				GetStartupProgress(),
 				"Importing 3D models...",
 				0.70f,
 				0.12f,
@@ -963,7 +963,7 @@ namespace BetterThanNothing
 				},
 				&texCounter);
 			StartupProgressTracker::StageScope stage(
-				m_startupProgress,
+				GetStartupProgress(),
 				"Decoding textures...",
 				0.82f,
 				0.12f,
@@ -1093,7 +1093,7 @@ namespace BetterThanNothing
 				},
 				&shaderCounter);
 			StartupProgressTracker::StageScope stage(
-				m_startupProgress,
+				GetStartupProgress(),
 				"Compiling shaders...",
 				0.00f,
 				0.35f,
@@ -1205,7 +1205,7 @@ namespace BetterThanNothing
 		JobCounter	   pipelineCounter(totalPipelines);
 		{
 			StartupProgressTracker::StageScope stage(
-				m_startupProgress,
+				GetStartupProgress(),
 				"Creating Vulkan pipelines...",
 				0.35f,
 				0.20f,

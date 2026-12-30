@@ -83,10 +83,11 @@ namespace BetterThanNothing
 
 			ImGui::Spacing();
 
-			char overlay[32];
-			std::snprintf(overlay, sizeof(overlay), "%.0f%%", std::clamp(loading.progress, 0.0f, 1.0f) * 100.0f);
+			char		overlay[32];
+			const float clampedProgress = std::clamp(loading.progress, 0.0f, 1.0f);
+			std::snprintf(overlay, sizeof(overlay), "%.0f%%", clampedProgress * 100.0f);
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (contentSize.x - barWidth) * 0.5f));
-			UiTheme::ModernProgressBar(loading.progress, ImVec2(barWidth, 24.0f), overlay);
+			UiTheme::ModernProgressBar(clampedProgress, ImVec2(barWidth, 24.0f), overlay);
 
 			if (!loading.detailLabel.empty())
 			{
