@@ -5,7 +5,10 @@
 // Evaluates Gerstner macro waves at each tessellated vertex for smooth
 // shoreline & silhouette detail close to the camera.
 
-layout(triangles, fractional_odd_spacing, ccw) in;
+// Vulkan defaults to VK_TESSELLATION_DOMAIN_ORIGIN_UPPER_LEFT, which flips
+// triangle winding relative to OpenGL's lower-left origin. Use cw to match
+// the rest of the renderer's VK_FRONT_FACE_COUNTER_CLOCKWISE convention.
+layout(triangles, fractional_odd_spacing, cw) in;
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;

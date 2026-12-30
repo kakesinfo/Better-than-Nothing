@@ -4,7 +4,10 @@
 // Displaces subdivided vertices from the baked R32F heightfield texture and
 // recomputes smooth geometric normals via central finite differences.
 
-layout(triangles, fractional_odd_spacing, ccw) in;
+// Vulkan defaults to VK_TESSELLATION_DOMAIN_ORIGIN_UPPER_LEFT, which flips
+// triangle winding relative to OpenGL's lower-left origin. Use cw so emitted
+// triangles match VK_FRONT_FACE_COUNTER_CLOCKWISE and are not back-face culled.
+layout(triangles, fractional_odd_spacing, cw) in;
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
