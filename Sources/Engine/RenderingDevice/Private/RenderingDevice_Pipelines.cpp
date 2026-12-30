@@ -22,6 +22,12 @@
 #include "RenderingDevice_FormatUtils.hpp"
 #include "RenderingDevice_Internals.hpp"
 
+#include <Common/CacheManager.hpp>
+#include <Common/JobSystem.hpp>
+#include <Common/Logger.hpp>
+#include <algorithm>
+#include <vector>
+
 namespace BetterThanNothing
 {
 	static VkShaderStageFlagBits Internal_GetShaderStage(const EShaderType type)
@@ -124,92 +130,111 @@ namespace BetterThanNothing
 		return colorAttachmentFormats;
 	}
 
-	static bool Internal_CreatePipeline(RenderingApi::Pipeline* dstPipeline, const PipelineDescription& desc, RenderingDeviceInternals* self)
+	struct PreparedGraphicsPipeline
 	{
-		std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
-		for (const auto shaderHandle : desc.shaders)
-		{
-			const auto shader = self->shaders.Get(shaderHandle);
+		std::vector<VkPipelineShaderStageCreateInfo>	   shaderStages;
+		std::vector<VkVertexInputBindingDescription>	   vertexBindings;
+		std::vector<VkVertexInputAttributeDescription>	   vertexAttributes;
+		std::vector<VkFormat>							   colorAttachmentFormats;
+		std::vector<VkPipelineColorBlendAttachmentState>   blendAttachments;
+		VkPipelineVertexInputStateCreateInfo			   vertexInputInfo{};
+		VkPipelineInputAssemblyStateCreateInfo			   inputAssembly{};
+		VkPipelineTessellationStateCreateInfo			   tessellationState{};
+		VkPipelineDynamicStateCreateInfo				   dynamicState{};
+		VkPipelineViewportStateCreateInfo				   viewportState{};
+		VkPipelineRasterizationStateCreateInfo			   rasterizer{};
+		VkPipelineMultisampleStateCreateInfo			   multisampling{};
+		VkPipelineRenderingCreateInfo					   pipelineRenderingInfo{};
+		VkPipelineColorBlendStateCreateInfo				   colorBlending{};
+		VkPipelineDepthStencilStateCreateInfo			   depthStencil{};
+		VkGraphicsPipelineCreateInfo					   createInfo{};
+	};
 
-			VkPipelineShaderStageCreateInfo shaderStageInfo{};
-			shaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			shaderStageInfo.stage = Internal_GetShaderStage(shader->type);
-			shaderStageInfo.module = shader->module;
-			shaderStageInfo.pName = "main";
-			shaderStages.push_back(shaderStageInfo);
+	static const std::array<VkDynamicState, 2> kPipelineDynamicStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+
+	static void BuildGraphicsPipelineCreateInfo(
+		PreparedGraphicsPipeline& out,
+		const PipelineDescription& desc,
+		const std::span<const VkShaderModule> shaderModules,
+		const std::span<const EShaderType> shaderTypes,
+		const VkPipelineLayout layout,
+		const VkSampleCountFlagBits maxMsaaSamples,
+		const VkFormat swapChainFormat,
+		const VkFormat deviceDepthFormat
+	)
+	{
+		out.shaderStages.resize(shaderModules.size());
+		for (size_t i = 0; i < shaderModules.size(); ++i)
+		{
+			VkPipelineShaderStageCreateInfo stage{};
+			stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+			stage.stage = Internal_GetShaderStage(shaderTypes[i]);
+			stage.module = shaderModules[i];
+			stage.pName = "main";
+			out.shaderStages[i] = stage;
 		}
 
-		VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
-		vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+		out.vertexBindings = Internal_GetVertexBindingDescription(desc.vertexLayout);
+		out.vertexAttributes = Internal_GetVertexAttributeDescriptions(desc.vertexLayout);
 
-		const auto vertexBindings = Internal_GetVertexBindingDescription(desc.vertexLayout);
-		vertexInputInfo.vertexBindingDescriptionCount = static_cast<uint32_t>(vertexBindings.size());
-		vertexInputInfo.pVertexBindingDescriptions = vertexBindings.data();
+		out.vertexInputInfo = {};
+		out.vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+		out.vertexInputInfo.vertexBindingDescriptionCount = static_cast<uint32_t>(out.vertexBindings.size());
+		out.vertexInputInfo.pVertexBindingDescriptions = out.vertexBindings.data();
+		out.vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(out.vertexAttributes.size());
+		out.vertexInputInfo.pVertexAttributeDescriptions = out.vertexAttributes.data();
 
-		const auto vertexAttributes = Internal_GetVertexAttributeDescriptions(desc.vertexLayout);
-		vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(vertexAttributes.size());
-		vertexInputInfo.pVertexAttributeDescriptions = vertexAttributes.data();
-
-		VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-		inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-		inputAssembly.topology = (desc.topology == PrimitiveTopology::PatchList)
+		out.inputAssembly = {};
+		out.inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+		out.inputAssembly.topology = (desc.topology == PrimitiveTopology::PatchList)
 			? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST
 			: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-		inputAssembly.primitiveRestartEnable = VK_FALSE;
+		out.inputAssembly.primitiveRestartEnable = VK_FALSE;
 
-		VkPipelineTessellationStateCreateInfo tessellationState{};
-		tessellationState.sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO;
-		tessellationState.patchControlPoints = desc.patchControlPoints;
+		out.tessellationState = {};
+		out.tessellationState.sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO;
+		out.tessellationState.patchControlPoints = desc.patchControlPoints;
 
-		std::vector dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+		out.dynamicState = {};
+		out.dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+		out.dynamicState.dynamicStateCount = static_cast<uint32_t>(kPipelineDynamicStates.size());
+		out.dynamicState.pDynamicStates = kPipelineDynamicStates.data();
 
-		VkPipelineDynamicStateCreateInfo dynamicState{};
-		dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-		dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
-		dynamicState.pDynamicStates = dynamicStates.data();
+		out.viewportState = {};
+		out.viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+		out.viewportState.viewportCount = 1;
+		out.viewportState.pViewports = nullptr;
+		out.viewportState.scissorCount = 1;
+		out.viewportState.pScissors = nullptr;
 
-		VkPipelineViewportStateCreateInfo viewportState{};
-		viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-		viewportState.viewportCount = 1;
-		viewportState.pViewports = nullptr; // Dynamic
-		viewportState.scissorCount = 1;
-		viewportState.pScissors = nullptr; // Dynamic
+		out.rasterizer = {};
+		out.rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+		out.rasterizer.depthClampEnable = VK_FALSE;
+		out.rasterizer.rasterizerDiscardEnable = VK_FALSE;
+		out.rasterizer.polygonMode = desc.wireframe ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
+		out.rasterizer.lineWidth = 1.0f;
+		out.rasterizer.cullMode = Internal_ToVkCullMode(desc.cullMode);
+		out.rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+		out.rasterizer.depthBiasEnable = VK_FALSE;
 
-		VkPipelineRasterizationStateCreateInfo rasterizer{};
-		rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-		rasterizer.depthClampEnable = VK_FALSE;
-		rasterizer.rasterizerDiscardEnable = VK_FALSE;
-		rasterizer.polygonMode = desc.wireframe ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
-		rasterizer.lineWidth = 1.0f;
-		rasterizer.cullMode = Internal_ToVkCullMode(desc.cullMode);
-		rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-		rasterizer.depthBiasEnable = VK_FALSE;
-		rasterizer.depthBiasConstantFactor = 0.0f;
-		rasterizer.depthBiasClamp = 0.0f;
-		rasterizer.depthBiasSlopeFactor = 0.0f;
+		out.multisampling = {};
+		out.multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+		out.multisampling.rasterizationSamples = desc.useMsaa ? maxMsaaSamples : VK_SAMPLE_COUNT_1_BIT;
+		out.multisampling.sampleShadingEnable = out.multisampling.rasterizationSamples > VK_SAMPLE_COUNT_1_BIT ? VK_TRUE : VK_FALSE;
+		out.multisampling.alphaToCoverageEnable = (desc.alphaToCoverage && out.multisampling.rasterizationSamples > VK_SAMPLE_COUNT_1_BIT) ? VK_TRUE : VK_FALSE;
+		out.multisampling.minSampleShading = 1.0f;
 
-		VkPipelineMultisampleStateCreateInfo multisampling{};
-		multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-		multisampling.rasterizationSamples = desc.useMsaa ? self->device->GetMaxMsaaSamples() : VK_SAMPLE_COUNT_1_BIT;
-		multisampling.sampleShadingEnable = multisampling.rasterizationSamples > VK_SAMPLE_COUNT_1_BIT ? VK_TRUE : VK_FALSE;
-		multisampling.alphaToCoverageEnable = (desc.alphaToCoverage && multisampling.rasterizationSamples > VK_SAMPLE_COUNT_1_BIT) ? VK_TRUE : VK_FALSE;
-		multisampling.minSampleShading = 1.0f;
-
-		const std::vector<VkFormat> colorAttachmentFormats = ResolvePipelineColorFormats(desc, self->swapChain->GetImageFormat());
-		// Undefined means that dynamic rendering has no depth attachment. Do not
-		// substitute the device depth format: that would make the pipeline
-		// incompatible with a render pass whose pDepthAttachment is null.
+		out.colorAttachmentFormats = ResolvePipelineColorFormats(desc, swapChainFormat);
 		const VkFormat depthAttachmentFormat = desc.depthFormat == TextureFormat::Undefined
 			? VK_FORMAT_UNDEFINED
-			: ToVkFormat(desc.depthFormat, self->device->FindDepthFormat());
-		const VkFormat stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
+			: ToVkFormat(desc.depthFormat, deviceDepthFormat);
 
-		VkPipelineRenderingCreateInfo pipelineRenderingInfo{};
-		pipelineRenderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-		pipelineRenderingInfo.colorAttachmentCount = static_cast<uint32_t>(colorAttachmentFormats.size());
-		pipelineRenderingInfo.pColorAttachmentFormats = colorAttachmentFormats.data();
-		pipelineRenderingInfo.depthAttachmentFormat = depthAttachmentFormat;
-		pipelineRenderingInfo.stencilAttachmentFormat = stencilAttachmentFormat;
+		out.pipelineRenderingInfo = {};
+		out.pipelineRenderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+		out.pipelineRenderingInfo.colorAttachmentCount = static_cast<uint32_t>(out.colorAttachmentFormats.size());
+		out.pipelineRenderingInfo.pColorAttachmentFormats = out.colorAttachmentFormats.data();
+		out.pipelineRenderingInfo.depthAttachmentFormat = depthAttachmentFormat;
+		out.pipelineRenderingInfo.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
 
 		VkPipelineColorBlendAttachmentState colorBlendState{};
 		colorBlendState.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -220,55 +245,74 @@ namespace BetterThanNothing
 		colorBlendState.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
 		colorBlendState.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
 		colorBlendState.alphaBlendOp = VK_BLEND_OP_ADD;
+		out.blendAttachments.assign(out.colorAttachmentFormats.size(), colorBlendState);
 
-		std::vector<VkPipelineColorBlendAttachmentState> blendAttachments;
-		blendAttachments.resize(colorAttachmentFormats.size(), colorBlendState);
+		out.colorBlending = {};
+		out.colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+		out.colorBlending.logicOpEnable = VK_FALSE;
+		out.colorBlending.logicOp = VK_LOGIC_OP_COPY;
+		out.colorBlending.attachmentCount = static_cast<uint32_t>(out.blendAttachments.size());
+		out.colorBlending.pAttachments = out.blendAttachments.data();
 
-		VkPipelineColorBlendStateCreateInfo colorBlending{};
-		colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-		colorBlending.logicOpEnable = VK_FALSE;
-		colorBlending.logicOp = VK_LOGIC_OP_COPY;
-		colorBlending.attachmentCount = static_cast<uint32_t>(blendAttachments.size());
-		colorBlending.pAttachments = blendAttachments.data();
+		out.depthStencil = {};
+		out.depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+		out.depthStencil.depthTestEnable = desc.depthTest ? VK_TRUE : VK_FALSE;
+		out.depthStencil.depthWriteEnable = desc.depthWrite ? VK_TRUE : VK_FALSE;
+		out.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+		out.depthStencil.depthBoundsTestEnable = VK_FALSE;
+		out.depthStencil.minDepthBounds = 0.0f;
+		out.depthStencil.maxDepthBounds = 1.0f;
+		out.depthStencil.stencilTestEnable = VK_FALSE;
 
-		VkPipelineDepthStencilStateCreateInfo depthStencil{};
-		depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-		depthStencil.depthTestEnable = desc.depthTest ? VK_TRUE : VK_FALSE;
-		depthStencil.depthWriteEnable = desc.depthWrite ? VK_TRUE : VK_FALSE;
-		depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
-		depthStencil.depthBoundsTestEnable = VK_FALSE;
-		depthStencil.minDepthBounds = 0.0f;
-		depthStencil.maxDepthBounds = 1.0f;
-		depthStencil.stencilTestEnable = VK_FALSE;
-		depthStencil.front = {};
-		depthStencil.back = {};
+		out.createInfo = {};
+		out.createInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+		out.createInfo.stageCount = static_cast<uint32_t>(out.shaderStages.size());
+		out.createInfo.pStages = out.shaderStages.data();
+		out.createInfo.pVertexInputState = &out.vertexInputInfo;
+		out.createInfo.pInputAssemblyState = &out.inputAssembly;
+		out.createInfo.pTessellationState = (desc.patchControlPoints > 0u) ? &out.tessellationState : nullptr;
+		out.createInfo.pViewportState = &out.viewportState;
+		out.createInfo.pRasterizationState = &out.rasterizer;
+		out.createInfo.pMultisampleState = &out.multisampling;
+		out.createInfo.pDepthStencilState = &out.depthStencil;
+		out.createInfo.pColorBlendState = &out.colorBlending;
+		out.createInfo.pDynamicState = &out.dynamicState;
+		out.createInfo.layout = layout;
+		out.createInfo.pNext = &out.pipelineRenderingInfo;
+		out.createInfo.renderPass = VK_NULL_HANDLE;
+		out.createInfo.subpass = 0;
+	}
 
+	static bool Internal_CreatePipeline(RenderingApi::Pipeline* dstPipeline, const PipelineDescription& desc, RenderingDeviceInternals* self)
+	{
 		const auto layoutIt = self->pipelineLayoutLUT.find(desc.layoutName);
 		if (layoutIt == self->pipelineLayoutLUT.end())
 			return false;
 
-		VkGraphicsPipelineCreateInfo pipelineInfo{};
-		pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-		pipelineInfo.stageCount = static_cast<uint32_t>(shaderStages.size());
-		pipelineInfo.pStages = shaderStages.data();
-		pipelineInfo.pVertexInputState = &vertexInputInfo;
-		pipelineInfo.pInputAssemblyState = &inputAssembly;
-		pipelineInfo.pTessellationState = (desc.patchControlPoints > 0u) ? &tessellationState : nullptr;
-		pipelineInfo.pViewportState = &viewportState;
-		pipelineInfo.pRasterizationState = &rasterizer;
-		pipelineInfo.pMultisampleState = &multisampling;
-		pipelineInfo.pDepthStencilState = &depthStencil;
-		pipelineInfo.pColorBlendState = &colorBlending;
-		pipelineInfo.pDynamicState = &dynamicState;
-		pipelineInfo.layout = self->pipelineLayoutStorage[layoutIt->second]->Handle();
-		pipelineInfo.pNext = &pipelineRenderingInfo;
-		pipelineInfo.renderPass = VK_NULL_HANDLE;
-		pipelineInfo.subpass = 0;
+		std::vector<VkShaderModule> modules;
+		std::vector<EShaderType>	types;
+		modules.reserve(desc.shaders.size());
+		types.reserve(desc.shaders.size());
+		for (const auto shaderHandle : desc.shaders)
+		{
+			const auto* shader = self->shaders.Get(shaderHandle);
+			modules.push_back(shader->module);
+			types.push_back(shader->type);
+		}
 
-		if (vkCreateGraphicsPipelines(self->device->Handle(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &dstPipeline->pipeline) != VK_SUCCESS)
-			return false;
+		PreparedGraphicsPipeline prepared{};
+		BuildGraphicsPipelineCreateInfo(
+			prepared,
+			desc,
+			modules,
+			types,
+			self->pipelineLayoutStorage[layoutIt->second]->Handle(),
+			self->device->GetMaxMsaaSamples(),
+			self->swapChain->GetImageFormat(),
+			self->device->FindDepthFormat()
+		);
 
-		return true;
+		return vkCreateGraphicsPipelines(self->device->Handle(), self->pipelineCache, 1, &prepared.createInfo, nullptr, &dstPipeline->pipeline) == VK_SUCCESS;
 	}
 
 	Handle RenderingDevice::CreatePipeline(const PipelineDescription& desc)
@@ -282,6 +326,136 @@ namespace BetterThanNothing
 		}
 
 		return handle;
+	}
+
+	std::vector<Handle> RenderingDevice::CreatePipelinesBatch(const std::span<const PipelineDescription> descs, JobSystem* jobSystem)
+	{
+		const size_t count = descs.size();
+		if (count == 0)
+			return {};
+
+		// Pre-resolve shader modules, layouts, and handles on the calling thread.
+		struct ResolvedInputs
+		{
+			std::vector<VkShaderModule> modules;
+			std::vector<EShaderType>	types;
+			VkPipelineLayout			layout = VK_NULL_HANDLE;
+		};
+
+		std::vector<ResolvedInputs> resolved(count);
+		std::vector<Handle>			handles(count);
+		for (size_t i = 0; i < count; ++i)
+		{
+			const auto layoutIt = m_self->pipelineLayoutLUT.find(descs[i].layoutName);
+			if (layoutIt == m_self->pipelineLayoutLUT.end())
+				throw std::runtime_error("Pipeline layout does not exist: " + descs[i].layoutName);
+
+			resolved[i].layout = m_self->pipelineLayoutStorage[layoutIt->second]->Handle();
+			resolved[i].modules.reserve(descs[i].shaders.size());
+			resolved[i].types.reserve(descs[i].shaders.size());
+			for (const auto shaderHandle : descs[i].shaders)
+			{
+				const auto* shader = m_self->shaders.Get(shaderHandle);
+				resolved[i].modules.push_back(shader->module);
+				resolved[i].types.push_back(shader->type);
+			}
+			handles[i] = m_self->pipelines.Allocate();
+		}
+
+		const VkDevice				vkDevice = m_self->device->Handle();
+		const VkSampleCountFlagBits maxMsaa = m_self->device->GetMaxMsaaSamples();
+		const VkFormat				swapFmt = m_self->swapChain->GetImageFormat();
+		const VkFormat				depthFmt = m_self->device->FindDepthFormat();
+
+		std::vector<VkPipeline> created(count, VK_NULL_HANDLE);
+		std::atomic<bool>		anyFailed{false};
+
+		if (jobSystem && jobSystem->GetWorkerCount() > 0 && count >= 4u)
+		{
+			const size_t numChunks = std::min<size_t>(static_cast<size_t>(jobSystem->GetWorkerCount()) + 1u, count);
+			const size_t chunkSize = (count + numChunks - 1u) / numChunks;
+
+			std::vector<VkPipelineCache> workerCaches(numChunks, VK_NULL_HANDLE);
+			for (size_t c = 0; c < numChunks; ++c)
+			{
+				VkPipelineCacheCreateInfo cacheInfo{};
+				cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+				cacheInfo.initialDataSize = m_self->initialPipelineCacheData.size();
+				cacheInfo.pInitialData = m_self->initialPipelineCacheData.empty() ? nullptr : m_self->initialPipelineCacheData.data();
+				if (vkCreatePipelineCache(vkDevice, &cacheInfo, nullptr, &workerCaches[c]) != VK_SUCCESS)
+					workerCaches[c] = VK_NULL_HANDLE;
+			}
+
+			jobSystem->ParallelFor(
+				static_cast<uint32_t>(numChunks),
+				[&](const uint32_t chunkIdx) {
+					const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+					if (begin >= count)
+						return;
+					const size_t end = std::min(begin + chunkSize, count);
+					const size_t sliceCount = end - begin;
+
+					std::vector<PreparedGraphicsPipeline>		prepared(sliceCount);
+					std::vector<VkGraphicsPipelineCreateInfo>	createInfos(sliceCount);
+					for (size_t k = 0; k < sliceCount; ++k)
+					{
+						const size_t idx = begin + k;
+						BuildGraphicsPipelineCreateInfo(prepared[k], descs[idx], resolved[idx].modules, resolved[idx].types, resolved[idx].layout, maxMsaa, swapFmt, depthFmt);
+						createInfos[k] = prepared[k].createInfo;
+					}
+
+					if (vkCreateGraphicsPipelines(vkDevice, workerCaches[chunkIdx], static_cast<uint32_t>(sliceCount), createInfos.data(), nullptr, created.data() + begin) != VK_SUCCESS)
+						anyFailed.store(true, std::memory_order_relaxed);
+				},
+				1u
+			);
+
+			if (m_self->pipelineCache != VK_NULL_HANDLE)
+			{
+				std::vector<VkPipelineCache> validCaches;
+				validCaches.reserve(workerCaches.size());
+				for (VkPipelineCache c : workerCaches)
+				{
+					if (c != VK_NULL_HANDLE)
+						validCaches.push_back(c);
+				}
+				if (!validCaches.empty())
+					vkMergePipelineCaches(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(validCaches.size()), validCaches.data());
+			}
+			for (VkPipelineCache c : workerCaches)
+			{
+				if (c != VK_NULL_HANDLE)
+					vkDestroyPipelineCache(vkDevice, c, nullptr);
+			}
+		}
+		else
+		{
+			std::vector<PreparedGraphicsPipeline>		prepared(count);
+			std::vector<VkGraphicsPipelineCreateInfo>	createInfos(count);
+			for (size_t i = 0; i < count; ++i)
+			{
+				BuildGraphicsPipelineCreateInfo(prepared[i], descs[i], resolved[i].modules, resolved[i].types, resolved[i].layout, maxMsaa, swapFmt, depthFmt);
+				createInfos[i] = prepared[i].createInfo;
+			}
+			if (vkCreateGraphicsPipelines(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(count), createInfos.data(), nullptr, created.data()) != VK_SUCCESS)
+				anyFailed.store(true, std::memory_order_relaxed);
+		}
+
+		if (anyFailed.load(std::memory_order_relaxed))
+		{
+			for (size_t i = 0; i < count; ++i)
+			{
+				if (created[i] != VK_NULL_HANDLE)
+					vkDestroyPipeline(vkDevice, created[i], nullptr);
+				m_self->pipelines.Destroy(handles[i]);
+			}
+			throw std::runtime_error("Failed to create graphics pipeline batch");
+		}
+
+		for (size_t i = 0; i < count; ++i)
+			m_self->pipelines.Get(handles[i])->pipeline = created[i];
+
+		return handles;
 	}
 
 	Handle RenderingDevice::CreateComputePipeline(const Handle& computeShader, const std::string_view layoutName)
@@ -301,13 +475,132 @@ namespace BetterThanNothing
 		pipelineInfo.layout = m_self->pipelineLayoutStorage[layoutIt->second]->Handle();
 
 		const Handle handle = m_self->pipelines.Allocate();
-		if (vkCreateComputePipelines(m_self->device->Handle(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_self->pipelines.Get(handle)->pipeline) != VK_SUCCESS)
+		if (vkCreateComputePipelines(m_self->device->Handle(), m_self->pipelineCache, 1, &pipelineInfo, nullptr, &m_self->pipelines.Get(handle)->pipeline) != VK_SUCCESS)
 		{
 			m_self->pipelines.Destroy(handle);
 			throw std::runtime_error("Failed to create compute pipeline");
 		}
 
 		return handle;
+	}
+
+	std::vector<Handle> RenderingDevice::CreateComputePipelinesBatch(const std::span<const ComputePipelineCreateRequest> requests, JobSystem* jobSystem)
+	{
+		const size_t count = requests.size();
+		if (count == 0)
+			return {};
+
+		std::vector<VkComputePipelineCreateInfo> createInfos(count);
+		std::vector<Handle>						 handles(count);
+		for (size_t i = 0; i < count; ++i)
+		{
+			const auto layoutIt = m_self->pipelineLayoutLUT.find(requests[i].layoutName);
+			if (layoutIt == m_self->pipelineLayoutLUT.end())
+				throw std::runtime_error("Pipeline layout does not exist: " + requests[i].layoutName);
+
+			const auto* shader = m_self->shaders.Get(requests[i].computeShader);
+			VkComputePipelineCreateInfo info{};
+			info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+			info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+			info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+			info.stage.module = shader->module;
+			info.stage.pName = "main";
+			info.layout = m_self->pipelineLayoutStorage[layoutIt->second]->Handle();
+			createInfos[i] = info;
+			handles[i] = m_self->pipelines.Allocate();
+		}
+
+		const VkDevice			vkDevice = m_self->device->Handle();
+		std::vector<VkPipeline> created(count, VK_NULL_HANDLE);
+		std::atomic<bool>		anyFailed{false};
+
+		if (jobSystem && jobSystem->GetWorkerCount() > 0 && count >= 4u)
+		{
+			const size_t numChunks = std::min<size_t>(static_cast<size_t>(jobSystem->GetWorkerCount()) + 1u, count);
+			const size_t chunkSize = (count + numChunks - 1u) / numChunks;
+
+			std::vector<VkPipelineCache> workerCaches(numChunks, VK_NULL_HANDLE);
+			for (size_t c = 0; c < numChunks; ++c)
+			{
+				VkPipelineCacheCreateInfo cacheInfo{};
+				cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+				cacheInfo.initialDataSize = m_self->initialPipelineCacheData.size();
+				cacheInfo.pInitialData = m_self->initialPipelineCacheData.empty() ? nullptr : m_self->initialPipelineCacheData.data();
+				if (vkCreatePipelineCache(vkDevice, &cacheInfo, nullptr, &workerCaches[c]) != VK_SUCCESS)
+					workerCaches[c] = VK_NULL_HANDLE;
+			}
+
+			jobSystem->ParallelFor(
+				static_cast<uint32_t>(numChunks),
+				[&](const uint32_t chunkIdx) {
+					const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+					if (begin >= count)
+						return;
+					const size_t end = std::min(begin + chunkSize, count);
+					const size_t sliceCount = end - begin;
+					if (vkCreateComputePipelines(vkDevice, workerCaches[chunkIdx], static_cast<uint32_t>(sliceCount), createInfos.data() + begin, nullptr, created.data() + begin) != VK_SUCCESS)
+						anyFailed.store(true, std::memory_order_relaxed);
+				},
+				1u
+			);
+
+			if (m_self->pipelineCache != VK_NULL_HANDLE)
+			{
+				std::vector<VkPipelineCache> validCaches;
+				validCaches.reserve(workerCaches.size());
+				for (VkPipelineCache c : workerCaches)
+				{
+					if (c != VK_NULL_HANDLE)
+						validCaches.push_back(c);
+				}
+				if (!validCaches.empty())
+					vkMergePipelineCaches(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(validCaches.size()), validCaches.data());
+			}
+			for (VkPipelineCache c : workerCaches)
+			{
+				if (c != VK_NULL_HANDLE)
+					vkDestroyPipelineCache(vkDevice, c, nullptr);
+			}
+		}
+		else
+		{
+			if (vkCreateComputePipelines(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(count), createInfos.data(), nullptr, created.data()) != VK_SUCCESS)
+				anyFailed.store(true, std::memory_order_relaxed);
+		}
+
+		if (anyFailed.load(std::memory_order_relaxed))
+		{
+			for (size_t i = 0; i < count; ++i)
+			{
+				if (created[i] != VK_NULL_HANDLE)
+					vkDestroyPipeline(vkDevice, created[i], nullptr);
+				m_self->pipelines.Destroy(handles[i]);
+			}
+			throw std::runtime_error("Failed to create compute pipeline batch");
+		}
+
+		for (size_t i = 0; i < count; ++i)
+			m_self->pipelines.Get(handles[i])->pipeline = created[i];
+
+		return handles;
+	}
+
+	void RenderingDevice::SavePipelineCache() const
+	{
+		if (!CacheManager::IsEnabled() || m_self->pipelineCache == VK_NULL_HANDLE || m_self->pipelineCacheKeyName.empty())
+			return;
+
+		size_t		   dataSize = 0;
+		const VkDevice vkDevice = m_self->device->Handle();
+		if (vkGetPipelineCacheData(vkDevice, m_self->pipelineCache, &dataSize, nullptr) != VK_SUCCESS || dataSize == 0)
+			return;
+
+		std::vector<uint8_t> data(dataSize);
+		if (vkGetPipelineCacheData(vkDevice, m_self->pipelineCache, &dataSize, data.data()) != VK_SUCCESS || dataSize == 0)
+			return;
+
+		if (CacheManager::TryWrite("Pipelines", m_self->pipelineCacheKeyName, "bin", data.data(), dataSize))
+			Logger::Log<INFO>("Saved VkPipelineCache ({} bytes, key: {})", dataSize, m_self->pipelineCacheKeyName);
 	}
 
 	RenderingApi::Pipeline* RenderingDevice::GetPipeline(const Handle& handle)

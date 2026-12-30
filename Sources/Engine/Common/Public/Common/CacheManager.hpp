@@ -21,6 +21,8 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -70,6 +72,10 @@ namespace BetterThanNothing
 		/// Attempts to read a cache entry. Returns true if the entry exists and was read successfully.
 		/// Validates the entry against the expected key hash stored in the file header.
 		[[nodiscard]] static bool TryRead(const std::string& category, const std::string& key, const std::string& extension, std::vector<uint8_t>& outData);
+
+		/// Opens a cache entry, validates its header, and invokes `reader(stream, payloadSize)`
+		/// with the stream positioned at payload byte 0. Allows zero-intermediate-copy reads.
+		[[nodiscard]] static bool TryReadStream(const std::string& category, const std::string& key, const std::string& extension, const std::function<bool(std::ifstream&, size_t)>& reader);
 
 		/// Writes a cache entry atomically (temp file + rename). Returns true on success.
 		static bool TryWrite(const std::string& category, const std::string& key, const std::string& extension, const void* data, size_t size);

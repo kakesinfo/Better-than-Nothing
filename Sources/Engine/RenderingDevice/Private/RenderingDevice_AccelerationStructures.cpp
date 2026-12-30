@@ -37,89 +37,144 @@ namespace BetterThanNothing
 
 	Handle RenderingDevice::CreateBlas(const Handle& vertexBuffer, const uint32_t vertexCount, const uint32_t vertexStride, const Handle& indexBuffer, const uint32_t indexCount)
 	{
-		if (!m_self->device->IsRayQuerySupported() || vertexCount == 0 || indexCount < 3)
-			return {};
+		const BlasBuildRequest req{vertexBuffer, vertexCount, vertexStride, indexBuffer, indexCount};
+		const auto			   handles = CreateBlasBatch(std::span<const BlasBuildRequest>(&req, 1));
+		return handles.empty() ? Handle{} : handles[0];
+	}
+
+	std::vector<Handle> RenderingDevice::CreateBlasBatch(const std::span<const BlasBuildRequest> requests)
+	{
+		std::vector<Handle> outHandles(requests.size());
+		if (!m_self->device->IsRayQuerySupported() || requests.empty())
+			return outHandles;
 
 		if (Internal_HasPendingUploads())
 			Internal_FlushUploadBuffer();
 
-		const RenderingApi::Buffer* vb = GetBuffer(vertexBuffer);
-		const RenderingApi::Buffer* ib = GetBuffer(indexBuffer);
-
-		const VkDeviceAddress vbAddress = m_self->device->GetBufferDeviceAddress(vb->value);
-		const VkDeviceAddress ibAddress = m_self->device->GetBufferDeviceAddress(ib->value);
-
-		VkAccelerationStructureGeometryTrianglesDataKHR triangles{};
-		triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
-		triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
-		triangles.vertexData.deviceAddress = vbAddress;
-		triangles.vertexStride = vertexStride;
-		triangles.maxVertex = vertexCount - 1;
-		triangles.indexType = VK_INDEX_TYPE_UINT32;
-		triangles.indexData.deviceAddress = ibAddress;
-
-		VkAccelerationStructureGeometryKHR geometry{};
-		geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
-		geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-		geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
-		geometry.geometry.triangles = triangles;
-
-		VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
-		buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
-		buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-		buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-		buildInfo.geometryCount = 1;
-		buildInfo.pGeometries = &geometry;
-
-		const uint32_t primitiveCount = indexCount / 3;
-
-		VkAccelerationStructureBuildSizesInfoKHR buildSizes{};
-		buildSizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
-		m_self->device->GetAccelerationStructureBuildSizes(
-			VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-			buildInfo,
-			&primitiveCount,
-			&buildSizes
-		);
-
-		const Handle						 handle = m_self->accelerationStructures.Allocate();
-		RenderingApi::AccelerationStructure* as = m_self->accelerationStructures.Get(handle);
-		as->size = buildSizes.accelerationStructureSize;
-
-		VkBufferCreateInfo asBufferInfo{};
-		asBufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-		asBufferInfo.size = buildSizes.accelerationStructureSize;
-		asBufferInfo.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-
-		VmaAllocationCreateInfo asAllocInfo{};
-		asAllocInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-
-		if (m_self->allocator->CreateBuffer(&asBufferInfo, &asAllocInfo, &as->buffer, &as->allocation, nullptr) != VK_SUCCESS)
-		{
-			m_self->accelerationStructures.Destroy(handle);
-			throw std::runtime_error("Failed to create BLAS backing buffer");
-		}
-
-		VkAccelerationStructureCreateInfoKHR asCreateInfo{};
-		asCreateInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
-		asCreateInfo.buffer = as->buffer;
-		asCreateInfo.size = buildSizes.accelerationStructureSize;
-		asCreateInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-
-		if (m_self->device->CreateAccelerationStructure(asCreateInfo, &as->handle) != VK_SUCCESS)
-		{
-			m_self->allocator->DestroyBuffer(as->buffer, as->allocation);
-			m_self->accelerationStructures.Destroy(handle);
-			throw std::runtime_error("Failed to create BLAS acceleration structure");
-		}
-
 		const VkDeviceSize scratchAlignment = m_self->device->GetMinAccelerationStructureScratchOffsetAlignment();
-		VkBuffer		   scratchBuffer = VK_NULL_HANDLE;
-		VmaAllocation	   scratchAllocation = VK_NULL_HANDLE;
+
+		std::vector<VkAccelerationStructureGeometryKHR>			geometries;
+		std::vector<VkAccelerationStructureBuildGeometryInfoKHR> buildInfos;
+		std::vector<VkAccelerationStructureBuildRangeInfoKHR>	rangeInfos;
+		std::vector<VkDeviceSize>								scratchOffsets;
+		std::vector<size_t>										requestIndices;
+
+		geometries.reserve(requests.size());
+		buildInfos.reserve(requests.size());
+		rangeInfos.reserve(requests.size());
+		scratchOffsets.reserve(requests.size());
+		requestIndices.reserve(requests.size());
+
+		VkDeviceSize totalScratchBytes = 0;
+
+		for (size_t i = 0; i < requests.size(); ++i)
+		{
+			const BlasBuildRequest& req = requests[i];
+			if (req.vertexCount == 0 || req.indexCount < 3 || !req.vertexBuffer.IsValid() || !req.indexBuffer.IsValid())
+				continue;
+
+			const RenderingApi::Buffer* vb = GetBuffer(req.vertexBuffer);
+			const RenderingApi::Buffer* ib = GetBuffer(req.indexBuffer);
+			const VkDeviceAddress		vbAddress = m_self->device->GetBufferDeviceAddress(vb->value);
+			const VkDeviceAddress		ibAddress = m_self->device->GetBufferDeviceAddress(ib->value);
+
+			VkAccelerationStructureGeometryTrianglesDataKHR triangles{};
+			triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+			triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+			triangles.vertexData.deviceAddress = vbAddress;
+			triangles.vertexStride = req.vertexStride;
+			triangles.maxVertex = req.vertexCount - 1;
+			triangles.indexType = VK_INDEX_TYPE_UINT32;
+			triangles.indexData.deviceAddress = ibAddress;
+
+			VkAccelerationStructureGeometryKHR geometry{};
+			geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+			geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+			geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+			geometry.geometry.triangles = triangles;
+
+			VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+			buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+			buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+			buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+			buildInfo.geometryCount = 1;
+			buildInfo.pGeometries = &geometry;
+
+			const uint32_t primitiveCount = req.indexCount / 3;
+
+			VkAccelerationStructureBuildSizesInfoKHR buildSizes{};
+			buildSizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+			m_self->device->GetAccelerationStructureBuildSizes(
+				VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+				buildInfo,
+				&primitiveCount,
+				&buildSizes
+			);
+
+			const Handle						 handle = m_self->accelerationStructures.Allocate();
+			RenderingApi::AccelerationStructure* as = m_self->accelerationStructures.Get(handle);
+			as->size = buildSizes.accelerationStructureSize;
+
+			VkBufferCreateInfo asBufferInfo{};
+			asBufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+			asBufferInfo.size = buildSizes.accelerationStructureSize;
+			asBufferInfo.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
+			VmaAllocationCreateInfo asAllocInfo{};
+			asAllocInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+
+			if (m_self->allocator->CreateBuffer(&asBufferInfo, &asAllocInfo, &as->buffer, &as->allocation, nullptr) != VK_SUCCESS)
+			{
+				m_self->accelerationStructures.Destroy(handle);
+				throw std::runtime_error("Failed to create BLAS backing buffer");
+			}
+
+			VkAccelerationStructureCreateInfoKHR asCreateInfo{};
+			asCreateInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+			asCreateInfo.buffer = as->buffer;
+			asCreateInfo.size = buildSizes.accelerationStructureSize;
+			asCreateInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+
+			if (m_self->device->CreateAccelerationStructure(asCreateInfo, &as->handle) != VK_SUCCESS)
+			{
+				m_self->allocator->DestroyBuffer(as->buffer, as->allocation);
+				m_self->accelerationStructures.Destroy(handle);
+				throw std::runtime_error("Failed to create BLAS acceleration structure");
+			}
+
+			const VkDeviceSize scratchOffset = AlignUpDeviceSize(totalScratchBytes, scratchAlignment);
+			totalScratchBytes = scratchOffset + buildSizes.buildScratchSize;
+
+			buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+			buildInfo.dstAccelerationStructure = as->handle;
+
+			VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
+			rangeInfo.primitiveCount = primitiveCount;
+			rangeInfo.primitiveOffset = 0;
+			rangeInfo.firstVertex = 0;
+			rangeInfo.transformOffset = 0;
+
+			geometries.push_back(geometry);
+			buildInfos.push_back(buildInfo);
+			rangeInfos.push_back(rangeInfo);
+			scratchOffsets.push_back(scratchOffset);
+			requestIndices.push_back(i);
+			outHandles[i] = handle;
+		}
+
+		if (buildInfos.empty())
+			return outHandles;
+
+		// Fix up pGeometries pointers now that the vector will not reallocate.
+		for (size_t k = 0; k < buildInfos.size(); ++k)
+			buildInfos[k].pGeometries = &geometries[k];
+
+		VkBuffer	  scratchBuffer = VK_NULL_HANDLE;
+		VmaAllocation scratchAllocation = VK_NULL_HANDLE;
 
 		VkBufferCreateInfo scratchBufferInfo{};
 		scratchBufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-		scratchBufferInfo.size = buildSizes.buildScratchSize + scratchAlignment;
+		scratchBufferInfo.size = totalScratchBytes + scratchAlignment;
 		scratchBufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
 		VmaAllocationCreateInfo scratchAllocInfo{};
@@ -127,28 +182,34 @@ namespace BetterThanNothing
 
 		if (m_self->allocator->CreateBuffer(&scratchBufferInfo, &scratchAllocInfo, &scratchBuffer, &scratchAllocation, nullptr) != VK_SUCCESS)
 		{
-			m_self->device->DestroyAccelerationStructure(as->handle);
-			m_self->allocator->DestroyBuffer(as->buffer, as->allocation);
-			m_self->accelerationStructures.Destroy(handle);
-			throw std::runtime_error("Failed to create BLAS scratch buffer");
+			for (const size_t reqIdx : requestIndices)
+			{
+				const Handle						 handle = outHandles[reqIdx];
+				RenderingApi::AccelerationStructure* as = m_self->accelerationStructures.Get(handle);
+				m_self->device->DestroyAccelerationStructure(as->handle);
+				m_self->allocator->DestroyBuffer(as->buffer, as->allocation);
+				m_self->accelerationStructures.Destroy(handle);
+				outHandles[reqIdx] = {};
+			}
+			throw std::runtime_error("Failed to create shared BLAS scratch buffer");
 		}
 
-		const VkDeviceAddress alignedScratchAddr = AlignUpDeviceSize(m_self->device->GetBufferDeviceAddress(scratchBuffer), scratchAlignment);
-
-		buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-		buildInfo.dstAccelerationStructure = as->handle;
-		buildInfo.scratchData.deviceAddress = alignedScratchAddr;
-
-		VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
-		rangeInfo.primitiveCount = primitiveCount;
-		rangeInfo.primitiveOffset = 0;
-		rangeInfo.firstVertex = 0;
-		rangeInfo.transformOffset = 0;
-		const VkAccelerationStructureBuildRangeInfoKHR* pRangeInfo = &rangeInfo;
+		const VkDeviceAddress alignedScratchBase = AlignUpDeviceSize(m_self->device->GetBufferDeviceAddress(scratchBuffer), scratchAlignment);
+		std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangeInfoPtrs(rangeInfos.size());
+		for (size_t k = 0; k < buildInfos.size(); ++k)
+		{
+			buildInfos[k].scratchData.deviceAddress = alignedScratchBase + scratchOffsets[k];
+			rangeInfoPtrs[k] = &rangeInfos[k];
+		}
 
 		RenderingApi::CommandBuffer::SingleTimeCommands(
 			[&](std::unique_ptr<RenderingApi::CommandBuffer>& cmd) {
-				m_self->device->CmdBuildAccelerationStructures(cmd->Handle(), 1, &buildInfo, &pRangeInfo);
+				m_self->device->CmdBuildAccelerationStructures(
+					cmd->Handle(),
+					static_cast<uint32_t>(buildInfos.size()),
+					buildInfos.data(),
+					rangeInfoPtrs.data()
+				);
 			},
 			m_self->device.get(),
 			m_self->commandPool.get(),
@@ -156,9 +217,14 @@ namespace BetterThanNothing
 		);
 
 		m_self->allocator->DestroyBuffer(scratchBuffer, scratchAllocation);
-		as->deviceAddress = m_self->device->GetAccelerationStructureDeviceAddress(as->handle);
 
-		return handle;
+		for (const size_t reqIdx : requestIndices)
+		{
+			RenderingApi::AccelerationStructure* as = m_self->accelerationStructures.Get(outHandles[reqIdx]);
+			as->deviceAddress = m_self->device->GetAccelerationStructureDeviceAddress(as->handle);
+		}
+
+		return outHandles;
 	}
 
 	void RenderingDevice::DestroyAccelerationStructure(const Handle& handle)

@@ -43,6 +43,7 @@ namespace BetterThanNothing
 	class DrawStreamView;
 
 	class Platform;
+	class JobSystem;
 
 	namespace RenderingApi
 	{
@@ -96,6 +97,21 @@ namespace BetterThanNothing
 		Handle	 blasHandle{};
 		uint32_t instanceCustomIndex = 0;
 		uint8_t	 mask = 0xFF;
+	};
+
+	struct ComputePipelineCreateRequest
+	{
+		Handle		computeShader{};
+		std::string layoutName;
+	};
+
+	struct BlasBuildRequest
+	{
+		Handle	 vertexBuffer{};
+		uint32_t vertexCount = 0;
+		uint32_t vertexStride = 0;
+		Handle	 indexBuffer{};
+		uint32_t indexCount = 0;
 	};
 
 	class RenderingDevice
@@ -214,7 +230,10 @@ namespace BetterThanNothing
 		[[nodiscard]] Handle				  CreateShader(const ShaderDescription& desc);
 		void								  DestroyShader(const Handle& handle);
 		[[nodiscard]] Handle				  CreatePipeline(const PipelineDescription& desc);
+		[[nodiscard]] std::vector<Handle>	  CreatePipelinesBatch(std::span<const PipelineDescription> descs, JobSystem* jobSystem = nullptr);
 		[[nodiscard]] Handle				  CreateComputePipeline(const Handle& computeShader, std::string_view layoutName);
+		[[nodiscard]] std::vector<Handle>	  CreateComputePipelinesBatch(std::span<const ComputePipelineCreateRequest> requests, JobSystem* jobSystem = nullptr);
+		void								  SavePipelineCache() const;
 		[[nodiscard]] RenderingApi::Pipeline* GetPipeline(const Handle& handle);
 		void								  DestroyPipeline(const Handle& handle);
 
@@ -263,6 +282,7 @@ namespace BetterThanNothing
 
 		// Acceleration Structures (Hardware Ray Query)
 		[[nodiscard]] Handle							   CreateBlas(const Handle& vertexBuffer, uint32_t vertexCount, uint32_t vertexStride, const Handle& indexBuffer, uint32_t indexCount);
+		[[nodiscard]] std::vector<Handle>				   CreateBlasBatch(std::span<const BlasBuildRequest> requests);
 		void											   BuildOrUpdateTlas(Handle& outTlasHandle, Handle& ioScratchBuffer, Handle& ioInstanceBuffer, std::span<const TlasInstanceDesc> instances);
 		void											   DestroyAccelerationStructure(const Handle& handle);
 		[[nodiscard]] RenderingApi::AccelerationStructure* GetAccelerationStructure(const Handle& handle);

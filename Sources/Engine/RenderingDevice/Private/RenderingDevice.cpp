@@ -27,8 +27,10 @@
 #include "RenderingDevice/DrawStream.hpp"
 #include "RenderingDevice_FormatUtils.hpp"
 #include "RenderingDevice_Internals.hpp"
+#include "RenderingDevice/PipelineCacheUtils.hpp"
 #include "StagingBuffer.hpp"
 
+#include <Common/CacheManager.hpp>
 #include <Common/Logger.hpp>
 #include <RenderingApi.hpp>
 #include <array>
@@ -171,6 +173,43 @@ namespace BetterThanNothing
 
 		Internal_CreateCommandBuffers();
 		Internal_CreateSyncObjects();
+
+		// Load persistent VkPipelineCache (validated against device/driver/UUID).
+		{
+			PipelineCacheKey cacheKey{};
+			cacheKey.vendorId = m_self->device->GetVendorId();
+			cacheKey.deviceId = m_self->device->GetDeviceId();
+			cacheKey.driverVersion = m_self->device->GetDriverVersion();
+			cacheKey.uuid = m_self->device->GetPipelineCacheUUID();
+			m_self->pipelineCacheKeyName = ComputePipelineCacheKeyName(cacheKey);
+
+			std::vector<uint8_t> cachedBytes;
+			if (CacheManager::IsEnabled() && CacheManager::TryRead("Pipelines", m_self->pipelineCacheKeyName, "bin", cachedBytes))
+			{
+				if (ValidateVkPipelineCacheHeader(cachedBytes, cacheKey))
+				{
+					m_self->initialPipelineCacheData = std::move(cachedBytes);
+					Logger::Log<INFO>("Loaded VkPipelineCache ({} bytes, key: {})", m_self->initialPipelineCacheData.size(), m_self->pipelineCacheKeyName);
+				}
+				else
+				{
+					Logger::Log<WARNING>("VkPipelineCache header mismatch/invalid, starting fresh (key: {})", m_self->pipelineCacheKeyName);
+					CacheManager::Invalidate("Pipelines", m_self->pipelineCacheKeyName, "bin");
+				}
+			}
+
+			VkPipelineCacheCreateInfo cacheInfo{};
+			cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+			cacheInfo.initialDataSize = m_self->initialPipelineCacheData.size();
+			cacheInfo.pInitialData = m_self->initialPipelineCacheData.empty() ? nullptr : m_self->initialPipelineCacheData.data();
+
+			if (vkCreatePipelineCache(m_self->device->Handle(), &cacheInfo, nullptr, &m_self->pipelineCache) != VK_SUCCESS)
+			{
+				Logger::Log<WARNING>("Failed to create VkPipelineCache, continuing without pipeline cache");
+				m_self->pipelineCache = VK_NULL_HANDLE;
+				m_self->initialPipelineCacheData.clear();
+			}
+		}
 	}
 
 	RenderingDevice::~RenderingDevice()
@@ -185,6 +224,13 @@ namespace BetterThanNothing
 		// Drain all deferred frame deletion queues first
 		for (auto& queue : m_self->frameDeletionQueues)
 			queue.Flush();
+
+		SavePipelineCache();
+		if (m_self->pipelineCache != VK_NULL_HANDLE)
+		{
+			vkDestroyPipelineCache(m_self->device->Handle(), m_self->pipelineCache, nullptr);
+			m_self->pipelineCache = VK_NULL_HANDLE;
+		}
 
 		// Destroy any remaining active resources
 		m_self->pipelines.ForEachActive([&](const uint32_t idx, RenderingApi::Pipeline& pipeline) {

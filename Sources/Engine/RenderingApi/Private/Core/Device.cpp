@@ -65,6 +65,10 @@ namespace BetterThanNothing::RenderingApi
 
 		m_vendorName = GetVendorById(deviceProperties.vendorID);
 		m_deviceName = deviceProperties.deviceName;
+		m_vendorId = deviceProperties.vendorID;
+		m_deviceId = deviceProperties.deviceID;
+		m_driverVersion = deviceProperties.driverVersion;
+		std::copy_n(deviceProperties.pipelineCacheUUID, VK_UUID_SIZE, m_pipelineCacheUUID.begin());
 		m_apiVersion = std::format("{}.{}.{}", VK_API_VERSION_MAJOR(deviceProperties.apiVersion), VK_API_VERSION_MINOR(deviceProperties.apiVersion), VK_API_VERSION_PATCH(deviceProperties.apiVersion));
 		m_minUniformBufferOffsetAlignment = deviceProperties.limits.minUniformBufferOffsetAlignment;
 		m_maxAnisotropy = deviceProperties.limits.maxSamplerAnisotropy;
