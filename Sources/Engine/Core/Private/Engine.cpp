@@ -22,6 +22,7 @@
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
+#include <Common/StartupProgress.hpp>
 #include <Core/Engine.hpp>
 #include <Core/FixedTimestepClock.hpp>
 #include <Core/FramePipeline.hpp>
@@ -31,6 +32,7 @@
 #include <Core/IEngineApplication.hpp>
 #include <Core/System/CameraControllerSystem.hpp>
 #include <Editor/Editor.hpp>
+#include <Editor/EditorLoadingSnapshot.hpp>
 #include <Editor/LogPanel.hpp>
 #include <Editor/PerfPanel.hpp>
 #include <Editor/ScenePanel.hpp>
@@ -67,18 +69,25 @@ namespace BetterThanNothing
 		int32_t windowWidth = 1280;
 		int32_t windowHeight = 720;
 		bool	windowFullscreen = false;
+		bool	explicitWindowSize = false;
 
 		if (const auto w = cmdLine.GetInt("width"))
 		{
 			if (*w > 0)
+			{
 				windowWidth = *w;
+				explicitWindowSize = true;
+			}
 			else
 				Logger::Log<WARNING>("Invalid --width value {} (expected > 0), using default {}", *w, windowWidth);
 		}
 		if (const auto h = cmdLine.GetInt("height"))
 		{
 			if (*h > 0)
+			{
 				windowHeight = *h;
+				explicitWindowSize = true;
+			}
 			else
 				Logger::Log<WARNING>("Invalid --height value {} (expected > 0), using default {}", *h, windowHeight);
 		}
@@ -91,6 +100,7 @@ namespace BetterThanNothing
 			.windowHeight = windowHeight,
 			.windowFullscreen = windowFullscreen,
 			.windowResizable = true,
+			.windowMaximized = !windowFullscreen && !explicitWindowSize,
 		};
 		m_platform = Platform::Create(platformCreateInfo);
 		LegacyInputManager::Initialize();
@@ -182,9 +192,14 @@ namespace BetterThanNothing
 		m_editor->AddPanel<WorldSettingsPanel>();
 		m_editor->AddPanel<PerfPanel>();
 		m_editor->AddPanel<LogPanel>();
-#endif
 
-		m_renderer = Renderer::Create(m_renderingDevice.get(), m_resourceManager.get(), m_editor.get());
+		// Fast time-to-window (issue #66): show the editor UI immediately while
+		// shaders, pipelines, and scene assets initialize asynchronously.
+		m_renderer = Renderer::Create(m_renderingDevice.get(), m_resourceManager.get(), m_editor.get(), /*deferInit=*/true);
+		m_platform->ShowWindow();
+#else
+		m_renderer = Renderer::Create(m_renderingDevice.get(), m_resourceManager.get(), m_editor.get(), /*deferInit=*/false);
+#endif
 
 		m_defaultScene = Scene::Create(m_resourceManager.get());
 
@@ -218,21 +233,31 @@ namespace BetterThanNothing
 
 	void Engine::Run() const
 	{
-		// Single-threaded startup on the main thread.
-		m_application->SetCommandLine(&m_cmdLine);
-		m_application->OnEnable(m_defaultScene.get());
-		TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
-		CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
-
-		m_platform->ShowWindow();
+		StartupProgressTracker startupProgress;
+		std::atomic<bool>	   startupComplete{false};
+		std::atomic<bool>	   onEnableCalled{false};
 
 #ifndef NDEBUG
 		if (m_editor)
 		{
-			m_editor->PublishSceneSnapshot(*m_defaultScene);
 			m_editor->PublishSettingsSnapshot(RenderSettings::Get());
+			m_editor->PublishLoadingSnapshot(EditorLoadingSnapshot{
+				.active = true,
+				.progress = 0.0f,
+				.stepLabel = "Starting initialization...",
+			});
 			m_editor->BuildUiFrame();
 		}
+#else
+		// Release builds keep synchronous startup before showing the window.
+		m_application->SetCommandLine(&m_cmdLine);
+		onEnableCalled.store(true, std::memory_order_release);
+		m_application->OnEnable(m_defaultScene.get());
+		TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
+		CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
+		m_platform->ShowWindow();
+		startupProgress.MarkFinished();
+		startupComplete.store(true, std::memory_order_release);
 #endif
 
 		// --- Benchmark mode: render a fixed number of frames then exit ---
@@ -278,6 +303,20 @@ namespace BetterThanNothing
 		std::jthread		renderThread([&](std::stop_token) {
 			   try
 			   {
+#ifndef NDEBUG
+				   // Phase 1 loading loop (issue #66): present cheap ImGui-only frames
+				   // while shaders, pipelines, and scene assets initialize asynchronously.
+				   while (!startupComplete.load(std::memory_order_acquire) && !stopRequested.load(std::memory_order_acquire))
+				   {
+					   const auto loadFrameStart = std::chrono::steady_clock::now();
+					   const bool rendered = m_renderer->RenderLoadingFrame();
+					   const auto elapsed = std::chrono::steady_clock::now() - loadFrameStart;
+					   const auto targetPeriod = rendered ? std::chrono::milliseconds(16) : std::chrono::milliseconds(5);
+					   if (elapsed < targetPeriod)
+						   std::this_thread::sleep_for(targetPeriod - elapsed);
+				   }
+#endif
+
 				   auto lastRenderTime = std::chrono::steady_clock::now();
 				   int	renderedFrames = 0;
 
@@ -332,6 +371,70 @@ namespace BetterThanNothing
 		std::jthread			gameplayThread([&](std::stop_token) {
 			   try
 			   {
+#ifndef NDEBUG
+				   // Phase 1 async initialization (issue #66): run deferred renderer init
+				   // (shaders, pipelines, LUTs, render targets) and scene asset loading
+				   // off the main thread while the editor UI remains responsive.
+				   if (!startupComplete.load(std::memory_order_acquire))
+				   {
+					   struct ScopedProgressBinding
+					   {
+						   ResourceManager* rm = nullptr;
+						   explicit ScopedProgressBinding(ResourceManager* r, StartupProgressTracker* p) : rm(r)
+						   {
+							   if (rm)
+								   rm->SetStartupProgress(p);
+						   }
+						   ~ScopedProgressBinding()
+						   {
+							   if (rm)
+								   rm->SetStartupProgress(nullptr);
+						   }
+					   };
+
+					   RenderSettings::ScopedThreadSnapshot bindInitSettings(gameplaySettings);
+					   ScopedProgressBinding				bindProgress(m_resourceManager.get(), &startupProgress);
+
+					   m_renderer->InitializeDeferred(&startupProgress, &stopRequested);
+
+					   if (!stopRequested.load(std::memory_order_acquire))
+					   {
+						   {
+							   StartupProgressTracker::StageScope sceneStage(&startupProgress, "Loading scene assets...", 0.70f, 0.30f);
+							   m_application->SetCommandLine(&m_cmdLine);
+							   onEnableCalled.store(true, std::memory_order_release);
+							   m_application->OnEnable(m_defaultScene.get());
+
+							   startupProgress.SetStepLabel("Finalizing scene...");
+							   startupProgress.AdvanceProgress(0.95f);
+							   TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
+							   CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
+						   }
+						   m_renderingDevice->FlushPendingUploads();
+						   startupProgress.MarkFinished();
+
+						   // Phase 2 handoff: publish initial snapshots and clear loading overlay.
+						   if (m_editor)
+						   {
+							   m_editor->ConsumePendingSettingsChanges(gameplaySettings);
+							   m_editor->PublishSceneSnapshot(*m_defaultScene);
+							   m_editor->PublishSettingsSnapshot(gameplaySettings);
+							   m_editor->PublishLoadingSnapshot(EditorLoadingSnapshot{
+								   .active = false,
+								   .progress = 1.0f,
+							   });
+						   }
+
+						   startupComplete.store(true, std::memory_order_release);
+						   {
+							   std::lock_guard lock(mainMutex);
+							   mainTickPending = true;
+						   }
+						   mainCv.notify_one();
+					   }
+				   }
+#endif
+
 				   auto		lastTime = std::chrono::steady_clock::now();
 				   uint64_t frameNumber = 0;
 #ifndef NDEBUG
@@ -447,6 +550,7 @@ namespace BetterThanNothing
 
 		// Main thread: SDL event pumping, window ownership, and ImGui UI build (Debug).
 		bool tickReceived = true;
+		bool publishedLoadingComplete = false;
 		auto lastUiBuildTime = std::chrono::steady_clock::now();
 		while (!stopRequested.load(std::memory_order_acquire))
 		{
@@ -464,6 +568,29 @@ namespace BetterThanNothing
 				const auto now = std::chrono::steady_clock::now();
 				if (hadEvents || tickReceived || (now - lastUiBuildTime) >= std::chrono::milliseconds(16))
 				{
+					if (!publishedLoadingComplete)
+					{
+						if (startupComplete.load(std::memory_order_acquire))
+						{
+							m_editor->PublishLoadingSnapshot(EditorLoadingSnapshot{
+								.active = false,
+								.progress = 1.0f,
+							});
+							publishedLoadingComplete = true;
+						}
+						else
+						{
+							const StartupProgressSample sample = startupProgress.Sample();
+							m_editor->PublishLoadingSnapshot(EditorLoadingSnapshot{
+								.active = sample.active,
+								.progress = sample.progress,
+								.completedUnits = sample.completedUnits,
+								.totalUnits = sample.totalUnits,
+								.stepLabel = sample.stepLabel,
+								.detailLabel = sample.detailLabel,
+							});
+						}
+					}
 					m_editor->BuildUiFrame();
 					lastUiBuildTime = now;
 				}
@@ -490,7 +617,8 @@ namespace BetterThanNothing
 
 		RenderSettings::Get() = gameplaySettings;
 
-		m_application->OnDisable();
+		if (onEnableCalled.load(std::memory_order_acquire))
+			m_application->OnDisable();
 
 		if (threadException)
 			std::rethrow_exception(threadException);

@@ -189,6 +189,7 @@ namespace BetterThanNothing
 
 	void RenderingDevice::RequestDescriptorSetUpdate(const DescriptorSetUpdateRequest& request)
 	{
+		std::lock_guard lock(m_self->descriptorsUpdateMutex);
 		m_self->descriptorsUpdateRequests.push_back(request);
 	}
 
@@ -364,13 +365,18 @@ namespace BetterThanNothing
 
 	void RenderingDevice::FlushDescriptorSetUpdateRequests()
 	{
-		if (m_self->descriptorsUpdateRequests.empty())
-			return;
+		std::vector<DescriptorSetUpdateRequest> localRequests;
+		{
+			std::lock_guard lock(m_self->descriptorsUpdateMutex);
+			if (m_self->descriptorsUpdateRequests.empty())
+				return;
+			localRequests.swap(m_self->descriptorsUpdateRequests);
+		}
 
 		m_self->descriptorsWrites.clear();
-		m_self->descriptorsWrites.reserve(m_self->descriptorsUpdateRequests.size());
+		m_self->descriptorsWrites.reserve(localRequests.size());
 
-		for (const auto& request : m_self->descriptorsUpdateRequests)
+		for (const auto& request : localRequests)
 		{
 			VkWriteDescriptorSet write = request.write;
 
@@ -408,8 +414,6 @@ namespace BetterThanNothing
 
 			vkUpdateDescriptorSets(m_self->device->Handle(), writesCount, writesData, 0, nullptr);
 		}
-
-		m_self->descriptorsUpdateRequests.clear();
 	}
 
 	void RenderingDevice::DestroyDescriptorSet(const Handle& handle)
@@ -424,7 +428,10 @@ namespace BetterThanNothing
 
 		if (vkSet != VK_NULL_HANDLE)
 		{
-			std::erase_if(m_self->descriptorsUpdateRequests, [&](const DescriptorSetUpdateRequest& req) { return req.write.dstSet == vkSet; });
+			{
+				std::lock_guard lock(m_self->descriptorsUpdateMutex);
+				std::erase_if(m_self->descriptorsUpdateRequests, [&](const DescriptorSetUpdateRequest& req) { return req.write.dstSet == vkSet; });
+			}
 
 			DescriptorAllocator* allocator = m_self->descriptorAllocator.get();
 			Internal_EnqueueDeletion([allocator, ownerPool, vkSet]() {

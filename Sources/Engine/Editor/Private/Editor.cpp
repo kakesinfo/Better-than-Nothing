@@ -213,6 +213,12 @@ namespace BetterThanNothing
 		m_hasGameplaySettings = true;
 	}
 
+	void Editor::PublishLoadingSnapshot(const EditorLoadingSnapshot& snapshot)
+	{
+		std::lock_guard lock(m_loadingSnapshotMutex);
+		m_publishedLoadingSnapshot = snapshot;
+	}
+
 	void Editor::ConsumePendingSettingsChanges(RenderSettingsData& settings)
 	{
 		RenderSettingsData pending{};
@@ -239,6 +245,13 @@ namespace BetterThanNothing
 		const bool	   savedViewportHovered = settings.editorViewportHovered;
 		const bool	   savedViewportFocused = settings.editorViewportFocused;
 		const bool	   savedViewportActive = settings.editorViewportActive;
+		const float	   savedTerrainHfOriginX = settings.terrainHeightfieldOriginX;
+		const float	   savedTerrainHfOriginZ = settings.terrainHeightfieldOriginZ;
+		const float	   savedTerrainHfExtentX = settings.terrainHeightfieldExtentX;
+		const float	   savedTerrainHfExtentZ = settings.terrainHeightfieldExtentZ;
+		const ResourceId savedTerrainHfTexId = settings.terrainHeightfieldTextureId;
+		const bool	   savedRtSupported = settings.rtSupported;
+		const bool	   savedTessSupported = settings.tessellationSupported;
 
 		// Preserve active weather transition values if the user didn't change the preset.
 		const bool preserveWeatherLerp = (pending.weatherPreset == basePreset && pending.weatherPreset != EWeatherPreset::Custom);
@@ -271,6 +284,13 @@ namespace BetterThanNothing
 		settings.editorViewportHovered = savedViewportHovered;
 		settings.editorViewportFocused = savedViewportFocused;
 		settings.editorViewportActive = savedViewportActive;
+		settings.terrainHeightfieldOriginX = savedTerrainHfOriginX;
+		settings.terrainHeightfieldOriginZ = savedTerrainHfOriginZ;
+		settings.terrainHeightfieldExtentX = savedTerrainHfExtentX;
+		settings.terrainHeightfieldExtentZ = savedTerrainHfExtentZ;
+		settings.terrainHeightfieldTextureId = savedTerrainHfTexId;
+		settings.rtSupported = savedRtSupported;
+		settings.tessellationSupported = savedTessSupported;
 
 		if (preserveWeatherLerp)
 		{
@@ -478,6 +498,10 @@ namespace BetterThanNothing
 			std::lock_guard lock(m_sceneSnapshotMutex);
 			m_uiSceneSnapshot = m_publishedSceneSnapshot;
 		}
+		{
+			std::lock_guard lock(m_loadingSnapshotMutex);
+			m_uiLoadingSnapshot = m_publishedLoadingSnapshot;
+		}
 
 		RenderSettingsData baseSettings{};
 		bool			   hasBase = false;
@@ -524,6 +548,10 @@ namespace BetterThanNothing
 		if (!drawData)
 			return;
 
+		// ImGui 1.92+ performs lazy font/texture uploads via vkQueueSubmit + vkQueueWaitIdle
+		// inside RenderDrawData(); synchronize with RenderingDevice's queue mutex so
+		// async asset uploads never collide on the shared graphics queue.
+		std::lock_guard queueLock(m_renderingDevice->GetQueueSubmitMutex());
 		ImGui_ImplVulkan_RenderDrawData(drawData, m_renderingDevice->GetCurrentCommandBuffer()->Handle());
 	}
 }

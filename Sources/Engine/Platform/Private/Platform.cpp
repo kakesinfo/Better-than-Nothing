@@ -41,6 +41,7 @@ namespace BetterThanNothing
 		SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN;
 		flags |= createInfo.windowFullscreen ? SDL_WINDOW_FULLSCREEN : 0;
 		flags |= createInfo.windowResizable ? SDL_WINDOW_RESIZABLE : 0;
+		flags |= (createInfo.windowMaximized && !createInfo.windowFullscreen) ? SDL_WINDOW_MAXIMIZED : 0;
 
 		m_window = SDL_CreateWindow(createInfo.windowTitle.c_str(), createInfo.windowWidth, createInfo.windowHeight, flags);
 
@@ -127,6 +128,8 @@ namespace BetterThanNothing
 	{
 		if (!SDL_ShowWindow(m_window))
 			throw std::runtime_error("Cannot show SDL window: " + std::string(SDL_GetError()));
+		if (m_createInfo.windowMaximized && !m_createInfo.windowFullscreen)
+			SDL_MaximizeWindow(m_window);
 		RefreshWindowSizes();
 	}
 

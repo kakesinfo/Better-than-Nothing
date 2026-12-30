@@ -37,6 +37,7 @@ namespace BetterThanNothing
 		int32_t		windowHeight;
 		bool		windowFullscreen;
 		bool		windowResizable;
+		bool		windowMaximized = false;
 	};
 
 	class Platform

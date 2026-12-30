@@ -19,7 +19,10 @@
 #include <Editor/ViewportPanel.hpp>
 
 #include <Editor/Editor.hpp>
+#include <Editor/EditorLoadingSnapshot.hpp>
 #include <Editor/UiTheme.hpp>
+#include <algorithm>
+#include <cstdio>
 #include <imgui.h>
 
 namespace BetterThanNothing
@@ -48,6 +51,59 @@ namespace BetterThanNothing
 		const bool hovered = ImGui::IsWindowHovered();
 		const bool focused = ImGui::IsWindowFocused();
 		m_editor->ReportViewportHoverState(hovered, focused);
+
+		const EditorLoadingSnapshot& loading = m_editor->GetActiveUiLoadingSnapshot();
+		if (loading.active)
+		{
+			const auto& palette = UiTheme::GetPalette();
+			const auto& fonts = UiTheme::GetFonts();
+			const float barWidth = std::clamp(contentSize.x * 0.55f, 180.0f, 480.0f);
+			const float startY = ImGui::GetCursorPosY() + std::max(0.0f, (contentSize.y - 96.0f) * 0.5f);
+			ImGui::SetCursorPosY(startY);
+
+			const char* title = "BETTER THAN NOTHING";
+			if (fonts.Heading)
+				ImGui::PushFont(fonts.Heading);
+			const float titleW = ImGui::CalcTextSize(title).x;
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (contentSize.x - titleW) * 0.5f));
+			ImGui::PushStyleColor(ImGuiCol_Text, palette.TextPrimary);
+			ImGui::TextUnformatted(title);
+			ImGui::PopStyleColor();
+			if (fonts.Heading)
+				ImGui::PopFont();
+
+			ImGui::Spacing();
+
+			const char* stepText = loading.stepLabel.empty() ? "Initializing..." : loading.stepLabel.c_str();
+			const float stepW = ImGui::CalcTextSize(stepText).x;
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (contentSize.x - stepW) * 0.5f));
+			ImGui::PushStyleColor(ImGuiCol_Text, palette.Accent);
+			ImGui::TextUnformatted(stepText);
+			ImGui::PopStyleColor();
+
+			ImGui::Spacing();
+
+			char		overlay[32];
+			const float clampedProgress = std::clamp(loading.progress, 0.0f, 1.0f);
+			std::snprintf(overlay, sizeof(overlay), "%.0f%%", clampedProgress * 100.0f);
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (contentSize.x - barWidth) * 0.5f));
+			UiTheme::ModernProgressBar(clampedProgress, ImVec2(barWidth, 24.0f), overlay);
+
+			if (!loading.detailLabel.empty())
+			{
+				ImGui::Spacing();
+				if (fonts.Small)
+					ImGui::PushFont(fonts.Small);
+				const float detailW = ImGui::CalcTextSize(loading.detailLabel.c_str()).x;
+				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (contentSize.x - detailW) * 0.5f));
+				ImGui::PushStyleColor(ImGuiCol_Text, palette.TextMuted);
+				ImGui::TextUnformatted(loading.detailLabel.c_str());
+				ImGui::PopStyleColor();
+				if (fonts.Small)
+					ImGui::PopFont();
+			}
+			return;
+		}
 
 		if (m_editor->HasViewportTexture() && width > 0 && height > 0)
 		{

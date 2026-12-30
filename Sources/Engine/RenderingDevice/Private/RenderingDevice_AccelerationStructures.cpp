@@ -217,19 +217,22 @@ namespace BetterThanNothing
 			rangeInfoPtrs[k] = &rangeInfos[k];
 		}
 
-		RenderingApi::CommandBuffer::SingleTimeCommands(
-			[&](std::unique_ptr<RenderingApi::CommandBuffer>& cmd) {
-				m_self->device->CmdBuildAccelerationStructures(
-					cmd->Handle(),
-					static_cast<uint32_t>(buildInfos.size()),
-					buildInfos.data(),
-					rangeInfoPtrs.data()
-				);
-			},
-			m_self->device.get(),
-			m_self->commandPool.get(),
-			m_self->graphicsQueue.get()
-		);
+		{
+			std::lock_guard lock(m_self->queueSubmitMutex);
+			RenderingApi::CommandBuffer::SingleTimeCommands(
+				[&](std::unique_ptr<RenderingApi::CommandBuffer>& cmd) {
+					m_self->device->CmdBuildAccelerationStructures(
+						cmd->Handle(),
+						static_cast<uint32_t>(buildInfos.size()),
+						buildInfos.data(),
+						rangeInfoPtrs.data()
+					);
+				},
+				m_self->device.get(),
+				m_self->commandPool.get(),
+				m_self->graphicsQueue.get()
+			);
+		}
 
 		m_self->allocator->DestroyBuffer(scratchBuffer, scratchAllocation);
 

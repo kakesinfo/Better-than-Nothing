@@ -45,7 +45,9 @@
 #include <RenderingDevice/DescriptorSetUpdateRequest.hpp>
 #include <RenderingDevice/HandleRegistry.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
+#include <atomic>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -91,8 +93,15 @@ namespace BetterThanNothing
 		std::unique_ptr<RenderingApi::Queue>		   presentQueue;
 		std::unique_ptr<RenderingApi::Allocator>	   allocator;
 		std::unique_ptr<RenderingApi::CommandPool>	   commandPool;
+		std::unique_ptr<RenderingApi::CommandPool>	   uploadCommandPool;
 		std::unique_ptr<RenderingApi::SwapChain>	   swapChain;
 		std::unique_ptr<DescriptorAllocator>		   descriptorAllocator;
+		mutable std::mutex							   queueSubmitMutex;
+		mutable std::mutex							   deletionQueueMutex;
+		mutable std::mutex							   descriptorsUpdateMutex;
+		std::atomic<VkFormat>						   cachedSwapChainFormat{VK_FORMAT_UNDEFINED};
+		std::atomic<uint32_t>						   cachedSwapChainWidth{0};
+		std::atomic<uint32_t>						   cachedSwapChainHeight{0};
 
 		std::vector<std::unique_ptr<RenderingApi::CommandBuffer>> commandBuffers;
 		std::vector<std::unique_ptr<RenderingApi::Semaphore>>	  imageAvailableSemaphores;

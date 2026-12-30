@@ -45,6 +45,8 @@
 #include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
+#include <Common/StartupProgress.hpp>
+#include <RenderingDevice/RenderPassDescription.hpp>
 #include <Data/Graphics/DynamicUniformData.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Data/Graphics/VertexData.hpp>
@@ -76,7 +78,7 @@ namespace BetterThanNothing
 	// light_cull.comp) instead of dropping lights.
 	constexpr uint32_t MAX_LIGHTS_PER_TILE = 256;
 
-	Renderer::Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
+	Renderer::Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor, const bool deferInit)
 		: m_renderingDevice(renderingDevice), m_resourceManager(resourceManager), m_editor(editor)
 	{
 		m_rtSupported = m_renderingDevice->IsRayQuerySupported();
@@ -90,6 +92,19 @@ namespace BetterThanNothing
 		m_tlasHandles.resize(maxFrames);
 		m_tlasScratchBuffers.resize(maxFrames);
 		m_tlasInstanceBuffers.resize(maxFrames);
+
+		if (!deferInit)
+			InitializeDeferred(nullptr, nullptr);
+	}
+
+	void Renderer::InitializeDeferred(StartupProgressTracker* progress, const std::atomic<bool>* cancelFlag)
+	{
+		if (m_initialized.load(std::memory_order_acquire))
+			return;
+
+		auto isCancelled = [&]() {
+			return cancelFlag && cancelFlag->load(std::memory_order_acquire);
+		};
 
 		// Set 0: Global per-frame uniforms (camera + directional light + counts).
 		// Binding 1 is a tiny per-view clip plane for offscreen water targets;
@@ -216,6 +231,8 @@ namespace BetterThanNothing
 			}
 			m_resourceManager->PreloadShadersParallel(shaderPaths);
 		}
+		if (isCancelled())
+			return;
 
 		const auto vertShader = m_resourceManager->LoadShader("Shaders/main/main.vert");
 		const auto fragShader = m_resourceManager->LoadShader("Shaders/main/main.frag");
@@ -1106,6 +1123,11 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 		} // end PipelineBatchScope
+		if (isCancelled())
+			return;
+
+		if (progress)
+			progress->BeginStage("Initializing renderer resources...", 0.55f, 0.15f);
 
 		// Draw streams and mesh/TLAS collection live in the RenderSystem; the
 		// renderer consumes the streams for pass execution.
@@ -1127,11 +1149,27 @@ namespace BetterThanNothing
 		CreatePointLightBuffers();
 		CreatePointLightDescriptorSets();
 		CreateGpuCullBuffers();
+		if (progress)
+		{
+			progress->SetStepLabel("Generating atmosphere LUTs & cloud noise...");
+			progress->AdvanceProgress(0.60f);
+		}
 		CreateAtmosphereLuts();
 		CreateCloudTextures();
 		EnsureCloudShadowMap(RenderSettings::Get().cloudShadowMapResolution);
 		CreateFroxelAPTargets();
 		CreateWaterReflectionCloudTargets();
+		if (isCancelled())
+		{
+			if (progress)
+				progress->EndStage();
+			return;
+		}
+		if (progress)
+		{
+			progress->SetStepLabel("Creating render targets...");
+			progress->AdvanceProgress(0.67f);
+		}
 		{
 			const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
 			EnsureRenderTargets(swWidth, swHeight);
@@ -1164,6 +1202,10 @@ namespace BetterThanNothing
 			AddPass(std::make_unique<EditorPass>());
 #endif
 
+		if (progress)
+			progress->EndStage();
+
+		m_initialized.store(true, std::memory_order_release);
 		Logger::Log<SUCCESS>("Renderer: initialized successfully ({} passes)", m_passes.size());
 	}
 
@@ -1400,9 +1442,46 @@ namespace BetterThanNothing
 		}
 	}
 
-	std::unique_ptr<Renderer> Renderer::Create(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor)
+	std::unique_ptr<Renderer> Renderer::Create(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor, const bool deferInit)
 	{
-		return std::make_unique<Renderer>(renderingDevice, resourceManager, editor);
+		return std::make_unique<Renderer>(renderingDevice, resourceManager, editor, deferInit);
+	}
+
+	bool Renderer::RenderLoadingFrame()
+	{
+#ifndef NDEBUG
+		if (!m_renderingDevice || !m_editor)
+			return false;
+
+		const auto imageIndexOpt = m_renderingDevice->BeginLoadingFrame();
+		if (!imageIndexOpt)
+			return false;
+
+		const uint32_t imageIndex = imageIndexOpt.value();
+
+		const auto [swapWidth, swapHeight] = m_renderingDevice->GetSwapChainExtent();
+
+		ColorAttachmentDesc colorAttachment{};
+		colorAttachment.useSwapChainImage = true;
+		colorAttachment.swapChainImageIndex = imageIndex;
+		colorAttachment.loadOp = LoadOp::Clear;
+		colorAttachment.storeOp = StoreOp::Store;
+		colorAttachment.clearColor = {0.055f, 0.071f, 0.098f, 1.0f}; // #0E1219 — theme BgBase
+
+		RenderPassDescriptor passDesc{};
+		passDesc.colorAttachments = {colorAttachment};
+		passDesc.width = swapWidth;
+		passDesc.height = swapHeight;
+
+		m_renderingDevice->BeginRenderPass(passDesc);
+		m_editor->RenderDrawData();
+		m_renderingDevice->EndRenderPass();
+
+		m_renderingDevice->EndFrame(imageIndex);
+		return true;
+#else
+		return false;
+#endif
 	}
 
 	float Renderer::Halton(uint32_t index, const uint32_t base)
@@ -2658,7 +2737,7 @@ namespace BetterThanNothing
 
 	bool Renderer::RenderFrame(const RenderFrameSnapshot& snapshot)
 	{
-		if (!snapshot.camera.valid)
+		if (!m_initialized.load(std::memory_order_acquire) || !snapshot.camera.valid)
 			return false;
 
 		m_activeRenderSettings = snapshot.settings;

@@ -138,6 +138,7 @@ namespace BetterThanNothing
 		m_self->allocator = RenderingApi::Allocator::Create({m_self->instance.get(), m_self->device.get()});
 
 		m_self->commandPool = RenderingApi::CommandPool::Create({m_self->device.get(), m_self->graphicsQueue.get()});
+		m_self->uploadCommandPool = RenderingApi::CommandPool::Create({m_self->device.get(), m_self->graphicsQueue.get()});
 
 		m_self->swapChain = RenderingApi::SwapChain::Create({
 			m_self->surface.get(),
@@ -146,6 +147,7 @@ namespace BetterThanNothing
 			static_cast<uint32_t>(windowHeight),
 			createInfo.bufferingMode,
 		});
+		Internal_SyncCachedSwapChainState();
 
 		m_maxFramesInFlight = m_self->swapChain->GetImageCount();
 		m_self->frameDeletionQueues.resize(m_maxFramesInFlight);
@@ -166,7 +168,7 @@ namespace BetterThanNothing
 		{
 			UploadSlice slice{};
 			slice.stagingBuffer = StagingBuffer::Create(m_self->allocator.get(), RenderingDeviceInternals::kUploadRingSliceSizeBytes);
-			slice.commandBuffer = RenderingApi::CommandBuffer::Create({m_self->device.get(), m_self->commandPool.get()});
+			slice.commandBuffer = RenderingApi::CommandBuffer::Create({m_self->device.get(), m_self->uploadCommandPool.get()});
 			slice.fence = RenderingApi::Fence::Create({m_self->device.get(), true});
 			m_self->uploadSlices.push_back(std::move(slice));
 		}
@@ -287,7 +289,22 @@ namespace BetterThanNothing
 			return;
 		}
 
-		m_self->frameDeletionQueues[m_currentFrameIndex].Push(std::move(deletor));
+		std::lock_guard lock(m_self->deletionQueueMutex);
+		m_self->frameDeletionQueues[m_currentFrameIndex.load(std::memory_order_acquire)].Push(std::move(deletor));
+	}
+
+	void RenderingDevice::Internal_SyncCachedSwapChainState()
+	{
+		const VkExtent2D ext = m_self->swapChain->GetExtent();
+		m_self->cachedSwapChainWidth.store(ext.width, std::memory_order_release);
+		m_self->cachedSwapChainHeight.store(ext.height, std::memory_order_release);
+		m_self->cachedSwapChainFormat.store(m_self->swapChain->GetImageFormat(), std::memory_order_release);
+	}
+
+	void RenderingDevice::FlushPendingUploads()
+	{
+		if (Internal_HasPendingUploads())
+			Internal_FlushUploadBuffer();
 	}
 
 	void RenderingDevice::BeginUploadBatch()
@@ -351,7 +368,12 @@ namespace BetterThanNothing
 		submitInfo.pCommandBuffers = &vkCmd;
 
 		slice.fence->Reset();
-		if (m_self->graphicsQueue->Submit(1, &submitInfo, slice.fence->Handle()) != VK_SUCCESS)
+		VkResult submitRes = VK_SUCCESS;
+		{
+			std::lock_guard lock(m_self->queueSubmitMutex);
+			submitRes = m_self->graphicsQueue->Submit(1, &submitInfo, slice.fence->Handle());
+		}
+		if (submitRes != VK_SUCCESS)
 			throw std::runtime_error("Failed to submit batched upload command buffer!");
 
 		slice.inFlight = true;
@@ -494,31 +516,52 @@ namespace BetterThanNothing
 
 	std::optional<uint32_t> RenderingDevice::BeginFrame()
 	{
+		return Internal_BeginFrame(false);
+	}
+
+	std::optional<uint32_t> RenderingDevice::BeginLoadingFrame()
+	{
+		return Internal_BeginFrame(true);
+	}
+
+	std::optional<uint32_t> RenderingDevice::Internal_BeginFrame(const bool isLoadingFrame)
+	{
 		const auto [windowWidth, windowHeight] = m_createInfo.platform->GetWindowSize();
 
 		if (windowWidth <= 0 || windowHeight <= 0)
 			return std::nullopt;
 
-		if (Internal_HasPendingUploads())
+		if (!isLoadingFrame && Internal_HasPendingUploads())
 			Internal_FlushUploadBuffer();
 
 		if (m_createInfo.platform->ConsumeWindowResized())
 		{
+			std::lock_guard lock(m_self->queueSubmitMutex);
 			m_self->device->WaitIdle();
 			m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
+			Internal_SyncCachedSwapChainState();
 			m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
 		}
 
-		m_self->inFlightFences.at(m_currentFrameIndex)->Wait();
-		// Safe point: GPU has finished all work for this frame index; flush deferred deletions
-		m_self->frameDeletionQueues[m_currentFrameIndex].Flush();
-		FlushDescriptorSetUpdateRequests();
+		const uint32_t frameIdx = m_currentFrameIndex.load(std::memory_order_acquire);
+		m_self->inFlightFences.at(frameIdx)->Wait();
+		if (!isLoadingFrame)
+		{
+			// Safe point: GPU has finished all work for this frame index; flush deferred deletions
+			{
+				std::lock_guard lock(m_self->deletionQueueMutex);
+				m_self->frameDeletionQueues[frameIdx].Flush();
+			}
+			FlushDescriptorSetUpdateRequests();
+		}
 
-		const auto acquireResult = m_self->swapChain->AcquireNextImage(m_self->imageAvailableSemaphores.at(m_currentFrameIndex)->Handle());
+		const auto acquireResult = m_self->swapChain->AcquireNextImage(m_self->imageAvailableSemaphores.at(frameIdx)->Handle());
 		if (!acquireResult.has_value())
 		{
+			std::lock_guard lock(m_self->queueSubmitMutex);
 			m_self->device->WaitIdle();
 			m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
+			Internal_SyncCachedSwapChainState();
 			m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
 			return std::nullopt;
 		}
@@ -527,21 +570,22 @@ namespace BetterThanNothing
 		if (imageIndex < m_self->swapChainImageLayouts.size())
 			m_self->swapChainImageLayouts[imageIndex] = VK_IMAGE_LAYOUT_UNDEFINED;
 
-		m_self->inFlightFences.at(m_currentFrameIndex)->Reset();
-		m_self->commandBuffers.at(m_currentFrameIndex)->Reset();
-		m_self->commandBuffers.at(m_currentFrameIndex)->BeginRecording();
+		m_self->inFlightFences.at(frameIdx)->Reset();
+		m_self->commandBuffers.at(frameIdx)->Reset();
+		m_self->commandBuffers.at(frameIdx)->BeginRecording();
 
 		return imageIndex;
 	}
 
 	void RenderingDevice::EndFrame(const uint32_t imageIndex)
 	{
+		const uint32_t frameIdx = m_currentFrameIndex.load(std::memory_order_acquire);
 		TransitionSwapChainImage(imageIndex, ImageLayout::Present);
 
-		m_self->commandBuffers.at(m_currentFrameIndex)->EndRecording();
+		m_self->commandBuffers.at(frameIdx)->EndRecording();
 
-		const auto					   commandBuffer = m_self->commandBuffers.at(m_currentFrameIndex)->Handle();
-		const VkSemaphore			   waitSemaphores[] = {m_self->imageAvailableSemaphores.at(m_currentFrameIndex)->Handle()};
+		const auto					   commandBuffer = m_self->commandBuffers.at(frameIdx)->Handle();
+		const VkSemaphore			   waitSemaphores[] = {m_self->imageAvailableSemaphores.at(frameIdx)->Handle()};
 		// The acquire semaphore also guards the swapchain image layout transitions
 		// recorded throughout the frame, not only the final color attachment write.
 		constexpr VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
@@ -557,20 +601,24 @@ namespace BetterThanNothing
 		submitInfo.signalSemaphoreCount = 1;
 		submitInfo.pSignalSemaphores = signalSemaphores;
 
-		if (m_self->graphicsQueue->Submit(1, &submitInfo, m_self->inFlightFences.at(m_currentFrameIndex)->Handle()) != VK_SUCCESS)
-			throw std::runtime_error("failed to submit draw command buffer!");
+		VkResult presentResult = VK_SUCCESS;
+		{
+			std::lock_guard lock(m_self->queueSubmitMutex);
+			if (m_self->graphicsQueue->Submit(1, &submitInfo, m_self->inFlightFences.at(frameIdx)->Handle()) != VK_SUCCESS)
+				throw std::runtime_error("failed to submit draw command buffer!");
 
-		const VkSwapchainKHR swapChains[] = {m_self->swapChain->Handle()};
+			const VkSwapchainKHR swapChains[] = {m_self->swapChain->Handle()};
 
-		VkPresentInfoKHR presentInfo{};
-		presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-		presentInfo.waitSemaphoreCount = 1;
-		presentInfo.pWaitSemaphores = signalSemaphores;
-		presentInfo.swapchainCount = 1;
-		presentInfo.pSwapchains = swapChains;
-		presentInfo.pImageIndices = &imageIndex;
+			VkPresentInfoKHR presentInfo{};
+			presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+			presentInfo.waitSemaphoreCount = 1;
+			presentInfo.pWaitSemaphores = signalSemaphores;
+			presentInfo.swapchainCount = 1;
+			presentInfo.pSwapchains = swapChains;
+			presentInfo.pImageIndices = &imageIndex;
 
-		const VkResult presentResult = m_self->presentQueue->Present(&presentInfo);
+			presentResult = m_self->presentQueue->Present(&presentInfo);
+		}
 
 		const bool resized = m_createInfo.platform->ConsumeWindowResized();
 		if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR || resized)
@@ -578,15 +626,17 @@ namespace BetterThanNothing
 			const auto [windowWidth, windowHeight] = m_createInfo.platform->GetWindowSize();
 			if (windowWidth > 0 && windowHeight > 0)
 			{
+				std::lock_guard lock(m_self->queueSubmitMutex);
 				m_self->device->WaitIdle();
 				m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
+				Internal_SyncCachedSwapChainState();
 				m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
 			}
 		}
 		else if (presentResult != VK_SUCCESS)
 			throw std::runtime_error("failed to present swap chain image!");
 
-		m_currentFrameIndex = (m_currentFrameIndex + 1) % m_maxFramesInFlight;
+		m_currentFrameIndex.store((frameIdx + 1) % m_maxFramesInFlight, std::memory_order_release);
 	}
 
 	void RenderingDevice::TransitionTexture(const Handle& textureHandle, const ImageLayout newLayout)
@@ -900,12 +950,13 @@ namespace BetterThanNothing
 
 	void RenderingDevice::WaitIdle() const
 	{
+		std::lock_guard lock(m_self->queueSubmitMutex);
 		m_self->device->WaitIdle();
 	}
 
 	uint32_t RenderingDevice::GetCurrentFrameIndex() const
 	{
-		return m_currentFrameIndex;
+		return m_currentFrameIndex.load(std::memory_order_acquire);
 	}
 
 	uint32_t RenderingDevice::GetMaxFramesInFlight() const
@@ -920,8 +971,10 @@ namespace BetterThanNothing
 
 	std::pair<uint32_t, uint32_t> RenderingDevice::GetSwapChainExtent() const
 	{
-		const VkExtent2D ext = m_self->swapChain->GetExtent();
-		return {ext.width, ext.height};
+		return {
+			m_self->cachedSwapChainWidth.load(std::memory_order_acquire),
+			m_self->cachedSwapChainHeight.load(std::memory_order_acquire)
+		};
 	}
 
 	uint64_t RenderingDevice::GetSwapChainGeneration() const
@@ -956,7 +1009,7 @@ namespace BetterThanNothing
 
 	bool RenderingDevice::IsFormatLinearFilterSupported(const TextureFormat format) const
 	{
-		const VkFormat vkFormat = ToVkFormat(format, m_self->swapChain->GetImageFormat());
+		const VkFormat vkFormat = ToVkFormat(format, m_self->cachedSwapChainFormat.load(std::memory_order_acquire));
 		return m_self->device->IsSupportedFormatFeature(vkFormat, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
 	}
 
@@ -983,5 +1036,10 @@ namespace BetterThanNothing
 	RenderingApi::SwapChain* RenderingDevice::GetSwapChain() const
 	{
 		return m_self->swapChain.get();
+	}
+
+	std::mutex& RenderingDevice::GetQueueSubmitMutex() const
+	{
+		return m_self->queueSubmitMutex;
 	}
 }

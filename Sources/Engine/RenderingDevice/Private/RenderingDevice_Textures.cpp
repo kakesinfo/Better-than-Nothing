@@ -69,7 +69,7 @@ namespace BetterThanNothing
 
 	static VkFormat Internal_ToVkFormat(const TextureFormat format, const RenderingDeviceInternals* self)
 	{
-		return ToVkFormat(format, self->swapChain->GetImageFormat());
+		return ToVkFormat(format, self->cachedSwapChainFormat.load(std::memory_order_acquire));
 	}
 
 	static VkImageUsageFlags Internal_ToVkTextureUsage(const TextureUsageFlags usage)
@@ -298,7 +298,12 @@ namespace BetterThanNothing
 			submitInfo.pCommandBuffers = &vkCmd;
 
 			slice.fence->Reset();
-			if (m_self->graphicsQueue->Submit(1, &submitInfo, slice.fence->Handle()) != VK_SUCCESS)
+			VkResult submitRes = VK_SUCCESS;
+			{
+				std::lock_guard lock(m_self->queueSubmitMutex);
+				submitRes = m_self->graphicsQueue->Submit(1, &submitInfo, slice.fence->Handle());
+			}
+			if (submitRes != VK_SUCCESS)
 				throw std::runtime_error("Failed to submit oversized texture upload command buffer!");
 
 			slice.fence->Wait();
