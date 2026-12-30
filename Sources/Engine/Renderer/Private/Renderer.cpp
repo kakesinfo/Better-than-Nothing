@@ -2367,8 +2367,11 @@ namespace BetterThanNothing
 							);
 						}
 					}
-					Metrics::SetGpuCullStats(stats->totalSubmitted, stats->frustumCulled, stats->occlusionCulled, stats->visibleCount, m_lastGpuCullCpuTimeMs, mismatches);
-					Metrics::AddGpuCullDrawCounts(stats->visibleCount, stats->frustumCulled + stats->occlusionCulled);
+					const uint32_t cpuFrustumCulled = m_renderSystem->GetCpuFrustumCulledOpaque();
+					const uint32_t totalSubmitted = cpuFrustumCulled + stats->totalSubmitted;
+					const uint32_t totalFrustumCulled = cpuFrustumCulled + stats->frustumCulled;
+					Metrics::SetGpuCullStats(totalSubmitted, totalFrustumCulled, stats->occlusionCulled, stats->visibleCount, m_lastGpuCullCpuTimeMs, mismatches);
+					Metrics::AddGpuCullDrawCounts(stats->visibleCount, totalFrustumCulled + stats->occlusionCulled);
 				}
 			}
 
@@ -3019,7 +3022,7 @@ namespace BetterThanNothing
 		// RenderSystem collects the draw packets (mesh filtering + frustum culling)
 		// into its streams; the renderer consumes them for pass execution.
 		RenderViewContext viewContext{};
-		viewContext.mainViewProj = viewProj;
+		viewContext.mainViewProj = m_gpuCullFrozen ? m_frozenViewProj : viewProj;
 		viewContext.reflectionViewProj = waterReflectionCullViewProj;
 		viewContext.reflectionEnabled = m_waterReflectionEnabled;
 		viewContext.refractionEnabled = m_waterRefractionEnabled;

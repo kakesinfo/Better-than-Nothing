@@ -89,6 +89,7 @@ namespace BetterThanNothing
 		[[nodiscard]] const std::vector<GpuCullObjectData>& GetGpuObjects() const { return m_gpuObjects; }
 		[[nodiscard]] bool									ConsumeGpuObjectsDirty();
 		[[nodiscard]] const std::vector<uint8_t>&			GetCpuFrustumVisible() const { return m_cpuFrustumVisible; }
+		[[nodiscard]] uint32_t								GetCpuFrustumCulledOpaque() const { return m_cpuFrustumCulledOpaque; }
 
 		[[nodiscard]] DrawStream* GetOpaqueStream() const { return m_opaqueDrawStream.get(); }
 		[[nodiscard]] DrawStream* GetTransparentStream() const { return m_transparentDrawStream.get(); }
@@ -120,5 +121,6 @@ namespace BetterThanNothing
 		std::vector<GpuCullObjectData> m_prevGpuObjects;
 		std::vector<uint8_t>		   m_cpuFrustumVisible;
 		bool						   m_gpuObjectsDirty = true;
+		uint32_t					   m_cpuFrustumCulledOpaque = 0u;
 	};
 }
