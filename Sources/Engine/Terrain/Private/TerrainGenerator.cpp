@@ -238,13 +238,22 @@ namespace BetterThanNothing
 				const float x1 = x0 + step;
 				const float z0 = originZ + static_cast<float>(z) * step;
 				const float z1 = z0 + step;
+				const float xm = 0.5f * (x0 + x1);
+				const float zm = 0.5f * (z0 + z1);
 
 				const float h00 = SampleHeight(x0, z0);
 				const float h10 = SampleHeight(x1, z0);
 				const float h01 = SampleHeight(x0, z1);
 				const float h11 = SampleHeight(x1, z1);
 
-				const float minH = std::min({h00, h10, h01, h11});
+				// Test a 3x3 grid inside each coarse quad so shallow shoreline coves
+				// dipping below waterY between the 4 corners are not culled away.
+				const float minH = std::min({
+					h00, h10, h01, h11,
+					SampleHeight(xm, z0), SampleHeight(xm, z1),
+					SampleHeight(x0, zm), SampleHeight(x1, zm),
+					SampleHeight(xm, zm)
+				});
 				if (minH > waterY + 0.35f)
 					continue;
 
@@ -400,5 +409,31 @@ namespace BetterThanNothing
 		}
 
 		return mesh;
+	}
+
+	TerrainHeightfieldData TerrainGenerator::BakeHeightfield() const
+	{
+		TerrainHeightfieldData hf{};
+		const uint32_t		   res = std::max(m_config.heightfieldResolution, 2u);
+		hf.width = res;
+		hf.height = res;
+		hf.originX = static_cast<float>(m_config.chunkMinX) * m_config.chunkSize;
+		hf.originZ = static_cast<float>(m_config.chunkMinZ) * m_config.chunkSize;
+		hf.extentX = static_cast<float>(m_config.chunkMaxX - m_config.chunkMinX + 1) * m_config.chunkSize;
+		hf.extentZ = static_cast<float>(m_config.chunkMaxZ - m_config.chunkMinZ + 1) * m_config.chunkSize;
+		hf.heights.resize(static_cast<size_t>(res) * static_cast<size_t>(res));
+
+		const float invRes = 1.0f / static_cast<float>(res - 1u);
+		for (uint32_t z = 0; z < res; ++z)
+		{
+			const float wz = hf.originZ + static_cast<float>(z) * invRes * hf.extentZ;
+			for (uint32_t x = 0; x < res; ++x)
+			{
+				const float wx = hf.originX + static_cast<float>(x) * invRes * hf.extentX;
+				hf.heights[static_cast<size_t>(z) * res + x] = SampleHeight(wx, wz);
+			}
+		}
+
+		return hf;
 	}
 }

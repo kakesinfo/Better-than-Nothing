@@ -135,3 +135,31 @@ TEST(TerrainGeneratorTest, GrassChunkDensityFadesWithDistanceFromOrigin)
 	EXPECT_TRUE(farGrassB.vertices.empty());
 	EXPECT_TRUE(farGrassB.indices.empty());
 }
+
+TEST(TerrainGeneratorTest, BakeHeightfieldMatchesWorldBoundsAndSamples)
+{
+	TerrainConfig config = TerrainConfig::CreateSponzaLandscapeDefaults();
+	config.heightfieldResolution = 65u;
+	const TerrainGenerator		 gen(config);
+	const TerrainHeightfieldData hf = gen.BakeHeightfield();
+
+	EXPECT_EQ(hf.width, 65u);
+	EXPECT_EQ(hf.height, 65u);
+	ASSERT_EQ(hf.heights.size(), static_cast<size_t>(65u * 65u));
+
+	const float expectedOriginX = static_cast<float>(config.chunkMinX) * config.chunkSize;
+	const float expectedOriginZ = static_cast<float>(config.chunkMinZ) * config.chunkSize;
+	const float expectedExtentX = static_cast<float>(config.chunkMaxX - config.chunkMinX + 1) * config.chunkSize;
+	const float expectedExtentZ = static_cast<float>(config.chunkMaxZ - config.chunkMinZ + 1) * config.chunkSize;
+	EXPECT_FLOAT_EQ(hf.originX, expectedOriginX);
+	EXPECT_FLOAT_EQ(hf.originZ, expectedOriginZ);
+	EXPECT_FLOAT_EQ(hf.extentX, expectedExtentX);
+	EXPECT_FLOAT_EQ(hf.extentZ, expectedExtentZ);
+
+	EXPECT_NEAR(hf.heights[0], gen.SampleHeight(hf.originX, hf.originZ), 1e-4f);
+	EXPECT_NEAR(hf.heights[64u], gen.SampleHeight(hf.originX + hf.extentX, hf.originZ), 1e-4f);
+	EXPECT_NEAR(hf.heights[64u * 65u], gen.SampleHeight(hf.originX, hf.originZ + hf.extentZ), 1e-4f);
+	EXPECT_NEAR(hf.heights[64u * 65u + 64u], gen.SampleHeight(hf.originX + hf.extentX, hf.originZ + hf.extentZ), 1e-4f);
+	// Center texel (32, 32) corresponds to world (0, 0) on the Sponza plateau
+	EXPECT_NEAR(hf.heights[32u * 65u + 32u], config.sponzaPlateau.targetHeight, 1e-4f);
+}

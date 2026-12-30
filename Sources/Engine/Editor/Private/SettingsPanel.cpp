@@ -142,6 +142,26 @@ namespace BetterThanNothing
 			UiTheme::LabelSliderInt("Hi-Z Debug Mip", &settings.hiZDebugMip, 0, 11, "%d");
 		}
 
+		// --- Hardware Tessellation (Terrain & Water) ---
+		UiTheme::SectionHeader("TESSELLATION");
+		if (settings.tessellationSupported)
+		{
+			UiTheme::LabelToggle("Hardware Tessellation", &settings.enableTessellation);
+			if (settings.enableTessellation)
+			{
+				if (UiTheme::LabelSliderFloat("Min Distance", &settings.tessMinDistance, 2.0f, 200.0f, "%.0f m"))
+					settings.tessMaxDistance = std::max(settings.tessMaxDistance, settings.tessMinDistance + 5.0f);
+				if (UiTheme::LabelSliderFloat("Max Distance", &settings.tessMaxDistance, 20.0f, 1500.0f, "%.0f m"))
+					settings.tessMinDistance = std::min(settings.tessMinDistance, settings.tessMaxDistance - 5.0f);
+				UiTheme::LabelSliderFloat("Terrain Max Factor", &settings.tessMaxFactor, 1.0f, 32.0f, "%.1fx");
+				UiTheme::LabelSliderFloat("Water Max Factor", &settings.waterTessMaxFactor, 1.0f, 16.0f, "%.1fx");
+			}
+		}
+		else
+		{
+			ImGui::TextDisabled("HW Tessellation: unsupported");
+		}
+
 		// --- Ray-Traced Shadows ---
 		UiTheme::SectionHeader("RAY-TRACED SHADOWS");
 		if (settings.rtSupported)

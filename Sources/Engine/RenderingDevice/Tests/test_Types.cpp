@@ -25,3 +25,11 @@ TEST(RenderingDeviceTypes, AccelerationStructureDescriptorTypeIsDistinct)
 	};
 	EXPECT_EQ(values.size(), 5u);
 }
+
+TEST(RenderingDeviceTypes, TessellationStageFlagsAndTopologyAreDistinct)
+{
+	EXPECT_TRUE(ShaderStageFlags::AllGraphics & ShaderStageFlags::TessellationControl);
+	EXPECT_TRUE(ShaderStageFlags::AllGraphics & ShaderStageFlags::TessellationEvaluation);
+	EXPECT_NE(static_cast<uint32_t>(ShaderStageFlags::TessellationControl), static_cast<uint32_t>(ShaderStageFlags::TessellationEvaluation));
+	EXPECT_NE(static_cast<uint8_t>(PrimitiveTopology::TriangleList), static_cast<uint8_t>(PrimitiveTopology::PatchList));
+}

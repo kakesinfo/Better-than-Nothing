@@ -11,7 +11,15 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(DynamicUniformData, model) == 0);
 	static_assert(offsetof(DynamicUniformData, prevModel) == 64);
 
-	static_assert(sizeof(GlobalUniformData) == 800);
+	static_assert(sizeof(GlobalUniformData) == 832);
+	static_assert(offsetof(GlobalUniformData, terrainHeightfieldOriginX) == 800);
+	static_assert(offsetof(GlobalUniformData, terrainHeightfieldOriginZ) == 804);
+	static_assert(offsetof(GlobalUniformData, terrainHeightfieldExtentX) == 808);
+	static_assert(offsetof(GlobalUniformData, terrainHeightfieldExtentZ) == 812);
+	static_assert(offsetof(GlobalUniformData, tessMinDistance) == 816);
+	static_assert(offsetof(GlobalUniformData, tessMaxDistance) == 820);
+	static_assert(offsetof(GlobalUniformData, tessMaxFactor) == 824);
+	static_assert(offsetof(GlobalUniformData, waterTessMaxFactor) == 828);
 	static_assert(offsetof(GlobalUniformData, hiZDebugMip) == 672);
 	static_assert(offsetof(GlobalUniformData, _gpuCullPad0) == 676);
 	static_assert(offsetof(GlobalUniformData, _gpuCullPad1) == 680);

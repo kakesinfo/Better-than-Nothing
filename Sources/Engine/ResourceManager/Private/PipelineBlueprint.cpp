@@ -98,6 +98,18 @@ namespace BetterThanNothing
 		return this;
 	}
 
+	PipelineBlueprint* PipelineBlueprint::SetTopology(const PrimitiveTopology topology)
+	{
+		m_topology = topology;
+		return this;
+	}
+
+	PipelineBlueprint* PipelineBlueprint::SetPatchControlPoints(const uint32_t controlPoints)
+	{
+		m_patchControlPoints = controlPoints;
+		return this;
+	}
+
 	std::vector<ResourceId> PipelineBlueprint::GetShaders() const
 	{
 		return m_shaders;

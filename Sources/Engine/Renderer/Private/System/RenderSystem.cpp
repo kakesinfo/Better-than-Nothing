@@ -29,10 +29,31 @@
 #include <Scene/SceneObject_Components.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace BetterThanNothing
 {
+	float RenderSystem::ComputeTessellationFactor(const float distance, const float minDistance, const float maxDistance, const float maxFactor) noexcept
+	{
+		const float clampedMax = std::max(maxFactor, 1.0f);
+		if (clampedMax <= 1.0f)
+			return 1.0f;
+		const float minD = std::max(minDistance, 0.0f);
+		const float maxD = std::max(maxDistance, minD + 1.0f);
+		const float t = std::clamp((distance - minD) / (maxD - minD), 0.0f, 1.0f);
+		const float s = t * t * (3.0f - 2.0f * t);
+		float		falloff = 1.0f - s;
+		falloff *= falloff;
+		return 1.0f + (clampedMax - 1.0f) * falloff;
+	}
+
+	uint32_t RenderSystem::EstimateTessellatedTriangles(const uint32_t baseTriangles, const float tessFactor) noexcept
+	{
+		const float f = std::max(tessFactor, 1.0f);
+		return static_cast<uint32_t>(std::lround(static_cast<double>(baseTriangles) * static_cast<double>(f) * static_cast<double>(f)));
+	}
+
 	uint32_t RenderSystem::CompareCpuVsGpuVisibility(const std::span<const uint8_t> cpuVisible, const std::span<const uint32_t> gpuVisible, const bool hiZEnabled) noexcept
 	{
 		const size_t count = std::min(cpuVisible.size(), gpuVisible.size());
@@ -85,6 +106,8 @@ namespace BetterThanNothing
 
 		const auto& registry = scene.GetRegistry();
 		const auto	meshView = scene.GetView<TransformComponent, MeshComponent>();
+		const bool	useTess = settings.tessellationSupported && settings.enableTessellation;
+
 		for (auto [entity, transform, meshComp] : meshView.each())
 		{
 			if (meshComp.meshId == InvalidResourceId)
@@ -92,6 +115,14 @@ namespace BetterThanNothing
 
 			const bool isGrass = registry.all_of<GrassChunkComponent>(entity);
 			if (!ShouldIncludeInAccelerationStructure(isGrass) || registry.all_of<WaterChunkComponent>(entity))
+				continue;
+
+			// When hardware tessellation displaces the terrain away from the coarse 8x8
+			// base mesh, the undisplaced BLAS hovers above concave valleys/shorelines and
+			// causes RT shadow and RTAO self-intersection blotches. Sponza, trees, and
+			// other geometry still cast RT shadows/AO onto the tessellated terrain, while
+			// screen-space shadows handle terrain self-shadowing from the live depth buffer.
+			if (useTess && registry.all_of<TerrainChunkComponent>(entity))
 				continue;
 
 			if (meshComp.materialId != InvalidResourceId)
@@ -138,12 +169,19 @@ namespace BetterThanNothing
 		m_gpuObjects.clear();
 		m_cpuFrustumVisible.clear();
 		m_cpuFrustumCulledOpaque = 0u;
+
 		if (useGpuCull)
 		{
 			m_gpuObjects.reserve(estimatedCount);
 			if (settings.validateGPUCulling)
 				m_cpuFrustumVisible.reserve(estimatedCount);
 		}
+
+		const bool useTess = settings.tessellationSupported && settings.enableTessellation;
+		uint32_t   tessBaseTriangles = 0u;
+		uint32_t   tessSubdividedTriangles = 0u;
+		uint32_t   tessTerrainChunks = 0u;
+		uint32_t   tessWaterChunks = 0u;
 
 		for (auto [entity, transform, meshComp] : meshView.each())
 		{
@@ -165,7 +203,9 @@ namespace BetterThanNothing
 
 			if (!inMainView && !inReflectionView)
 			{
-				if (useGpuCull)
+				Metrics::SetTessellationStats(tessBaseTriangles, tessSubdividedTriangles, tessTerrainChunks, tessWaterChunks);
+
+		if (useGpuCull)
 					++m_cpuFrustumCulledOpaque;
 				else
 					Metrics::AddCulledDrawCall();
@@ -176,9 +216,17 @@ namespace BetterThanNothing
 			{
 				if (!inMainView)
 					continue;
-				const PipelineResourceCache* waterPipe = m_resourceManager->GetPipelineData("Water::Surface");
+				const PipelineResourceCache* waterPipe = m_resourceManager->GetPipelineData(useTess ? "Water::SurfaceTess" : "Water::Surface");
 				if (!waterPipe)
 					continue;
+				const Vector3 worldCenter = (meshData->boundsMin + meshData->boundsMax) * 0.5f;
+				const float	  distToCam = Vector3::Distance(context.cameraPosition, transform.worldMatrix.TransformPoint(worldCenter));
+				const uint32_t baseTris = meshData->indexCount / 3u;
+				const float	   tessFactor = useTess ? ComputeTessellationFactor(distToCam, settings.tessMinDistance, settings.tessMaxDistance, settings.waterTessMaxFactor) : 1.0f;
+				tessBaseTriangles += baseTris;
+				tessSubdividedTriangles += EstimateTessellatedTriangles(baseTris, tessFactor);
+				++tessWaterChunks;
+
 				DrawPacket packet{};
 				packet.pipeline = waterPipe->pipeline;
 				packet.pipelineLayoutName = waterPipe->layoutName;
@@ -191,7 +239,7 @@ namespace BetterThanNothing
 				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, transform.GetWorldPosition());
 				m_waterDrawStream->Draw(packet);
-				const PipelineResourceCache* underwaterPipe = m_resourceManager->GetPipelineData("Water::Underwater");
+				const PipelineResourceCache* underwaterPipe = m_resourceManager->GetPipelineData(useTess ? "Water::UnderwaterTess" : "Water::Underwater");
 				if (underwaterPipe)
 				{
 					DrawPacket underwaterPacket = packet;
@@ -199,7 +247,7 @@ namespace BetterThanNothing
 					underwaterPacket.pipelineLayoutName = underwaterPipe->layoutName;
 					m_underwaterDrawStream->Draw(underwaterPacket);
 				}
-				const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData("Water::Foam");
+				const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData(useTess ? "Water::FoamTess" : "Water::Foam");
 				if (foamPipe)
 				{
 					DrawPacket foamPacket = packet;
@@ -282,7 +330,20 @@ namespace BetterThanNothing
 			}
 
 			const MaterialResourceCache* material = m_resourceManager->GetMaterialData(materialId);
-			const PipelineResourceCache* pipeline = m_resourceManager->GetPipelineData(material->pipelineName);
+			const bool					 isTerrainChunk = scene.GetRegistry().all_of<TerrainChunkComponent>(entity);
+			const std::string			 pipelineKey = (isTerrainChunk && useTess) ? std::string("GBuffer::TerrainTess") : material->pipelineName;
+			const PipelineResourceCache* pipeline = m_resourceManager->GetPipelineData(pipelineKey);
+
+			if (isTerrainChunk && inMainView)
+			{
+				const Vector3  worldCenter = (meshData->boundsMin + meshData->boundsMax) * 0.5f;
+				const float	   distToCam = Vector3::Distance(context.cameraPosition, transform.worldMatrix.TransformPoint(worldCenter));
+				const uint32_t baseTris = meshData->indexCount / 3u;
+				const float	   tessFactor = useTess ? ComputeTessellationFactor(distToCam, settings.tessMinDistance, settings.tessMaxDistance, settings.tessMaxFactor) : 1.0f;
+				tessBaseTriangles += baseTris;
+				tessSubdividedTriangles += EstimateTessellatedTriangles(baseTris, tessFactor);
+				++tessTerrainChunks;
+			}
 
 			const float distance = Vector3::Distance2(context.cameraPosition, transform.GetWorldPosition());
 			const bool	isTransparent = (material->alphaMode == EAlphaMode::Blend);
@@ -393,6 +454,8 @@ namespace BetterThanNothing
 			if (inMainView && (!useGpuCull || isTransparent))
 				Metrics::AddDrawCall(meshData->vertexCount);
 		}
+
+		Metrics::SetTessellationStats(tessBaseTriangles, tessSubdividedTriangles, tessTerrainChunks, tessWaterChunks);
 
 		if (useGpuCull)
 		{

@@ -136,5 +136,15 @@ namespace BetterThanNothing
 		const uint32_t				 presetIdx = std::min(m_cachedMetrics.cloudQualityPreset, 2u);
 		ImGui::Text("Preset: %s | Max Steps: %u", kCloudPresetLabels[presetIdx], m_cachedMetrics.cloudMaxSteps);
 		ImGui::Text("Shadow Map: %ux%u | Froxel AP: %s", m_cachedMetrics.cloudShadowMapRes, m_cachedMetrics.cloudShadowMapRes, m_cachedMetrics.froxelAPActive ? "ON" : "OFF");
+
+		ImGui::Spacing();
+		UiTheme::SectionHeader("TESSELLATION");
+		const auto& tessSettings = RenderSettings::Get();
+		const char* tessStatus = !tessSettings.tessellationSupported ? "UNSUPPORTED" : (tessSettings.enableTessellation ? "ON" : "OFF");
+		const uint32_t baseTris = m_cachedMetrics.tessBaseTriangles;
+		const uint32_t subTris = m_cachedMetrics.tessSubdividedTriangles;
+		const float	   ratio = baseTris > 0u ? (static_cast<float>(subTris) / static_cast<float>(baseTris)) : 1.0f;
+		ImGui::Text("Status: %s | Chunks: %u terrain, %u water", tessStatus, m_cachedMetrics.tessTerrainChunks, m_cachedMetrics.tessWaterChunks);
+		ImGui::Text("Triangles Before: %u | After: %u (%.2fx)", baseTris, subTris, ratio);
 	}
 }

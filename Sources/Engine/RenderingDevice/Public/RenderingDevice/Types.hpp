@@ -35,10 +35,12 @@ namespace BetterThanNothing
 	{
 		None = 0,
 		Vertex = 1u << 0,
+		TessellationControl = 1u << 1,
+		TessellationEvaluation = 1u << 2,
 		Geometry = 1u << 3,
 		Fragment = 1u << 4,
 		Compute = 1u << 5,
-		AllGraphics = Vertex | Geometry | Fragment
+		AllGraphics = Vertex | TessellationControl | TessellationEvaluation | Geometry | Fragment
 	};
 
 	inline ShaderStageFlags operator|(ShaderStageFlags a, ShaderStageFlags b)
@@ -57,6 +59,12 @@ namespace BetterThanNothing
 		DescriptorType	 type = DescriptorType::UniformBuffer;
 		uint32_t		 count = 1;
 		ShaderStageFlags stages = ShaderStageFlags::AllGraphics;
+	};
+
+	enum class PrimitiveTopology : uint8_t
+	{
+		TriangleList = 0,
+		PatchList = 1
 	};
 
 	enum class CullMode : uint8_t

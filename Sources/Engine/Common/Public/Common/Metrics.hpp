@@ -49,6 +49,11 @@ namespace BetterThanNothing
 		uint32_t cloudMaxSteps = 64u;
 		bool	 froxelAPActive = false;
 
+		uint32_t tessBaseTriangles = 0;
+		uint32_t tessSubdividedTriangles = 0;
+		uint32_t tessTerrainChunks = 0;
+		uint32_t tessWaterChunks = 0;
+
 		float cameraX = 0.0f;
 		float cameraY = 0.0f;
 		float cameraZ = 0.0f;
@@ -102,6 +107,14 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.froxelAPActive = froxelAPActive;
 		}
 
+		static void SetTessellationStats(const uint32_t baseTriangles, const uint32_t subdividedTriangles, const uint32_t terrainChunks, const uint32_t waterChunks)
+		{
+			s_currentFrameMetrics.tessBaseTriangles = baseTriangles;
+			s_currentFrameMetrics.tessSubdividedTriangles = subdividedTriangles;
+			s_currentFrameMetrics.tessTerrainChunks = terrainChunks;
+			s_currentFrameMetrics.tessWaterChunks = waterChunks;
+		}
+
 		static void SetFrameTime(const float frameTime) { s_currentFrameMetrics.frameTime = frameTime; }
 
 		static void SetFps(const float fps)
@@ -130,6 +143,10 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.gpuCullVisible = 0;
 			s_currentFrameMetrics.gpuCullValidationMismatches = 0;
 			s_currentFrameMetrics.gpuCullTimeMs = 0.0f;
+			s_currentFrameMetrics.tessBaseTriangles = 0;
+			s_currentFrameMetrics.tessSubdividedTriangles = 0;
+			s_currentFrameMetrics.tessTerrainChunks = 0;
+			s_currentFrameMetrics.tessWaterChunks = 0;
 		}
 
 		static void EndRecording()

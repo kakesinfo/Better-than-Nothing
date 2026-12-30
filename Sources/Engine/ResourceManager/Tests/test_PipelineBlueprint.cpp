@@ -38,3 +38,15 @@ TEST(PipelineBlueprintMrt, SetColorFormatsStoresAndChainsFourTargets)
 	ASSERT_EQ(blueprint.GetColorFormats().size(), 4u);
 	EXPECT_EQ(blueprint.GetColorFormats(), mrtFormats);
 }
+
+TEST(PipelineBlueprintMrt, DefaultsToTriangleListAndSupportsTessellationPatches)
+{
+	PipelineBlueprint blueprint;
+	EXPECT_EQ(blueprint.GetTopology(), PrimitiveTopology::TriangleList);
+	EXPECT_EQ(blueprint.GetPatchControlPoints(), 0u);
+
+	PipelineBlueprint* chained = blueprint.SetTopology(PrimitiveTopology::PatchList)->SetPatchControlPoints(3u);
+	EXPECT_EQ(chained, &blueprint);
+	EXPECT_EQ(blueprint.GetTopology(), PrimitiveTopology::PatchList);
+	EXPECT_EQ(blueprint.GetPatchControlPoints(), 3u);
+}
