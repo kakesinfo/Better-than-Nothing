@@ -536,10 +536,8 @@ namespace BetterThanNothing
 
 		if (m_createInfo.platform->ConsumeWindowResized())
 		{
-			{
-				std::lock_guard lock(m_self->queueSubmitMutex);
-				m_self->device->WaitIdle();
-			}
+			std::lock_guard lock(m_self->queueSubmitMutex);
+			m_self->device->WaitIdle();
 			m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
 			Internal_SyncCachedSwapChainExtent();
 			m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
@@ -560,10 +558,8 @@ namespace BetterThanNothing
 		const auto acquireResult = m_self->swapChain->AcquireNextImage(m_self->imageAvailableSemaphores.at(frameIdx)->Handle());
 		if (!acquireResult.has_value())
 		{
-			{
-				std::lock_guard lock(m_self->queueSubmitMutex);
-				m_self->device->WaitIdle();
-			}
+			std::lock_guard lock(m_self->queueSubmitMutex);
+			m_self->device->WaitIdle();
 			m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
 			Internal_SyncCachedSwapChainExtent();
 			m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
@@ -630,10 +626,8 @@ namespace BetterThanNothing
 			const auto [windowWidth, windowHeight] = m_createInfo.platform->GetWindowSize();
 			if (windowWidth > 0 && windowHeight > 0)
 			{
-				{
-					std::lock_guard lock(m_self->queueSubmitMutex);
-					m_self->device->WaitIdle();
-				}
+				std::lock_guard lock(m_self->queueSubmitMutex);
+				m_self->device->WaitIdle();
 				m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
 				Internal_SyncCachedSwapChainExtent();
 				m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
@@ -1042,5 +1036,10 @@ namespace BetterThanNothing
 	RenderingApi::SwapChain* RenderingDevice::GetSwapChain() const
 	{
 		return m_self->swapChain.get();
+	}
+
+	std::mutex& RenderingDevice::GetQueueSubmitMutex() const
+	{
+		return m_self->queueSubmitMutex;
 	}
 }

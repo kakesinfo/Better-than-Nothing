@@ -30,6 +30,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -299,6 +300,7 @@ namespace BetterThanNothing
 		[[nodiscard]] RenderingApi::Device*		   GetDevice() const;
 		[[nodiscard]] RenderingApi::Queue*		   GetGraphicsQueue() const;
 		[[nodiscard]] RenderingApi::SwapChain*	   GetSwapChain() const;
+		[[nodiscard]] std::mutex&				   GetQueueSubmitMutex() const;
 
 	private:
 		RenderingDeviceCreateInfo				  m_createInfo;

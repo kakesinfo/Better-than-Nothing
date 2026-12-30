@@ -548,6 +548,10 @@ namespace BetterThanNothing
 		if (!drawData)
 			return;
 
+		// ImGui 1.92+ performs lazy font/texture uploads via vkQueueSubmit + vkQueueWaitIdle
+		// inside RenderDrawData(); synchronize with RenderingDevice's queue mutex so
+		// async asset uploads never collide on the shared graphics queue.
+		std::lock_guard queueLock(m_renderingDevice->GetQueueSubmitMutex());
 		ImGui_ImplVulkan_RenderDrawData(drawData, m_renderingDevice->GetCurrentCommandBuffer()->Handle());
 	}
 }
