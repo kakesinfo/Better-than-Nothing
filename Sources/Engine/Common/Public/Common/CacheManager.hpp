@@ -53,7 +53,13 @@ namespace BetterThanNothing
 		[[nodiscard]] static uint64_t CombineHashes(std::initializer_list<uint64_t> hashes);
 
 		/// Reads a file's entire content and hashes it. Returns 0 on failure.
+		/// When the cache is enabled, uses a persistent stat-indexed hash cache (size + mtime)
+		/// with a racy-clean guard to avoid re-hashing unchanged large assets across startups.
 		[[nodiscard]] static uint64_t HashFile(const std::filesystem::path& path);
+
+		/// Persists any dirty entries of the stat-indexed file-hash cache to disk.
+		/// Safe to call concurrently; no-op when clean or when the cache is disabled.
+		static void FlushFileHashCache();
 
 		/// Formats a 64-bit hash as a 16-character hex string for use in filenames.
 		[[nodiscard]] static std::string FormatHash(uint64_t hash);

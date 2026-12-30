@@ -23,6 +23,7 @@
 #include "ResourceManager/PipelineBlueprint.hpp"
 
 #include <Common/AssetPath.hpp>
+#include <Common/CacheManager.hpp>
 #include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Data/Graphics/MaterialUniformData.hpp>
@@ -76,6 +77,7 @@ namespace BetterThanNothing
 
 	ResourceManager::~ResourceManager()
 	{
+		CacheManager::FlushFileHashCache();
 		Clear();
 	}
 
@@ -709,6 +711,7 @@ namespace BetterThanNothing
 				Logger::Log<WARNING>("Failed to preload model {}: {}", item.resolvedPath, e.what());
 			}
 		});
+		CacheManager::FlushFileHashCache();
 
 		// 2. Collect all unique textures (sRGB + Linear) across all loaded models and decode in one batch.
 		std::vector<TexturePreloadRequest> texRequests;
@@ -866,6 +869,7 @@ namespace BetterThanNothing
 				Logger::Log<WARNING>("Failed to preload texture {}: {}", req.path, e.what());
 			}
 		});
+		CacheManager::FlushFileHashCache();
 
 		bool hasAnyDecoded = false;
 		for (const auto& item : results)
@@ -980,6 +984,7 @@ namespace BetterThanNothing
 				Logger::Log<WARNING>("Failed to preload shader {}: {}", toLoad[index], e.what());
 			}
 		});
+		CacheManager::FlushFileHashCache();
 
 		for (size_t i = 0; i < toLoad.size(); ++i)
 		{

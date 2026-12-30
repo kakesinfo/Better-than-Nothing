@@ -4,6 +4,7 @@
 #include <Common/JobSystem.hpp>
 #include <ResourceImporter/ResourceImporter.hpp>
 #include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
@@ -132,4 +133,45 @@ TEST(ModelCacheTest, ParallelImportModelMatchesAndIsRaceFree)
 			EXPECT_EQ(m.meshes[i].indices, baseline.meshes[i].indices);
 		}
 	}
+}
+
+TEST(ModelCacheTest, ObjMtlDependencyDetectedAcrossChunkBoundary)
+{
+	const auto		tempDir = std::filesystem::temp_directory_path() / "btn_obj_mtl_boundary_test";
+	std::error_code ec;
+	std::filesystem::remove_all(tempDir, ec);
+	std::filesystem::create_directories(tempDir);
+
+	const auto firstMtl = tempDir / "first.mtl";
+	const auto splitMtl = tempDir / "split.mtl";
+	const auto objPath = tempDir / "boundary.obj";
+
+	auto writeText = [](const std::filesystem::path& p, const std::string& content) {
+		std::ofstream out(p, std::ios::binary | std::ios::trunc);
+		out.write(content.data(), static_cast<std::streamsize>(content.size()));
+	};
+
+	writeText(firstMtl, "newmtl first\nKd 1 1 1\n");
+	writeText(splitMtl, "newmtl split\nKd 0.1 0.2 0.3\n");
+
+	// Place a mtllib line at line 1 and another straddling the 256 KB chunk boundary (262144 bytes).
+	std::string objContent = "mtllib first.mtl\n";
+	constexpr size_t targetBoundary = 262144u;
+	const std::string commentLine = "# padding line to reach the 256KB chunk boundary cleanly.\n";
+	while (objContent.size() + commentLine.size() < targetBoundary - 4u)
+		objContent += commentLine;
+	if (objContent.size() < targetBoundary - 4u)
+		objContent.append(targetBoundary - 4u - objContent.size(), '#');
+	objContent += "\nmtllib split.mtl\nv 0 0 0\n";
+	writeText(objPath, objContent);
+
+	const std::string keyBefore = ComputeModelCacheKey(objPath.string(), true, 1.0f);
+
+	// Modifying the boundary-straddling .mtl file must change the computed model cache key.
+	writeText(splitMtl, "newmtl split\nKd 0.9 0.8 0.7\n");
+	const std::string keyAfter = ComputeModelCacheKey(objPath.string(), true, 1.0f);
+
+	EXPECT_NE(keyBefore, keyAfter);
+
+	std::filesystem::remove_all(tempDir, ec);
 }

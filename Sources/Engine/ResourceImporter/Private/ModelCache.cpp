@@ -230,27 +230,113 @@ namespace BetterThanNothing
 		std::set<std::string> CollectObjMtlDependencies(const std::filesystem::path& objPath)
 		{
 			std::set<std::string> deps;
-			std::ifstream		  file(objPath);
+			std::ifstream		  file(objPath, std::ios::binary);
 			if (!file.is_open())
 				return deps;
 
 			const std::filesystem::path parentDir = objPath.parent_path();
-			std::string					line;
-			while (std::getline(file, line))
-			{
-				if (!line.starts_with("mtllib "))
-					continue;
-				std::string mtlName = line.substr(7);
-				while (!mtlName.empty() && std::isspace(static_cast<unsigned char>(mtlName.back())))
-					mtlName.pop_back();
-				if (mtlName.empty())
-					continue;
 
+			auto handleLine = [&](const char* lineStart, const size_t lineLen) {
+				if (lineLen < 8 || std::memcmp(lineStart, "mtllib ", 7) != 0)
+					return;
+				size_t nameEnd = lineLen;
+				while (nameEnd > 7 && std::isspace(static_cast<unsigned char>(lineStart[nameEnd - 1])))
+					--nameEnd;
+				if (nameEnd <= 7)
+					return;
+
+				const std::string			mtlName(lineStart + 7, nameEnd - 7);
 				const std::filesystem::path mtlPath = parentDir / mtlName;
 				std::error_code				ec;
 				if (std::filesystem::exists(mtlPath, ec))
 					deps.insert(std::filesystem::weakly_canonical(mtlPath, ec).string());
+			};
+
+			constexpr size_t  chunkSize = 262144u; // 256 KB
+			constexpr size_t  maxCarrySize = 4096u;
+			std::vector<char> buffer(chunkSize);
+			std::string		  carry;
+			bool			  discardUntilNewline = false;
+
+			auto scanBuffer = [&](const char* data, const size_t len) {
+				size_t pos = 0;
+				while (pos < len)
+				{
+					if (discardUntilNewline)
+					{
+						const char* nl = static_cast<const char*>(std::memchr(data + pos, '\n', len - pos));
+						if (!nl)
+							return;
+						pos = static_cast<size_t>(nl - data) + 1u;
+						discardUntilNewline = false;
+						continue;
+					}
+
+					if (!carry.empty())
+					{
+						const char* nl = static_cast<const char*>(std::memchr(data + pos, '\n', len - pos));
+						if (!nl)
+						{
+							const size_t rem = len - pos;
+							if (carry.size() + rem <= maxCarrySize)
+								carry.append(data + pos, rem);
+							else
+							{
+								carry.clear();
+								discardUntilNewline = true;
+							}
+							return;
+						}
+						const size_t segLen = static_cast<size_t>(nl - (data + pos));
+						if (carry.size() + segLen <= maxCarrySize)
+						{
+							carry.append(data + pos, segLen);
+							handleLine(carry.data(), carry.size());
+						}
+						carry.clear();
+						pos = static_cast<size_t>(nl - data) + 1u;
+						continue;
+					}
+
+					const char* lineStart = data + pos;
+					const size_t rem = len - pos;
+					const char* nl = static_cast<const char*>(std::memchr(lineStart, '\n', rem));
+					if (!nl)
+					{
+						// Partial line at end of chunk: only keep if it could start with "mtllib ".
+						if (rem <= maxCarrySize && (rem < 7 || std::memcmp(lineStart, "mtllib ", 7) == 0))
+						{
+							const size_t prefixLen = std::min<size_t>(rem, 7);
+							if (std::memcmp(lineStart, "mtllib ", prefixLen) == 0)
+								carry.assign(lineStart, rem);
+							else
+								discardUntilNewline = true;
+						}
+						else
+						{
+							discardUntilNewline = true;
+						}
+						return;
+					}
+
+					const size_t lineLen = static_cast<size_t>(nl - lineStart);
+					if (lineLen >= 8 && lineStart[0] == 'm' && std::memcmp(lineStart, "mtllib ", 7) == 0)
+						handleLine(lineStart, lineLen);
+					pos = static_cast<size_t>(nl - data) + 1u;
+				}
+			};
+
+			while (file)
+			{
+				file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+				const std::streamsize bytesRead = file.gcount();
+				if (bytesRead <= 0)
+					break;
+				scanBuffer(buffer.data(), static_cast<size_t>(bytesRead));
 			}
+
+			if (!carry.empty())
+				handleLine(carry.data(), carry.size());
 
 			return deps;
 		}
