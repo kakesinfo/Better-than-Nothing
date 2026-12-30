@@ -1,0 +1,216 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Simplified dedicated cloud raymarch for water planar reflections
+// (issue #65 phase 4, #73 Phase 5, RDR2 slides 71-72: 512x256 target, heavy
+// temporal blend, composited directly over reflection hdrColor).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
+    mat4 proj;
+    mat4 view;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+
+    vec3 lightDirection;
+    float sunAngularRadius;
+
+    vec3 lightColor;
+    float sunIlluminanceLux;
+
+    vec3 cameraPosition;
+    float cameraExposure;
+
+    uint pointLightsCount;
+    uint frameIndex;
+    uint screenWidth;
+    uint screenHeight;
+
+    uint debugView;
+    uint toneMapMode;
+    uint flags;
+    float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+
+    float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
+} globalUniforms;
+
+layout(set = 1, binding = 0) uniform sampler2D depthTex;
+layout(set = 1, binding = 1) uniform sampler2D skyViewLUT;
+layout(set = 1, binding = 2) uniform sampler2D transmittanceLUT;
+layout(set = 1, binding = 3) uniform sampler2D cloudCoverageTex;
+layout(set = 1, binding = 4) uniform sampler3D cloudNoise3DTex;
+layout(set = 1, binding = 5) uniform sampler2D prevReflCloudTex;
+layout(set = 1, binding = 6, rgba16f) uniform writeonly image2D outReflCloudTex;
+layout(set = 1, binding = 7, rgba16f) uniform image2D reflHdrColor;
+
+#include "Shaders/sky/atmosphere_common.glsl"
+#include "Shaders/sky/cloud_common.glsl"
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 reflDims = imageSize(reflHdrColor);
+    if (pixel.x >= reflDims.x || pixel.y >= reflDims.y)
+        return;
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(reflDims);
+    float depth = textureLod(depthTex, uv, 0.0).r;
+    if (depth < 1.0 || globalUniforms.cloudCoverage <= 0.01) {
+        return;
+    }
+
+    vec3 rayDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
+    float layerBottom = globalUniforms.cloudLayerBottomM;
+    float layerTop = globalUniforms.cloudLayerTopM;
+    float camY = globalUniforms.cameraPosition.y;
+
+    vec4 cloudOut = vec4(0.0, 0.0, 0.0, 1.0);
+    if (abs(rayDir.y) > 1e-4) {
+        float t0 = (layerBottom - camY) / rayDir.y;
+        float t1 = (layerTop - camY) / rayDir.y;
+        float tEnter = max(min(t0, t1), 0.0);
+        float tExit = max(t0, t1);
+        float marchLen = min(tExit - tEnter, 12000.0);
+        float horizonFade = smoothstep(0.015, 0.16, abs(rayDir.y)) * exp(-tEnter * 0.000032);
+
+        if (tExit > 0.0 && marchLen > 10.0 && horizonFade > 0.001) {
+            const int REFL_STEPS = 8;
+            float stepSize = marchLen / float(REFL_STEPS);
+            vec3 sunDir = normalize(-globalUniforms.lightDirection);
+            float lightAltKm = max(globalUniforms.atmosphereAltitudeKm + max(camY * 0.001, 0.0), 0.005);
+            float lightR = min(GROUND_RADIUS_KM + lightAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
+            vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(lightR, sunDir.y), 0.0).rgb * smoothstep(-0.04, 0.02, sunDir.y);
+            vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
+            vec3 zenithSky = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
+            vec3 windOffset = CloudWindOffset(globalUniforms.time, globalUniforms.cloudSpeed);
+            float phase = CloudNubisDualLobePhase(dot(rayDir, sunDir), globalUniforms.cloudPhaseG0, globalUniforms.cloudSilverIntensity, globalUniforms.cloudSilverSpread);
+
+            vec3 inScatter = vec3(0.0);
+            float trans = 1.0;
+            float jitter = CloudTemporalJitter(pixel, globalUniforms.frameIndex);
+
+            for (int i = 0; i < REFL_STEPS; ++i) {
+                float t = tEnter + (float(i) + jitter) * stepSize;
+                vec3 posWorld = globalUniforms.cameraPosition + rayDir * t;
+                float hFrac;
+                vec4 covMap;
+                float sigmaT = SampleCloudDensityCheap(
+                    cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset,
+                    globalUniforms.time, globalUniforms.cloudSpeed,
+                    globalUniforms.cloudCoverage, globalUniforms.cloudDensity,
+                    layerBottom, layerTop, globalUniforms.cloudCoverageMapScale,
+                    globalUniforms.cloudCoverageContrast, globalUniforms.cloudNoiseScale,
+                    globalUniforms.cloudWindSkew, globalUniforms.cloudAnvilBias,
+                    1.0, hFrac, covMap
+                );
+                if (sigmaT > 1e-6) {
+                    vec3 ambient = CloudAmbientLighting(zenithSky, hFrac, sigmaT, max(layerTop - posWorld.y, 0.0),
+                        globalUniforms.cloudAmbientIntensity, globalUniforms.cloudAmbientOcclusion);
+                    vec3 direct = sunIrradiance * phase * exp(-sigmaT * 200.0);
+                    vec3 S = (direct + ambient) * sigmaT;
+                    float stepTrans = exp(-sigmaT * stepSize);
+                    inScatter += trans * (S - S * stepTrans) / max(sigmaT, 1e-6);
+                    trans *= stepTrans;
+                    if (trans < 0.05)
+                        break;
+                }
+            }
+
+            trans = mix(1.0, trans, horizonFade);
+            inScatter *= horizonFade * globalUniforms.cameraExposure;
+            cloudOut = vec4(max(inScatter, vec3(0.0)), trans);
+        }
+    }
+
+    // Heavy temporal blend with previous reflection cloud frame.
+    vec4 hist = textureLod(prevReflCloudTex, uv, 0.0);
+    if (hist.a > 0.0 && hist.a <= 1.0)
+        cloudOut = mix(cloudOut, hist, 0.85);
+
+    ivec2 cloudDims = imageSize(outReflCloudTex);
+    ivec2 cpx = clamp(ivec2(uv * vec2(cloudDims)), ivec2(0), cloudDims - ivec2(1));
+    imageStore(outReflCloudTex, cpx, cloudOut);
+
+    vec3 hdr = imageLoad(reflHdrColor, pixel).rgb;
+    imageStore(reflHdrColor, pixel, vec4(max(hdr * cloudOut.a + cloudOut.rgb, vec3(0.0)), 1.0));
+}

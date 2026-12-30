@@ -185,17 +185,115 @@ namespace BetterThanNothing
 			renderingDevice->ComputeBarrier();
 		}
 
-		// Dedicated volumetric cloud raymarch into the cloud target (RGBA16F:
-		// RGB = pre-exposed in-scatter, A = transmittance), composited later by
-		// CloudCompositePass after deferred lighting. Main view only: offscreen
-		// water contexts carry no cloud target and skip this dispatch. The CPU
-		// gate mirrors the shader early-out conditions (debug view, coverage) so
-		// we don't pay full-screen dispatches that would only early-out per pixel.
-		const bool cloudViewActive = settings.enableClouds && settings.debugView == EDebugViewMode::Final && settings.cloudCoverage > 0.01f;
-		if (cloudViewActive && ctx.cloudTarget.IsValid() && ctx.cloudRaymarchDescriptorSet.IsValid() && groupX > 0u && groupY > 0u)
+		// Phase 3: Raymarched orthographic cloud shadow map + blur mip chain (main view only).
+		const bool cloudActive = settings.enableClouds && settings.cloudCoverage > 0.01f;
+		if (!ctx.skipAtmosphereLutUpdates && settings.enableCloudShadowMap && cloudActive &&
+			ctx.cloudShadowMap.IsValid() && ctx.cloudShadowMapDescriptorSet.IsValid() && ctx.cloudShadowMapRes > 0u)
+		{
+			const PipelineResourceCache* shadowPipe = ctx.resourceManager->GetPipelineData("Clouds::ShadowMap");
+			if (shadowPipe)
+			{
+				struct CloudShadowPushConstants
+				{
+					uint32_t mapSizeX;
+					uint32_t mapSizeY;
+					uint32_t sliceOffset;
+					uint32_t sliceStride;
+				};
+				renderingDevice->TransitionTexture(ctx.cloudShadowMap, ImageLayout::General);
+				renderingDevice->BindComputePipeline(shadowPipe->pipeline);
+				const std::array<Handle, 2> shadowSets = {ctx.globalDescriptorSet, ctx.cloudShadowMapDescriptorSet};
+				renderingDevice->BindComputeDescriptorSets("Clouds::ShadowMap", 0, shadowSets);
+
+				const uint32_t stride = ctx.cloudShadowFullUpdate ? 1u : 4u;
+				const uint32_t offset = ctx.cloudShadowFullUpdate ? 0u : (ctx.frameIndex & 3u);
+				const CloudShadowPushConstants push{ctx.cloudShadowMapRes, ctx.cloudShadowMapRes, offset, stride};
+				renderingDevice->PushComputeConstants("Clouds::ShadowMap", &push, sizeof(push));
+
+				const uint32_t sg = (ctx.cloudShadowMapRes + 7u) / 8u;
+				renderingDevice->Dispatch(sg, sg, 1u);
+				renderingDevice->ComputeBarrier();
+			}
+
+			// Generate 3x3 tent-blurred mip chain (mips 1..N-1).
+			const PipelineResourceCache* blurPipe = ctx.resourceManager->GetPipelineData("Clouds::ShadowBlur");
+			if (blurPipe && ctx.cloudShadowMapMipLevels > 1u)
+			{
+				struct BlurPushConstants
+				{
+					uint32_t srcW;
+					uint32_t srcH;
+					uint32_t dstW;
+					uint32_t dstH;
+				};
+				uint32_t srcW = ctx.cloudShadowMapRes;
+				uint32_t srcH = ctx.cloudShadowMapRes;
+				renderingDevice->BindComputePipeline(blurPipe->pipeline);
+				for (uint32_t mip = 1u; mip < ctx.cloudShadowMapMipLevels && (mip - 1u) < ctx.cloudShadowBlurDescriptorSets.size(); ++mip)
+				{
+					const Handle blurSet = ctx.cloudShadowBlurDescriptorSets[mip - 1u];
+					if (!blurSet.IsValid())
+						break;
+					const uint32_t dstW = std::max(1u, srcW >> 1u);
+					const uint32_t dstH = std::max(1u, srcH >> 1u);
+					const std::array<Handle, 1> blurSets = {blurSet};
+					renderingDevice->BindComputeDescriptorSets("Clouds::ShadowBlur", 0, blurSets);
+					const BlurPushConstants blurPush{srcW, srcH, dstW, dstH};
+					renderingDevice->PushComputeConstants("Clouds::ShadowBlur", &blurPush, sizeof(blurPush));
+					renderingDevice->Dispatch((dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
+					renderingDevice->ComputeBarrier();
+					srcW = dstW;
+					srcH = dstH;
+				}
+			}
+
+			renderingDevice->TransitionTexture(ctx.cloudShadowMap, ImageLayout::ShaderReadOnly);
+		}
+
+		// Phase 1: Froxel volume aerial perspective (160x90x32 3D LUT, main view only).
+		if (!ctx.skipAtmosphereLutUpdates && settings.enableFroxelAP &&
+			ctx.apFroxelWrite.IsValid() && ctx.apFroxelDescriptorSet.IsValid())
+		{
+			const PipelineResourceCache* froxelPipe = ctx.resourceManager->GetPipelineData("Sky::AerialPerspectiveFroxels");
+			if (froxelPipe)
+			{
+				if (ctx.apFroxelRead.IsValid())
+					renderingDevice->TransitionTexture(ctx.apFroxelRead, ImageLayout::ShaderReadOnly);
+				renderingDevice->TransitionTexture(ctx.apFroxelWrite, ImageLayout::General);
+				if (ctx.cloudShadowMap.IsValid())
+					renderingDevice->TransitionTexture(ctx.cloudShadowMap, ImageLayout::ShaderReadOnly);
+
+				renderingDevice->BindComputePipeline(froxelPipe->pipeline);
+				const std::array<Handle, 2> froxelSets = {ctx.globalDescriptorSet, ctx.apFroxelDescriptorSet};
+				renderingDevice->BindComputeDescriptorSets("Sky::AerialPerspectiveFroxels", 0, froxelSets);
+				renderingDevice->Dispatch((160u + 7u) / 8u, (90u + 7u) / 8u, 1u);
+				renderingDevice->ComputeBarrier();
+				renderingDevice->TransitionTexture(ctx.apFroxelWrite, ImageLayout::ShaderReadOnly);
+			}
+		}
+
+		// Dedicated half-res adaptive volumetric cloud raymarch + temporal reprojection
+		// (issue #73 Phases 0, 2, 4). Main view only.
+		const bool cloudDebugView = settings.debugView == EDebugViewMode::CloudDensity ||
+									settings.debugView == EDebugViewMode::CloudStepCount ||
+									settings.debugView == EDebugViewMode::CloudWeatherMap ||
+									settings.debugView == EDebugViewMode::CloudTileCostHeatmap;
+		const bool cloudViewActive = cloudActive && (settings.debugView == EDebugViewMode::Final || cloudDebugView);
+		const uint32_t halfW = ctx.cloudHalfWidth > 0u ? ctx.cloudHalfWidth : std::max(1u, (ctx.viewportWidth + 1u) / 2u);
+		const uint32_t halfH = ctx.cloudHalfHeight > 0u ? ctx.cloudHalfHeight : std::max(1u, (ctx.viewportHeight + 1u) / 2u);
+		const uint32_t halfGroupX = (halfW + 7u) / 8u;
+		const uint32_t halfGroupY = (halfH + 7u) / 8u;
+
+		if (cloudViewActive && ctx.cloudHalfTarget.IsValid() && ctx.cloudHalfDepthTarget.IsValid() &&
+			ctx.cloudRaymarchDescriptorSet.IsValid() && halfGroupX > 0u && halfGroupY > 0u)
 		{
 			renderingDevice->TransitionTexture(ctx.depthTarget, ImageLayout::ShaderReadOnly);
-			renderingDevice->TransitionTexture(ctx.cloudTarget, ImageLayout::General);
+			if (ctx.hiZPyramid.IsValid())
+				renderingDevice->TransitionTexture(ctx.hiZPyramid, ImageLayout::ShaderReadOnly);
+			if (ctx.cloudHistoryRead.IsValid())
+				renderingDevice->TransitionTexture(ctx.cloudHistoryRead, ImageLayout::ShaderReadOnly);
+			renderingDevice->TransitionTexture(ctx.cloudHalfTarget, ImageLayout::General);
+			renderingDevice->TransitionTexture(ctx.cloudHalfDepthTarget, ImageLayout::General);
 
 			const PipelineResourceCache* cloudPipe = ctx.resourceManager->GetPipelineData("Clouds::Raymarch");
 			if (cloudPipe)
@@ -203,8 +301,28 @@ namespace BetterThanNothing
 				renderingDevice->BindComputePipeline(cloudPipe->pipeline);
 				const std::array<Handle, 2> cloudSets = {ctx.globalDescriptorSet, ctx.cloudRaymarchDescriptorSet};
 				renderingDevice->BindComputeDescriptorSets("Clouds::Raymarch", 0, cloudSets);
+				renderingDevice->Dispatch(halfGroupX, halfGroupY, 1u);
+				renderingDevice->ComputeBarrier();
+			}
 
-				renderingDevice->Dispatch(groupX, groupY, 1u);
+			// Phase 2: Temporal reprojection into ping-pong history buffer.
+			const PipelineResourceCache* reprojectPipe = ctx.resourceManager->GetPipelineData("Clouds::Reproject");
+			if (reprojectPipe && ctx.cloudReprojectDescriptorSet.IsValid() &&
+				ctx.cloudHistoryWrite.IsValid() && ctx.cloudHistoryDepthWrite.IsValid())
+			{
+				renderingDevice->TransitionTexture(ctx.cloudHalfTarget, ImageLayout::ShaderReadOnly);
+				renderingDevice->TransitionTexture(ctx.cloudHalfDepthTarget, ImageLayout::ShaderReadOnly);
+				if (ctx.cloudHistoryRead.IsValid())
+					renderingDevice->TransitionTexture(ctx.cloudHistoryRead, ImageLayout::ShaderReadOnly);
+				if (ctx.cloudHistoryDepthRead.IsValid())
+					renderingDevice->TransitionTexture(ctx.cloudHistoryDepthRead, ImageLayout::ShaderReadOnly);
+				renderingDevice->TransitionTexture(ctx.cloudHistoryWrite, ImageLayout::General);
+				renderingDevice->TransitionTexture(ctx.cloudHistoryDepthWrite, ImageLayout::General);
+
+				renderingDevice->BindComputePipeline(reprojectPipe->pipeline);
+				const std::array<Handle, 2> reprojSets = {ctx.globalDescriptorSet, ctx.cloudReprojectDescriptorSet};
+				renderingDevice->BindComputeDescriptorSets("Clouds::Reproject", 0, reprojSets);
+				renderingDevice->Dispatch(halfGroupX, halfGroupY, 1u);
 				renderingDevice->ComputeBarrier();
 			}
 		}

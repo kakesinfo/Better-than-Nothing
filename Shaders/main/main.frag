@@ -84,9 +84,47 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterWindSpeed;
     float waterFoamPersistence;
     float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
 } globalUniforms;
 
 #include "Shaders/sky/atmosphere_common.glsl"
+#include "Shaders/sky/cloud_common.glsl"
 #include "Shaders/water/water_body_common.glsl"
 #include "Shaders/water/water_optics_common.glsl"
 
@@ -131,6 +169,7 @@ layout(set = 3, binding = 0) uniform sampler2D transmittanceLUT;
 layout(set = 3, binding = 1) uniform sampler2D irradianceLUT;
 layout(set = 3, binding = 2) uniform sampler2D prefilteredEnvLUT;
 layout(set = 3, binding = 3) uniform sampler2D brdfLUT;
+layout(set = 3, binding = 4) uniform sampler2D cloudShadowMap;
 
 // Exact screen-space Jacobian TBN for Vulkan
 vec3 PerturbNormal(vec3 N, vec3 pos, vec2 uv) {
@@ -337,7 +376,8 @@ void main() {
     vec3 sunDir = normalize(-globalUniforms.lightDirection);
     float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
     vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(camR, sunDir.y), 0.0).rgb * sunHorizonFade;
-    LoNits += EvaluatePBR(N, V, sunDir, globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans, albedo, metallic, roughness, F0, energyCompensation) * downwellingTransmittance;
+    float cloudShadow = SampleCloudShadowMap(cloudShadowMap, globalUniforms.cloudShadowViewProj, fragPosition, globalUniforms.cloudShadowStrength, globalUniforms.flags);
+    LoNits += EvaluatePBR(N, V, sunDir, globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * cloudShadow, albedo, metallic, roughness, F0, energyCompensation) * downwellingTransmittance;
 
     // Point lights: per-tile culled lists when light tiling is enabled (same
     // overflow fallback as the deferred pass: full list, no dropped lights),

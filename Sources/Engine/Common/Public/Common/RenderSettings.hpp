@@ -38,7 +38,20 @@ namespace BetterThanNothing
 		ScreenSpaceShadows = 10,
 		CloudTransmittance = 11,
 		LightTileHeatmap = 12,
-		HiZPyramid = 13
+		HiZPyramid = 13,
+		AerialPerspectiveFroxels = 14,
+		CloudDensity = 15,
+		CloudStepCount = 16,
+		CloudShadowMap = 17,
+		CloudWeatherMap = 18,
+		CloudTileCostHeatmap = 19
+	};
+
+	enum class ECloudQualityPreset : uint32_t
+	{
+		Low = 0,
+		Medium = 1,
+		High = 2
 	};
 
 	enum class EToneMapMode : uint32_t
@@ -146,6 +159,25 @@ namespace BetterThanNothing
 		float cloudShadowTapNearM = 140.0f;
 		float cloudShadowTapFarM = 420.0f;
 
+		// Clouds & Atmosphere consolidated roadmap (issue #73)
+		ECloudQualityPreset cloudQualityPreset = ECloudQualityPreset::High;
+		bool				enableFroxelAP = true;
+		bool				enableCloudShadowMap = true;
+		bool				enableCloudCirrus = true;
+		bool				enableCloudLightShafts = true;
+		float				cloudSilverIntensity = 0.65f;
+		float				cloudSilverSpread = 0.45f;
+		float				cloudWindSkew = 0.25f;
+		float				cloudAnvilBias = 0.0f;
+		float				cloudCirrusCoverage = 0.20f;
+		float				cloudCirrusScale = 0.00004f;
+		float				cloudLightShaftIntensity = 0.35f;
+		float				cloudTemporalBlend = 0.85f;
+		uint32_t			cloudMaxSteps = 64u;
+		uint32_t			cloudShadowMapResolution = 768u;
+		float				cloudShadowMapWorldSizeM = 16000.0f;
+		float				apFroxelMaxDistM = 32000.0f;
+
 		// Weather preset system: named states with smooth transitions.
 		// When a preset is selected (not Custom), the Renderer lerps the
 		// atmosphere + cloud parameters toward the preset targets each frame.
@@ -226,6 +258,30 @@ namespace BetterThanNothing
 		{
 			static RenderSettingsData instance{};
 			return instance;
+		}
+
+		static void ApplyCloudQualityPreset(RenderSettingsData& settings, const ECloudQualityPreset preset) noexcept
+		{
+			settings.cloudQualityPreset = preset;
+			switch (preset)
+			{
+				case ECloudQualityPreset::Low:
+					settings.cloudMaxSteps = 32u;
+					settings.cloudTemporalBlend = 0.78f;
+					settings.cloudShadowMapResolution = 256u;
+					break;
+				case ECloudQualityPreset::Medium:
+					settings.cloudMaxSteps = 48u;
+					settings.cloudTemporalBlend = 0.82f;
+					settings.cloudShadowMapResolution = 512u;
+					break;
+				case ECloudQualityPreset::High:
+				default:
+					settings.cloudMaxSteps = 64u;
+					settings.cloudTemporalBlend = 0.85f;
+					settings.cloudShadowMapResolution = 768u;
+					break;
+			}
 		}
 
 		[[nodiscard]] static std::chrono::microseconds ComputeFrameSleepDuration(const std::chrono::microseconds elapsed, const int targetFps) noexcept

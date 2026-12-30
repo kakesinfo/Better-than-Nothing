@@ -120,11 +120,12 @@ namespace BetterThanNothing
 		m_renderingDevice->CreateDescriptorSetLayout("PointLights", pointLightBindings);
 
 		// Set 3: atmosphere and split-sum IBL for forward PBR materials
-		const std::array<DescriptorBindingDesc, 4> forwardIblBindings = {{
+		const std::array<DescriptorBindingDesc, 5> forwardIblBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 4, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("ForwardIBL", forwardIblBindings);
 
@@ -288,7 +289,7 @@ namespace BetterThanNothing
 				->SetCullMode(CullMode::None);
 		});
 
-		const std::array<DescriptorBindingDesc, 22> deferredBindings = {{
+		const std::array<DescriptorBindingDesc, 24> deferredBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -311,6 +312,8 @@ namespace BetterThanNothing
 			{.binding = 19, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 20, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 21, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 22, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 23, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("DeferredLighting", deferredBindings);
 
@@ -660,16 +663,24 @@ namespace BetterThanNothing
 		});
 		m_resourceManager->CreateComputePipeline("Sky::Render", m_resourceManager->LoadShader("Shaders/sky/sky_render.comp"), "Sky::Render");
 
-		// Dedicated volumetric cloud raymarch (issue #52 phase 1 foundations,
-		// issue #63): 0=depth, 1=skyViewLUT, 2=transmittanceLUT,
-		// 3=cloudCoverageTex, 4=cloudNoise3DTex, 5=cloudTarget (storage RGBA16F).
-		const std::array<DescriptorBindingDesc, 6> cloudRaymarchBindings = {{
+		// Dedicated volumetric cloud raymarch (issue #73 Phases 0, 2, 4):
+		// 0=depth, 1=skyViewLUT, 2=transmittanceLUT, 3=cloudCoverageTex,
+		// 4=cloudNoise3DTex, 5=cloudHalfTarget, 6=cloudHalfDepthTarget,
+		// 7=hiZTex, 8=cloudHistoryRead, 9=PointLightBuffer,
+		// 10=TileLightCountBuffer, 11=TileLightIndexBuffer.
+		const std::array<DescriptorBindingDesc, 12> cloudRaymarchBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 4, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 5, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 6, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 7, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 8, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 9, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 10, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 11, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Clouds::Raymarch", cloudRaymarchBindings);
 		m_renderingDevice->CreatePipelineLayout("Clouds::Raymarch", [&](PipelineLayoutBlueprint* blueprint) {
@@ -678,11 +689,34 @@ namespace BetterThanNothing
 		});
 		m_resourceManager->CreateComputePipeline("Clouds::Raymarch", m_resourceManager->LoadShader("Shaders/clouds/cloud_raymarch.comp"), "Clouds::Raymarch");
 
-		// Cloud composite into hdrColor after deferred lighting:
-		// 0=cloudTarget (sampled), 1=hdrColor (storage, read-write).
-		const std::array<DescriptorBindingDesc, 2> cloudCompositeBindings = {{
+		// Temporal reprojection for half-res volumetric clouds (issue #73 Phase 2).
+		const std::array<DescriptorBindingDesc, 6> cloudReprojectBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 4, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 5, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Clouds::Reproject", cloudReprojectBindings);
+		m_renderingDevice->CreatePipelineLayout("Clouds::Reproject", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Clouds::Reproject");
+		});
+		m_resourceManager->CreateComputePipeline("Clouds::Reproject", m_resourceManager->LoadShader("Shaders/clouds/cloud_reproject.comp"), "Clouds::Reproject");
+
+		// Cloud composite into hdrColor after deferred lighting (issue #73 Phases 2, 5, 6).
+		const std::array<DescriptorBindingDesc, 10> cloudCompositeBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 4, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 5, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 6, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 7, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 8, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 9, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Clouds::Composite", cloudCompositeBindings);
 		m_renderingDevice->CreatePipelineLayout("Clouds::Composite", [&](PipelineLayoutBlueprint* blueprint) {
@@ -691,12 +725,84 @@ namespace BetterThanNothing
 		});
 		m_resourceManager->CreateComputePipeline("Clouds::Composite", m_resourceManager->LoadShader("Shaders/clouds/cloud_composite.comp"), "Clouds::Composite");
 
+		// Froxel volume aerial perspective (issue #62, #73 Phase 1).
+		const std::array<DescriptorBindingDesc, 5> froxelAPBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 4, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Sky::AerialPerspectiveFroxels", froxelAPBindings);
+		m_renderingDevice->CreatePipelineLayout("Sky::AerialPerspectiveFroxels", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Sky::AerialPerspectiveFroxels");
+		});
+		m_resourceManager->CreateComputePipeline("Sky::AerialPerspectiveFroxels", m_resourceManager->LoadShader("Shaders/sky/aerial_perspective_froxels.comp"), "Sky::AerialPerspectiveFroxels");
+
+		// Raymarched cloud shadow map + blur mip chain (issue #65, #73 Phase 3).
+		struct CloudShadowPushConstants
+		{
+			uint32_t mapSizeX;
+			uint32_t mapSizeY;
+			uint32_t sliceOffset;
+			uint32_t sliceStride;
+		};
+		const std::array<DescriptorBindingDesc, 3> cloudShadowMapBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Clouds::ShadowMap", cloudShadowMapBindings);
+		m_renderingDevice->CreatePipelineLayout("Clouds::ShadowMap", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Clouds::ShadowMap");
+			blueprint->AddPushConstant<CloudShadowPushConstants>(EShaderType::Compute);
+		});
+		m_resourceManager->CreateComputePipeline("Clouds::ShadowMap", m_resourceManager->LoadShader("Shaders/clouds/cloud_shadow_map.comp"), "Clouds::ShadowMap");
+
+		struct CloudShadowBlurPushConstants
+		{
+			uint32_t srcW;
+			uint32_t srcH;
+			uint32_t dstW;
+			uint32_t dstH;
+		};
+		const std::array<DescriptorBindingDesc, 2> cloudShadowBlurBindings = {{
+			{.binding = 0, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Clouds::ShadowBlur", cloudShadowBlurBindings);
+		m_renderingDevice->CreatePipelineLayout("Clouds::ShadowBlur", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("Clouds::ShadowBlur");
+			blueprint->AddPushConstant<CloudShadowBlurPushConstants>(EShaderType::Compute);
+		});
+		m_resourceManager->CreateComputePipeline("Clouds::ShadowBlur", m_resourceManager->LoadShader("Shaders/clouds/cloud_shadow_blur.comp"), "Clouds::ShadowBlur");
+
+		// Simplified cloud raymarch for water planar reflections (issue #73 Phase 5).
+		const std::array<DescriptorBindingDesc, 8> cloudWaterReflBindings = {{
+			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 3, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 4, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 5, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 6, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 7, .type = DescriptorType::StorageImage, .count = 1, .stages = ShaderStageFlags::Compute},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("Clouds::WaterReflection", cloudWaterReflBindings);
+		m_renderingDevice->CreatePipelineLayout("Clouds::WaterReflection", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Clouds::WaterReflection");
+		});
+		m_resourceManager->CreateComputePipeline("Clouds::WaterReflection", m_resourceManager->LoadShader("Shaders/clouds/cloud_water_reflection.comp"), "Clouds::WaterReflection");
+
 		// Animated Water Surface: 0=depth, 1=sceneColor, 2=transmittance,
 		// 3=irradiance, 4=prefilteredEnv, 5=brdf, 6=planar reflection,
 		// 7=per-frame water view data, 8=refraction color, 9=refraction depth,
 		// 10=foam history, 11=current persistent foam state,
 		// 12=photographic foam detail texture.
-		const std::array<DescriptorBindingDesc, 13> waterBindings = {{
+		const std::array<DescriptorBindingDesc, 14> waterBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
@@ -710,6 +816,7 @@ namespace BetterThanNothing
 			{.binding = 10, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 11, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 12, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 13, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Water::Surface", waterBindings);
 		m_renderingDevice->CreatePipelineLayout("Water::Surface", [&](PipelineLayoutBlueprint* blueprint) {
@@ -850,6 +957,9 @@ namespace BetterThanNothing
 		CreateGpuCullBuffers();
 		CreateAtmosphereLuts();
 		CreateCloudTextures();
+		EnsureCloudShadowMap(RenderSettings::Get().cloudShadowMapResolution);
+		CreateFroxelAPTargets();
+		CreateWaterReflectionCloudTargets();
 		{
 			const auto [swWidth, swHeight] = m_renderingDevice->GetSwapChainExtent();
 			EnsureRenderTargets(swWidth, swHeight);
@@ -916,6 +1026,9 @@ namespace BetterThanNothing
 		}
 
 		DestroyAtmosphereLuts();
+		DestroyWaterReflectionCloudTargets();
+		DestroyFroxelAPTargets();
+		DestroyCloudShadowMap();
 		DestroyCloudTextures();
 		DestroyRenderTargets();
 		DestroyGpuCullBuffers();
@@ -1089,6 +1202,11 @@ namespace BetterThanNothing
 				m_renderingDevice->DestroyDescriptorSet(handle);
 		}
 		for (const Handle& handle : m_cloudRaymarchDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
+		for (const Handle& handle : m_cloudReprojectDescriptorSets)
 		{
 			if (handle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(handle);
@@ -1377,6 +1495,165 @@ namespace BetterThanNothing
 		destroyIfValid(m_cloudNoise3DTex);
 	}
 
+	void Renderer::EnsureCloudShadowMap(const uint32_t resolution)
+	{
+		const uint32_t clampedRes = std::clamp(resolution, 128u, 2048u);
+		if (m_cloudShadowMap.IsValid() && m_cloudShadowMapRes == clampedRes)
+			return;
+
+		DestroyCloudShadowMap();
+		m_cloudShadowMapRes = clampedRes;
+		m_cloudShadowMapMipLevels = 6u;
+
+		TextureCreateInfo desc{};
+		desc.width = clampedRes;
+		desc.height = clampedRes;
+		desc.depth = 1;
+		desc.format = TextureFormat::R16_SFLOAT;
+		desc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
+		desc.mipLevels = static_cast<uint8_t>(m_cloudShadowMapMipLevels);
+		m_cloudShadowMap = m_renderingDevice->CreateTexture(desc);
+
+		m_cloudShadowMapDescriptorSet = m_renderingDevice->CreateDescriptorSet("Clouds::ShadowMap");
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_cloudShadowMapDescriptorSet, 0, m_cloudCoverageTex, m_cloudCoverageSampler);
+		m_renderingDevice->UpdateDescriptorCombinedImage(m_cloudShadowMapDescriptorSet, 1, m_cloudNoise3DTex, m_cloudNoise3DSampler);
+		m_renderingDevice->UpdateDescriptorStorageImageMip(m_cloudShadowMapDescriptorSet, 2, m_cloudShadowMap, 0u);
+
+		for (uint32_t mip = 1u; mip < m_cloudShadowMapMipLevels && (mip - 1u) < m_cloudShadowBlurDescriptorSets.size(); ++mip)
+		{
+			const Handle set = m_renderingDevice->CreateDescriptorSet("Clouds::ShadowBlur");
+			m_renderingDevice->UpdateDescriptorStorageImageMip(set, 0, m_cloudShadowMap, mip - 1u);
+			m_renderingDevice->UpdateDescriptorStorageImageMip(set, 1, m_cloudShadowMap, mip);
+			m_cloudShadowBlurDescriptorSets[mip - 1u] = set;
+		}
+
+		// Update ForwardIBL binding 4 with the new cloud shadow map.
+		if (m_forwardIblDescriptorSet.IsValid())
+			m_renderingDevice->UpdateDescriptorCombinedImage(m_forwardIblDescriptorSet, 4, m_cloudShadowMap, m_linearClampSampler);
+
+		m_cloudShadowFullUpdate = true;
+	}
+
+	void Renderer::DestroyCloudShadowMap()
+	{
+		if (m_cloudShadowMapDescriptorSet.IsValid())
+		{
+			m_renderingDevice->DestroyDescriptorSet(m_cloudShadowMapDescriptorSet);
+			m_cloudShadowMapDescriptorSet = {};
+		}
+		for (Handle& set : m_cloudShadowBlurDescriptorSets)
+		{
+			if (set.IsValid())
+			{
+				m_renderingDevice->DestroyDescriptorSet(set);
+				set = {};
+			}
+		}
+		if (m_cloudShadowMap.IsValid())
+		{
+			m_renderingDevice->DestroyTexture(m_cloudShadowMap);
+			m_cloudShadowMap = {};
+		}
+		m_cloudShadowMapRes = 0;
+	}
+
+	void Renderer::CreateFroxelAPTargets()
+	{
+		DestroyFroxelAPTargets();
+		TextureCreateInfo desc{};
+		desc.width = 160u;
+		desc.height = 90u;
+		desc.depth = 32u;
+		desc.format = TextureFormat::R16G16B16A16_SFLOAT;
+		desc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
+		desc.mipLevels = 1u;
+		for (int i = 0; i < 2; ++i)
+			m_apFroxelVolume[i] = m_renderingDevice->CreateTexture(desc);
+		m_apFroxelDescriptorSets.resize(2);
+		for (int i = 0; i < 2; ++i)
+		{
+			const Handle set = m_renderingDevice->CreateDescriptorSet("Sky::AerialPerspectiveFroxels");
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, m_transmittanceLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, m_multiScatteringLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_apFroxelVolume[1 - i], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(set, 3, m_apFroxelVolume[i]);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_cloudShadowMap, m_linearClampSampler);
+			m_apFroxelDescriptorSets[i] = set;
+		}
+	}
+
+	void Renderer::DestroyFroxelAPTargets()
+	{
+		for (Handle& set : m_apFroxelDescriptorSets)
+		{
+			if (set.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(set);
+		}
+		m_apFroxelDescriptorSets.clear();
+		for (int i = 0; i < 2; ++i)
+		{
+			if (m_apFroxelVolume[i].IsValid())
+			{
+				m_renderingDevice->DestroyTexture(m_apFroxelVolume[i]);
+				m_apFroxelVolume[i] = {};
+			}
+		}
+	}
+
+	void Renderer::CreateWaterReflectionCloudTargets()
+	{
+		DestroyWaterReflectionCloudTargets();
+		TextureCreateInfo desc{};
+		desc.width = 512u;
+		desc.height = 256u;
+		desc.depth = 1u;
+		desc.format = TextureFormat::R16G16B16A16_SFLOAT;
+		desc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
+		desc.mipLevels = 1u;
+		for (int i = 0; i < 2; ++i)
+			m_waterReflectionCloudTargets[i] = m_renderingDevice->CreateTexture(desc);
+		m_waterReflectionCloudDescriptorSets.resize(2);
+		for (int i = 0; i < 2; ++i)
+			m_waterReflectionCloudDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Clouds::WaterReflection");
+	}
+
+	void Renderer::DestroyWaterReflectionCloudTargets()
+	{
+		for (Handle& set : m_waterReflectionCloudDescriptorSets)
+		{
+			if (set.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(set);
+		}
+		m_waterReflectionCloudDescriptorSets.clear();
+		for (int i = 0; i < 2; ++i)
+		{
+			if (m_waterReflectionCloudTargets[i].IsValid())
+			{
+				m_renderingDevice->DestroyTexture(m_waterReflectionCloudTargets[i]);
+				m_waterReflectionCloudTargets[i] = {};
+			}
+		}
+	}
+
+	void Renderer::UpdateCloudShadowViewProj(const Vector3& cameraPos, const Vector3& sunDir, const float worldSizeM, const uint32_t resolution, Matrix4& outViewProj)
+	{
+		const float	  halfExtent = std::max(worldSizeM * 0.5f, 100.0f);
+		const Vector3 safeSun = (Vector3::Dot(sunDir, sunDir) > 1e-6f) ? sunDir.Normalized() : Vector3(0.0f, 1.0f, 0.0f);
+		const Vector3 upRef = (std::abs(safeSun.GetY()) < 0.95f) ? Vector3(0.0f, 1.0f, 0.0f) : Vector3(1.0f, 0.0f, 0.0f);
+		const glm::vec3 center(cameraPos.GetX(), 0.0f, cameraPos.GetZ());
+		const glm::vec3 eye = center + glm::vec3(safeSun.GetX(), safeSun.GetY(), safeSun.GetZ()) * 8000.0f;
+		const glm::vec3 up(upRef.GetX(), upRef.GetY(), upRef.GetZ());
+		const glm::mat4 view = glm::lookAt(eye, center, up);
+		// Snap center in light space to texel increments to prevent crawling.
+		const float		texelSize = worldSizeM / static_cast<float>(std::max(resolution, 1u));
+		const glm::vec4 centerLS = view * glm::vec4(center, 1.0f);
+		const float		snappedX = std::floor(centerLS.x / texelSize) * texelSize;
+		const float		snappedY = std::floor(centerLS.y / texelSize) * texelSize;
+		const glm::mat4 snapOffset = glm::translate(glm::mat4(1.0f), glm::vec3(snappedX - centerLS.x, snappedY - centerLS.y, 0.0f));
+		const glm::mat4 ortho = glm::orthoRH_ZO(-halfExtent, halfExtent, -halfExtent, halfExtent, 100.0f, 16000.0f);
+		outViewProj = Matrix4(ortho * snapOffset * view);
+	}
+
 	// Weather preset targets (issue #51, item 4). Each preset jointly drives
 	// atmosphere (Mie anisotropy, density) and clouds (coverage, layer altitude,
 	// ambient, coverage contrast). Values are lerped toward these targets each
@@ -1563,7 +1840,26 @@ namespace BetterThanNothing
 		m_hdrColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
 		// Dedicated cloud raymarch target (issue #52 phase 1 foundations,
 		// issue #63): RGB = pre-exposed in-scatter, A = transmittance.
-		m_cloudTarget = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
+		m_cloudHalfWidth = std::max(1u, (width + 1u) / 2u);
+		m_cloudHalfHeight = std::max(1u, (height + 1u) / 2u);
+		{
+			TextureCreateInfo halfDesc{};
+			halfDesc.width = m_cloudHalfWidth;
+			halfDesc.height = m_cloudHalfHeight;
+			halfDesc.depth = 1u;
+			halfDesc.format = TextureFormat::R16G16B16A16_SFLOAT;
+			halfDesc.usage = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
+			halfDesc.mipLevels = 1u;
+			m_cloudHalfTarget = m_renderingDevice->CreateTexture(halfDesc);
+			m_cloudHistory[0] = m_renderingDevice->CreateTexture(halfDesc);
+			m_cloudHistory[1] = m_renderingDevice->CreateTexture(halfDesc);
+
+			halfDesc.format = TextureFormat::R16G16_SFLOAT;
+			m_cloudHalfDepthTarget = m_renderingDevice->CreateTexture(halfDesc);
+			m_cloudHistoryDepth[0] = m_renderingDevice->CreateTexture(halfDesc);
+			m_cloudHistoryDepth[1] = m_renderingDevice->CreateTexture(halfDesc);
+		}
+		m_cloudHistoryValid = false;
 		m_waterSceneColorCopy = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_waterDepthCopy = createTarget(TextureFormat::D32_SFLOAT, TextureUsageFlags::TransferDst | TextureUsageFlags::Sampled);
 		m_waterUnderwaterColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Sampled);
@@ -1732,6 +2028,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 21, m_hiZPyramid, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 22, m_apFroxelVolume[i % 2], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 23, m_cloudShadowMap, m_linearClampSampler);
 		}
 
 		if (m_waterReflectionDeferredDescriptorSets.size() != frameCount)
@@ -1765,6 +2063,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 21, m_hiZPyramid, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 22, m_apFroxelVolume[i % 2], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 23, m_cloudShadowMap, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, reflectionTargets.gbufferEmissive, m_computeNearestSampler);
@@ -1804,6 +2104,8 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 19, m_cloudCoverageTex, m_cloudCoverageSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 20, m_cloudNoise3DTex, m_cloudNoise3DSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 21, m_hiZPyramid, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 22, m_apFroxelVolume[i % 2], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 23, m_cloudShadowMap, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 14, m_tileLightCountBuffers[i], tileCountBufferSize);
 			m_renderingDevice->UpdateDescriptorStorageBuffer(set, 15, m_tileLightIndexBuffers[i], tileIndexBufferSize);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 16, refractionTargets.gbufferEmissive, m_computeNearestSampler);
@@ -2041,31 +2343,73 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorStorageImage(set, 4, m_gbufferMotion);
 		}
 
-		// Dedicated cloud raymarch + composite descriptor sets (issue #52
-		// phase 1 foundations, issue #63). Main view only.
+		// Dedicated half-res temporal cloud raymarch + reproject + composite (issue #73).
 		if (m_cloudRaymarchDescriptorSets.size() != frameCount)
 		{
 			m_cloudRaymarchDescriptorSets.resize(frameCount);
+			m_cloudReprojectDescriptorSets.resize(frameCount);
 			m_cloudCompositeDescriptorSets.resize(frameCount);
 			for (uint32_t i = 0; i < frameCount; ++i)
 			{
 				m_cloudRaymarchDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Clouds::Raymarch");
+				m_cloudReprojectDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Clouds::Reproject");
 				m_cloudCompositeDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Clouds::Composite");
 			}
 		}
 		for (uint32_t i = 0; i < frameCount; ++i)
 		{
+			const uint32_t readIdx = (i + 1u) % 2u;
+			const uint32_t writeIdx = i % 2u;
+
 			const Handle raymarchSet = m_cloudRaymarchDescriptorSets[i];
 			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 0, m_depthTarget, m_computeNearestSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 1, m_skyViewLUT, m_skyViewSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 2, m_transmittanceLUT, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 3, m_cloudCoverageTex, m_cloudCoverageSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 4, m_cloudNoise3DTex, m_cloudNoise3DSampler);
-			m_renderingDevice->UpdateDescriptorStorageImage(raymarchSet, 5, m_cloudTarget);
+			m_renderingDevice->UpdateDescriptorStorageImage(raymarchSet, 5, m_cloudHalfTarget);
+			m_renderingDevice->UpdateDescriptorStorageImage(raymarchSet, 6, m_cloudHalfDepthTarget);
+			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 7, m_hiZPyramid, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(raymarchSet, 8, m_cloudHistory[readIdx], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(raymarchSet, 9, m_pointLightBuffer[i], MAX_LIGHT_CAPACITY * sizeof(LightData));
+			m_renderingDevice->UpdateDescriptorStorageBuffer(raymarchSet, 10, m_tileLightCountBuffers[i], tileCountBufferSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(raymarchSet, 11, m_tileLightIndexBuffers[i], tileIndexBufferSize);
+
+			const Handle reprojectSet = m_cloudReprojectDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorCombinedImage(reprojectSet, 0, m_cloudHalfTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(reprojectSet, 1, m_cloudHalfDepthTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(reprojectSet, 2, m_cloudHistory[readIdx], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(reprojectSet, 3, m_cloudHistoryDepth[readIdx], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(reprojectSet, 4, m_cloudHistory[writeIdx]);
+			m_renderingDevice->UpdateDescriptorStorageImage(reprojectSet, 5, m_cloudHistoryDepth[writeIdx]);
 
 			const Handle compositeSet = m_cloudCompositeDescriptorSets[i];
-			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 0, m_cloudTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 0, m_cloudHistory[writeIdx], m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorStorageImage(compositeSet, 1, m_hdrColor);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 2, m_cloudHistoryDepth[writeIdx], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 3, m_depthTarget, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(compositeSet, 4, m_gbufferMotion);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 5, m_apFroxelVolume[writeIdx], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 6, m_cloudCoverageTex, m_cloudCoverageSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 7, m_skyViewLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 8, m_transmittanceLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 9, m_cloudShadowMap, m_linearClampSampler);
+		}
+
+		// Water reflection cloud descriptor sets (issue #73 Phase 5).
+		for (uint32_t i = 0; i < m_waterReflectionCloudDescriptorSets.size(); ++i)
+		{
+			const uint32_t readIdx = (i + 1u) % 2u;
+			const uint32_t writeIdx = i % 2u;
+			const Handle set = m_waterReflectionCloudDescriptorSets[i];
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 0, reflectionTargets.depth, m_computeNearestSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 1, m_skyViewLUT, m_skyViewSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 2, m_transmittanceLUT, m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 3, m_cloudCoverageTex, m_cloudCoverageSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 4, m_cloudNoise3DTex, m_cloudNoise3DSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 5, m_waterReflectionCloudTargets[readIdx], m_linearClampSampler);
+			m_renderingDevice->UpdateDescriptorStorageImage(set, 6, m_waterReflectionCloudTargets[writeIdx]);
+			m_renderingDevice->UpdateDescriptorStorageImage(set, 7, reflectionTargets.color);
 		}
 
 		if (m_waterDescriptorSets.size() != frameCount)
@@ -2096,6 +2440,7 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 10, m_waterFoamHistory, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 11, m_waterFoamCurrent, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_waterFoamTexture, m_waterFoamSampler);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_cloudShadowMap, m_linearClampSampler);
 
 			const Handle compositeSet = m_waterUnderwaterCompositeDescriptorSets[i];
 			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 0, m_waterSceneColorCopy, m_linearClampSampler);
@@ -2125,7 +2470,12 @@ namespace BetterThanNothing
 		destroyIfValid(m_prevDepthTarget);
 		destroyIfValid(m_prevNormalTarget);
 		destroyIfValid(m_hdrColor);
-		destroyIfValid(m_cloudTarget);
+		destroyIfValid(m_cloudHalfTarget);
+		destroyIfValid(m_cloudHalfDepthTarget);
+		destroyIfValid(m_cloudHistory[0]);
+		destroyIfValid(m_cloudHistory[1]);
+		destroyIfValid(m_cloudHistoryDepth[0]);
+		destroyIfValid(m_cloudHistoryDepth[1]);
 		destroyIfValid(m_waterSceneColorCopy);
 		destroyIfValid(m_waterDepthCopy);
 		destroyIfValid(m_waterUnderwaterColor);
@@ -2587,9 +2937,35 @@ namespace BetterThanNothing
 		ctx.skyGroundIrradianceDescriptorSet = m_skyGroundIrradianceDescriptorSet;
 		ctx.skyPrefilterDescriptorSet = m_skyPrefilterDescriptorSet;
 		ctx.skyRenderDescriptorSet = m_skyRenderDescriptorSets[frameIndex];
-		ctx.cloudTarget = m_cloudTarget;
 		ctx.cloudRaymarchDescriptorSet = m_cloudRaymarchDescriptorSets.size() > frameIndex ? m_cloudRaymarchDescriptorSets[frameIndex] : Handle{};
+		ctx.cloudReprojectDescriptorSet = m_cloudReprojectDescriptorSets.size() > frameIndex ? m_cloudReprojectDescriptorSets[frameIndex] : Handle{};
 		ctx.cloudCompositeDescriptorSet = m_cloudCompositeDescriptorSets.size() > frameIndex ? m_cloudCompositeDescriptorSets[frameIndex] : Handle{};
+
+		const uint32_t cloudReadIdx = (frameIndex + 1u) % 2u;
+		const uint32_t cloudWriteIdx = frameIndex % 2u;
+		ctx.apFroxelRead = m_apFroxelVolume[cloudReadIdx];
+		ctx.apFroxelWrite = m_apFroxelVolume[cloudWriteIdx];
+		ctx.apFroxelDescriptorSet = m_apFroxelDescriptorSets.size() > cloudWriteIdx ? m_apFroxelDescriptorSets[cloudWriteIdx] : Handle{};
+
+		ctx.cloudShadowMap = m_cloudShadowMap;
+		ctx.cloudShadowMapRes = m_cloudShadowMapRes;
+		ctx.cloudShadowMapMipLevels = m_cloudShadowMapMipLevels;
+		ctx.cloudShadowMapDescriptorSet = m_cloudShadowMapDescriptorSet;
+		ctx.cloudShadowBlurDescriptorSets = m_cloudShadowBlurDescriptorSets;
+		ctx.cloudShadowFullUpdate = m_cloudShadowFullUpdate;
+
+		ctx.cloudHalfTarget = m_cloudHalfTarget;
+		ctx.cloudHalfDepthTarget = m_cloudHalfDepthTarget;
+		ctx.cloudHistoryRead = m_cloudHistory[cloudReadIdx];
+		ctx.cloudHistoryWrite = m_cloudHistory[cloudWriteIdx];
+		ctx.cloudHistoryDepthRead = m_cloudHistoryDepth[cloudReadIdx];
+		ctx.cloudHistoryDepthWrite = m_cloudHistoryDepth[cloudWriteIdx];
+		ctx.cloudHalfWidth = m_cloudHalfWidth;
+		ctx.cloudHalfHeight = m_cloudHalfHeight;
+
+		ctx.waterReflectionCloudRead = m_waterReflectionCloudTargets[cloudReadIdx];
+		ctx.waterReflectionCloudWrite = m_waterReflectionCloudTargets[cloudWriteIdx];
+		ctx.waterReflectionCloudDescriptorSet = m_waterReflectionCloudDescriptorSets.size() > cloudWriteIdx ? m_waterReflectionCloudDescriptorSets[cloudWriteIdx] : Handle{};
 
 		// Editor viewport offscreen target (issue #60 C4)
 		ctx.editorViewportTarget = m_editorViewportTarget;
@@ -2916,6 +3292,70 @@ namespace BetterThanNothing
 		globalUniform->cloudMultiScatterC = settings.cloudMultiScatterC;
 		globalUniform->cloudShadowTapNearM = settings.cloudShadowTapNearM;
 		globalUniform->cloudShadowTapFarM = settings.cloudShadowTapFarM;
+
+		// Clouds & Atmosphere consolidated roadmap (issue #73).
+		if (settings.cloudQualityPreset != m_lastCloudQualityPreset ||
+			m_cloudShadowMapRes != settings.cloudShadowMapResolution)
+		{
+			m_lastCloudQualityPreset = settings.cloudQualityPreset;
+			m_cloudHistoryValid = false;
+			// Ensure no in-flight command buffers reference the old cloud shadow
+			// map image view or descriptor sets before destroying/rebinding them.
+			m_renderingDevice->WaitIdle();
+			EnsureCloudShadowMap(settings.cloudShadowMapResolution);
+			// Rebind updated shadow map in active descriptor sets.
+			for (size_t i = 0; i < m_deferredDescriptorSets.size(); ++i)
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_deferredDescriptorSets[i], 23, m_cloudShadowMap, m_linearClampSampler);
+			for (size_t i = 0; i < m_waterReflectionDeferredDescriptorSets.size(); ++i)
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_waterReflectionDeferredDescriptorSets[i], 23, m_cloudShadowMap, m_linearClampSampler);
+			for (size_t i = 0; i < m_waterRefractionDeferredDescriptorSets.size(); ++i)
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_waterRefractionDeferredDescriptorSets[i], 23, m_cloudShadowMap, m_linearClampSampler);
+			for (size_t i = 0; i < m_cloudCompositeDescriptorSets.size(); ++i)
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_cloudCompositeDescriptorSets[i], 9, m_cloudShadowMap, m_linearClampSampler);
+			for (size_t i = 0; i < m_apFroxelDescriptorSets.size(); ++i)
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_apFroxelDescriptorSets[i], 4, m_cloudShadowMap, m_linearClampSampler);
+			for (size_t i = 0; i < m_waterDescriptorSets.size(); ++i)
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_waterDescriptorSets[i], 13, m_cloudShadowMap, m_linearClampSampler);
+		}
+		if (settings.enableFroxelAP)
+			flags |= GlobalRenderFlags::FroxelAPEnabled;
+		if (settings.enableCloudShadowMap)
+			flags |= GlobalRenderFlags::CloudShadowMapEnabled;
+		if (settings.enableCloudCirrus)
+			flags |= GlobalRenderFlags::CloudCirrusEnabled;
+		if (settings.enableCloudLightShafts)
+			flags |= GlobalRenderFlags::CloudLightShaftsEnabled;
+		if (m_cloudHistoryValid && !m_resetShadowHistory)
+			flags |= GlobalRenderFlags::CloudHistoryValid;
+		globalUniform->flags = flags;
+
+		globalUniform->cloudSilverIntensity = settings.cloudSilverIntensity;
+		globalUniform->cloudSilverSpread = settings.cloudSilverSpread;
+		globalUniform->cloudWindSkew = settings.cloudWindSkew;
+		globalUniform->cloudAnvilBias = settings.cloudAnvilBias;
+		globalUniform->cloudCirrusCoverage = settings.cloudCirrusCoverage;
+		globalUniform->cloudCirrusScale = settings.cloudCirrusScale;
+		globalUniform->cloudLightShaftIntensity = settings.cloudLightShaftIntensity;
+		globalUniform->cloudTemporalBlend = settings.cloudTemporalBlend;
+		globalUniform->cloudMaxSteps = settings.cloudMaxSteps;
+		globalUniform->cloudQualityPreset = static_cast<uint32_t>(settings.cloudQualityPreset);
+		globalUniform->cloudShadowMapWorldSizeM = settings.cloudShadowMapWorldSizeM;
+		globalUniform->apFroxelMaxDistM = settings.apFroxelMaxDistM;
+		UpdateCloudShadowViewProj(
+			camera->worldPosition,
+			Vector3(-dirLightDirection.GetX(), -dirLightDirection.GetY(), -dirLightDirection.GetZ()),
+			settings.cloudShadowMapWorldSizeM,
+			m_cloudShadowMapRes,
+			globalUniform->cloudShadowViewProj
+		);
+		m_cloudShadowFullUpdate = sunMoved || m_resetShadowHistory || m_frameIndex < 2u;
+		m_cloudHistoryValid = true;
+		Metrics::SetCloudStats(
+			static_cast<uint32_t>(settings.cloudQualityPreset),
+			m_cloudShadowMapRes,
+			settings.cloudMaxSteps,
+			settings.enableFroxelAP
+		);
 
 		// Main view never clips geometry. Offscreen water views use independent
 		// clip UBOs because all passes are recorded before the frame is submitted.

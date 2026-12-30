@@ -40,6 +40,11 @@ namespace BetterThanNothing
 		inline constexpr uint32_t WaterFoamHistoryValid = 1u << 10;
 		inline constexpr uint32_t RTLightShadowsEnabled = 1u << 11;
 		inline constexpr uint32_t DebugCulledFlatColor = 1u << 12;
+		inline constexpr uint32_t FroxelAPEnabled = 1u << 13;
+		inline constexpr uint32_t CloudShadowMapEnabled = 1u << 14;
+		inline constexpr uint32_t CloudCirrusEnabled = 1u << 15;
+		inline constexpr uint32_t CloudLightShaftsEnabled = 1u << 16;
+		inline constexpr uint32_t CloudHistoryValid = 1u << 17;
 	}
 
 	struct GlobalUniformData
@@ -153,6 +158,21 @@ namespace BetterThanNothing
 		uint32_t _gpuCullPad0 = 0;
 		uint32_t _gpuCullPad1 = 0;
 		uint32_t _gpuCullPad2 = 0;
+
+		// Clouds & Atmosphere consolidated roadmap (issue #73).
+		float				cloudSilverIntensity = 0.65f;
+		float				cloudSilverSpread = 0.45f;
+		float				cloudWindSkew = 0.25f;
+		float				cloudAnvilBias = 0.0f;
+		float				cloudCirrusCoverage = 0.20f;
+		float				cloudCirrusScale = 0.00004f;
+		float				cloudLightShaftIntensity = 0.35f;
+		float				cloudTemporalBlend = 0.90f;
+		uint32_t			cloudMaxSteps = 64u;
+		uint32_t			cloudQualityPreset = 2u;
+		float				cloudShadowMapWorldSizeM = 16000.0f;
+		float				apFroxelMaxDistM = 32000.0f;
+		alignas(16) Matrix4 cloudShadowViewProj = Matrix4::Identity;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -231,5 +251,18 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, _gpuCullPad0) == 676);
 	static_assert(offsetof(GlobalUniformData, _gpuCullPad1) == 680);
 	static_assert(offsetof(GlobalUniformData, _gpuCullPad2) == 684);
-	static_assert(sizeof(GlobalUniformData) == 688);
+	static_assert(offsetof(GlobalUniformData, cloudSilverIntensity) == 688);
+	static_assert(offsetof(GlobalUniformData, cloudSilverSpread) == 692);
+	static_assert(offsetof(GlobalUniformData, cloudWindSkew) == 696);
+	static_assert(offsetof(GlobalUniformData, cloudAnvilBias) == 700);
+	static_assert(offsetof(GlobalUniformData, cloudCirrusCoverage) == 704);
+	static_assert(offsetof(GlobalUniformData, cloudCirrusScale) == 708);
+	static_assert(offsetof(GlobalUniformData, cloudLightShaftIntensity) == 712);
+	static_assert(offsetof(GlobalUniformData, cloudTemporalBlend) == 716);
+	static_assert(offsetof(GlobalUniformData, cloudMaxSteps) == 720);
+	static_assert(offsetof(GlobalUniformData, cloudQualityPreset) == 724);
+	static_assert(offsetof(GlobalUniformData, cloudShadowMapWorldSizeM) == 728);
+	static_assert(offsetof(GlobalUniformData, apFroxelMaxDistM) == 732);
+	static_assert(offsetof(GlobalUniformData, cloudShadowViewProj) == 736);
+	static_assert(sizeof(GlobalUniformData) == 800);
 }

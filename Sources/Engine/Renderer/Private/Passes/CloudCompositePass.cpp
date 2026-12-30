@@ -28,27 +28,33 @@ namespace BetterThanNothing
 {
 	void CloudCompositePass::Execute(RenderPassContext& ctx)
 	{
-		if (!ctx.hdrColor.IsValid() || !ctx.cloudTarget.IsValid() || !ctx.cloudCompositeDescriptorSet.IsValid())
+		if (!ctx.hdrColor.IsValid() || !ctx.cloudCompositeDescriptorSet.IsValid())
 			return;
 
-		// Offscreen water contexts carry no cloud target and skip entirely;
-		// the shader also early-outs when the VolumetricCloudsEnabled flag is
-		// cleared (water reflection/refraction strip it). The CPU gate mirrors
-		// the shader early-out conditions (debug view, coverage) so we don't pay
-		// full-screen dispatches that would only early-out per pixel.
 		const auto& settings = RenderSettings::Get();
-		if (!settings.enableClouds || settings.debugView != EDebugViewMode::Final || settings.cloudCoverage <= 0.01f)
+		const bool	cloudDebugView = settings.debugView == EDebugViewMode::CloudDensity ||
+									 settings.debugView == EDebugViewMode::CloudStepCount ||
+									 settings.debugView == EDebugViewMode::CloudWeatherMap ||
+									 settings.debugView == EDebugViewMode::CloudTileCostHeatmap;
+		if (!settings.enableClouds || (settings.debugView != EDebugViewMode::Final && !cloudDebugView) || settings.cloudCoverage <= 0.01f)
 			return;
 
 		RenderingDevice* renderingDevice = ctx.renderingDevice;
 
-		// DeferredLightingPass dispatches without a trailing barrier. The hdrColor
-		// transition below also emits a GENERAL->GENERAL barrier with compute
-		// read/write masks, but keep this explicit full compute barrier as defense
-		// against future layout-tracking changes (intentional redundancy).
 		renderingDevice->ComputeBarrier();
-		renderingDevice->TransitionTexture(ctx.cloudTarget, ImageLayout::ShaderReadOnly);
+		if (ctx.cloudHistoryWrite.IsValid())
+			renderingDevice->TransitionTexture(ctx.cloudHistoryWrite, ImageLayout::ShaderReadOnly);
+		if (ctx.cloudHistoryDepthWrite.IsValid())
+			renderingDevice->TransitionTexture(ctx.cloudHistoryDepthWrite, ImageLayout::ShaderReadOnly);
+		if (ctx.depthTarget.IsValid())
+			renderingDevice->TransitionTexture(ctx.depthTarget, ImageLayout::ShaderReadOnly);
+		if (ctx.apFroxelWrite.IsValid())
+			renderingDevice->TransitionTexture(ctx.apFroxelWrite, ImageLayout::ShaderReadOnly);
+		if (ctx.cloudShadowMap.IsValid())
+			renderingDevice->TransitionTexture(ctx.cloudShadowMap, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.hdrColor, ImageLayout::General);
+		if (ctx.gbufferMotion.IsValid())
+			renderingDevice->TransitionTexture(ctx.gbufferMotion, ImageLayout::General);
 
 		const PipelineResourceCache* pipeline = ctx.resourceManager->GetPipelineData("Clouds::Composite");
 		if (!pipeline)

@@ -110,6 +110,13 @@ namespace BetterThanNothing
 		void DestroyAtmosphereLuts();
 		void CreateCloudTextures();
 		void DestroyCloudTextures();
+		void EnsureCloudShadowMap(uint32_t resolution);
+		void DestroyCloudShadowMap();
+		void CreateFroxelAPTargets();
+		void DestroyFroxelAPTargets();
+		void CreateWaterReflectionCloudTargets();
+		void DestroyWaterReflectionCloudTargets();
+		void UpdateCloudShadowViewProj(const Vector3& cameraPos, const Vector3& sunDir, float worldSizeM, uint32_t resolution, Matrix4& outViewProj);
 		void ApplyWeatherPreset(float deltaTime);
 
 		void BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
@@ -133,9 +140,28 @@ namespace BetterThanNothing
 		Handle m_prevDepthTarget{};
 		Handle m_prevNormalTarget{};
 		Handle m_hdrColor{};
-		// Dedicated volumetric cloud target (issue #52 phase 1 foundations,
-		// issue #63): RGBA16F, RGB = pre-exposed in-scatter, A = transmittance.
-		Handle					   m_cloudTarget{};
+		// Dedicated half-res temporal volumetric cloud targets (issue #52, #63, #73).
+		Handle				   m_cloudHalfTarget{};
+		Handle				   m_cloudHalfDepthTarget{};
+		Handle				   m_cloudHistory[2]{};
+		Handle				   m_cloudHistoryDepth[2]{};
+		uint32_t			   m_cloudHalfWidth = 0;
+		uint32_t			   m_cloudHalfHeight = 0;
+		bool				   m_cloudHistoryValid = false;
+		ECloudQualityPreset	   m_lastCloudQualityPreset = ECloudQualityPreset::High;
+
+		Handle				   m_apFroxelVolume[2]{};
+		std::vector<Handle>	   m_apFroxelDescriptorSets;
+
+		Handle				   m_cloudShadowMap{};
+		uint32_t			   m_cloudShadowMapRes = 0;
+		uint32_t			   m_cloudShadowMapMipLevels = 6;
+		bool				   m_cloudShadowFullUpdate = true;
+		Handle				   m_cloudShadowMapDescriptorSet{};
+		std::array<Handle, 6>  m_cloudShadowBlurDescriptorSets{};
+
+		Handle				   m_waterReflectionCloudTargets[2]{};
+		std::vector<Handle>	   m_waterReflectionCloudDescriptorSets;
 		Handle					   m_waterSceneColorCopy{};
 		Handle					   m_waterDepthCopy{};
 		Handle					   m_waterUnderwaterColor{};
@@ -265,6 +291,7 @@ namespace BetterThanNothing
 		Handle				m_forwardIblDescriptorSet{};
 		std::vector<Handle> m_skyRenderDescriptorSets;
 		std::vector<Handle> m_cloudRaymarchDescriptorSets;
+		std::vector<Handle> m_cloudReprojectDescriptorSets;
 		std::vector<Handle> m_cloudCompositeDescriptorSets;
 		std::vector<Handle> m_waterDescriptorSets;
 		std::vector<Handle> m_waterUnderwaterCompositeDescriptorSets;

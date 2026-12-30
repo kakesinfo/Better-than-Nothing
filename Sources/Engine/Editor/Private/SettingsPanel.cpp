@@ -74,6 +74,12 @@ namespace BetterThanNothing
 			"Cloud Transmittance",
 			"Light Tile Heatmap",
 			"Hi-Z Pyramid",
+			"Aerial Perspective Froxels",
+			"Cloud Density",
+			"Cloud Step Count",
+			"Cloud Shadow Map",
+			"Cloud Weather Map",
+			"Cloud Tile Cost Heatmap",
 		};
 		int debugViewIdx = static_cast<int>(settings.debugView);
 		if (UiTheme::LabelCombo("View Mode", &debugViewIdx, kDebugViewNames, IM_ARRAYSIZE(kDebugViewNames)))

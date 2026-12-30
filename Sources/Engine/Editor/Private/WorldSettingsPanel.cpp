@@ -147,6 +147,27 @@ namespace BetterThanNothing
 				settings.cloudShadowTapFarM = std::max(settings.cloudShadowTapFarM, settings.cloudShadowTapNearM + 10.0f);
 			if (UiTheme::LabelSliderFloat("Shadow Tap Far", &settings.cloudShadowTapFarM, 50.0f, 3000.0f, "%.0f m"))
 				settings.cloudShadowTapNearM = std::min(settings.cloudShadowTapNearM, settings.cloudShadowTapFarM - 10.0f);
+
+			UiTheme::SectionHeader("QUALITY & NUBIS CONTROLS");
+			static constexpr const char* kCloudQualityNames[] = {"Low", "Medium", "High"};
+			int							 qualityIdx = static_cast<int>(settings.cloudQualityPreset);
+			if (UiTheme::LabelCombo("Quality Preset", &qualityIdx, kCloudQualityNames, IM_ARRAYSIZE(kCloudQualityNames)))
+				RenderSettings::ApplyCloudQualityPreset(settings, static_cast<ECloudQualityPreset>(qualityIdx));
+
+			UiTheme::LabelToggle("Froxel Aerial Perspective", &settings.enableFroxelAP);
+			UiTheme::LabelToggle("Raymarched Cloud Shadow Map", &settings.enableCloudShadowMap);
+			UiTheme::LabelToggle("Cirrus Layer (8 km)", &settings.enableCloudCirrus);
+			UiTheme::LabelToggle("Sun Light Shafts", &settings.enableCloudLightShafts);
+
+			UiTheme::LabelSliderFloat("Silver Intensity", &settings.cloudSilverIntensity, 0.0f, 2.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Silver Spread", &settings.cloudSilverSpread, 0.05f, 0.95f, "%.2f");
+			UiTheme::LabelSliderFloat("Wind Skew", &settings.cloudWindSkew, 0.0f, 1.5f, "%.2f");
+			UiTheme::LabelSliderFloat("Anvil Bias", &settings.cloudAnvilBias, 0.0f, 1.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Temporal Blend", &settings.cloudTemporalBlend, 0.0f, 0.96f, "%.2f");
+			if (settings.enableCloudCirrus)
+				UiTheme::LabelSliderFloat("Cirrus Coverage", &settings.cloudCirrusCoverage, 0.0f, 0.8f, "%.2f");
+			if (settings.enableCloudLightShafts)
+				UiTheme::LabelSliderFloat("Light Shaft Intensity", &settings.cloudLightShaftIntensity, 0.0f, 2.0f, "%.2f");
 		}
 
 		// --- Grass ---

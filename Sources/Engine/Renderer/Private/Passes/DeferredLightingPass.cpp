@@ -68,6 +68,10 @@ namespace BetterThanNothing
 			renderingDevice->TransitionTexture(ctx.prefilteredEnvLUT, ImageLayout::ShaderReadOnly);
 		if (ctx.brdfLUT.IsValid())
 			renderingDevice->TransitionTexture(ctx.brdfLUT, ImageLayout::ShaderReadOnly);
+		if (ctx.apFroxelWrite.IsValid())
+			renderingDevice->TransitionTexture(ctx.apFroxelWrite, ImageLayout::ShaderReadOnly);
+		if (ctx.cloudShadowMap.IsValid())
+			renderingDevice->TransitionTexture(ctx.cloudShadowMap, ImageLayout::ShaderReadOnly);
 		renderingDevice->TransitionTexture(ctx.hdrColor, ImageLayout::General);
 
 		const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.deferredLightingDescriptorSet};

@@ -129,5 +129,12 @@ namespace BetterThanNothing
 				ImGui::TextColored(col, "CPU/GPU Mismatches: %u", m_cachedMetrics.gpuCullValidationMismatches);
 			}
 		}
+
+		ImGui::Spacing();
+		UiTheme::SectionHeader("CLOUDS & ATMOSPHERE");
+		static constexpr const char* kCloudPresetLabels[] = {"Low", "Medium", "High"};
+		const uint32_t				 presetIdx = std::min(m_cachedMetrics.cloudQualityPreset, 2u);
+		ImGui::Text("Preset: %s | Max Steps: %u", kCloudPresetLabels[presetIdx], m_cachedMetrics.cloudMaxSteps);
+		ImGui::Text("Shadow Map: %ux%u | Froxel AP: %s", m_cachedMetrics.cloudShadowMapRes, m_cachedMetrics.cloudShadowMapRes, m_cachedMetrics.froxelAPActive ? "ON" : "OFF");
 	}
 }

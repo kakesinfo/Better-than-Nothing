@@ -107,6 +107,20 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     uint _gpuCullPad0;
     uint _gpuCullPad1;
     uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D gbufferAlbedoTex;
@@ -142,6 +156,8 @@ layout(set = 1, binding = 18) uniform sampler2D multiScatteringLUT;
 layout(set = 1, binding = 19) uniform sampler2D cloudCoverageTex;
 layout(set = 1, binding = 20) uniform sampler3D cloudNoise3DTex;
 layout(set = 1, binding = 21) uniform sampler2D hiZTex;
+layout(set = 1, binding = 22) uniform sampler3D apFroxelTex;
+layout(set = 1, binding = 23) uniform sampler2D cloudShadowMap;
 
 #include "Shaders/sky/atmosphere_common.glsl"
 #include "Shaders/sky/cloud_common.glsl"
@@ -385,6 +401,58 @@ void ComputeAerialPerspective(vec3 viewDir, float viewDist,
     outInscatter = inscatter;
 }
 
+// Phase 1: Froxel volume aerial perspective lookup (Hillaire 2020 §5.5).
+// Single trilinear fetch into the 160x90x32 3D LUT + short 2-step tail march
+// when the fragment lies beyond apFroxelMaxDistM.
+void SampleFroxelAerialPerspective(vec2 uv, vec3 viewDir, float viewDist,
+                                   out vec3 outTransmittance, out vec3 outInscatter)
+{
+    float maxDistM = max(globalUniforms.apFroxelMaxDistM, 100.0);
+    float wCoord = sqrt(clamp(viewDist / maxDistM, 0.0, 1.0));
+    vec4 ap = textureLod(apFroxelTex, vec3(uv, wCoord), 0.0);
+    outTransmittance = vec3(clamp(ap.a, 0.0, 1.0));
+    outInscatter = ap.rgb;
+
+    // Short 2-step tail march for fragments beyond the froxel grid range.
+    if (viewDist > maxDistM)
+    {
+        float densityScale = max(globalUniforms.atmosphereDensityScale, 0.0);
+        float msFactor = max(globalUniforms.atmosphereMultiScatteringFactor, 0.0);
+        float mieAniso = clamp(globalUniforms.atmosphereMieAnisotropy, 0.0, 0.96);
+        float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(globalUniforms.cameraPosition.y * 0.001, 0.0), 0.005);
+        float camR = min(GROUND_RADIUS_KM + camAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
+        vec3 camPosPlanet = vec3(0.0, camR, 0.0);
+        vec3 sunDir = normalize(-globalUniforms.lightDirection);
+        float cosViewSun = dot(viewDir, sunDir);
+        float rayleighPh = RayleighPhase(cosViewSun);
+        float miePh = MiePhase(cosViewSun, mieAniso);
+        vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux;
+
+        float tailKm = min((viewDist - maxDistM) * 0.001, 32.0);
+        float dt = tailKm * 0.5;
+        float startKm = maxDistM * 0.001;
+        for (int i = 0; i < 2; ++i)
+        {
+            float t = startKm + (float(i) + 0.5) * dt;
+            vec3 samplePos = camPosPlanet + viewDir * t;
+            float sampleR = length(samplePos);
+            float altKm = max(sampleR - GROUND_RADIUS_KM, 0.0);
+            vec3 rayleighScat, mieScat, extinction;
+            SampleMedium(altKm, densityScale, rayleighScat, mieScat, extinction);
+            vec3 up = samplePos / max(sampleR, 1e-6);
+            float muS = dot(up, sunDir);
+            float planetShadow = (RayIntersectSphere(samplePos, sunDir, GROUND_RADIUS_KM) >= 0.0) ? 0.0 : 1.0;
+            vec3 sunTrans = SampleSunTransmittance(sampleR, muS) * planetShadow;
+            float dirMod = DirectionalMSModulation(cosViewSun, sunTrans, abs(dot(up, viewDir)));
+            vec3 psiMS = GetMultiScattering(altKm, muS) * msFactor * dirMod;
+            vec3 S = ((rayleighScat * rayleighPh + mieScat * miePh) * sunTrans + (rayleighScat + mieScat) * psiMS) * sunIrradiance;
+            vec3 stepTrans = exp(-extinction * dt);
+            outInscatter += outTransmittance * ((S - S * stepTrans) / max(extinction, vec3(1e-7)));
+            outTransmittance *= stepTrans;
+        }
+    }
+}
+
 vec2 DirToEquirectUV(vec3 dir)
 {
     float phi = atan(dir.z, dir.x);
@@ -551,11 +619,18 @@ void main()
 
     vec3 worldPos = (depth < 1.0) ? ReconstructWorldPos(uv, depth, globalUniforms.invViewProj) : vec3(0.0);
     vec3 sunL = normalize(-globalUniforms.lightDirection);
-    float cloudTransmittance = (depth < 1.0) ? SampleCloudShadowTransmittance(worldPos, sunL, globalUniforms.time) : 1.0;
+    float cloudTransmittance = 1.0;
+    if (depth < 1.0)
+    {
+        if ((globalUniforms.flags & (1u << 14)) != 0u)
+            cloudTransmittance = SampleCloudShadowMap(cloudShadowMap, globalUniforms.cloudShadowViewProj, worldPos, globalUniforms.cloudShadowStrength, globalUniforms.flags);
+        else
+            cloudTransmittance = SampleCloudShadowTransmittance(worldPos, sunL, globalUniforms.time);
+    }
     vec3 diffuseIrradiance = SampleIrradiance(N) * globalUniforms.irradianceIntensity;
 
     uint dbg = globalUniforms.debugView;
-    if (dbg >= 1u && dbg <= 13u)
+    if (dbg >= 1u && (dbg <= 14u || dbg == 17u))
     {
         vec3 debugOut = vec3(0.0);
         if (dbg == 1u)
@@ -606,6 +681,20 @@ void main()
         {
             float hizDepth = textureLod(hiZTex, uv, float(globalUniforms.hiZDebugMip)).r;
             debugOut = vec3(pow(clamp(hizDepth, 0.0, 1.0), 32.0));
+        }
+        else if (dbg == 14u)
+        {
+            // Froxel aerial perspective visualization: RGB = pre-exposed inscatter.
+            float vDist = (depth < 1.0) ? length(worldPos - globalUniforms.cameraPosition) : globalUniforms.apFroxelMaxDistM;
+            float wCoord = sqrt(clamp(vDist / max(globalUniforms.apFroxelMaxDistM, 100.0), 0.0, 1.0));
+            vec4 ap = textureLod(apFroxelTex, vec3(uv, wCoord), 0.0);
+            debugOut = clamp(ap.rgb * globalUniforms.cameraExposure, vec3(0.0), vec3(1.0));
+        }
+        else if (dbg == 17u)
+        {
+            // Raymarched cloud shadow map visualization (top-down orthographic).
+            float sm = textureLod(cloudShadowMap, uv, 0.0).r;
+            debugOut = vec3(sm);
         }
 
         imageStore(outHdrColor, pixelCoord, vec4(debugOut, 1.0));
@@ -772,7 +861,10 @@ void main()
         if (apFade > 0.001)
         {
             vec3 apTransmittance, apInscatter;
-            ComputeAerialPerspective(-V, viewDist, apTransmittance, apInscatter);
+            if ((globalUniforms.flags & (1u << 13)) != 0u)
+                SampleFroxelAerialPerspective(uv, -V, viewDist, apTransmittance, apInscatter);
+            else
+                ComputeAerialPerspective(-V, viewDist, apTransmittance, apInscatter);
             hdrLuminance = mix(hdrLuminance, hdrLuminance * apTransmittance + apInscatter, apFade);
         }
     }
