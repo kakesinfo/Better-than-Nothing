@@ -60,6 +60,7 @@ layout(location = 2) out vec2 outTexCoord;
 layout(location = 3) out vec3 outWorldNormal;
 layout(location = 4) out vec4 outCurrClipPos;
 layout(location = 5) out vec4 outPrevClipPos;
+layout(location = 6) flat out uint outDebugCulled;
 
 void main() {
     vec4 worldPos = push.model * vec4(inPosition, 1.0);
@@ -74,4 +75,5 @@ void main() {
     outWorldNormal = normalize(mat3(transpose(inverse(push.model))) * inNormal);
     outCurrClipPos = globalUniforms.unjitteredViewProj * worldPos;
     outPrevClipPos = globalUniforms.prevUnjitteredViewProj * prevWorldPos;
+    outDebugCulled = ((globalUniforms.flags & (1u << 12)) != 0u) ? 1u : 0u;
 }

@@ -21,6 +21,7 @@
 #include "Editor/PerfPanel.hpp"
 
 #include <Common/Metrics.hpp>
+#include <Common/RenderSettings.hpp>
 #include <Editor/Panel.hpp>
 #include <Editor/UiTheme.hpp>
 #include <Scene/Scene.hpp>
@@ -106,5 +107,27 @@ namespace BetterThanNothing
 		ImGui::TextDisabled(
 			"Vertices: %u | Total draws: %llu", m_cachedMetrics.verticesRendered, static_cast<unsigned long long>(m_cachedMetrics.totalDrawCalls)
 		);
+
+		if (RenderSettings::Get().enableGPUCulling)
+		{
+			ImGui::Spacing();
+			UiTheme::SectionHeader("GPU CULLING");
+
+			const uint32_t submitted = m_cachedMetrics.gpuCullSubmitted;
+			const uint32_t visible = m_cachedMetrics.gpuCullVisible;
+			const uint32_t frustumCulled = m_cachedMetrics.gpuCullFrustumCulled;
+			const uint32_t occlusionCulled = m_cachedMetrics.gpuCullOcclusionCulled;
+			const float	   invSubmitted = submitted > 0u ? (100.0f / static_cast<float>(submitted)) : 0.0f;
+
+			ImGui::Text("Submitted: %u | Visible: %u (%.1f%%)", submitted, visible, static_cast<float>(visible) * invSubmitted);
+			ImGui::Text("Frustum Culled: %u (%.1f%%)", frustumCulled, static_cast<float>(frustumCulled) * invSubmitted);
+			ImGui::Text("Occlusion Culled: %u (%.1f%%)", occlusionCulled, static_cast<float>(occlusionCulled) * invSubmitted);
+			ImGui::Text("Cull Setup Time: %.3f ms", m_cachedMetrics.gpuCullTimeMs);
+			if (RenderSettings::Get().validateGPUCulling)
+			{
+				const ImVec4 col = m_cachedMetrics.gpuCullValidationMismatches > 0u ? palette.Danger : palette.Success;
+				ImGui::TextColored(col, "CPU/GPU Mismatches: %u", m_cachedMetrics.gpuCullValidationMismatches);
+			}
+		}
 	}
 }

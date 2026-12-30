@@ -37,7 +37,8 @@ namespace BetterThanNothing
 		Depth = 9,
 		ScreenSpaceShadows = 10,
 		CloudTransmittance = 11,
-		LightTileHeatmap = 12
+		LightTileHeatmap = 12,
+		HiZPyramid = 13
 	};
 
 	enum class EToneMapMode : uint32_t
@@ -200,6 +201,15 @@ namespace BetterThanNothing
 		bool  sssIgnoreEdgePixels = false;
 		bool  sssBilinearOffsetMode = false;
 		bool  sssUseEarlyOut = true;
+
+		// GPU-driven culling: fused frustum + Hi-Z occlusion compute pass (issue #70).
+		bool  enableGPUCulling = true;
+		bool  enableHiZOcclusion = true;
+		bool  freezeCulling = false;
+		bool  debugShowCulled = false;
+		bool  validateGPUCulling = false;
+		int	  hiZDebugMip = 0;
+		float hiZDepthBias = 0.00001f;
 
 		// Editor viewport input state (debug builds only, issue #60 C5).
 		// Updated by the Editor during RenderPanels; read by CameraControllerSystem

@@ -92,6 +92,11 @@ namespace BetterThanNothing::RenderingApi
 		return vmaFlushAllocation(m_allocator, allocation, offset, size);
 	}
 
+	VkResult Allocator::InvalidateAllocation(VmaAllocation allocation, VkDeviceSize offset, VkDeviceSize size) const
+	{
+		return vmaInvalidateAllocation(m_allocator, allocation, offset, size);
+	}
+
 	VmaAllocator Allocator::Handle() const
 	{
 		return m_allocator;

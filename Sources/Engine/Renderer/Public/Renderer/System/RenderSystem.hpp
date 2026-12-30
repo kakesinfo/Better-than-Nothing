@@ -19,12 +19,14 @@
 #pragma once
 
 #include <Common/ResourceId.hpp>
+#include <Data/Graphics/GpuCullData.hpp>
 #include <Math/Matrix4.hpp>
 #include <Math/Vector3.hpp>
 #include <RenderingDevice/DrawStream.hpp>
 #include <RenderingDevice/Handle.hpp>
 
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace BetterThanNothing
@@ -81,7 +83,13 @@ namespace BetterThanNothing
 
 		void BuildDrawStreams(Scene& scene, const RenderViewContext& context);
 
-		[[nodiscard]] static bool ShouldIncludeInAccelerationStructure(const bool isGrassChunk) noexcept { return !isGrassChunk; }
+		[[nodiscard]] static bool	  ShouldIncludeInAccelerationStructure(const bool isGrassChunk) noexcept { return !isGrassChunk; }
+		[[nodiscard]] static uint32_t CompareCpuVsGpuVisibility(std::span<const uint8_t> cpuVisible, std::span<const uint32_t> gpuVisible, bool hiZEnabled) noexcept;
+
+		[[nodiscard]] const std::vector<GpuCullObjectData>& GetGpuObjects() const { return m_gpuObjects; }
+		[[nodiscard]] bool									ConsumeGpuObjectsDirty();
+		[[nodiscard]] const std::vector<uint8_t>&			GetCpuFrustumVisible() const { return m_cpuFrustumVisible; }
+		[[nodiscard]] uint32_t								GetCpuFrustumCulledOpaque() const { return m_cpuFrustumCulledOpaque; }
 
 		[[nodiscard]] DrawStream* GetOpaqueStream() const { return m_opaqueDrawStream.get(); }
 		[[nodiscard]] DrawStream* GetTransparentStream() const { return m_transparentDrawStream.get(); }
@@ -109,5 +117,10 @@ namespace BetterThanNothing
 		std::unique_ptr<DrawStream> m_waterFoamDrawStream;
 
 		std::vector<TlasInstanceInput> m_tlasInstancesScratch;
+		std::vector<GpuCullObjectData> m_gpuObjects;
+		std::vector<GpuCullObjectData> m_prevGpuObjects;
+		std::vector<uint8_t>		   m_cpuFrustumVisible;
+		bool						   m_gpuObjectsDirty = true;
+		uint32_t					   m_cpuFrustumCulledOpaque = 0u;
 	};
 }

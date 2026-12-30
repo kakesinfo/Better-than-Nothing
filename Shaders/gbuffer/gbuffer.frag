@@ -20,6 +20,7 @@ layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) in vec3 inWorldNormal;
 layout(location = 4) in vec4 inCurrClipPos;
 layout(location = 5) in vec4 inPrevClipPos;
+layout(location = 6) flat in uint inDebugCulled;
 
 layout(location = 0) out vec4 outAlbedo;   // R8G8B8A8_UNORM: linear albedo.rgb, ao/valid
 layout(location = 1) out vec2 outNormal;   // R16G16_SFLOAT: octahedral encoded world normal
@@ -105,4 +106,10 @@ void main() {
     outMaterial = vec4(metallic, roughness, ao, 1.0);
     outMotion = currUV - prevUV;
     outEmissive = vec4(material.emissiveFactor, 1.0);
+
+    if (inDebugCulled != 0u)
+    {
+        outAlbedo = vec4(1.0, 0.15, 0.5, 1.0);
+        outEmissive = vec4(0.8, 0.1, 0.4, 1.0);
+    }
 }

@@ -39,6 +39,7 @@ namespace BetterThanNothing
 		inline constexpr uint32_t BloomEnabled = 1u << 9;
 		inline constexpr uint32_t WaterFoamHistoryValid = 1u << 10;
 		inline constexpr uint32_t RTLightShadowsEnabled = 1u << 11;
+		inline constexpr uint32_t DebugCulledFlatColor = 1u << 12;
 	}
 
 	struct GlobalUniformData
@@ -146,6 +147,12 @@ namespace BetterThanNothing
 		// Progressive sun self-shadowing tap range (Hillaire §5.5.2), meters.
 		float cloudShadowTapNearM = 140.0f;
 		float cloudShadowTapFarM = 420.0f;
+
+		// GPU culling / Hi-Z debug view controls (issue #70).
+		uint32_t hiZDebugMip = 0;
+		uint32_t _gpuCullPad0 = 0;
+		uint32_t _gpuCullPad1 = 0;
+		uint32_t _gpuCullPad2 = 0;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -220,5 +227,9 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, cloudMultiScatterC) == 660);
 	static_assert(offsetof(GlobalUniformData, cloudShadowTapNearM) == 664);
 	static_assert(offsetof(GlobalUniformData, cloudShadowTapFarM) == 668);
-	static_assert(sizeof(GlobalUniformData) == 672);
+	static_assert(offsetof(GlobalUniformData, hiZDebugMip) == 672);
+	static_assert(offsetof(GlobalUniformData, _gpuCullPad0) == 676);
+	static_assert(offsetof(GlobalUniformData, _gpuCullPad1) == 680);
+	static_assert(offsetof(GlobalUniformData, _gpuCullPad2) == 684);
+	static_assert(sizeof(GlobalUniformData) == 688);
 }

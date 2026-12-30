@@ -76,6 +76,7 @@ layout(location = 2) out vec2 outTexCoord;
 layout(location = 3) out vec3 outWorldNormal;
 layout(location = 4) out vec4 outCurrClipPos;
 layout(location = 5) out vec4 outPrevClipPos;
+layout(location = 6) flat out uint outDebugCulled;
 
 vec3 EvaluateWindOffset(vec2 worldXZ, float h, float stiffness, float phase, float t) {
     float bend = h * h;
@@ -132,4 +133,5 @@ void main() {
     outWorldNormal = windTiltedNormal;
     outCurrClipPos = globalUniforms.unjitteredViewProj * vec4(currWorldPos, 1.0);
     outPrevClipPos = globalUniforms.prevUnjitteredViewProj * vec4(prevWorldPos, 1.0);
+    outDebugCulled = ((globalUniforms.flags & (1u << 12)) != 0u) ? 1u : 0u;
 }

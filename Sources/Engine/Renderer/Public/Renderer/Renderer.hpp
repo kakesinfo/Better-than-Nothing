@@ -22,6 +22,7 @@
 #include "RenderingDevice/Handle.hpp"
 #include <Common/RenderSettings.hpp>
 #include <Common/ResourceId.hpp>
+#include <Data/Graphics/GpuCullData.hpp>
 #include <Data/Graphics/WaterViewData.hpp>
 #include <Math/Matrix4.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
@@ -92,6 +93,8 @@ namespace BetterThanNothing
 
 		void CreatePointLightBuffers();
 		void CreatePointLightDescriptorSets();
+		void CreateGpuCullBuffers();
+		void DestroyGpuCullBuffers();
 		void CreateLightTileBuffers();
 		void DestroyLightTileBuffers();
 		void CreateBloomTargets(uint32_t width, uint32_t height);
@@ -276,6 +279,36 @@ namespace BetterThanNothing
 		std::vector<Handle>					   m_tlasScratchBuffers;
 		std::vector<Handle>					   m_tlasInstanceBuffers;
 		std::vector<TlasInstanceDesc>		   m_tlasInstancesScratch;
+
+		// GPU-driven culling & Hi-Z pyramid (issue #70).
+		Handle				m_hiZPyramid{};
+		uint32_t			m_hiZWidth = 0;
+		uint32_t			m_hiZHeight = 0;
+		uint32_t			m_hiZMipLevels = 1;
+		bool				m_hiZValid = false;
+		Handle				m_hiZCopyDescriptorSet{};
+		std::vector<Handle> m_hiZDownsampleDescriptorSets;
+
+		struct GpuCullViewBuffers
+		{
+			std::vector<Handle> uniformBuffers;
+			std::vector<Handle> perObjectIndirectBuffers;
+			std::vector<Handle> compactedIndirectBuffers;
+			std::vector<Handle> countBuffers;
+			std::vector<Handle> statsBuffers;
+			std::vector<Handle> visibilityBuffers;
+			std::vector<Handle> descriptorSets;
+		};
+		std::vector<Handle>				  m_gpuCullObjectBuffers;
+		std::vector<bool>				  m_gpuCullObjectBufferDirty;
+		std::array<GpuCullViewBuffers, 3> m_gpuCullViews; // 0 = main, 1 = water reflection, 2 = water refraction
+		bool							  m_gpuCullFrozen = false;
+		Matrix4							  m_frozenViewProj = Matrix4::Identity;
+		Matrix4							  m_frozenPrevViewProj = Matrix4::Identity;
+		Matrix4							  m_gpuCullPrevMainView = Matrix4::Identity;
+		Vector3							  m_gpuCullPrevMainPos{};
+		bool							  m_hasGpuCullPrevCamera = false;
+		float							  m_lastGpuCullCpuTimeMs = 0.0f;
 
 		std::chrono::steady_clock::time_point m_startTime = std::chrono::steady_clock::now();
 		float								  m_lastFrameElapsedSeconds = 0.0f;

@@ -29,9 +29,41 @@
 #include <Scene/SceneObject_Components.hpp>
 
 #include <algorithm>
+#include <cstring>
 
 namespace BetterThanNothing
 {
+	uint32_t RenderSystem::CompareCpuVsGpuVisibility(const std::span<const uint8_t> cpuVisible, const std::span<const uint32_t> gpuVisible, const bool hiZEnabled) noexcept
+	{
+		const size_t count = std::min(cpuVisible.size(), gpuVisible.size());
+		uint32_t	 mismatches = 0u;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const bool cpuVis = (cpuVisible[i] != 0u);
+			const bool gpuVis = (gpuVisible[i] != 0u);
+			// When Hi-Z is enabled, GPU may legitimately hide objects that pass
+			// CPU frustum culling (occlusion). Only flag GPU-visible when CPU culled.
+			if (hiZEnabled)
+			{
+				if (!cpuVis && gpuVis)
+					++mismatches;
+			}
+			else
+			{
+				if (cpuVis != gpuVis)
+					++mismatches;
+			}
+		}
+		return mismatches;
+	}
+
+	bool RenderSystem::ConsumeGpuObjectsDirty()
+	{
+		const bool dirty = m_gpuObjectsDirty;
+		m_gpuObjectsDirty = false;
+		return dirty;
+	}
+
 	RenderSystem::RenderSystem(ResourceManager* resourceManager) : m_resourceManager(resourceManager)
 	{
 		m_opaqueDrawStream = std::make_unique<DrawStream>();
@@ -102,6 +134,17 @@ namespace BetterThanNothing
 		m_waterRefractionTransparentDrawStream->Reset(estimatedCount / 4);
 		m_waterFoamDrawStream->Reset(estimatedCount / 8);
 
+		const bool useGpuCull = settings.enableGPUCulling;
+		m_gpuObjects.clear();
+		m_cpuFrustumVisible.clear();
+		m_cpuFrustumCulledOpaque = 0u;
+		if (useGpuCull)
+		{
+			m_gpuObjects.reserve(estimatedCount);
+			if (settings.validateGPUCulling)
+				m_cpuFrustumVisible.reserve(estimatedCount);
+		}
+
 		for (auto [entity, transform, meshComp] : meshView.each())
 		{
 			if (meshComp.meshId == InvalidResourceId)
@@ -111,19 +154,28 @@ namespace BetterThanNothing
 			if (!meshData)
 				continue;
 
-			// Cull the main and mirrored views independently: geometry behind the
-			// main camera can still be visible in a lake reflection.
+			// Hybrid culling mode (CPU frustum + GPU Hi-Z occlusion):
+			// Always frustum-cull on CPU so out-of-frustum opaque objects are
+			// never recorded as redundant Vulkan indirect draw calls before
+			// bindless/mega-buffer lands. gpu_cull.comp keeps its fused frustum
+			// test so switching back to full GPU culling later is trivial.
 			const bool inMainView = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
-			const bool inReflectionView =
-				context.reflectionEnabled && waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
+			const bool inReflectionView = context.reflectionEnabled &&
+										  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, transform.worldMatrix);
+
 			if (!inMainView && !inReflectionView)
 			{
-				Metrics::AddCulledDrawCall();
+				if (useGpuCull)
+					++m_cpuFrustumCulledOpaque;
+				else
+					Metrics::AddCulledDrawCall();
 				continue;
 			}
 
 			if (scene.GetRegistry().all_of<WaterChunkComponent>(entity))
 			{
+				if (!inMainView)
+					continue;
 				const PipelineResourceCache* waterPipe = m_resourceManager->GetPipelineData("Water::Surface");
 				if (!waterPipe)
 					continue;
@@ -138,25 +190,22 @@ namespace BetterThanNothing
 				packet.descriptorSetCount = 2;
 				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, transform.GetWorldPosition());
-				if (inMainView)
+				m_waterDrawStream->Draw(packet);
+				const PipelineResourceCache* underwaterPipe = m_resourceManager->GetPipelineData("Water::Underwater");
+				if (underwaterPipe)
 				{
-					m_waterDrawStream->Draw(packet);
-					const PipelineResourceCache* underwaterPipe = m_resourceManager->GetPipelineData("Water::Underwater");
-					if (underwaterPipe)
-					{
-						DrawPacket underwaterPacket = packet;
-						underwaterPacket.pipeline = underwaterPipe->pipeline;
-						underwaterPacket.pipelineLayoutName = underwaterPipe->layoutName;
-						m_underwaterDrawStream->Draw(underwaterPacket);
-					}
-					const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData("Water::Foam");
-					if (foamPipe)
-					{
-						DrawPacket foamPacket = packet;
-						foamPacket.pipeline = foamPipe->pipeline;
-						foamPacket.pipelineLayoutName = foamPipe->layoutName;
-						m_waterFoamDrawStream->Draw(foamPacket);
-					}
+					DrawPacket underwaterPacket = packet;
+					underwaterPacket.pipeline = underwaterPipe->pipeline;
+					underwaterPacket.pipelineLayoutName = underwaterPipe->layoutName;
+					m_underwaterDrawStream->Draw(underwaterPacket);
+				}
+				const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData("Water::Foam");
+				if (foamPipe)
+				{
+					DrawPacket foamPacket = packet;
+					foamPacket.pipeline = foamPipe->pipeline;
+					foamPacket.pipelineLayoutName = foamPipe->layoutName;
+					m_waterFoamDrawStream->Draw(foamPacket);
 				}
 				continue;
 			}
@@ -177,10 +226,37 @@ namespace BetterThanNothing
 				packet.SetPushConstant(DynamicUniformData{transform.worldMatrix, transform.prevWorldMatrix}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, transform.GetWorldPosition());
 				if (inMainView)
+				{
+					if (useGpuCull && m_gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
+					{
+						const uint32_t objId = static_cast<uint32_t>(m_gpuObjects.size());
+						uint32_t	   viewMask = GpuCullViewBits::Main;
+						if (context.reflectionEnabled)
+							viewMask |= GpuCullViewBits::WaterReflection;
+						if (context.refractionEnabled)
+							viewMask |= GpuCullViewBits::WaterRefraction;
+						GpuCullObjectData gpuObj{};
+						gpuObj.worldMatrix = transform.worldMatrix;
+						gpuObj.boundsMin = Vector4(meshData->boundsMin.GetX(), meshData->boundsMin.GetY(), meshData->boundsMin.GetZ(), 0.0f);
+						gpuObj.boundsMax = Vector4(meshData->boundsMax.GetX(), meshData->boundsMax.GetY(), meshData->boundsMax.GetZ(), 0.0f);
+						gpuObj.objectId = objId;
+						gpuObj.indexCount = meshData->indexCount;
+						gpuObj.viewMask = viewMask;
+						m_gpuObjects.push_back(gpuObj);
+						if (settings.validateGPUCulling)
+							m_cpuFrustumVisible.push_back(1u);
+						packet.indirectCommandIndex = objId;
+					}
 					m_opaqueDrawStream->Draw(packet);
+				}
+				else if (useGpuCull)
+				{
+					++m_cpuFrustumCulledOpaque;
+				}
 				if (inReflectionView)
 				{
 					DrawPacket reflectionPacket = packet;
+					reflectionPacket.indirectCommandIndex = UINT32_MAX;
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, transform.GetWorldPosition());
 					m_waterReflectionDrawStream->Draw(reflectionPacket);
@@ -188,6 +264,7 @@ namespace BetterThanNothing
 				if (inMainView && context.refractionEnabled)
 				{
 					DrawPacket refractionPacket = packet;
+					refractionPacket.indirectCommandIndex = UINT32_MAX;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
 					m_waterRefractionDrawStream->Draw(refractionPacket);
 				}
@@ -267,10 +344,37 @@ namespace BetterThanNothing
 			else
 			{
 				if (inMainView)
+				{
+					if (useGpuCull && m_gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
+					{
+						const uint32_t objId = static_cast<uint32_t>(m_gpuObjects.size());
+						uint32_t	   viewMask = GpuCullViewBits::Main;
+						if (context.reflectionEnabled)
+							viewMask |= GpuCullViewBits::WaterReflection;
+						if (context.refractionEnabled)
+							viewMask |= GpuCullViewBits::WaterRefraction;
+						GpuCullObjectData gpuObj{};
+						gpuObj.worldMatrix = transform.worldMatrix;
+						gpuObj.boundsMin = Vector4(meshData->boundsMin.GetX(), meshData->boundsMin.GetY(), meshData->boundsMin.GetZ(), 0.0f);
+						gpuObj.boundsMax = Vector4(meshData->boundsMax.GetX(), meshData->boundsMax.GetY(), meshData->boundsMax.GetZ(), 0.0f);
+						gpuObj.objectId = objId;
+						gpuObj.indexCount = meshData->indexCount;
+						gpuObj.viewMask = viewMask;
+						m_gpuObjects.push_back(gpuObj);
+						if (settings.validateGPUCulling)
+							m_cpuFrustumVisible.push_back(1u);
+						packet.indirectCommandIndex = objId;
+					}
 					m_opaqueDrawStream->Draw(packet);
+				}
+				else if (useGpuCull)
+				{
+					++m_cpuFrustumCulledOpaque;
+				}
 				if (inReflectionView)
 				{
 					DrawPacket reflectionPacket = packet;
+					reflectionPacket.indirectCommandIndex = UINT32_MAX;
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, transform.GetWorldPosition());
 					reflectionPacket.sortBackToFront = false;
@@ -279,14 +383,26 @@ namespace BetterThanNothing
 				if (inMainView && context.refractionEnabled)
 				{
 					DrawPacket refractionPacket = packet;
+					refractionPacket.indirectCommandIndex = UINT32_MAX;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
 					refractionPacket.sortBackToFront = false;
 					m_waterRefractionDrawStream->Draw(refractionPacket);
 				}
 			}
 
-			if (inMainView)
+			if (inMainView && (!useGpuCull || isTransparent))
 				Metrics::AddDrawCall(meshData->vertexCount);
+		}
+
+		if (useGpuCull)
+		{
+			const bool changed = (m_gpuObjects.size() != m_prevGpuObjects.size()) ||
+								 (!m_gpuObjects.empty() && std::memcmp(m_gpuObjects.data(), m_prevGpuObjects.data(), m_gpuObjects.size() * sizeof(GpuCullObjectData)) != 0);
+			if (changed)
+			{
+				m_prevGpuObjects = m_gpuObjects;
+				m_gpuObjectsDirty = true;
+			}
 		}
 	}
 }

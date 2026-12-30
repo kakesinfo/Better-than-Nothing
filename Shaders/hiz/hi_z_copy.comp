@@ -1,0 +1,22 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D depthTex;
+layout(set = 0, binding = 1, r32f) writeonly uniform image2D outMip0;
+
+layout(push_constant) uniform PushConstants {
+    uvec2 dstSize;
+} push;
+
+void main()
+{
+    uvec2 coord = gl_GlobalInvocationID.xy;
+    if (coord.x >= push.dstSize.x || coord.y >= push.dstSize.y)
+        return;
+
+    ivec2 srcSize = textureSize(depthTex, 0);
+    ivec2 srcCoord = min(ivec2(coord), srcSize - ivec2(1));
+    float depth = texelFetch(depthTex, srcCoord, 0).r;
+    imageStore(outMip0, ivec2(coord), vec4(depth, 0.0, 0.0, 0.0));
+}

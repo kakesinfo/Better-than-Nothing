@@ -102,6 +102,11 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudMultiScatterC;
     float cloudShadowTapNearM;
     float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D gbufferAlbedoTex;
@@ -136,6 +141,7 @@ layout(set = 1, binding = 13) uniform sampler2D brdfLUT;
 layout(set = 1, binding = 18) uniform sampler2D multiScatteringLUT;
 layout(set = 1, binding = 19) uniform sampler2D cloudCoverageTex;
 layout(set = 1, binding = 20) uniform sampler3D cloudNoise3DTex;
+layout(set = 1, binding = 21) uniform sampler2D hiZTex;
 
 #include "Shaders/sky/atmosphere_common.glsl"
 #include "Shaders/sky/cloud_common.glsl"
@@ -549,7 +555,7 @@ void main()
     vec3 diffuseIrradiance = SampleIrradiance(N) * globalUniforms.irradianceIntensity;
 
     uint dbg = globalUniforms.debugView;
-    if (dbg >= 1u && dbg <= 12u)
+    if (dbg >= 1u && dbg <= 13u)
     {
         vec3 debugOut = vec3(0.0);
         if (dbg == 1u)
@@ -595,6 +601,11 @@ void main()
                 }
             }
             debugOut = heatColor;
+        }
+        else if (dbg == 13u)
+        {
+            float hizDepth = textureLod(hiZTex, uv, float(globalUniforms.hiZDebugMip)).r;
+            debugOut = vec3(pow(clamp(hizDepth, 0.0, 1.0), 32.0));
         }
 
         imageStore(outHdrColor, pixelCoord, vec4(debugOut, 1.0));

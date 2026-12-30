@@ -73,6 +73,7 @@ namespace BetterThanNothing
 			"Screen Space Shadows (Bend)",
 			"Cloud Transmittance",
 			"Light Tile Heatmap",
+			"Hi-Z Pyramid",
 		};
 		int debugViewIdx = static_cast<int>(settings.debugView);
 		if (UiTheme::LabelCombo("View Mode", &debugViewIdx, kDebugViewNames, IM_ARRAYSIZE(kDebugViewNames)))
@@ -121,6 +122,19 @@ namespace BetterThanNothing
 		UiTheme::SectionHeader("LIGHT TILING");
 		UiTheme::LabelToggle("Clustered Culling", &settings.enableLightTiling);
 		UiTheme::LabelSliderInt("Max Point Lights", &settings.maxPointLights, 64, 16384, "%d", 180.0f, ImGuiSliderFlags_Logarithmic);
+
+		// --- GPU Culling (Hi-Z) ---
+		UiTheme::SectionHeader("GPU CULLING");
+		UiTheme::LabelToggle("GPU Culling", &settings.enableGPUCulling);
+		if (settings.enableGPUCulling)
+		{
+			UiTheme::LabelToggle("Hi-Z Occlusion", &settings.enableHiZOcclusion);
+			UiTheme::LabelToggle("Freeze Culling", &settings.freezeCulling);
+			UiTheme::LabelToggle("Show Culled (Flat)", &settings.debugShowCulled);
+			UiTheme::LabelToggle("Validate vs CPU", &settings.validateGPUCulling);
+			UiTheme::LabelSliderFloat("Hi-Z Depth Bias", &settings.hiZDepthBias, 0.0f, 0.001f, "%.6f", 180.0f, ImGuiSliderFlags_Logarithmic);
+			UiTheme::LabelSliderInt("Hi-Z Debug Mip", &settings.hiZDebugMip, 0, 11, "%d");
+		}
 
 		// --- Ray-Traced Shadows ---
 		UiTheme::SectionHeader("RAY-TRACED SHADOWS");

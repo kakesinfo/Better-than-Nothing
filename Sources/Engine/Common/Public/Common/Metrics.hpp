@@ -37,6 +37,13 @@ namespace BetterThanNothing
 		float	 frameTime = 0.0f;
 		int		 fps = 0;
 
+		uint32_t gpuCullSubmitted = 0;
+		uint32_t gpuCullFrustumCulled = 0;
+		uint32_t gpuCullOcclusionCulled = 0;
+		uint32_t gpuCullVisible = 0;
+		uint32_t gpuCullValidationMismatches = 0;
+		float	 gpuCullTimeMs = 0.0f;
+
 		float cameraX = 0.0f;
 		float cameraY = 0.0f;
 		float cameraZ = 0.0f;
@@ -66,6 +73,22 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.pointLights = count;
 		}
 
+		static void AddGpuCullDrawCounts(const uint32_t visibleCount, const uint32_t culledCount)
+		{
+			s_currentFrameMetrics.drawCalls += visibleCount;
+			s_currentFrameMetrics.culledDrawCalls += culledCount;
+		}
+
+		static void SetGpuCullStats(const uint32_t submitted, const uint32_t frustumCulled, const uint32_t occlusionCulled, const uint32_t visible, const float timeMs, const uint32_t validationMismatches)
+		{
+			s_currentFrameMetrics.gpuCullSubmitted = submitted;
+			s_currentFrameMetrics.gpuCullFrustumCulled = frustumCulled;
+			s_currentFrameMetrics.gpuCullOcclusionCulled = occlusionCulled;
+			s_currentFrameMetrics.gpuCullVisible = visible;
+			s_currentFrameMetrics.gpuCullTimeMs = timeMs;
+			s_currentFrameMetrics.gpuCullValidationMismatches = validationMismatches;
+		}
+
 		static void SetFrameTime(const float frameTime) { s_currentFrameMetrics.frameTime = frameTime; }
 
 		static void SetFps(const float fps)
@@ -88,6 +111,12 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.pointLights = 0;
 			s_currentFrameMetrics.verticesRendered = 0;
 			s_currentFrameMetrics.frameTime = 0.0f;
+			s_currentFrameMetrics.gpuCullSubmitted = 0;
+			s_currentFrameMetrics.gpuCullFrustumCulled = 0;
+			s_currentFrameMetrics.gpuCullOcclusionCulled = 0;
+			s_currentFrameMetrics.gpuCullVisible = 0;
+			s_currentFrameMetrics.gpuCullValidationMismatches = 0;
+			s_currentFrameMetrics.gpuCullTimeMs = 0.0f;
 		}
 
 		static void EndRecording()

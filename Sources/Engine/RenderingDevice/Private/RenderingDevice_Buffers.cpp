@@ -68,6 +68,8 @@ namespace BetterThanNothing
 			allocInfo.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 		if (desc.allocationFlags & BufferAllocationFlags::HostAccessSequentialWrite)
 			allocInfo.flags |= VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+		if (desc.allocationFlags & BufferAllocationFlags::HostAccessRandom)
+			allocInfo.flags |= VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
 
 		if (allocator->CreateBuffer(&bufferInfo, &allocInfo, &buffer->value, &buffer->allocation, &buffer->allocInfo) != VK_SUCCESS)
 			return false;
@@ -108,6 +110,27 @@ namespace BetterThanNothing
 		desc.bufferUsage = BufferUsageFlags::Storage;
 		desc.memoryUsage = BufferMemoryUsage::Auto;
 		desc.allocationFlags = BufferAllocationFlags::HostAccessSequentialWrite | BufferAllocationFlags::Mapped;
+
+		return CreateBuffer(desc);
+	}
+
+	Handle RenderingDevice::CreateIndirectBuffer(const size_t size)
+	{
+		BufferDescription desc{};
+		desc.size = size;
+		desc.bufferUsage = BufferUsageFlags::Indirect | BufferUsageFlags::Storage | BufferUsageFlags::TransferDst;
+		desc.memoryUsage = BufferMemoryUsage::GpuOnly;
+
+		return CreateBuffer(desc);
+	}
+
+	Handle RenderingDevice::CreateReadbackBuffer(const size_t size)
+	{
+		BufferDescription desc{};
+		desc.size = size;
+		desc.bufferUsage = BufferUsageFlags::Storage | BufferUsageFlags::TransferDst;
+		desc.memoryUsage = BufferMemoryUsage::Auto;
+		desc.allocationFlags = BufferAllocationFlags::HostAccessRandom | BufferAllocationFlags::Mapped;
 
 		return CreateBuffer(desc);
 	}
@@ -197,6 +220,19 @@ namespace BetterThanNothing
 		// VMA does not guarantee host-coherent memory for mapped sequential-write
 		// allocations. Flush explicitly so the GPU cannot observe stale contents.
 		return m_self->allocator->FlushAllocation(buffer->allocation, offset, size) == VK_SUCCESS;
+	}
+
+	bool RenderingDevice::InvalidateBuffer(const Handle& bufferHandle, const size_t offset, const size_t size)
+	{
+		if (!m_self->buffers.Has(bufferHandle))
+			return false;
+
+		const RenderingApi::Buffer* buffer = m_self->buffers.Get(bufferHandle);
+		if (buffer->allocInfo.pMappedData == nullptr || size == 0 || offset > buffer->size || size > buffer->size - offset)
+			return false;
+
+		// Ensure GPU writes to mapped readback buffers are visible to the CPU.
+		return m_self->allocator->InvalidateAllocation(buffer->allocation, offset, size) == VK_SUCCESS;
 	}
 
 	void RenderingDevice::DestroyBuffer(const Handle& handle)

@@ -215,6 +215,31 @@ namespace BetterThanNothing
 		vkUpdateDescriptorSets(m_self->device->Handle(), 1, &write, 0, nullptr);
 	}
 
+	void RenderingDevice::UpdateDescriptorCombinedImageMip(const Handle& setHandle, const uint32_t binding, const Handle& textureHandle, const Handle& samplerHandle, const uint32_t mipLevel)
+	{
+		const RenderingApi::DescriptorSet* descSet = GetDescriptorSet(setHandle);
+		const RenderingApi::Texture*	   texture = GetTexture(textureHandle);
+		const RenderingApi::Sampler*	   sampler = GetSampler(samplerHandle);
+
+		const VkImageView imageView = (texture->mipLevels > 1) ? texture->mipViews.at(mipLevel) : texture->defaultView;
+
+		VkDescriptorImageInfo imageInfo{};
+		imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		imageInfo.imageView = imageView;
+		imageInfo.sampler = sampler->value;
+
+		VkWriteDescriptorSet write{};
+		write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		write.dstSet = descSet->value;
+		write.dstBinding = binding;
+		write.dstArrayElement = 0;
+		write.descriptorCount = 1;
+		write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		write.pImageInfo = &imageInfo;
+
+		vkUpdateDescriptorSets(m_self->device->Handle(), 1, &write, 0, nullptr);
+	}
+
 	void RenderingDevice::UpdateDescriptorStorageImage(const Handle& setHandle, const uint32_t binding, const Handle& textureHandle)
 	{
 		const RenderingApi::DescriptorSet* descSet = GetDescriptorSet(setHandle);
@@ -223,6 +248,30 @@ namespace BetterThanNothing
 		VkDescriptorImageInfo imageInfo{};
 		imageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 		imageInfo.imageView = texture->defaultView;
+		imageInfo.sampler = VK_NULL_HANDLE;
+
+		VkWriteDescriptorSet write{};
+		write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		write.dstSet = descSet->value;
+		write.dstBinding = binding;
+		write.dstArrayElement = 0;
+		write.descriptorCount = 1;
+		write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+		write.pImageInfo = &imageInfo;
+
+		vkUpdateDescriptorSets(m_self->device->Handle(), 1, &write, 0, nullptr);
+	}
+
+	void RenderingDevice::UpdateDescriptorStorageImageMip(const Handle& setHandle, const uint32_t binding, const Handle& textureHandle, const uint32_t mipLevel)
+	{
+		const RenderingApi::DescriptorSet* descSet = GetDescriptorSet(setHandle);
+		const RenderingApi::Texture*	   texture = GetTexture(textureHandle);
+
+		const VkImageView imageView = (texture->mipLevels > 1) ? texture->mipViews.at(mipLevel) : texture->defaultView;
+
+		VkDescriptorImageInfo imageInfo{};
+		imageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+		imageInfo.imageView = imageView;
 		imageInfo.sampler = VK_NULL_HANDLE;
 
 		VkWriteDescriptorSet write{};
