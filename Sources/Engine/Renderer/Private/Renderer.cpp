@@ -92,8 +92,9 @@ namespace BetterThanNothing
 		// Set 0: Global per-frame uniforms (camera + directional light + counts).
 		// Binding 1 is a tiny per-view clip plane for offscreen water targets;
 		// keeping it separate preserves the established GlobalUniformData layout.
-		const ShaderStageFlags globalStages = ShaderStageFlags::Vertex | ShaderStageFlags::TessellationControl |
-											  ShaderStageFlags::TessellationEvaluation | ShaderStageFlags::Fragment | ShaderStageFlags::Compute;
+		ShaderStageFlags globalStages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment | ShaderStageFlags::Compute;
+		if (m_tessellationSupported)
+			globalStages = globalStages | ShaderStageFlags::TessellationControl | ShaderStageFlags::TessellationEvaluation;
 		const std::array<DescriptorBindingDesc, 2> globalBindings = {{
 			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = globalStages},
 			{.binding = 1, .type = DescriptorType::UniformBuffer, .count = 1, .stages = globalStages},
@@ -250,7 +251,10 @@ namespace BetterThanNothing
 		std::array<DescriptorBindingDesc, 25> terrainBindings{};
 		for (uint32_t b = 0; b < 24u; ++b)
 			terrainBindings[b] = {.binding = b, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment};
-		terrainBindings[24] = {.binding = 24, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::TessellationEvaluation | ShaderStageFlags::Fragment};
+		ShaderStageFlags heightfieldStages = ShaderStageFlags::Fragment;
+		if (m_tessellationSupported)
+			heightfieldStages = heightfieldStages | ShaderStageFlags::TessellationEvaluation;
+		terrainBindings[24] = {.binding = 24, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = heightfieldStages};
 		m_renderingDevice->CreateDescriptorSetLayout("TerrainMaterial", terrainBindings);
 		m_renderingDevice->CreatePipelineLayout("GBuffer::Terrain", [&](PipelineLayoutBlueprint* blueprint) {
 			blueprint->AddDescriptorSetLayout("GlobalUniforms");

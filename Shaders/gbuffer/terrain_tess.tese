@@ -169,7 +169,7 @@ vec2 WorldToHeightfieldUV(vec2 worldXZ) {
 }
 
 float SampleTerrainHeight(vec2 worldXZ) {
-    return texture(terrainHeightfield, WorldToHeightfieldUV(worldXZ)).r;
+    return textureLod(terrainHeightfield, WorldToHeightfieldUV(worldXZ), 0.0).r;
 }
 
 vec3 ComputeTerrainNormal(vec2 worldXZ) {
