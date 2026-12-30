@@ -28,6 +28,7 @@
 #include <vector>
 
 #include <Common/RenderSettings.hpp>
+#include <Editor/EditorLoadingSnapshot.hpp>
 #include <Editor/EditorSceneSnapshot.hpp>
 #include <Editor/Panel.hpp>
 #include <RenderingDevice/Handle.hpp>
@@ -79,6 +80,13 @@ namespace BetterThanNothing
 		// --- Thread-safe RenderSettings sync (Main <-> Gameplay) ---
 		void PublishSettingsSnapshot(const RenderSettingsData& settings);
 		void ConsumePendingSettingsChanges(RenderSettingsData& settings);
+
+		// --- Thread-safe startup loading progress snapshot (Main -> UI) ---
+		void PublishLoadingSnapshot(const EditorLoadingSnapshot& snapshot);
+		[[nodiscard]] const EditorLoadingSnapshot& GetActiveUiLoadingSnapshot() const noexcept
+		{
+			return m_uiLoadingSnapshot;
+		}
 
 		// --- Viewport offscreen rendering (issue #60 C) ---
 		void RegisterViewportTexture(const Handle& textureHandle, const Handle& samplerHandle, uint32_t width, uint32_t height);
@@ -142,6 +150,11 @@ namespace BetterThanNothing
 		bool			   m_hasGameplaySettings = false;
 		bool			   m_hasPendingEditorSettings = false;
 		EWeatherPreset	   m_pendingBaseWeatherPreset = EWeatherPreset::Custom;
+
+		// Loading progress snapshot (issue #66)
+		mutable std::mutex	  m_loadingSnapshotMutex;
+		EditorLoadingSnapshot m_publishedLoadingSnapshot{};
+		EditorLoadingSnapshot m_uiLoadingSnapshot{};
 
 		// Viewport state (issue #60 C) — atomics for lock-free Main <-> Render <-> Gameplay reads
 		std::atomic<ImTextureID> m_viewportTextureId{ImTextureID_Invalid};

@@ -27,6 +27,7 @@
 #include "Types.hpp"
 
 #include <Common/EBufferingMode.hpp>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -44,6 +45,7 @@ namespace BetterThanNothing
 
 	class Platform;
 	class JobSystem;
+	class JobCounter;
 
 	namespace RenderingApi
 	{
@@ -192,9 +194,11 @@ namespace BetterThanNothing
 		[[nodiscard]] bool Internal_HasPendingUploads() const;
 		void Internal_EnsureUploadBuffer(uint64_t requiredStagingBytes, uint64_t alignment = 4);
 		void Internal_FlushUploadBuffer();
+		void Internal_SyncCachedSwapChainExtent();
 		void Internal_EnqueueDeletion(std::function<void()>&& deletor);
 
 	public:
+		void FlushPendingUploads();
 		// Textures & Render Targets
 		Handle				   CreateTexture(const TextureCreateInfo& desc);
 		Handle				   CreateTextureFromData(const TextureFromDataDescription& desc);
@@ -230,20 +234,22 @@ namespace BetterThanNothing
 		[[nodiscard]] Handle				  CreateShader(const ShaderDescription& desc);
 		void								  DestroyShader(const Handle& handle);
 		[[nodiscard]] Handle				  CreatePipeline(const PipelineDescription& desc);
-		[[nodiscard]] std::vector<Handle>	  CreatePipelinesBatch(std::span<const PipelineDescription> descs, JobSystem* jobSystem = nullptr);
+		[[nodiscard]] std::vector<Handle>	  CreatePipelinesBatch(std::span<const PipelineDescription> descs, JobSystem* jobSystem = nullptr, JobCounter* progressCounter = nullptr);
 		[[nodiscard]] Handle				  CreateComputePipeline(const Handle& computeShader, std::string_view layoutName);
-		[[nodiscard]] std::vector<Handle>	  CreateComputePipelinesBatch(std::span<const ComputePipelineCreateRequest> requests, JobSystem* jobSystem = nullptr);
+		[[nodiscard]] std::vector<Handle>	  CreateComputePipelinesBatch(std::span<const ComputePipelineCreateRequest> requests, JobSystem* jobSystem = nullptr, JobCounter* progressCounter = nullptr);
 		void								  SavePipelineCache() const;
 		[[nodiscard]] RenderingApi::Pipeline* GetPipeline(const Handle& handle);
 		void								  DestroyPipeline(const Handle& handle);
 
 	private:
-		void Internal_CreateCommandBuffers();
-		void Internal_CreateSyncObjects();
+		void					Internal_CreateCommandBuffers();
+		void					Internal_CreateSyncObjects();
+		std::optional<uint32_t> Internal_BeginFrame(bool isLoadingFrame);
 
 	public:
 		// Frame lifecycle & high-level command recording (Vulkan-free API for Renderer)
 		std::optional<uint32_t> BeginFrame();
+		std::optional<uint32_t> BeginLoadingFrame();
 		void					EndFrame(uint32_t imageIndex);
 
 		void TransitionTexture(const Handle& textureHandle, ImageLayout newLayout);
@@ -298,6 +304,6 @@ namespace BetterThanNothing
 		RenderingDeviceCreateInfo				  m_createInfo;
 		std::unique_ptr<RenderingDeviceInternals> m_self;
 		uint32_t								  m_maxFramesInFlight;
-		uint32_t								  m_currentFrameIndex = 0;
+		std::atomic<uint32_t>					  m_currentFrameIndex{0};
 	};
 };

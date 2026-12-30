@@ -26,6 +26,7 @@
 #include <Common/CacheManager.hpp>
 #include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
+#include <Common/StartupProgress.hpp>
 #include <Data/Graphics/MaterialUniformData.hpp>
 #include <Data/Graphics/MeshData.hpp>
 #include <Data/Graphics/VertexData.hpp>
@@ -782,7 +783,17 @@ namespace BetterThanNothing
 		if (!preload || preload->pending.empty())
 			return;
 
-		preload->pool->Wait(preload->counter);
+		{
+			StartupProgressTracker::StageScope stage(
+				m_startupProgress,
+				"Importing 3D models...",
+				0.70f,
+				0.12f,
+				&preload->counter,
+				static_cast<uint32_t>(preload->pending.size()),
+				"models");
+			preload->pool->Wait(preload->counter);
+		}
 		CacheManager::FlushFileHashCache();
 
 		// Collect all unique textures (sRGB + Linear) across all loaded models and decode in one batch.
@@ -932,20 +943,35 @@ namespace BetterThanNothing
 			pool = fallbackPool.get();
 		}
 
-		pool->ParallelFor(static_cast<uint32_t>(toLoad.size()), [this, &toLoad, &results](const uint32_t index) {
-			const PendingTexture& req = toLoad[index];
-			DecodedResult&		  res = results[index];
-			try
-			{
-				res.texture = m_importer->ImportTexture(req.path, req.maxDimension,
-					req.isSRGB ? ETextureColorSpace::SRGB : ETextureColorSpace::Linear);
-				res.ok = true;
-			}
-			catch (const std::exception& e)
-			{
-				Logger::Log<WARNING>("Failed to preload texture {}: {}", req.path, e.what());
-			}
-		});
+		{
+			JobCounter texCounter;
+			pool->Dispatch(
+				static_cast<uint32_t>(toLoad.size()),
+				[this, &toLoad, &results](const uint32_t index) {
+					const PendingTexture& req = toLoad[index];
+					DecodedResult&		  res = results[index];
+					try
+					{
+						res.texture = m_importer->ImportTexture(req.path, req.maxDimension,
+							req.isSRGB ? ETextureColorSpace::SRGB : ETextureColorSpace::Linear);
+						res.ok = true;
+					}
+					catch (const std::exception& e)
+					{
+						Logger::Log<WARNING>("Failed to preload texture {}: {}", req.path, e.what());
+					}
+				},
+				&texCounter);
+			StartupProgressTracker::StageScope stage(
+				m_startupProgress,
+				"Decoding textures...",
+				0.82f,
+				0.12f,
+				&texCounter,
+				static_cast<uint32_t>(toLoad.size()),
+				"textures");
+			pool->Wait(texCounter);
+		}
 		CacheManager::FlushFileHashCache();
 
 		bool hasAnyDecoded = false;
@@ -1050,17 +1076,32 @@ namespace BetterThanNothing
 			pool = fallbackPool.get();
 		}
 
-		pool->ParallelFor(static_cast<uint32_t>(toLoad.size()), [this, &toLoad, &results](const uint32_t index) {
-			try
-			{
-				results[index].shader = m_importer->ImportShader(toLoad[index]);
-				results[index].ok = true;
-			}
-			catch (const std::exception& e)
-			{
-				Logger::Log<WARNING>("Failed to preload shader {}: {}", toLoad[index], e.what());
-			}
-		});
+		{
+			JobCounter shaderCounter;
+			pool->Dispatch(
+				static_cast<uint32_t>(toLoad.size()),
+				[this, &toLoad, &results](const uint32_t index) {
+					try
+					{
+						results[index].shader = m_importer->ImportShader(toLoad[index]);
+						results[index].ok = true;
+					}
+					catch (const std::exception& e)
+					{
+						Logger::Log<WARNING>("Failed to preload shader {}: {}", toLoad[index], e.what());
+					}
+				},
+				&shaderCounter);
+			StartupProgressTracker::StageScope stage(
+				m_startupProgress,
+				"Compiling shaders...",
+				0.00f,
+				0.35f,
+				&shaderCounter,
+				static_cast<uint32_t>(toLoad.size()),
+				"shaders");
+			pool->Wait(shaderCounter);
+		}
 		CacheManager::FlushFileHashCache();
 
 		for (size_t i = 0; i < toLoad.size(); ++i)
@@ -1159,33 +1200,46 @@ namespace BetterThanNothing
 		if (!m_renderingDevice)
 			return;
 
-		bool createdAny = false;
-		if (!pendingGraphics.empty())
+		bool		   createdAny = false;
+		const uint32_t totalPipelines = static_cast<uint32_t>(pendingGraphics.size() + pendingCompute.size());
+		JobCounter	   pipelineCounter(totalPipelines);
 		{
-			const std::vector<Handle> handles = m_renderingDevice->CreatePipelinesBatch(pendingGraphics, m_jobSystem);
-			std::unique_lock		  lock(m_resourceMutex);
-			for (size_t i = 0; i < handles.size(); ++i)
-			{
-				const ResourceId id = pendingGraphicsIds[i];
-				if (id < m_pipelines.size() && m_pipelines[static_cast<size_t>(id)])
-					m_pipelines[static_cast<size_t>(id)]->pipeline = handles[i];
-			}
-			Logger::Log<INFO>("Batched creation of {} graphics pipelines", handles.size());
-			createdAny = true;
-		}
+			StartupProgressTracker::StageScope stage(
+				m_startupProgress,
+				"Creating Vulkan pipelines...",
+				0.35f,
+				0.20f,
+				totalPipelines > 0u ? &pipelineCounter : nullptr,
+				totalPipelines,
+				"pipelines");
 
-		if (!pendingCompute.empty())
-		{
-			const std::vector<Handle> handles = m_renderingDevice->CreateComputePipelinesBatch(pendingCompute, m_jobSystem);
-			std::unique_lock		  lock(m_resourceMutex);
-			for (size_t i = 0; i < handles.size(); ++i)
+			if (!pendingGraphics.empty())
 			{
-				const ResourceId id = pendingComputeIds[i];
-				if (id < m_pipelines.size() && m_pipelines[static_cast<size_t>(id)])
-					m_pipelines[static_cast<size_t>(id)]->pipeline = handles[i];
+				const std::vector<Handle> handles = m_renderingDevice->CreatePipelinesBatch(pendingGraphics, m_jobSystem, &pipelineCounter);
+				std::unique_lock		  lock(m_resourceMutex);
+				for (size_t i = 0; i < handles.size(); ++i)
+				{
+					const ResourceId id = pendingGraphicsIds[i];
+					if (id < m_pipelines.size() && m_pipelines[static_cast<size_t>(id)])
+						m_pipelines[static_cast<size_t>(id)]->pipeline = handles[i];
+				}
+				Logger::Log<INFO>("Batched creation of {} graphics pipelines", handles.size());
+				createdAny = true;
 			}
-			Logger::Log<INFO>("Batched creation of {} compute pipelines", handles.size());
-			createdAny = true;
+
+			if (!pendingCompute.empty())
+			{
+				const std::vector<Handle> handles = m_renderingDevice->CreateComputePipelinesBatch(pendingCompute, m_jobSystem, &pipelineCounter);
+				std::unique_lock		  lock(m_resourceMutex);
+				for (size_t i = 0; i < handles.size(); ++i)
+				{
+					const ResourceId id = pendingComputeIds[i];
+					if (id < m_pipelines.size() && m_pipelines[static_cast<size_t>(id)])
+						m_pipelines[static_cast<size_t>(id)]->pipeline = handles[i];
+				}
+				Logger::Log<INFO>("Batched creation of {} compute pipelines", handles.size());
+				createdAny = true;
+			}
 		}
 
 		if (createdAny)

@@ -30,6 +30,7 @@
 #include <RenderingDevice/SamplerDescription.hpp>
 #include <RenderingDevice/Types.hpp>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <unordered_map>
@@ -39,6 +40,7 @@ namespace BetterThanNothing
 {
 	class ResourceManager;
 	class RenderingDevice;
+	class StartupProgressTracker;
 	class Scene;
 	class Editor;
 	class LightSystem;
@@ -56,7 +58,7 @@ namespace BetterThanNothing
 	class Renderer final
 	{
 	public:
-		explicit Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor);
+		explicit Renderer(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor, bool deferInit = false);
 		~Renderer();
 
 		Renderer(const Renderer&) = delete;
@@ -64,7 +66,11 @@ namespace BetterThanNothing
 		Renderer(Renderer&&) = delete;
 		Renderer& operator=(Renderer&&) = delete;
 
-		static std::unique_ptr<Renderer> Create(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor);
+		static std::unique_ptr<Renderer> Create(RenderingDevice* renderingDevice, ResourceManager* resourceManager, Editor* editor, bool deferInit = false);
+
+		void InitializeDeferred(StartupProgressTracker* progress = nullptr, const std::atomic<bool>* cancelFlag = nullptr);
+		[[nodiscard]] bool IsInitialized() const noexcept { return m_initialized.load(std::memory_order_acquire); }
+		bool RenderLoadingFrame();
 
 		[[nodiscard]] static float				Halton(uint32_t index, uint32_t base);
 		[[nodiscard]] static Vector2			ComputeTaaJitterNdc(uint32_t frameIndex, uint32_t width, uint32_t height);
@@ -156,6 +162,7 @@ namespace BetterThanNothing
 		RenderingDevice*			  m_renderingDevice = nullptr;
 		ResourceManager*			  m_resourceManager = nullptr;
 		Editor*						  m_editor = nullptr;
+		std::atomic<bool>			  m_initialized{false};
 		std::unique_ptr<RenderSystem> m_renderSystem;
 		std::unique_ptr<LightSystem>  m_lightSystem;
 

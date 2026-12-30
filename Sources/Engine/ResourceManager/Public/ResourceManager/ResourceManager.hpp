@@ -125,6 +125,7 @@ namespace BetterThanNothing
 	using AsyncModelPreloadPtr = std::unique_ptr<AsyncModelPreload, AsyncModelPreloadDeleter>;
 	enum class EShaderType : uint32_t;
 	class JobSystem;
+	class StartupProgressTracker;
 	class RenderingDevice;
 	class ResourceImporter;
 	class PipelineBlueprint;
@@ -182,6 +183,8 @@ namespace BetterThanNothing
 
 		static std::unique_ptr<ResourceManager> Create(RenderingDevice* renderingDevice, JobSystem* jobSystem = nullptr);
 		[[nodiscard]] JobSystem*				GetJobSystem() const noexcept { return m_jobSystem; }
+		void									SetStartupProgress(StartupProgressTracker* progress) noexcept { m_startupProgress = progress; }
+		[[nodiscard]] StartupProgressTracker*	GetStartupProgress() const noexcept { return m_startupProgress; }
 
 	private:
 		ResourceId GenerateUniqueResourceId();
@@ -273,6 +276,7 @@ namespace BetterThanNothing
 
 		RenderingDevice*														m_renderingDevice;
 		JobSystem*																m_jobSystem = nullptr;
+		StartupProgressTracker*													m_startupProgress = nullptr;
 		std::unique_ptr<ResourceImporter>										m_importer;
 		mutable std::shared_mutex												m_resourceMutex;
 		std::vector<std::unique_ptr<MeshResourceCache>>							m_meshes;

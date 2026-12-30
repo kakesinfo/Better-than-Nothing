@@ -309,7 +309,7 @@ namespace BetterThanNothing
 			types,
 			self->pipelineLayoutStorage[layoutIt->second]->Handle(),
 			self->device->GetMaxMsaaSamples(),
-			self->swapChain->GetImageFormat(),
+			self->cachedSwapChainFormat,
 			self->device->FindDepthFormat()
 		);
 
@@ -329,7 +329,7 @@ namespace BetterThanNothing
 		return handle;
 	}
 
-	std::vector<Handle> RenderingDevice::CreatePipelinesBatch(const std::span<const PipelineDescription> descs, JobSystem* jobSystem)
+	std::vector<Handle> RenderingDevice::CreatePipelinesBatch(const std::span<const PipelineDescription> descs, JobSystem* jobSystem, JobCounter* progressCounter)
 	{
 		const size_t count = descs.size();
 		if (count == 0)
@@ -368,7 +368,7 @@ namespace BetterThanNothing
 
 		const VkDevice				vkDevice = m_self->device->Handle();
 		const VkSampleCountFlagBits maxMsaa = m_self->device->GetMaxMsaaSamples();
-		const VkFormat				swapFmt = m_self->swapChain->GetImageFormat();
+		const VkFormat				swapFmt = m_self->cachedSwapChainFormat;
 		const VkFormat				depthFmt = m_self->device->FindDepthFormat();
 
 		std::vector<VkPipeline> created(count, VK_NULL_HANDLE);
@@ -419,6 +419,16 @@ namespace BetterThanNothing
 					{
 						workerExceptions[chunkIdx] = std::current_exception();
 						anyFailed.store(true, std::memory_order_relaxed);
+					}
+					if (progressCounter)
+					{
+						const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+						if (begin < count)
+						{
+							const size_t sliceCount = std::min(begin + chunkSize, count) - begin;
+							for (size_t k = 0; k < sliceCount; ++k)
+								progressCounter->Done();
+						}
 					}
 				},
 				1u
@@ -473,6 +483,11 @@ namespace BetterThanNothing
 			{
 				firstException = std::current_exception();
 				anyFailed.store(true, std::memory_order_relaxed);
+			}
+			if (progressCounter)
+			{
+				for (size_t i = 0; i < count; ++i)
+					progressCounter->Done();
 			}
 		}
 
@@ -531,7 +546,7 @@ namespace BetterThanNothing
 		return handle;
 	}
 
-	std::vector<Handle> RenderingDevice::CreateComputePipelinesBatch(const std::span<const ComputePipelineCreateRequest> requests, JobSystem* jobSystem)
+	std::vector<Handle> RenderingDevice::CreateComputePipelinesBatch(const std::span<const ComputePipelineCreateRequest> requests, JobSystem* jobSystem, JobCounter* progressCounter)
 	{
 		const size_t count = requests.size();
 		if (count == 0)
@@ -600,6 +615,16 @@ namespace BetterThanNothing
 						workerExceptions[chunkIdx] = std::current_exception();
 						anyFailed.store(true, std::memory_order_relaxed);
 					}
+					if (progressCounter)
+					{
+						const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+						if (begin < count)
+						{
+							const size_t sliceCount = std::min(begin + chunkSize, count) - begin;
+							for (size_t k = 0; k < sliceCount; ++k)
+								progressCounter->Done();
+						}
+					}
 				},
 				1u
 			);
@@ -639,6 +664,11 @@ namespace BetterThanNothing
 		{
 			if (vkCreateComputePipelines(vkDevice, m_self->pipelineCache, static_cast<uint32_t>(count), createInfos.data(), nullptr, created.data()) != VK_SUCCESS)
 				anyFailed.store(true, std::memory_order_relaxed);
+			if (progressCounter)
+			{
+				for (size_t i = 0; i < count; ++i)
+					progressCounter->Done();
+			}
 		}
 
 		bool hasNullPipeline = false;
