@@ -42,6 +42,7 @@
 #include "Passes/WaterReflectionPass.hpp"
 #include "Passes/WaterRefractionPass.hpp"
 
+#include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Data/Graphics/DynamicUniformData.hpp>
@@ -149,6 +150,71 @@ namespace BetterThanNothing
 		});
 
 		const VertexLayout vertexLayout = {VertexType::Float3, VertexType::Float3, VertexType::Float2, VertexType::Float3};
+
+		// Preload/compile all engine shaders in parallel before pipeline creation.
+		{
+			std::vector<std::string_view> shaderPaths = {
+				"Shaders/main/main.vert",
+				"Shaders/main/main.frag",
+				"Shaders/gbuffer/gbuffer.vert",
+				"Shaders/gbuffer/gbuffer.frag",
+				"Shaders/gbuffer/terrain_gbuffer.frag",
+				"Shaders/gbuffer/grass_gbuffer.vert",
+				"Shaders/gbuffer/grass_gbuffer.frag",
+				"Shaders/deferred/deferred_lighting.comp",
+				"Shaders/deferred/light_cull.comp",
+				"Shaders/hiz/hi_z_copy.comp",
+				"Shaders/hiz/hi_z_downsample.comp",
+				"Shaders/hiz/gpu_cull.comp",
+				"Shaders/postprocess/taa.comp",
+				"Shaders/postprocess/rcas.comp",
+				"Shaders/postprocess/bloom_prefilter.comp",
+				"Shaders/postprocess/bloom_blur.comp",
+				"Shaders/rtshadows/ffx_shadows_prepare.comp",
+				"Shaders/rtshadows/ffx_shadows_tile_classification.comp",
+				"Shaders/rtshadows/ffx_shadows_filter.comp",
+				"Shaders/rtshadows/bend_sss.comp",
+				"Shaders/ao/gtao.comp",
+				"Shaders/ao/ao_denoise.comp",
+				"Shaders/sky/brdf_lut.comp",
+				"Shaders/sky/transmittance_lut.comp",
+				"Shaders/sky/multiscattering_lut.comp",
+				"Shaders/sky/skyview_lut.comp",
+				"Shaders/sky/ground_irradiance_lut.comp",
+				"Shaders/sky/irradiance_convolve.comp",
+				"Shaders/sky/prefilter_env.comp",
+				"Shaders/sky/sky_render.comp",
+				"Shaders/clouds/cloud_raymarch.comp",
+				"Shaders/clouds/cloud_reproject.comp",
+				"Shaders/clouds/cloud_composite.comp",
+				"Shaders/sky/aerial_perspective_froxels.comp",
+				"Shaders/clouds/cloud_shadow_map.comp",
+				"Shaders/clouds/cloud_shadow_blur.comp",
+				"Shaders/clouds/cloud_water_reflection.comp",
+				"Shaders/water/water.vert",
+				"Shaders/water/water.frag",
+				"Shaders/water/water_foam.frag",
+				"Shaders/water/water_underwater.frag",
+				"Shaders/postprocess/tonemap.vert",
+				"Shaders/water/water_underwater_composite.frag",
+				"Shaders/postprocess/tonemap.frag",
+			};
+			if (m_rtSupported)
+			{
+				shaderPaths.push_back("Shaders/rtshadows/rt_shadows.comp");
+				shaderPaths.push_back("Shaders/ao/rtao.comp");
+			}
+			if (m_tessellationSupported)
+			{
+				shaderPaths.push_back("Shaders/gbuffer/terrain_tess.vert");
+				shaderPaths.push_back("Shaders/gbuffer/terrain_tess.tesc");
+				shaderPaths.push_back("Shaders/gbuffer/terrain_tess.tese");
+				shaderPaths.push_back("Shaders/water/water_tess.vert");
+				shaderPaths.push_back("Shaders/water/water_tess.tesc");
+				shaderPaths.push_back("Shaders/water/water_tess.tese");
+			}
+			m_resourceManager->PreloadShadersParallel(shaderPaths);
+		}
 
 		const auto vertShader = m_resourceManager->LoadShader("Shaders/main/main.vert");
 		const auto fragShader = m_resourceManager->LoadShader("Shaders/main/main.frag");
@@ -1548,13 +1614,31 @@ namespace BetterThanNothing
 		m_cloudCoverageSampler = m_renderingDevice->GetOrCreateTextureSampler(MakeCloudCoverageSamplerDesc());
 		m_cloudNoise3DSampler = m_renderingDevice->GetOrCreateTextureSampler(MakeCloudNoise3DSamplerDesc());
 
+		// Generate 2D coverage map and 3D Perlin-Worley noise volume in parallel on CPU.
+		std::vector<uint8_t> coverageData;
+		std::vector<uint8_t> noise3DData;
+		JobSystem*			 jobSystem = m_resourceManager ? m_resourceManager->GetJobSystem() : nullptr;
+		if (jobSystem)
+		{
+			JobCounter counter;
+			jobSystem->Submit([&]() { coverageData = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize, jobSystem); }, &counter);
+			jobSystem->Submit([&]() { noise3DData = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize, jobSystem); }, &counter);
+			jobSystem->Wait(counter);
+		}
+		else
+		{
+			coverageData = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize);
+			noise3DData = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize);
+		}
+
+		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
+
 		// 2D coverage / weather map (256×256 RGBA8, tileable FBM).
 		// R = coverage, G = cloud-type bias, B = erosion bias.
 		{
-			const auto				   data = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize);
 			TextureFromDataDescription desc{};
-			desc.data = data.data();
-			desc.dataSize = data.size();
+			desc.data = coverageData.data();
+			desc.dataSize = coverageData.size();
 			desc.width = CloudNoiseGenerator::kCoverageSize;
 			desc.height = CloudNoiseGenerator::kCoverageSize;
 			desc.depth = 1;
@@ -1567,10 +1651,9 @@ namespace BetterThanNothing
 		// 3D Perlin-Worley noise volume (32³ RGBA8, tileable).
 		// R = Perlin FBM, G = Worley low, B = Worley high, A = Worley billow.
 		{
-			const auto				   data = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize);
 			TextureFromDataDescription desc{};
-			desc.data = data.data();
-			desc.dataSize = data.size();
+			desc.data = noise3DData.data();
+			desc.dataSize = noise3DData.size();
 			desc.width = CloudNoiseGenerator::kNoise3DSize;
 			desc.height = CloudNoiseGenerator::kNoise3DSize;
 			desc.depth = CloudNoiseGenerator::kNoise3DSize;

@@ -19,6 +19,7 @@
 #include <Common/AssetPath.hpp>
 #include <Common/CacheManager.hpp>
 #include <Common/Logger.hpp>
+#include <array>
 #include <fstream>
 #include <unordered_map>
 
@@ -108,22 +109,36 @@ namespace BetterThanNothing
 
 	uint64_t CacheManager::HashFile(const std::filesystem::path& path)
 	{
-		std::ifstream file(path, std::ios::ate | std::ios::binary);
+		std::ifstream file(path, std::ios::binary);
 		if (!file.is_open())
 			return 0;
 
-		const std::streampos endPos = file.tellg();
-		if (endPos <= 0)
+		constexpr uint64_t FNV_OFFSET = 14695981039346656037ULL;
+		constexpr uint64_t FNV_PRIME = 1099511628211ULL;
+
+		uint64_t					   hash = FNV_OFFSET;
+		std::array<uint8_t, 65536>	   buffer{};
+		uint64_t					   totalBytes = 0;
+
+		while (file)
+		{
+			file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
+			const std::streamsize bytesRead = file.gcount();
+			if (bytesRead <= 0)
+				break;
+
+			totalBytes += static_cast<uint64_t>(bytesRead);
+			for (std::streamsize i = 0; i < bytesRead; ++i)
+			{
+				hash ^= buffer[static_cast<size_t>(i)];
+				hash *= FNV_PRIME;
+			}
+		}
+
+		if (totalBytes == 0 || (file.bad()))
 			return 0;
 
-		const auto	 fileSize = static_cast<size_t>(endPos);
-		std::vector<uint8_t> buffer(fileSize);
-		file.seekg(0, std::ios::beg);
-		file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(fileSize));
-		if (!file)
-			return 0;
-
-		return HashData(buffer.data(), buffer.size());
+		return hash;
 	}
 
 	std::string CacheManager::FormatHash(const uint64_t hash)

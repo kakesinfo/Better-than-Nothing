@@ -15,6 +15,8 @@
 
 namespace BetterThanNothing
 {
+	class JobSystem;
+
 	// Procedural tileable noise texture generation for volumetric clouds
 	// (issue #51). Produces CPU-side pixel data uploaded to the GPU once at
 	// startup — no per-frame cost.
@@ -38,10 +40,10 @@ namespace BetterThanNothing
 
 		// Generates a tileable 32³ RGBA8 Perlin-Worley noise volume.
 		// Returns size³ * 4 bytes, row-major, slice-by-slice (Z outer, then Y, then X).
-		[[nodiscard]] static std::vector<uint8_t> Generate3DNoise(uint32_t size = kNoise3DSize);
+		[[nodiscard]] static std::vector<uint8_t> Generate3DNoise(uint32_t size = kNoise3DSize, JobSystem* jobSystem = nullptr);
 
 		// Generates a tileable 256×256 RGBA8 cloud coverage / weather map.
 		// Returns size * size * 4 bytes, row-major.
-		[[nodiscard]] static std::vector<uint8_t> GenerateCoverageMap(uint32_t size = kCoverageSize);
+		[[nodiscard]] static std::vector<uint8_t> GenerateCoverageMap(uint32_t size = kCoverageSize, JobSystem* jobSystem = nullptr);
 	};
 }

@@ -17,6 +17,7 @@
  */
 
 #include <Common/AssetPath.hpp>
+#include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Data/Graphics/WaterViewData.hpp>
@@ -136,25 +137,21 @@ namespace BetterThanNothing
 		waterSystem.sampleHeight = [generator = m_generator](const float x, const float z) { return generator.SampleHeight(x, z); };
 		waterSystem.sampleWaterDepth = [generator = m_generator](const float x, const float z) { return generator.SampleWaterDepth(x, z); };
 
-		std::vector<std::string> pathsToPreloadSRGB;
-		std::vector<std::string> pathsToPreloadLinear;
-		pathsToPreloadSRGB.reserve(m_config.layers.size());
-		pathsToPreloadLinear.reserve(m_config.layers.size() * 2u);
+		std::vector<TexturePreloadRequest> textureRequests;
+		textureRequests.reserve(m_config.layers.size() * 3u);
 		for (size_t i = 0; i < m_config.layers.size(); ++i)
 		{
 			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
 			if (!albedoPath.empty() && std::filesystem::exists(AssetPath::Resolve(albedoPath)))
-				pathsToPreloadSRGB.push_back(albedoPath);
+				textureRequests.push_back({albedoPath, 1024u, true});
 			for (const std::string& p : {m_config.layers[i].normalPath, m_config.layers[i].roughnessPath})
 			{
 				if (!p.empty() && std::filesystem::exists(AssetPath::Resolve(p)))
-					pathsToPreloadLinear.push_back(p);
+					textureRequests.push_back({p, 1024u, false});
 			}
 		}
-		if (!pathsToPreloadSRGB.empty())
-			rm->PreloadTexturesParallel(pathsToPreloadSRGB, 1024, true); // sRGB color
-		if (!pathsToPreloadLinear.empty())
-			rm->PreloadTexturesParallel(pathsToPreloadLinear, 1024, false); // Linear data
+		if (!textureRequests.empty())
+			rm->PreloadTexturesParallel(textureRequests);
 
 		auto loadOrDefault = [&](const std::string& path, const ResourceId fallback, const bool isSRGB = true) -> ResourceId {
 			if (!path.empty() && std::filesystem::exists(AssetPath::Resolve(path)))
@@ -162,7 +159,57 @@ namespace BetterThanNothing
 			return fallback;
 		};
 
-		const TerrainHeightfieldData heightfield = m_generator.BakeHeightfield();
+		// Generate heightfield and all terrain/grass/water chunk meshes in parallel on CPU.
+		struct ChunkCoords
+		{
+			int32_t cx = 0;
+			int32_t cz = 0;
+		};
+		struct ChunkMeshes
+		{
+			MeshData terrain;
+			MeshData grass;
+			MeshData water;
+		};
+
+		std::vector<ChunkCoords> chunkCoords;
+		const int32_t			 countX = std::max(0, m_config.chunkMaxX - m_config.chunkMinX + 1);
+		const int32_t			 countZ = std::max(0, m_config.chunkMaxZ - m_config.chunkMinZ + 1);
+		chunkCoords.reserve(static_cast<size_t>(countX) * static_cast<size_t>(countZ));
+		for (int32_t cz = m_config.chunkMinZ; cz <= m_config.chunkMaxZ; ++cz)
+		{
+			for (int32_t cx = m_config.chunkMinX; cx <= m_config.chunkMaxX; ++cx)
+				chunkCoords.push_back({cx, cz});
+		}
+
+		TerrainHeightfieldData	 heightfield{};
+		std::vector<ChunkMeshes> generatedChunks(chunkCoords.size());
+		JobSystem*				 jobSystem = rm->GetJobSystem();
+
+		auto generateChunkAt = [&](const size_t i) {
+			const auto [cx, cz] = chunkCoords[i];
+			generatedChunks[i].terrain = m_generator.GenerateChunkMesh(cx, cz);
+			generatedChunks[i].grass = m_generator.GenerateGrassChunkMesh(cx, cz);
+			generatedChunks[i].water = m_generator.GenerateWaterChunkMesh(cx, cz);
+		};
+
+		if (jobSystem && !chunkCoords.empty())
+		{
+			JobCounter counter;
+			jobSystem->Submit([&]() { heightfield = m_generator.BakeHeightfield(jobSystem); }, &counter);
+			jobSystem->Dispatch(static_cast<uint32_t>(chunkCoords.size()), [&](const uint32_t i) { generateChunkAt(i); }, &counter);
+			jobSystem->Wait(counter);
+		}
+		else
+		{
+			heightfield = m_generator.BakeHeightfield(jobSystem);
+			for (size_t i = 0; i < chunkCoords.size(); ++i)
+				generateChunkAt(i);
+		}
+
+		// Batch heightfield texture + terrain material + all chunk vertex/index uploads into minimal GPU submissions.
+		ResourceManager::UploadBatchScope uploadBatch(rm);
+
 		RenderSettings::Get().terrainHeightfieldOriginX = heightfield.originX;
 		RenderSettings::Get().terrainHeightfieldOriginZ = heightfield.originZ;
 		RenderSettings::Get().terrainHeightfieldExtentX = heightfield.extentX;
@@ -176,9 +223,9 @@ namespace BetterThanNothing
 		for (size_t i = 0; i < m_config.layers.size(); ++i)
 		{
 			const std::string& albedoPath = !s_textureOverrides[i].empty() ? s_textureOverrides[i] : m_config.layers[i].albedoPath;
-			matInfo.albedoTextures[i] = loadOrDefault(albedoPath, rm->GetDefaultTexture(), true);							// sRGB
-			matInfo.normalTextures[i] = loadOrDefault(m_config.layers[i].normalPath, rm->GetDefaultNormalTexture(), false); // Linear
-			matInfo.roughnessTextures[i] = loadOrDefault(m_config.layers[i].roughnessPath, rm->GetDefaultMetallicRoughnessTexture(), false); // Linear
+			matInfo.albedoTextures[i] = loadOrDefault(albedoPath, rm->GetDefaultTexture(), true);
+			matInfo.normalTextures[i] = loadOrDefault(m_config.layers[i].normalPath, rm->GetDefaultNormalTexture(), false);
+			matInfo.roughnessTextures[i] = loadOrDefault(m_config.layers[i].roughnessPath, rm->GetDefaultMetallicRoughnessTexture(), false);
 		}
 
 		const ResourceId terrainMatId = rm->CreateTerrainMaterial(matInfo);
@@ -188,40 +235,37 @@ namespace BetterThanNothing
 		SceneObject grassGroup = scene->CreateObject("Grass");
 		SceneObject waterGroup = scene->CreateObject("Water");
 
-		for (int32_t cz = m_config.chunkMinZ; cz <= m_config.chunkMaxZ; ++cz)
+		for (size_t i = 0; i < chunkCoords.size(); ++i)
 		{
-			for (int32_t cx = m_config.chunkMinX; cx <= m_config.chunkMaxX; ++cx)
+			const auto [cx, cz] = chunkCoords[i];
+			const ChunkMeshes& meshes = generatedChunks[i];
+
+			if (!meshes.terrain.vertices.empty() && !meshes.terrain.indices.empty())
 			{
-				const MeshData terrainMesh = m_generator.GenerateChunkMesh(cx, cz);
-				if (!terrainMesh.vertices.empty() && !terrainMesh.indices.empty())
-				{
-					SceneObject obj = scene->CreateObject("TerrainChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
-					scene->SetParent(obj.GetEntity(), terrainGroup.GetEntity());
-					MeshComponent& mc = obj.AddComponent<MeshComponent>();
-					mc.meshId = rm->CreateMesh(terrainMesh);
-					mc.materialId = terrainMatId;
-					obj.AddComponent<TerrainChunkComponent>(TerrainChunkComponent{.chunkX = cx, .chunkZ = cz});
-				}
+				SceneObject obj = scene->CreateObject("TerrainChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+				scene->SetParent(obj.GetEntity(), terrainGroup.GetEntity());
+				MeshComponent& mc = obj.AddComponent<MeshComponent>();
+				mc.meshId = rm->CreateMesh(meshes.terrain);
+				mc.materialId = terrainMatId;
+				obj.AddComponent<TerrainChunkComponent>(TerrainChunkComponent{.chunkX = cx, .chunkZ = cz});
+			}
 
-				const MeshData grassMesh = m_generator.GenerateGrassChunkMesh(cx, cz);
-				if (!grassMesh.vertices.empty() && !grassMesh.indices.empty())
-				{
-					SceneObject grassObj = scene->CreateObject("GrassChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
-					scene->SetParent(grassObj.GetEntity(), grassGroup.GetEntity());
-					MeshComponent& mc = grassObj.AddComponent<MeshComponent>();
-					mc.meshId = rm->CreateMesh(grassMesh);
-					grassObj.AddComponent<GrassChunkComponent>();
-				}
+			if (!meshes.grass.vertices.empty() && !meshes.grass.indices.empty())
+			{
+				SceneObject grassObj = scene->CreateObject("GrassChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+				scene->SetParent(grassObj.GetEntity(), grassGroup.GetEntity());
+				MeshComponent& mc = grassObj.AddComponent<MeshComponent>();
+				mc.meshId = rm->CreateMesh(meshes.grass);
+				grassObj.AddComponent<GrassChunkComponent>();
+			}
 
-				const MeshData waterMesh = m_generator.GenerateWaterChunkMesh(cx, cz);
-				if (!waterMesh.vertices.empty() && !waterMesh.indices.empty())
-				{
-					SceneObject waterObj = scene->CreateObject("WaterChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
-					scene->SetParent(waterObj.GetEntity(), waterGroup.GetEntity());
-					MeshComponent& mc = waterObj.AddComponent<MeshComponent>();
-					mc.meshId = rm->CreateMesh(waterMesh);
-					waterObj.AddComponent<WaterChunkComponent>();
-				}
+			if (!meshes.water.vertices.empty() && !meshes.water.indices.empty())
+			{
+				SceneObject waterObj = scene->CreateObject("WaterChunk_" + std::to_string(cx) + "_" + std::to_string(cz));
+				scene->SetParent(waterObj.GetEntity(), waterGroup.GetEntity());
+				MeshComponent& mc = waterObj.AddComponent<MeshComponent>();
+				mc.meshId = rm->CreateMesh(meshes.water);
+				waterObj.AddComponent<WaterChunkComponent>();
 			}
 		}
 

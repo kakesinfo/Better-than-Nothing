@@ -22,6 +22,7 @@
 #define TINYGLTF_NO_EXTERNAL_IMAGE
 
 #include <Common/AssetPath.hpp>
+#include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <ResourceImporter/Importer.hpp>
 #include <ResourceImporter/ResourceImporter_Types.hpp>
@@ -540,10 +541,20 @@ namespace BetterThanNothing
 			{
 				if (mergedMesh.vertices.empty() || mergedMesh.indices.empty())
 					continue;
-				optimizeMesh(mergedMesh);
 				mergedMesh.id = static_cast<uint32_t>(importedModel.meshes.size());
 				rootNode.meshes.push_back(mergedMesh.id);
 				importedModel.meshes.push_back(std::move(mergedMesh));
+			}
+
+			const auto meshCount = static_cast<uint32_t>(importedModel.meshes.size());
+			if (input.jobSystem && meshCount > 1u)
+			{
+				input.jobSystem->ParallelFor(meshCount, [&](const uint32_t i) { optimizeMesh(importedModel.meshes[i]); });
+			}
+			else
+			{
+				for (uint32_t i = 0; i < meshCount; ++i)
+					optimizeMesh(importedModel.meshes[i]);
 			}
 
 			importedModel.nodes.push_back(std::move(rootNode));
@@ -580,11 +591,20 @@ namespace BetterThanNothing
 				if (!extractPrimitiveData(primitive, currentMesh.vertices, currentMesh.indices))
 					continue;
 
-				optimizeMesh(currentMesh);
-
 				meshPrimitiveMap[gltfMeshIdx].push_back(currentMesh.id);
 				importedModel.meshes.push_back(std::move(currentMesh));
 			}
+		}
+
+		const auto meshCount = static_cast<uint32_t>(importedModel.meshes.size());
+		if (input.jobSystem && meshCount > 1u)
+		{
+			input.jobSystem->ParallelFor(meshCount, [&](const uint32_t i) { optimizeMesh(importedModel.meshes[i]); });
+		}
+		else
+		{
+			for (uint32_t i = 0; i < meshCount; ++i)
+				optimizeMesh(importedModel.meshes[i]);
 		}
 
 		// World transforms are only needed to resolve directional light directions

@@ -1,3 +1,4 @@
+#include <Common/JobSystem.hpp>
 #include <Renderer/CloudNoiseGenerator.hpp>
 #include <gtest/gtest.h>
 
@@ -127,4 +128,16 @@ TEST(CloudNoiseGeneratorTest, Generate3DNoiseIsDeterministic)
 	const auto a = CloudNoiseGenerator::Generate3DNoise(16);
 	const auto b = CloudNoiseGenerator::Generate3DNoise(16);
 	EXPECT_EQ(a, b) << "Same seed should produce identical output";
+}
+
+TEST(CloudNoiseGeneratorTest, ParallelNoiseMatchesSequentialByteForByte)
+{
+	JobSystem  jobSystem(4);
+	const auto noiseSeq = CloudNoiseGenerator::Generate3DNoise(16, nullptr);
+	const auto noisePar = CloudNoiseGenerator::Generate3DNoise(16, &jobSystem);
+	EXPECT_EQ(noisePar, noiseSeq);
+
+	const auto covSeq = CloudNoiseGenerator::GenerateCoverageMap(64, nullptr);
+	const auto covPar = CloudNoiseGenerator::GenerateCoverageMap(64, &jobSystem);
+	EXPECT_EQ(covPar, covSeq);
 }

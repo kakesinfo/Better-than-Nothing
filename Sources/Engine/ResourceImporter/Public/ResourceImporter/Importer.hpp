@@ -31,6 +31,8 @@
 
 namespace BetterThanNothing
 {
+	class JobSystem;
+
 	template <typename InputType, typename OutputType>
 	class Importer
 	{
@@ -48,6 +50,7 @@ namespace BetterThanNothing
 		// photometric scales (e.g. 1 cd candles) when the scene exposure is calibrated
 		// for much brighter light sources.
 		float		lightIntensityScale = 1.0f;
+		JobSystem*	jobSystem = nullptr;
 	};
 
 		struct TextureImportInfo

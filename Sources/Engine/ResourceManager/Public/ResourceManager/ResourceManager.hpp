@@ -26,7 +26,9 @@
 #include <memory>
 #include <optional>
 #include <shared_mutex>
+#include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -112,15 +114,43 @@ namespace BetterThanNothing
 		std::vector<uint32_t>		   rootNodes;
 	};
 
+	struct ImportedModel;
 	enum class EShaderType : uint32_t;
 	class JobSystem;
 	class RenderingDevice;
 	class ResourceImporter;
 	class PipelineBlueprint;
 
+	struct TexturePreloadRequest
+	{
+		std::string path;
+		uint32_t	maxDimension = 2048;
+		bool		isSRGB = true;
+	};
+
+	struct ModelPreloadRequest
+	{
+		std::string path;
+		bool		preTransform = true;
+		float		lightIntensityScale = 1.0f;
+	};
+
 	class ResourceManager
 	{
 	public:
+		class UploadBatchScope
+		{
+		public:
+			explicit UploadBatchScope(ResourceManager* resourceManager);
+			~UploadBatchScope();
+
+			UploadBatchScope(const UploadBatchScope&) = delete;
+			UploadBatchScope& operator=(const UploadBatchScope&) = delete;
+
+		private:
+			RenderingDevice* m_renderingDevice = nullptr;
+		};
+
 		explicit ResourceManager(RenderingDevice* renderingDevice, JobSystem* jobSystem = nullptr);
 		~ResourceManager();
 
@@ -130,14 +160,19 @@ namespace BetterThanNothing
 		ResourceManager& operator=(ResourceManager&&) = delete;
 
 		static std::unique_ptr<ResourceManager> Create(RenderingDevice* renderingDevice, JobSystem* jobSystem = nullptr);
+		[[nodiscard]] JobSystem*				GetJobSystem() const noexcept { return m_jobSystem; }
 
 	private:
 		ResourceId GenerateUniqueResourceId();
+		ResourceId UploadImportedModel(const std::string& cacheKey, const std::string& resolvedPath, const ImportedModel& importedModel);
 
 	public:
 		ResourceId LoadModel(const std::string& path, bool preTransform = true, float lightIntensityScale = 1.0f);
+		void	   PreloadModelsParallel(std::span<const ModelPreloadRequest> requests);
 		ResourceId LoadTexture(const std::string& path, uint32_t maxDimension = 2048, bool isSRGB = true);
 		void	   PreloadTexturesParallel(const std::vector<std::string>& paths, uint32_t maxDimension = 2048, bool isSRGB = true);
+		void	   PreloadTexturesParallel(std::span<const TexturePreloadRequest> requests);
+		void	   PreloadShadersParallel(std::span<const std::string_view> paths);
 		ResourceId GetDefaultTexture();
 		ResourceId GetDefaultNormalTexture();
 		ResourceId GetDefaultMetallicRoughnessTexture();

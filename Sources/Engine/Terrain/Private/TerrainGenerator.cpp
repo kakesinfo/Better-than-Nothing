@@ -16,6 +16,7 @@
  *	along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <Common/JobSystem.hpp>
 #include <Terrain/Noise.hpp>
 #include <Terrain/TerrainGenerator.hpp>
 #include <algorithm>
@@ -411,7 +412,7 @@ namespace BetterThanNothing
 		return mesh;
 	}
 
-	TerrainHeightfieldData TerrainGenerator::BakeHeightfield() const
+	TerrainHeightfieldData TerrainGenerator::BakeHeightfield(JobSystem* jobSystem) const
 	{
 		TerrainHeightfieldData hf{};
 		const uint32_t		   res = std::max(m_config.heightfieldResolution, 2u);
@@ -424,15 +425,20 @@ namespace BetterThanNothing
 		hf.heights.resize(static_cast<size_t>(res) * static_cast<size_t>(res));
 
 		const float invRes = 1.0f / static_cast<float>(res - 1u);
-		for (uint32_t z = 0; z < res; ++z)
-		{
+		auto		bakeRow = [&](const uint32_t z) {
 			const float wz = hf.originZ + static_cast<float>(z) * invRes * hf.extentZ;
 			for (uint32_t x = 0; x < res; ++x)
 			{
 				const float wx = hf.originX + static_cast<float>(x) * invRes * hf.extentX;
 				hf.heights[static_cast<size_t>(z) * res + x] = SampleHeight(wx, wz);
 			}
-		}
+		};
+
+		if (jobSystem && res > 1u)
+			jobSystem->ParallelFor(res, bakeRow);
+		else
+			for (uint32_t z = 0; z < res; ++z)
+				bakeRow(z);
 
 		return hf;
 	}
