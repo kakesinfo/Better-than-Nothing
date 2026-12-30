@@ -22,6 +22,7 @@
 namespace BetterThanNothing
 {
 	std::string AssetPath::s_projectRoot;
+	std::mutex	AssetPath::s_projectRootMutex;
 
 	static std::filesystem::path StripLeadingParentSegments(const std::filesystem::path& p)
 	{
@@ -56,11 +57,13 @@ namespace BetterThanNothing
 
 	void AssetPath::SetProjectRoot(const std::string_view rootPath)
 	{
+		std::lock_guard lock(s_projectRootMutex);
 		s_projectRoot = std::string(rootPath);
 	}
 
 	std::string AssetPath::GetProjectRoot()
 	{
+		std::lock_guard lock(s_projectRootMutex);
 		if (s_projectRoot.empty())
 		{
 			if (const auto detected = FindProjectRoot(); !detected.empty())

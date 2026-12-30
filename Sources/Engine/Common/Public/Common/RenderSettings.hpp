@@ -21,6 +21,7 @@
 #include <Common/ResourceId.hpp>
 #include <chrono>
 #include <cstdint>
+#include <type_traits>
 
 namespace BetterThanNothing
 {
@@ -265,14 +266,27 @@ namespace BetterThanNothing
 		bool editorViewportActive = false; // true when the offscreen viewport path is in use
 	};
 
+	static_assert(std::is_trivially_copyable_v<RenderSettingsData>, "RenderSettingsData must remain trivially copyable for per-frame snapshotting");
+
 	class RenderSettings
 	{
 	public:
-		[[nodiscard]] static RenderSettingsData& Get()
+		// Returns the active thread-local snapshot if ScopedThreadSnapshot is
+		// bound on the calling thread, otherwise the global settings instance.
+		[[nodiscard]] static RenderSettingsData& Get() noexcept;
+
+		class ScopedThreadSnapshot
 		{
-			static RenderSettingsData instance{};
-			return instance;
-		}
+		public:
+			explicit ScopedThreadSnapshot(RenderSettingsData& snapshot) noexcept;
+			~ScopedThreadSnapshot() noexcept;
+
+			ScopedThreadSnapshot(const ScopedThreadSnapshot&) = delete;
+			ScopedThreadSnapshot& operator=(const ScopedThreadSnapshot&) = delete;
+
+		private:
+			RenderSettingsData* m_previous = nullptr;
+		};
 
 		static void ApplyCloudQualityPreset(RenderSettingsData& settings, const ECloudQualityPreset preset) noexcept
 		{
@@ -309,5 +323,15 @@ namespace BetterThanNothing
 
 			return targetFrameTime - elapsed;
 		}
+	};
+
+	class WeatherPresetController
+	{
+	public:
+		void Apply(RenderSettingsData& settings, float deltaTime);
+
+	private:
+		bool		   m_transitionActive = false;
+		EWeatherPreset m_lastPreset = EWeatherPreset::Custom;
 	};
 }

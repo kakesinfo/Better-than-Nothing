@@ -18,11 +18,18 @@
 
 #pragma once
 
+#include <atomic>
 #include <concepts>
+#include <deque>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
+#include <Common/RenderSettings.hpp>
+#include <Editor/EditorSceneSnapshot.hpp>
+#include <Editor/Panel.hpp>
 #include <RenderingDevice/Handle.hpp>
 #include <imgui.h>
 
@@ -30,7 +37,6 @@ namespace BetterThanNothing
 {
 	class Platform;
 	class RenderingDevice;
-	class Panel;
 	class Scene;
 
 	struct EditorInternals;
@@ -47,76 +53,104 @@ namespace BetterThanNothing
 		void AddPanel(Args&&... args)
 			requires std::derived_from<T, Panel>
 		{
-			m_panels.push_back(std::make_unique<T>(std::forward<Args>(args)...));
+			auto panel = std::make_unique<T>(std::forward<Args>(args)...);
+			panel->SetEditor(this);
+			m_panels.push_back(std::move(panel));
 		}
 
+		// Legacy single-threaded path (builds UI directly against live Scene).
 		void RenderPanels(Scene* scene);
+
+		// Multi-threaded path: Main thread calls BuildUiFrame() against the
+		// latest published EditorSceneSnapshot and RenderSettingsData snapshot;
+		// Render thread calls RenderDrawData() inside EditorPass.
+		void BuildUiFrame();
 		void RenderDrawData() const;
 
-		// --- Viewport offscreen rendering (issue #60 C) ---
+		// --- Thread-safe Scene snapshot & command queue (Main <-> Gameplay) ---
+		void PublishSceneSnapshot(const Scene& scene);
+		[[nodiscard]] const EditorSceneSnapshot* GetActiveUiSceneSnapshot() const noexcept
+		{
+			return m_uiSceneSnapshot.get();
+		}
+		void EnqueueSceneCommand(std::function<void(Scene&)> command);
+		bool ConsumeAndApplySceneCommands(Scene& scene);
 
-		// Called by EditorPass each frame with the offscreen scene render
-		// target and sampler handles. The Editor registers the texture with
-		// the ImGui Vulkan backend internally (AddTexture/RemoveTexture),
-		// caching the descriptor set and deferring destruction until the GPU
-		// is done with in-flight frames. Pass invalid handles to clear.
+		// --- Thread-safe RenderSettings sync (Main <-> Gameplay) ---
+		void PublishSettingsSnapshot(const RenderSettingsData& settings);
+		void ConsumePendingSettingsChanges(RenderSettingsData& settings);
+
+		// --- Viewport offscreen rendering (issue #60 C) ---
 		void RegisterViewportTexture(const Handle& textureHandle, const Handle& samplerHandle, uint32_t width, uint32_t height);
 
-		// Size of the offscreen scene texture currently registered.
 		[[nodiscard]] std::pair<uint32_t, uint32_t> GetViewportTextureSize() const
 		{
-			return {m_viewportTextureWidth, m_viewportTextureHeight};
+			return {m_viewportTextureWidth.load(std::memory_order_acquire), m_viewportTextureHeight.load(std::memory_order_acquire)};
 		}
 
-		// Size requested by the ViewportPanel during the last RenderPanels.
-		// Read by the Renderer at the start of the next frame to resize the
-		// offscreen target (1-frame delay is inherent to the ImGui layout pass).
 		[[nodiscard]] std::pair<uint32_t, uint32_t> GetRequestedViewportSize() const
 		{
-			return {m_requestedViewportWidth, m_requestedViewportHeight};
+			return {m_requestedViewportWidth.load(std::memory_order_acquire), m_requestedViewportHeight.load(std::memory_order_acquire)};
 		}
 
-		// True when the offscreen viewport path is active this frame.
-		[[nodiscard]] bool HasViewportTexture() const { return m_viewportTextureId != ImTextureID_Invalid; }
-
-		// The ImGui texture ID of the offscreen scene render.
-		[[nodiscard]] ImTextureID GetViewportTextureId() const { return m_viewportTextureId; }
+		[[nodiscard]] bool		  HasViewportTexture() const { return m_viewportTextureId.load(std::memory_order_acquire) != ImTextureID_Invalid; }
+		[[nodiscard]] ImTextureID GetViewportTextureId() const { return m_viewportTextureId.load(std::memory_order_acquire); }
 
 		// --- Panel-internal reporting (called by ViewportPanel) ---
-
-		void ReportViewportContentSize(uint32_t width, uint32_t height)
+		void ReportViewportContentSize(const uint32_t width, const uint32_t height)
 		{
-			m_requestedViewportWidth = width;
-			m_requestedViewportHeight = height;
+			m_requestedViewportWidth.store(width, std::memory_order_release);
+			m_requestedViewportHeight.store(height, std::memory_order_release);
 		}
 
-		void ReportViewportHoverState(bool hovered, bool focused)
+		void ReportViewportHoverState(const bool hovered, const bool focused)
 		{
-			m_viewportHovered = hovered;
-			m_viewportFocused = focused;
+			m_viewportHovered.store(hovered, std::memory_order_release);
+			m_viewportFocused.store(focused, std::memory_order_release);
 		}
 
-		[[nodiscard]] bool IsViewportHovered() const { return m_viewportHovered; }
-		[[nodiscard]] bool IsViewportFocused() const { return m_viewportFocused; }
+		[[nodiscard]] bool IsViewportHovered() const { return m_viewportHovered.load(std::memory_order_acquire); }
+		[[nodiscard]] bool IsViewportFocused() const { return m_viewportFocused.load(std::memory_order_acquire); }
 
 	private:
+		void RenderPanelsUnlocked(Scene* scene);
 		void BuildDefaultDockLayout(ImGuiID dockspaceId);
 		void RenderMainMenuBar();
-		void ProcessRetiredDescriptorSets();
+		void ProcessRetiredDescriptorSets() const;
 
 		Platform*							m_platform;
 		RenderingDevice*					m_renderingDevice;
 		std::unique_ptr<EditorInternals>	m_internals;
 		std::vector<std::unique_ptr<Panel>> m_panels;
 
-		// Viewport state (issue #60 C)
-		ImTextureID m_viewportTextureId = ImTextureID_Invalid;
-		uint32_t	m_viewportTextureWidth = 0;
-		uint32_t	m_viewportTextureHeight = 0;
-		uint32_t	m_requestedViewportWidth = 0;
-		uint32_t	m_requestedViewportHeight = 0;
-		bool		m_viewportHovered = false;
-		bool		m_viewportFocused = false;
-		bool		m_defaultLayoutBuilt = false;
+		// Protects all ImGui context access across Main (events + BuildUiFrame)
+		// and Render (RegisterViewportTexture + RenderDrawData).
+		mutable std::mutex m_imguiContextMutex;
+		std::atomic<bool>  m_hasRenderedUiFrame{false};
+
+		// Scene snapshot (Gameplay -> Main) and command queue (Main -> Gameplay)
+		mutable std::mutex						  m_sceneSnapshotMutex;
+		std::shared_ptr<const EditorSceneSnapshot> m_publishedSceneSnapshot;
+		std::shared_ptr<const EditorSceneSnapshot> m_uiSceneSnapshot;
+		std::mutex								  m_sceneCommandMutex;
+		std::deque<std::function<void(Scene&)>>	  m_sceneCommands;
+
+		// RenderSettings snapshot (Gameplay -> Main) and pending edits (Main -> Gameplay)
+		mutable std::mutex m_settingsMutex;
+		RenderSettingsData m_gameplaySettings{};
+		RenderSettingsData m_pendingEditorSettings{};
+		bool			   m_hasGameplaySettings = false;
+		bool			   m_hasPendingEditorSettings = false;
+		EWeatherPreset	   m_pendingBaseWeatherPreset = EWeatherPreset::Custom;
+
+		// Viewport state (issue #60 C) — atomics for lock-free Main <-> Render <-> Gameplay reads
+		std::atomic<ImTextureID> m_viewportTextureId{ImTextureID_Invalid};
+		std::atomic<uint32_t>	 m_viewportTextureWidth{0};
+		std::atomic<uint32_t>	 m_viewportTextureHeight{0};
+		std::atomic<uint32_t>	 m_requestedViewportWidth{0};
+		std::atomic<uint32_t>	 m_requestedViewportHeight{0};
+		std::atomic<bool>		 m_viewportHovered{false};
+		std::atomic<bool>		 m_viewportFocused{false};
+		bool					 m_defaultLayoutBuilt = false;
 	};
 }

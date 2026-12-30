@@ -47,8 +47,9 @@ namespace BetterThanNothing
 		// CameraComponent) and returns it. Any previous camera entity is destroyed.
 		SceneObject InitCamera(float fov, float nearPlane, float farPlane);
 		// Lookup helper for the primary camera entity; invalid if none exists.
-		[[nodiscard]] SceneObject GetCamera();
-		[[nodiscard]] bool	  HasCamera() const;
+		[[nodiscard]] SceneObject  GetCamera();
+		[[nodiscard]] entt::entity GetCameraEntity() const noexcept { return m_cameraEntity; }
+		[[nodiscard]] bool		   HasCamera() const;
 
 		SceneObject CreateObject(std::string_view name = "");
 		SceneObject GetObject(entt::entity entity);

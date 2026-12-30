@@ -22,11 +22,19 @@
 #include <Common/EMouseButton.hpp>
 #include <Math/Vector2.hpp>
 #include <algorithm>
+#include <cstring>
 
 namespace BetterThanNothing
 {
+	namespace
+	{
+		thread_local const InputSnapshot* t_activeSnapshot = nullptr;
+	}
+
+	std::mutex LegacyInputManager::s_mutex;
+
 	EKeyAction LegacyInputManager::m_keys[KEYBOARD_KEY_COUNT] = {};
-	bool LegacyInputManager::m_keyPressedEdges[KEYBOARD_KEY_COUNT] = {};
+	bool	   LegacyInputManager::m_keyPressedEdges[KEYBOARD_KEY_COUNT] = {};
 
 	float LegacyInputManager::m_mouseX = 0.0f;
 	float LegacyInputManager::m_mouseY = 0.0f;
@@ -38,12 +46,23 @@ namespace BetterThanNothing
 	bool  LegacyInputManager::m_hasMousePosition = false;
 
 	EMouseButtonAction LegacyInputManager::m_buttons[MOUSE_BUTTON_COUNT] = {};
-	bool LegacyInputManager::m_mousePressedEdges[MOUSE_BUTTON_COUNT] = {};
-	float LegacyInputManager::m_mouseButtonPressX[MOUSE_BUTTON_COUNT] = {};
-	float LegacyInputManager::m_mouseButtonPressY[MOUSE_BUTTON_COUNT] = {};
+	bool			   LegacyInputManager::m_mousePressedEdges[MOUSE_BUTTON_COUNT] = {};
+	float			   LegacyInputManager::m_mouseButtonPressX[MOUSE_BUTTON_COUNT] = {};
+	float			   LegacyInputManager::m_mouseButtonPressY[MOUSE_BUTTON_COUNT] = {};
+
+	LegacyInputManager::ScopedThreadSnapshot::ScopedThreadSnapshot(const InputSnapshot& snapshot) noexcept : m_previous(t_activeSnapshot)
+	{
+		t_activeSnapshot = &snapshot;
+	}
+
+	LegacyInputManager::ScopedThreadSnapshot::~ScopedThreadSnapshot() noexcept
+	{
+		t_activeSnapshot = m_previous;
+	}
 
 	void LegacyInputManager::Initialize()
 	{
+		std::lock_guard lock(s_mutex);
 		std::ranges::fill(m_keys, EKeyAction::Released);
 		std::ranges::fill(m_buttons, EMouseButtonAction::Released);
 		std::ranges::fill(m_keyPressedEdges, false);
@@ -60,7 +79,7 @@ namespace BetterThanNothing
 		m_hasMousePosition = false;
 	}
 
-	void LegacyInputManager::EndFrame()
+	void LegacyInputManager::EndFrameUnlocked()
 	{
 		std::ranges::fill(m_keyPressedEdges, false);
 		std::ranges::fill(m_mousePressedEdges, false);
@@ -71,10 +90,39 @@ namespace BetterThanNothing
 		m_mouseScroll = 0.0f;
 	}
 
+	void LegacyInputManager::EndFrame()
+	{
+		std::lock_guard lock(s_mutex);
+		EndFrameUnlocked();
+	}
+
+	InputSnapshot LegacyInputManager::CaptureAndResetFrame()
+	{
+		std::lock_guard lock(s_mutex);
+		InputSnapshot	snapshot{};
+		std::memcpy(snapshot.keys.data(), m_keys, sizeof(m_keys));
+		std::memcpy(snapshot.keyPressedEdges.data(), m_keyPressedEdges, sizeof(m_keyPressedEdges));
+		std::memcpy(snapshot.buttons.data(), m_buttons, sizeof(m_buttons));
+		std::memcpy(snapshot.mousePressedEdges.data(), m_mousePressedEdges, sizeof(m_mousePressedEdges));
+		std::memcpy(snapshot.mouseButtonPressX.data(), m_mouseButtonPressX, sizeof(m_mouseButtonPressX));
+		std::memcpy(snapshot.mouseButtonPressY.data(), m_mouseButtonPressY, sizeof(m_mouseButtonPressY));
+		snapshot.mouseX = m_mouseX;
+		snapshot.mouseY = m_mouseY;
+		snapshot.lastMouseX = m_lastMouseX;
+		snapshot.lastMouseY = m_lastMouseY;
+		snapshot.mouseDeltaX = m_mouseDeltaX;
+		snapshot.mouseDeltaY = m_mouseDeltaY;
+		snapshot.mouseScroll = m_mouseScroll;
+		snapshot.hasMousePosition = m_hasMousePosition;
+		EndFrameUnlocked();
+		return snapshot;
+	}
+
 	void LegacyInputManager::UpdateKey(const int key, const EKeyAction action)
 	{
 		if (key < 0 || key >= KEYBOARD_KEY_COUNT)
 			return;
+		std::lock_guard lock(s_mutex);
 		if (action == EKeyAction::Pressed && m_keys[key] != EKeyAction::Pressed)
 			m_keyPressedEdges[key] = true; // latch through a same-batch release
 		m_keys[key] = action;
@@ -90,7 +138,7 @@ namespace BetterThanNothing
 		UpdateKey(key, EKeyAction::Released);
 	}
 
-	void LegacyInputManager::UpdateMouseButton(const int button, const EMouseButtonAction action)
+	void LegacyInputManager::UpdateMouseButtonUnlocked(const int button, const EMouseButtonAction action)
 	{
 		if (button < 0 || button >= MOUSE_BUTTON_COUNT)
 			return;
@@ -103,10 +151,17 @@ namespace BetterThanNothing
 		m_buttons[button] = action;
 	}
 
+	void LegacyInputManager::UpdateMouseButton(const int button, const EMouseButtonAction action)
+	{
+		std::lock_guard lock(s_mutex);
+		UpdateMouseButtonUnlocked(button, action);
+	}
+
 	void LegacyInputManager::UpdateMouseButton(const int button, const EMouseButtonAction action, const float x, const float y)
 	{
 		// Button events carry a position but are not mouse motion. Latch it for
 		// picking/press coordinates without injecting a camera rotation delta.
+		std::lock_guard lock(s_mutex);
 		if (!m_hasMousePosition)
 		{
 			m_lastMouseX = x;
@@ -115,7 +170,7 @@ namespace BetterThanNothing
 		}
 		m_mouseX = x;
 		m_mouseY = y;
-		UpdateMouseButton(button, action);
+		UpdateMouseButtonUnlocked(button, action);
 	}
 
 	void LegacyInputManager::PressMouseButton(const int button)
@@ -130,6 +185,7 @@ namespace BetterThanNothing
 
 	void LegacyInputManager::UpdateMousePosition(const float x, const float y)
 	{
+		std::lock_guard lock(s_mutex);
 		if (m_hasMousePosition)
 		{
 			m_mouseDeltaX += x - m_mouseX;
@@ -153,26 +209,39 @@ namespace BetterThanNothing
 
 	Vector2 LegacyInputManager::GetMousePosition()
 	{
+		if (t_activeSnapshot)
+			return {t_activeSnapshot->mouseX, t_activeSnapshot->mouseY};
+		std::lock_guard lock(s_mutex);
 		return {m_mouseX, m_mouseY};
 	}
 
 	Vector2 LegacyInputManager::GetLastMousePosition()
 	{
+		if (t_activeSnapshot)
+			return {t_activeSnapshot->lastMouseX, t_activeSnapshot->lastMouseY};
+		std::lock_guard lock(s_mutex);
 		return {m_lastMouseX, m_lastMouseY};
 	}
 
 	Vector2 LegacyInputManager::GetMouseDelta()
 	{
+		if (t_activeSnapshot)
+			return {t_activeSnapshot->mouseDeltaX, t_activeSnapshot->mouseDeltaY};
+		std::lock_guard lock(s_mutex);
 		return {m_mouseDeltaX, m_mouseDeltaY};
 	}
 
 	void LegacyInputManager::UpdateMouseScroll(const float y)
 	{
+		std::lock_guard lock(s_mutex);
 		m_mouseScroll += y;
 	}
 
 	float LegacyInputManager::GetMouseScroll()
 	{
+		if (t_activeSnapshot)
+			return t_activeSnapshot->mouseScroll;
+		std::lock_guard lock(s_mutex);
 		return m_mouseScroll;
 	}
 
@@ -185,6 +254,9 @@ namespace BetterThanNothing
 	{
 		if (key < 0 || key >= KEYBOARD_KEY_COUNT)
 			return false;
+		if (t_activeSnapshot)
+			return t_activeSnapshot->keys[key] == EKeyAction::Pressed;
+		std::lock_guard lock(s_mutex);
 		return m_keys[key] == EKeyAction::Pressed;
 	}
 
@@ -192,23 +264,37 @@ namespace BetterThanNothing
 	{
 		return IsMouseButtonPressed(static_cast<int16_t>(button));
 	}
+
 	bool LegacyInputManager::IsMouseButtonPressed(const int16_t button)
 	{
 		if (button < 0 || button >= MOUSE_BUTTON_COUNT)
 			return false;
+		if (t_activeSnapshot)
+			return t_activeSnapshot->buttons[button] == EMouseButtonAction::Pressed;
+		std::lock_guard lock(s_mutex);
 		return m_buttons[button] == EMouseButtonAction::Pressed;
 	}
 
 	bool LegacyInputManager::WasKeyPressedThisFrame(const EKey key)
 	{
 		const int16_t index = static_cast<int16_t>(key);
-		return index >= 0 && index < KEYBOARD_KEY_COUNT && m_keyPressedEdges[index];
+		if (index < 0 || index >= KEYBOARD_KEY_COUNT)
+			return false;
+		if (t_activeSnapshot)
+			return t_activeSnapshot->keyPressedEdges[index];
+		std::lock_guard lock(s_mutex);
+		return m_keyPressedEdges[index];
 	}
 
 	bool LegacyInputManager::WasMouseButtonPressedThisFrame(const EMouseButton button)
 	{
 		const int16_t index = static_cast<int16_t>(button);
-		return index >= 0 && index < MOUSE_BUTTON_COUNT && m_mousePressedEdges[index];
+		if (index < 0 || index >= MOUSE_BUTTON_COUNT)
+			return false;
+		if (t_activeSnapshot)
+			return t_activeSnapshot->mousePressedEdges[index];
+		std::lock_guard lock(s_mutex);
+		return m_mousePressedEdges[index];
 	}
 
 	Vector2 LegacyInputManager::GetMouseButtonPressPosition(const EMouseButton button)
@@ -216,6 +302,9 @@ namespace BetterThanNothing
 		const int16_t index = static_cast<int16_t>(button);
 		if (index < 0 || index >= MOUSE_BUTTON_COUNT)
 			return Vector2::Zero;
+		if (t_activeSnapshot)
+			return Vector2(t_activeSnapshot->mouseButtonPressX[index], t_activeSnapshot->mouseButtonPressY[index]);
+		std::lock_guard lock(s_mutex);
 		return Vector2(m_mouseButtonPressX[index], m_mouseButtonPressY[index]);
 	}
 };

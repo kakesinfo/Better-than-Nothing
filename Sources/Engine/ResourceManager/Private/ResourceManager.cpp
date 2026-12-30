@@ -23,6 +23,8 @@
 #include "ResourceManager/PipelineBlueprint.hpp"
 
 #include <Common/AssetPath.hpp>
+#include <Common/CacheManager.hpp>
+#include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Data/Graphics/MaterialUniformData.hpp>
 #include <Data/Graphics/MeshData.hpp>
@@ -34,8 +36,9 @@
 #include <ResourceManager/ResourceManager_Types.hpp>
 #include <array>
 #include <filesystem>
-#include <future>
 #include <limits>
+#include <mutex>
+#include <shared_mutex>
 #include <unordered_set>
 
 namespace BetterThanNothing
@@ -55,19 +58,32 @@ namespace BetterThanNothing
 		}
 	}
 
-	ResourceManager::ResourceManager(RenderingDevice* renderingDevice) : m_renderingDevice(renderingDevice)
+	ResourceManager::UploadBatchScope::UploadBatchScope(ResourceManager* resourceManager) : m_renderingDevice(resourceManager ? resourceManager->m_renderingDevice : nullptr)
+	{
+		if (m_renderingDevice)
+			m_renderingDevice->BeginUploadBatch();
+	}
+
+	ResourceManager::UploadBatchScope::~UploadBatchScope()
+	{
+		if (m_renderingDevice)
+			m_renderingDevice->EndUploadBatch();
+	}
+
+	ResourceManager::ResourceManager(RenderingDevice* renderingDevice, JobSystem* jobSystem) : m_renderingDevice(renderingDevice), m_jobSystem(jobSystem)
 	{
 		m_importer = std::make_unique<ResourceImporter>();
 	}
 
 	ResourceManager::~ResourceManager()
 	{
+		CacheManager::FlushFileHashCache();
 		Clear();
 	}
 
-	std::unique_ptr<ResourceManager> ResourceManager::Create(RenderingDevice* renderingDevice)
+	std::unique_ptr<ResourceManager> ResourceManager::Create(RenderingDevice* renderingDevice, JobSystem* jobSystem)
 	{
-		return std::make_unique<ResourceManager>(renderingDevice);
+		return std::make_unique<ResourceManager>(renderingDevice, jobSystem);
 	}
 
 	ResourceId ResourceManager::GenerateUniqueResourceId()
@@ -88,6 +104,8 @@ namespace BetterThanNothing
 			return;
 
 		m_renderingDevice->WaitIdle();
+
+		std::unique_lock lock(m_resourceMutex);
 
 		for (const auto& [id, pipeline] : m_pipelines)
 		{
@@ -141,8 +159,11 @@ namespace BetterThanNothing
 
 	ResourceId ResourceManager::CreateSolidColorTexture(const std::string& cacheKey, const uint8_t r, const uint8_t g, const uint8_t b, const uint8_t a, const bool isSRGB)
 	{
-		if (const auto it = m_texturesLUT.find(cacheKey); it != m_texturesLUT.end())
-			return it->second;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_texturesLUT.find(cacheKey); it != m_texturesLUT.end())
+				return it->second;
+		}
 
 		const std::array<uint8_t, 4> pixel = {r, g, b, a};
 
@@ -164,6 +185,12 @@ namespace BetterThanNothing
 		gpuData->textureHandle = m_renderingDevice->CreateTextureFromData(desc);
 		gpuData->samplerHandle = m_renderingDevice->GetOrCreateTextureSampler(SamplerDescription{});
 
+		std::unique_lock lock(m_resourceMutex);
+		if (const auto it = m_texturesLUT.find(cacheKey); it != m_texturesLUT.end())
+		{
+			m_renderingDevice->DestroyTexture(gpuData->textureHandle);
+			return it->second;
+		}
 		const ResourceId textureId = GenerateUniqueResourceId();
 		m_textures[textureId] = std::move(gpuData);
 		m_texturesLUT[cacheKey] = textureId;
@@ -226,8 +253,11 @@ namespace BetterThanNothing
 									 std::to_string(info.metallicFactor) + "|" + std::to_string(info.roughnessFactor) + "|" + std::to_string(info.alphaCutoff) + "|" +
 									 std::to_string(info.emissiveFactor.GetX()) + "," + std::to_string(info.emissiveFactor.GetY()) + "," + std::to_string(info.emissiveFactor.GetZ()) + "|" +
 									 (info.doubleSided ? "ds" : "ss");
-		if (const auto it = m_materialsLUT.find(cacheKey); it != m_materialsLUT.end())
-			return it->second;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_materialsLUT.find(cacheKey); it != m_materialsLUT.end())
+				return it->second;
+		}
 
 		const TextureResourceCache* diffuseTex = GetTextureData(diffuseId);
 		const TextureResourceCache* normalTex = GetTextureData(normalId);
@@ -254,7 +284,6 @@ namespace BetterThanNothing
 		}};
 
 		auto material = std::make_unique<MaterialResourceCache>();
-		material->name = info.name.empty() ? ("Material_" + std::to_string(m_materials.size())) : info.name;
 		material->alphaMode = info.alphaMode;
 		material->alphaCutoff = info.alphaCutoff;
 		material->diffuseTextureId = diffuseId;
@@ -265,6 +294,14 @@ namespace BetterThanNothing
 		material->uniformBufferHandle = uboHandle;
 		material->descriptorSetHandle = m_renderingDevice->CreateMaterialDescriptorSet(bindings, 4, uboHandle, sizeof(MaterialUniformData), "Material");
 
+		std::unique_lock lock(m_resourceMutex);
+		if (const auto it = m_materialsLUT.find(cacheKey); it != m_materialsLUT.end())
+		{
+			m_renderingDevice->DestroyDescriptorSet(material->descriptorSetHandle);
+			m_renderingDevice->DestroyBuffer(material->uniformBufferHandle);
+			return it->second;
+		}
+		material->name = info.name.empty() ? ("Material_" + std::to_string(m_materials.size())) : info.name;
 		const ResourceId materialId = GenerateUniqueResourceId();
 		m_materials[materialId] = std::move(material);
 		m_materialsLUT[cacheKey] = materialId;
@@ -274,8 +311,11 @@ namespace BetterThanNothing
 
 	ResourceId ResourceManager::CreateFloatTexture(const std::string& cacheKey, const float* data, const uint32_t width, const uint32_t height)
 	{
-		if (const auto it = m_texturesLUT.find(cacheKey); it != m_texturesLUT.end())
-			return it->second;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_texturesLUT.find(cacheKey); it != m_texturesLUT.end())
+				return it->second;
+		}
 
 		if (!data || width == 0u || height == 0u)
 			throw std::runtime_error("Invalid float texture data for: " + cacheKey);
@@ -311,6 +351,12 @@ namespace BetterThanNothing
 		samplerDesc.maxLod = 0.0f;
 		gpuData->samplerHandle = m_renderingDevice->GetOrCreateTextureSampler(samplerDesc);
 
+		std::unique_lock lock(m_resourceMutex);
+		if (const auto it = m_texturesLUT.find(cacheKey); it != m_texturesLUT.end())
+		{
+			m_renderingDevice->DestroyTexture(gpuData->textureHandle);
+			return it->second;
+		}
 		const ResourceId textureId = GenerateUniqueResourceId();
 		m_textures[textureId] = std::move(gpuData);
 		m_texturesLUT[cacheKey] = textureId;
@@ -320,8 +366,11 @@ namespace BetterThanNothing
 	ResourceId ResourceManager::CreateTerrainMaterial(const TerrainMaterialCreateInfo& info)
 	{
 		const std::string matName = info.name.empty() ? "TerrainMaterial" : info.name;
-		if (const auto it = m_materialsLUT.find(matName); it != m_materialsLUT.end())
-			return it->second;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_materialsLUT.find(matName); it != m_materialsLUT.end())
+				return it->second;
+		}
 
 		const Handle descriptorSet = m_renderingDevice->CreateDescriptorSet("TerrainMaterial");
 		for (uint32_t layer = 0; layer < static_cast<uint32_t>(info.albedoTextures.size()); ++layer)
@@ -353,6 +402,12 @@ namespace BetterThanNothing
 		material->pipelineName = "GBuffer::Terrain";
 		material->descriptorSetHandle = descriptorSet;
 
+		std::unique_lock lock(m_resourceMutex);
+		if (const auto it = m_materialsLUT.find(matName); it != m_materialsLUT.end())
+		{
+			m_renderingDevice->DestroyDescriptorSet(descriptorSet);
+			return it->second;
+		}
 		const ResourceId materialId = GenerateUniqueResourceId();
 		m_materials[materialId] = std::move(material);
 		m_materialsLUT[matName] = materialId;
@@ -364,8 +419,7 @@ namespace BetterThanNothing
 		if (meshData.vertices.empty() || meshData.indices.empty())
 			throw std::runtime_error("Cannot create GPU mesh from empty MeshData");
 
-		const ResourceId meshId = GenerateUniqueResourceId();
-		auto			 meshGpuData = std::make_unique<MeshResourceCache>();
+		auto meshGpuData = std::make_unique<MeshResourceCache>();
 
 		const size_t vertexBufferSize = sizeof(meshData.vertices[0]) * meshData.vertices.size();
 		meshGpuData->vertexBuffer = m_renderingDevice->CreateVertexBuffer(meshData.vertices.data(), vertexBufferSize);
@@ -385,24 +439,59 @@ namespace BetterThanNothing
 		meshGpuData->boundsMin = minBounds;
 		meshGpuData->boundsMax = maxBounds;
 
+		std::unique_lock lock(m_resourceMutex);
+		const ResourceId meshId = GenerateUniqueResourceId();
 		m_meshes[meshId] = std::move(meshGpuData);
 		return meshId;
 	}
 
-	ResourceId ResourceManager::LoadModel(const std::string& path, bool preTransform, const float lightIntensityScale)
+	namespace
 	{
-		const std::string resolvedPath = AssetPath::Resolve(path);
-		const std::string cacheKey = resolvedPath + (preTransform ? "|pre" : "|raw") + "|lights=" + std::to_string(lightIntensityScale);
-		if (const auto it = m_modelsLUT.find(cacheKey); it != m_modelsLUT.end())
-			return it->second;
+		void CollectModelTextureRequests(const ImportedModel& importedModel, std::vector<TexturePreloadRequest>& outRequests)
+		{
+			for (const auto& importedMat : importedModel.materials)
+			{
+				if (importedMat.diffuseTexturePath.has_value())
+					outRequests.push_back({importedMat.diffuseTexturePath.value(), 2048u, true});
+				if (importedMat.normalTexturePath.has_value())
+				{
+					std::error_code	  ec;
+					const std::string resolvedNorm = AssetPath::Resolve(importedMat.normalTexturePath.value());
+					if (std::filesystem::exists(resolvedNorm, ec))
+						outRequests.push_back({resolvedNorm, 2048u, false});
+				}
+				if (importedMat.metallicRoughnessTexturePath.has_value())
+				{
+					std::error_code	  ec;
+					const std::string resolvedMr = AssetPath::Resolve(importedMat.metallicRoughnessTexturePath.value());
+					if (std::filesystem::exists(resolvedMr, ec))
+						outRequests.push_back({resolvedMr, 2048u, false});
+				}
+				if (importedMat.occlusionTexturePath.has_value())
+				{
+					std::error_code	  ec;
+					const std::string resolvedAo = AssetPath::Resolve(importedMat.occlusionTexturePath.value());
+					if (std::filesystem::exists(resolvedAo, ec))
+						outRequests.push_back({resolvedAo, 2048u, false});
+				}
+			}
+		}
 
-		const ImportedModel importedModel = m_importer->ImportModel(resolvedPath, preTransform, lightIntensityScale);
+		std::string MakeModelCacheKey(const std::string& resolvedPath, const bool preTransform, const float lightIntensityScale)
+		{
+			return resolvedPath + (preTransform ? "|pre" : "|raw") + "|lights=" + std::to_string(lightIntensityScale);
+		}
+	}
 
-		// Batch all vertex/index/texture GPU uploads for this model into minimal command buffer submissions
-		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
+	ResourceId ResourceManager::UploadImportedModel(const std::string& cacheKey, const std::string& resolvedPath, const ImportedModel& importedModel)
+	{
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_modelsLUT.find(cacheKey); it != m_modelsLUT.end())
+				return it->second;
+		}
 
 		ModelResource model;
-		model.id = GenerateUniqueResourceId();
 		model.meshes.reserve(importedModel.meshes.size());
 
 		const ResourceId defaultTexId = GetDefaultTexture();
@@ -416,8 +505,7 @@ namespace BetterThanNothing
 
 			if (!mesh.vertices.empty() && !mesh.indices.empty())
 			{
-				const ResourceId meshId = GenerateUniqueResourceId();
-				auto			 meshGpuData = std::make_unique<MeshResourceCache>();
+				auto meshGpuData = std::make_unique<MeshResourceCache>();
 
 				const size_t vertexBufferSize = sizeof(mesh.vertices[0]) * mesh.vertices.size();
 				meshGpuData->vertexBuffer = m_renderingDevice->CreateVertexBuffer(mesh.vertices.data(), vertexBufferSize);
@@ -429,6 +517,8 @@ namespace BetterThanNothing
 				meshGpuData->boundsMin = mesh.min;
 				meshGpuData->boundsMax = mesh.max;
 
+				std::unique_lock lock(m_resourceMutex);
+				const ResourceId meshId = GenerateUniqueResourceId();
 				m_meshes[meshId] = std::move(meshGpuData);
 				meshResource.id = meshId;
 			}
@@ -449,33 +539,33 @@ namespace BetterThanNothing
 				matInfo.metallicFactor = importedMat.metallicFactor;
 				matInfo.roughnessFactor = importedMat.roughnessFactor;
 				matInfo.emissiveFactor = importedMat.emissiveFactor;
-			matInfo.doubleSided = importedMat.doubleSided;
+				matInfo.doubleSided = importedMat.doubleSided;
 
 				if (importedMat.diffuseTexturePath.has_value())
-					matInfo.diffuseTextureId = LoadTexture(importedMat.diffuseTexturePath.value(), 2048, true); // sRGB
+					matInfo.diffuseTextureId = LoadTexture(importedMat.diffuseTexturePath.value(), 2048, true);
 
 				if (importedMat.normalTexturePath.has_value())
 				{
-					std::error_code ec;
+					std::error_code	  ec;
 					const std::string resolvedNorm = AssetPath::Resolve(importedMat.normalTexturePath.value());
 					if (std::filesystem::exists(resolvedNorm, ec))
-						matInfo.normalTextureId = LoadTexture(resolvedNorm, 2048, false); // Linear (data)
+						matInfo.normalTextureId = LoadTexture(resolvedNorm, 2048, false);
 				}
 
 				if (importedMat.metallicRoughnessTexturePath.has_value())
 				{
-					std::error_code ec;
+					std::error_code	  ec;
 					const std::string resolvedMr = AssetPath::Resolve(importedMat.metallicRoughnessTexturePath.value());
 					if (std::filesystem::exists(resolvedMr, ec))
-						matInfo.metallicRoughnessTextureId = LoadTexture(resolvedMr, 2048, false); // Linear (data)
+						matInfo.metallicRoughnessTextureId = LoadTexture(resolvedMr, 2048, false);
 				}
 
 				if (importedMat.occlusionTexturePath.has_value())
 				{
-					std::error_code ec;
+					std::error_code	  ec;
 					const std::string resolvedAo = AssetPath::Resolve(importedMat.occlusionTexturePath.value());
 					if (std::filesystem::exists(resolvedAo, ec))
-						matInfo.aoTextureId = LoadTexture(resolvedAo, 2048, false); // Linear (data), R channel = AO
+						matInfo.aoTextureId = LoadTexture(resolvedAo, 2048, false);
 				}
 			}
 
@@ -495,7 +585,7 @@ namespace BetterThanNothing
 
 			if (importedNode.light.has_value())
 			{
-				const auto&	  importedLight = importedNode.light.value();
+				const auto&		   importedLight = importedNode.light.value();
 				ModelLightResource light{};
 				switch (importedLight.type)
 				{
@@ -517,13 +607,130 @@ namespace BetterThanNothing
 		}
 		model.rootNodes = importedModel.rootNodes;
 
-		m_modelsLUT[cacheKey] = model.id;
-		const ResourceId modelId = model.id;
-		m_models[modelId] = std::move(model);
+		ResourceId modelId = InvalidResourceId;
+		size_t	   submeshCount = 0;
+		size_t	   nodeCount = 0;
+		{
+			std::unique_lock lock(m_resourceMutex);
+			if (const auto it = m_modelsLUT.find(cacheKey); it != m_modelsLUT.end())
+				return it->second;
+			model.id = GenerateUniqueResourceId();
+			modelId = model.id;
+			submeshCount = model.meshes.size();
+			nodeCount = model.nodes.size();
+			m_modelsLUT[cacheKey] = modelId;
+			m_models[modelId] = std::move(model);
+		}
 
-		Logger::Log<INFO>("ModelResource cached: {} ({} submeshes, {} nodes)", resolvedPath, m_models[modelId].meshes.size(), m_models[modelId].nodes.size());
+		Logger::Log<INFO>("ModelResource cached: {} ({} submeshes, {} nodes)", resolvedPath, submeshCount, nodeCount);
 
 		return modelId;
+	}
+
+	ResourceId ResourceManager::LoadModel(const std::string& path, bool preTransform, const float lightIntensityScale)
+	{
+		const std::string resolvedPath = AssetPath::Resolve(path);
+		const std::string cacheKey = MakeModelCacheKey(resolvedPath, preTransform, lightIntensityScale);
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_modelsLUT.find(cacheKey); it != m_modelsLUT.end())
+				return it->second;
+		}
+
+		const ImportedModel importedModel = m_importer->ImportModel(resolvedPath, preTransform, lightIntensityScale, m_jobSystem);
+
+		std::vector<TexturePreloadRequest> texRequests;
+		CollectModelTextureRequests(importedModel, texRequests);
+		if (!texRequests.empty())
+			PreloadTexturesParallel(texRequests);
+
+		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
+		return UploadImportedModel(cacheKey, resolvedPath, importedModel);
+	}
+
+	void ResourceManager::PreloadModelsParallel(const std::span<const ModelPreloadRequest> requests)
+	{
+		struct PendingModel
+		{
+			std::string resolvedPath;
+			std::string cacheKey;
+			bool		preTransform = true;
+			float		lightIntensityScale = 1.0f;
+		};
+
+		std::vector<PendingModel>		pending;
+		std::unordered_set<std::string> seen;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			for (const ModelPreloadRequest& req : requests)
+			{
+				if (req.path.empty())
+					continue;
+				const std::string resolved = AssetPath::Resolve(req.path);
+				std::error_code	  ec;
+				if (!std::filesystem::exists(resolved, ec))
+				{
+					Logger::Log<WARNING>("Skipping missing preload model: {}", req.path);
+					continue;
+				}
+				const std::string cacheKey = MakeModelCacheKey(resolved, req.preTransform, req.lightIntensityScale);
+				if (m_modelsLUT.contains(cacheKey) || !seen.insert(cacheKey).second)
+					continue;
+				pending.push_back({resolved, cacheKey, req.preTransform, req.lightIntensityScale});
+			}
+		}
+
+		if (pending.empty())
+			return;
+
+		struct ImportedResult
+		{
+			ImportedModel model;
+			bool		  ok = false;
+		};
+
+		std::vector<ImportedResult> results(pending.size());
+		std::unique_ptr<JobSystem>	fallbackPool;
+		JobSystem*					pool = m_jobSystem;
+		if (!pool)
+		{
+			fallbackPool = std::make_unique<JobSystem>();
+			pool = fallbackPool.get();
+		}
+
+		// 1. Parse and optimize all models in parallel (with nested parallel meshoptimizer).
+		pool->ParallelFor(static_cast<uint32_t>(pending.size()), [this, &pending, &results, pool](const uint32_t index) {
+			const PendingModel& item = pending[index];
+			try
+			{
+				results[index].model = m_importer->ImportModel(item.resolvedPath, item.preTransform, item.lightIntensityScale, pool);
+				results[index].ok = true;
+			}
+			catch (const std::exception& e)
+			{
+				Logger::Log<WARNING>("Failed to preload model {}: {}", item.resolvedPath, e.what());
+			}
+		});
+		CacheManager::FlushFileHashCache();
+
+		// 2. Collect all unique textures (sRGB + Linear) across all loaded models and decode in one batch.
+		std::vector<TexturePreloadRequest> texRequests;
+		for (const auto& res : results)
+		{
+			if (res.ok)
+				CollectModelTextureRequests(res.model, texRequests);
+		}
+		if (!texRequests.empty())
+			PreloadTexturesParallel(texRequests);
+
+		// 3. Upload all meshes and materials on the calling thread in a single GPU upload batch.
+		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
+		for (size_t i = 0; i < pending.size(); ++i)
+		{
+			if (!results[i].ok)
+				continue;
+			UploadImportedModel(pending[i].cacheKey, pending[i].resolvedPath, results[i].model);
+		}
 	}
 
 	ResourceId ResourceManager::LoadTexture(const std::string& path, const uint32_t maxDimension, const bool isSRGB)
@@ -535,8 +742,11 @@ namespace BetterThanNothing
 
 		// Include colorSpace in LUT key to avoid collisions between sRGB and linear versions
 		const std::string lutKey = texturePath + (isSRGB ? "|srgb" : "|linear");
-		if (const auto it = m_texturesLUT.find(lutKey); it != m_texturesLUT.end())
-			return it->second;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_texturesLUT.find(lutKey); it != m_texturesLUT.end())
+				return it->second;
+		}
 
 		ImportedTexture importedTexture = m_importer->ImportTexture(texturePath, maxDimension,
 			isSRGB ? ETextureColorSpace::SRGB : ETextureColorSpace::Linear);
@@ -569,9 +779,18 @@ namespace BetterThanNothing
 		gpuData->textureHandle = m_renderingDevice->CreateTextureFromData(desc);
 		gpuData->samplerHandle = m_renderingDevice->GetOrCreateTextureSampler(SamplerDescription{});
 
-		const auto textureId = GenerateUniqueResourceId();
-		m_textures[textureId] = std::move(gpuData);
-		m_texturesLUT[lutKey] = textureId;
+		ResourceId textureId = InvalidResourceId;
+		{
+			std::unique_lock lock(m_resourceMutex);
+			if (const auto it = m_texturesLUT.find(lutKey); it != m_texturesLUT.end())
+			{
+				m_renderingDevice->DestroyTexture(gpuData->textureHandle);
+				return it->second;
+			}
+			textureId = GenerateUniqueResourceId();
+			m_textures[textureId] = std::move(gpuData);
+			m_texturesLUT[lutKey] = textureId;
+		}
 
 		Logger::Log<INFO>("TextureResourceCache created and cached for Texture: {}", texturePath);
 
@@ -580,21 +799,42 @@ namespace BetterThanNothing
 
 	void ResourceManager::PreloadTexturesParallel(const std::vector<std::string>& paths, const uint32_t maxDimension, const bool isSRGB)
 	{
-		std::vector<std::string>		toLoad;
-		std::unordered_set<std::string> seen;
-		const std::string				lutSuffix = isSRGB ? "|srgb" : "|linear";
-
+		if (paths.empty())
+			return;
+		std::vector<TexturePreloadRequest> requests;
+		requests.reserve(paths.size());
 		for (const auto& path : paths)
+			requests.push_back({path, maxDimension, isSRGB});
+		PreloadTexturesParallel(requests);
+	}
+
+	void ResourceManager::PreloadTexturesParallel(const std::span<const TexturePreloadRequest> requests)
+	{
+		struct PendingTexture
 		{
-			if (path.empty())
-				continue;
+			std::string path;
+			std::string lutKey;
+			uint32_t	maxDimension = 2048;
+			bool		isSRGB = true;
+		};
 
-			const std::string resolved = AssetPath::Resolve(path);
-			const std::string lutKey = resolved + lutSuffix;
-			if (m_texturesLUT.contains(lutKey) || !seen.insert(lutKey).second)
-				continue;
+		std::vector<PendingTexture>		toLoad;
+		std::unordered_set<std::string> seen;
 
-			toLoad.push_back(resolved);
+		{
+			std::shared_lock lock(m_resourceMutex);
+			for (const TexturePreloadRequest& req : requests)
+			{
+				if (req.path.empty())
+					continue;
+
+				const std::string resolved = AssetPath::Resolve(req.path);
+				const std::string lutKey = resolved + (req.isSRGB ? "|srgb" : "|linear");
+				if (m_texturesLUT.contains(lutKey) || !seen.insert(lutKey).second)
+					continue;
+
+				toLoad.push_back({resolved, lutKey, req.maxDimension, req.isSRGB});
+			}
 		}
 
 		if (toLoad.empty())
@@ -602,90 +842,187 @@ namespace BetterThanNothing
 
 		struct DecodedResult
 		{
-			std::string		path;
 			ImportedTexture texture;
 			bool			ok = false;
 		};
 
-		std::vector<std::future<DecodedResult>> futures;
-		futures.reserve(toLoad.size());
-		for (const auto& resolvedPath : toLoad)
+		std::vector<DecodedResult> results(toLoad.size());
+		std::unique_ptr<JobSystem> fallbackPool;
+		JobSystem*				   pool = m_jobSystem;
+		if (!pool)
 		{
-			futures.push_back(std::async(std::launch::async, [this, resolvedPath, maxDimension, isSRGB]() {
-				DecodedResult res{};
-				res.path = resolvedPath;
-				try
-				{
-					res.texture = m_importer->ImportTexture(resolvedPath, maxDimension,
-						isSRGB ? ETextureColorSpace::SRGB : ETextureColorSpace::Linear);
-					res.ok = true;
-				}
-				catch (const std::exception& e)
-				{
-					Logger::Log<WARNING>("Failed to preload texture {}: {}", resolvedPath, e.what());
-				}
-				return res;
-			}));
+			fallbackPool = std::make_unique<JobSystem>();
+			pool = fallbackPool.get();
 		}
 
-		std::vector<DecodedResult> decoded;
-		decoded.reserve(futures.size());
-		for (auto& fut : futures)
-		{
-			DecodedResult res = fut.get();
-			if (res.ok)
-				decoded.push_back(std::move(res));
-		}
+		pool->ParallelFor(static_cast<uint32_t>(toLoad.size()), [this, &toLoad, &results](const uint32_t index) {
+			const PendingTexture& req = toLoad[index];
+			DecodedResult&		  res = results[index];
+			try
+			{
+				res.texture = m_importer->ImportTexture(req.path, req.maxDimension,
+					req.isSRGB ? ETextureColorSpace::SRGB : ETextureColorSpace::Linear);
+				res.ok = true;
+			}
+			catch (const std::exception& e)
+			{
+				Logger::Log<WARNING>("Failed to preload texture {}: {}", req.path, e.what());
+			}
+		});
+		CacheManager::FlushFileHashCache();
 
-		if (decoded.empty())
+		bool hasAnyDecoded = false;
+		for (const auto& item : results)
+		{
+			if (item.ok)
+			{
+				hasAnyDecoded = true;
+				break;
+			}
+		}
+		if (!hasAnyDecoded)
 			return;
 
+		// Vulkan uploads remain confined to the calling thread.
 		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
-		for (const auto& item : decoded)
+		for (size_t i = 0; i < toLoad.size(); ++i)
 		{
-			const std::string lutKey = item.path + lutSuffix;
-			if (m_texturesLUT.contains(lutKey))
+			if (!results[i].ok)
 				continue;
 
-			auto gpuData = std::make_unique<TextureResourceCache>();
-			gpuData->channels = static_cast<int32_t>(item.texture.channels);
-			gpuData->size = static_cast<int32_t>(item.texture.size);
-			gpuData->width = static_cast<int32_t>(item.texture.width);
-			gpuData->height = static_cast<int32_t>(item.texture.height);
+			const std::string& lutKey = toLoad[i].lutKey;
+			{
+				std::shared_lock lock(m_resourceMutex);
+				if (m_texturesLUT.contains(lutKey))
+					continue;
+			}
+
+			const ImportedTexture& tex = results[i].texture;
+			auto				   gpuData = std::make_unique<TextureResourceCache>();
+			gpuData->channels = static_cast<int32_t>(tex.channels);
+			gpuData->size = static_cast<int32_t>(tex.size);
+			gpuData->width = static_cast<int32_t>(tex.width);
+			gpuData->height = static_cast<int32_t>(tex.height);
 
 			TextureFromDataDescription desc{};
-			desc.data = item.texture.data.data();
-			desc.dataSize = item.texture.size;
-			desc.width = item.texture.width;
-			desc.height = item.texture.height;
-			desc.channels = item.texture.channels;
+			desc.data = tex.data.data();
+			desc.dataSize = tex.size;
+			desc.width = tex.width;
+			desc.height = tex.height;
+			desc.channels = tex.channels;
 
-			// Set format based on compression and color space
-			if (item.texture.isCompressed && item.texture.format == EImportedTextureFormat::BC7)
+			if (tex.isCompressed && tex.format == EImportedTextureFormat::BC7)
 			{
-				desc.format = item.texture.isSRGB ? TextureFormat::BC7_SRGB : TextureFormat::BC7_UNORM;
+				desc.format = tex.isSRGB ? TextureFormat::BC7_SRGB : TextureFormat::BC7_UNORM;
 				desc.generateMipmaps = false;
 			}
 			else
 			{
-				desc.format = item.texture.isSRGB ? TextureFormat::R8G8B8A8_SRGB : TextureFormat::R8G8B8A8_UNORM;
+				desc.format = tex.isSRGB ? TextureFormat::R8G8B8A8_SRGB : TextureFormat::R8G8B8A8_UNORM;
 				desc.generateMipmaps = true;
 			}
 
 			gpuData->textureHandle = m_renderingDevice->CreateTextureFromData(desc);
 			gpuData->samplerHandle = m_renderingDevice->GetOrCreateTextureSampler(SamplerDescription{});
 
+			std::unique_lock lock(m_resourceMutex);
+			if (m_texturesLUT.contains(lutKey))
+			{
+				m_renderingDevice->DestroyTexture(gpuData->textureHandle);
+				continue;
+			}
 			const auto textureId = GenerateUniqueResourceId();
 			m_textures[textureId] = std::move(gpuData);
 			m_texturesLUT[lutKey] = textureId;
 		}
 	}
 
+	void ResourceManager::PreloadShadersParallel(const std::span<const std::string_view> paths)
+	{
+		std::vector<std::string>		toLoad;
+		std::unordered_set<std::string> seen;
+
+		{
+			std::shared_lock lock(m_resourceMutex);
+			for (const std::string_view path : paths)
+			{
+				if (path.empty())
+					continue;
+				const std::string resolved = AssetPath::Resolve(path);
+				if (m_shadersLUT.contains(resolved) || !seen.insert(resolved).second)
+					continue;
+				toLoad.push_back(resolved);
+			}
+		}
+
+		if (toLoad.empty())
+			return;
+
+		struct ShaderResult
+		{
+			ImportedShader shader;
+			bool		   ok = false;
+		};
+
+		std::vector<ShaderResult>  results(toLoad.size());
+		std::unique_ptr<JobSystem> fallbackPool;
+		JobSystem*				   pool = m_jobSystem;
+		if (!pool)
+		{
+			fallbackPool = std::make_unique<JobSystem>();
+			pool = fallbackPool.get();
+		}
+
+		pool->ParallelFor(static_cast<uint32_t>(toLoad.size()), [this, &toLoad, &results](const uint32_t index) {
+			try
+			{
+				results[index].shader = m_importer->ImportShader(toLoad[index]);
+				results[index].ok = true;
+			}
+			catch (const std::exception& e)
+			{
+				Logger::Log<WARNING>("Failed to preload shader {}: {}", toLoad[index], e.what());
+			}
+		});
+		CacheManager::FlushFileHashCache();
+
+		for (size_t i = 0; i < toLoad.size(); ++i)
+		{
+			if (!results[i].ok)
+				continue;
+
+			const std::string& resolvedPath = toLoad[i];
+			{
+				std::shared_lock lock(m_resourceMutex);
+				if (m_shadersLUT.contains(resolvedPath))
+					continue;
+			}
+
+			auto gpuData = std::make_unique<ShaderResourceCache>();
+			gpuData->name = std::filesystem::path(resolvedPath).filename().string();
+			gpuData->type = results[i].shader.type;
+			gpuData->module = m_renderingDevice->CreateShader({gpuData->name, results[i].shader.type, std::move(results[i].shader.spirv)});
+
+			std::unique_lock lock(m_resourceMutex);
+			if (m_shadersLUT.contains(resolvedPath))
+			{
+				m_renderingDevice->DestroyShader(gpuData->module);
+				continue;
+			}
+			const ResourceId shaderId = GenerateUniqueResourceId();
+			m_shaders[shaderId] = std::move(gpuData);
+			m_shadersLUT[resolvedPath] = shaderId;
+		}
+	}
+
 	ResourceId ResourceManager::LoadShader(const std::string& path)
 	{
 		const std::string resolvedPath = AssetPath::Resolve(path);
-		if (const auto it = m_shadersLUT.find(resolvedPath); it != m_shadersLUT.end())
-			return it->second;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_shadersLUT.find(resolvedPath); it != m_shadersLUT.end())
+				return it->second;
+		}
 
 		ImportedShader importedShader = m_importer->ImportShader(resolvedPath);
 
@@ -694,9 +1031,18 @@ namespace BetterThanNothing
 		gpuData->type = importedShader.type;
 		gpuData->module = m_renderingDevice->CreateShader({gpuData->name, importedShader.type, std::move(importedShader.spirv)});
 
-		const auto shaderId = GenerateUniqueResourceId();
-		m_shaders[shaderId] = std::move(gpuData);
-		m_shadersLUT[resolvedPath] = shaderId;
+		ResourceId shaderId = InvalidResourceId;
+		{
+			std::unique_lock lock(m_resourceMutex);
+			if (const auto it = m_shadersLUT.find(resolvedPath); it != m_shadersLUT.end())
+			{
+				m_renderingDevice->DestroyShader(gpuData->module);
+				return it->second;
+			}
+			shaderId = GenerateUniqueResourceId();
+			m_shaders[shaderId] = std::move(gpuData);
+			m_shadersLUT[resolvedPath] = shaderId;
+		}
 
 		Logger::Log<INFO>("ShaderResourceCache created and cached for Shader: {}", resolvedPath);
 
@@ -705,8 +1051,11 @@ namespace BetterThanNothing
 
 	ResourceId ResourceManager::CreatePipeline(const std::string& name, const std::function<void(PipelineBlueprint*)>& callback)
 	{
-		if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
-			return it->second;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
+				return it->second;
+		}
 
 		PipelineBlueprint blueprint;
 		callback(&blueprint);
@@ -735,10 +1084,18 @@ namespace BetterThanNothing
 		cache->layoutName = desc.layoutName;
 		cache->pipeline = m_renderingDevice->CreatePipeline(desc);
 
-		const auto pipelineId = GenerateUniqueResourceId();
-
-		m_pipelines[pipelineId] = std::move(cache);
-		m_pipelinesLUT[name] = pipelineId;
+		ResourceId pipelineId = InvalidResourceId;
+		{
+			std::unique_lock lock(m_resourceMutex);
+			if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
+			{
+				m_renderingDevice->DestroyPipeline(cache->pipeline);
+				return it->second;
+			}
+			pipelineId = GenerateUniqueResourceId();
+			m_pipelines[pipelineId] = std::move(cache);
+			m_pipelinesLUT[name] = pipelineId;
+		}
 
 		Logger::Log<INFO>("PipelineResourceCache created and cached for Pipeline: {}", name);
 
@@ -747,17 +1104,29 @@ namespace BetterThanNothing
 
 	ResourceId ResourceManager::CreateComputePipeline(const std::string& name, const ResourceId shaderId, const std::string& layoutName)
 	{
-		if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
-			return it->second;
+		{
+			std::shared_lock lock(m_resourceMutex);
+			if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
+				return it->second;
+		}
 
 		auto cache = std::make_unique<PipelineResourceCache>();
 		cache->name = name;
 		cache->layoutName = layoutName;
 		cache->pipeline = m_renderingDevice->CreateComputePipeline(GetShaderData(shaderId)->module, layoutName);
 
-		const auto pipelineId = GenerateUniqueResourceId();
-		m_pipelines[pipelineId] = std::move(cache);
-		m_pipelinesLUT[name] = pipelineId;
+		ResourceId pipelineId = InvalidResourceId;
+		{
+			std::unique_lock lock(m_resourceMutex);
+			if (const auto it = m_pipelinesLUT.find(name); it != m_pipelinesLUT.end())
+			{
+				m_renderingDevice->DestroyPipeline(cache->pipeline);
+				return it->second;
+			}
+			pipelineId = GenerateUniqueResourceId();
+			m_pipelines[pipelineId] = std::move(cache);
+			m_pipelinesLUT[name] = pipelineId;
+		}
 
 		Logger::Log<INFO>("Compute PipelineResourceCache created and cached for Pipeline: {}", name);
 		return pipelineId;
@@ -765,7 +1134,8 @@ namespace BetterThanNothing
 
 	MeshResourceCache* ResourceManager::GetMeshData(const ResourceId id) const
 	{
-		const auto it = m_meshes.find(id);
+		std::shared_lock lock(m_resourceMutex);
+		const auto		 it = m_meshes.find(id);
 		if (it == m_meshes.end())
 			throw std::runtime_error("No MeshResourceCache for ResourceId: " + std::to_string(id));
 		return it->second.get();
@@ -773,7 +1143,8 @@ namespace BetterThanNothing
 
 	TextureResourceCache* ResourceManager::GetTextureData(const ResourceId id) const
 	{
-		const auto it = m_textures.find(id);
+		std::shared_lock lock(m_resourceMutex);
+		const auto		 it = m_textures.find(id);
 		if (it == m_textures.end())
 			throw std::runtime_error("No TextureResourceCache for ResourceId: " + std::to_string(id));
 		return it->second.get();
@@ -781,7 +1152,8 @@ namespace BetterThanNothing
 
 	MaterialResourceCache* ResourceManager::GetMaterialData(const ResourceId id) const
 	{
-		const auto it = m_materials.find(id);
+		std::shared_lock lock(m_resourceMutex);
+		const auto		 it = m_materials.find(id);
 		if (it == m_materials.end())
 			throw std::runtime_error("No MaterialResourceCache for ResourceId: " + std::to_string(id));
 		return it->second.get();
@@ -789,7 +1161,8 @@ namespace BetterThanNothing
 
 	const ModelResource* ResourceManager::GetModelData(const ResourceId id) const
 	{
-		const auto it = m_models.find(id);
+		std::shared_lock lock(m_resourceMutex);
+		const auto		 it = m_models.find(id);
 		if (it == m_models.end())
 			throw std::runtime_error("No ModelResource for ResourceId: " + std::to_string(id));
 		return &it->second;
@@ -797,7 +1170,8 @@ namespace BetterThanNothing
 
 	ShaderResourceCache* ResourceManager::GetShaderData(const ResourceId id) const
 	{
-		const auto it = m_shaders.find(id);
+		std::shared_lock lock(m_resourceMutex);
+		const auto		 it = m_shaders.find(id);
 		if (it == m_shaders.end())
 			throw std::runtime_error("No ShaderResourceCache for ResourceId: " + std::to_string(id));
 		return it->second.get();
@@ -805,7 +1179,8 @@ namespace BetterThanNothing
 
 	PipelineResourceCache* ResourceManager::GetPipelineData(const std::string& name) const
 	{
-		const auto lutIt = m_pipelinesLUT.find(name);
+		std::shared_lock lock(m_resourceMutex);
+		const auto		 lutIt = m_pipelinesLUT.find(name);
 		if (lutIt == m_pipelinesLUT.end())
 			throw std::runtime_error("No PipelineResourceCache for name: " + name);
 		return m_pipelines.at(lutIt->second).get();

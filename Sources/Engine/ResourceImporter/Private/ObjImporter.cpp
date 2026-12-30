@@ -19,6 +19,7 @@
 #define TINYOBJLOADER_IMPLEMENTATION
 
 #include <Common/AssetPath.hpp>
+#include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <ResourceImporter/ResourceImporter_Types.hpp>
 #include <ResourceImporter/Importer.hpp>
@@ -217,11 +218,10 @@ namespace BetterThanNothing
 			return model;
 
 		const Vector3 center = Vector3(minX + maxX, minY + maxY, minZ + maxZ) / 2.0f;
-		for (auto& mesh : model.meshes)
-		{
+		auto optimizeObjMesh = [&center](ImportedMesh& mesh) {
 			const size_t vertexCountIn = mesh.vertices.size();
 			if (vertexCountIn == 0)
-				continue;
+				return;
 
 			std::vector<unsigned int> remap(vertexCountIn);
 			const size_t uniqueVertexCount = meshopt_generateVertexRemap(remap.data(), nullptr, vertexCountIn, mesh.vertices.data(), vertexCountIn, sizeof(VertexData));
@@ -249,6 +249,17 @@ namespace BetterThanNothing
 			mesh.max = meshMax;
 			mesh.vertices = std::move(newVertices);
 			mesh.indices = std::move(newIndices);
+		};
+
+		const auto meshCount = static_cast<uint32_t>(model.meshes.size());
+		if (input.jobSystem && meshCount > 1u)
+		{
+			input.jobSystem->ParallelFor(meshCount, [&](const uint32_t i) { optimizeObjMesh(model.meshes[i]); });
+		}
+		else
+		{
+			for (uint32_t i = 0; i < meshCount; ++i)
+				optimizeObjMesh(model.meshes[i]);
 		}
 
 		return model;

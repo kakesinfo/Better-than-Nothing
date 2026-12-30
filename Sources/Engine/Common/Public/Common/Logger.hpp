@@ -25,6 +25,7 @@
 #undef DEBUG
 #endif
 
+#include <atomic>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -66,12 +67,12 @@ namespace BetterThanNothing
 		template <uint8_t Level, typename... Args>
 		static void Log(const LogFormat arg, Args&&... args)
 		{
-			if (Level < s_currentLogLevel)
+			if (Level < s_currentLogLevel.load(std::memory_order_relaxed))
 				return;
 			Print(Level, arg.location, std::vformat(arg.format, std::make_format_args(args...)));
 		}
 
-		static void SetLogLevel(const uint8_t level) { s_currentLogLevel = level; }
+		static void SetLogLevel(const uint8_t level) { s_currentLogLevel.store(level, std::memory_order_relaxed); }
 
 		// Log capture callback — called for every printed message (in addition
 		// to console output). Used by the editor LogPanel to display logs
@@ -88,8 +89,8 @@ namespace BetterThanNothing
 		static void Print_Linux(uint8_t level, const std::string& levelStr, const std::source_location& location, std::string_view message);
 		static void Print(uint8_t level, const std::source_location& location, std::string_view message);
 
-		static uint8_t	   s_currentLogLevel;
-		static std::mutex  s_printMutex;
-		static LogCallback s_logCallback;
+		static std::atomic<uint8_t> s_currentLogLevel;
+		static std::mutex			s_printMutex;
+		static LogCallback			s_logCallback;
 	};
 }

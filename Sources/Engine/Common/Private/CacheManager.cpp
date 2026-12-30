@@ -19,13 +19,19 @@
 #include <Common/AssetPath.hpp>
 #include <Common/CacheManager.hpp>
 #include <Common/Logger.hpp>
+#include <array>
+#include <chrono>
+#include <cstring>
 #include <fstream>
+#include <shared_mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace BetterThanNothing
 {
 	std::filesystem::path CacheManager::s_cacheRoot;
-	bool				  CacheManager::s_enabled = true;
+	std::mutex			  CacheManager::s_cacheConfigMutex;
+	std::atomic<bool>	  CacheManager::s_enabled{true};
 
 	namespace
 	{
@@ -38,13 +44,174 @@ namespace BetterThanNothing
 		};
 
 		constexpr uint32_t CACHE_FILE_MAGIC = 0x4E554842; // "BTHN" in little-endian
+		constexpr uint32_t FILE_HASH_INDEX_MAGIC = 0x48494642u; // "BFIH" in little-endian
+		constexpr uint32_t FILE_HASH_INDEX_VERSION = 1u;
+		constexpr uint32_t MAX_FILE_HASH_ENTRIES = 1000000u;
+		constexpr uint32_t MAX_FILE_HASH_PATH_LEN = 65536u;
+		constexpr auto	   RACY_CLEAN_WINDOW = std::chrono::seconds(2);
 
-		std::mutex						 g_keyMutexesMutex;
+		struct FileHashIndexHeader
+		{
+			uint32_t magic;
+			uint32_t version;
+			uint32_t entryCount;
+			uint32_t reserved;
+		};
+
+		struct FileHashEntry
+		{
+			uint64_t fileSize = 0;
+			int64_t	 mtimeNs = 0;
+			uint64_t contentHash = 0;
+		};
+
+		struct FileHashIndex
+		{
+			std::shared_mutex							   mutex;
+			std::filesystem::path						   loadedRoot;
+			bool										   loaded = false;
+			bool										   dirty = false;
+			std::unordered_map<std::string, FileHashEntry> entries;
+		};
+
+		FileHashIndex& GetFileHashIndex()
+		{
+			static FileHashIndex s_index;
+			return s_index;
+		}
+
+		std::atomic<uint64_t> g_tempFileSeq{0};
+
+		void LoadFileHashIndexUnlocked(FileHashIndex& index, const std::filesystem::path& cacheRoot)
+		{
+			index.entries.clear();
+			index.dirty = false;
+			index.loadedRoot = cacheRoot;
+			index.loaded = true;
+
+			const std::filesystem::path indexPath = cacheRoot / "file_hashes.bin";
+			std::error_code				ec;
+			if (!std::filesystem::exists(indexPath, ec))
+				return;
+
+			std::ifstream file(indexPath, std::ios::binary | std::ios::ate);
+			if (!file.is_open())
+				return;
+
+			const std::streampos endPos = file.tellg();
+			if (endPos < static_cast<std::streampos>(sizeof(FileHashIndexHeader)))
+				return;
+
+			const auto totalSize = static_cast<size_t>(endPos);
+			file.seekg(0, std::ios::beg);
+
+			FileHashIndexHeader header{};
+			if (!file.read(reinterpret_cast<char*>(&header), sizeof(header)))
+				return;
+
+			if (header.magic != FILE_HASH_INDEX_MAGIC || header.version != FILE_HASH_INDEX_VERSION || header.entryCount > MAX_FILE_HASH_ENTRIES)
+				return;
+
+			std::unordered_map<std::string, FileHashEntry> parsed;
+			parsed.reserve(header.entryCount);
+
+			size_t offset = sizeof(FileHashIndexHeader);
+			for (uint32_t i = 0; i < header.entryCount; ++i)
+			{
+				if (totalSize - offset < sizeof(uint32_t))
+					return;
+
+				uint32_t pathLen = 0;
+				if (!file.read(reinterpret_cast<char*>(&pathLen), sizeof(pathLen)))
+					return;
+				offset += sizeof(uint32_t);
+
+				if (pathLen == 0 || pathLen > MAX_FILE_HASH_PATH_LEN || totalSize - offset < pathLen + sizeof(uint64_t) + sizeof(int64_t) + sizeof(uint64_t))
+					return;
+
+				std::string pathKey(pathLen, '\0');
+				if (!file.read(pathKey.data(), static_cast<std::streamsize>(pathLen)))
+					return;
+				offset += pathLen;
+
+				FileHashEntry entry{};
+				if (!file.read(reinterpret_cast<char*>(&entry.fileSize), sizeof(entry.fileSize)) ||
+					!file.read(reinterpret_cast<char*>(&entry.mtimeNs), sizeof(entry.mtimeNs)) ||
+					!file.read(reinterpret_cast<char*>(&entry.contentHash), sizeof(entry.contentHash)))
+					return;
+				offset += sizeof(entry.fileSize) + sizeof(entry.mtimeNs) + sizeof(entry.contentHash);
+
+				parsed[std::move(pathKey)] = entry;
+			}
+
+			if (offset != totalSize)
+				return;
+
+			index.entries = std::move(parsed);
+		}
+
+		uint64_t ComputeFileHashRaw(const std::filesystem::path& path, const uint64_t knownSize)
+		{
+			std::ifstream file(path, std::ios::binary);
+			if (!file.is_open())
+				return 0;
+
+			constexpr uint64_t FNV_OFFSET = 14695981039346656037ULL;
+			constexpr uint64_t FNV_PRIME = 1099511628211ULL;
+
+			uint64_t hash = FNV_OFFSET;
+			uint64_t totalBytes = 0;
+
+			auto hashChunk = [&](const uint8_t* ptr, const std::streamsize count) {
+				const uint8_t* end = ptr + count;
+				while (ptr < end)
+				{
+					hash ^= *ptr++;
+					hash *= FNV_PRIME;
+				}
+			};
+
+			if (knownSize > 0 && knownSize <= 16384u)
+			{
+				uint8_t stackBuf[16384];
+				while (file)
+				{
+					file.read(reinterpret_cast<char*>(stackBuf), static_cast<std::streamsize>(sizeof(stackBuf)));
+					const std::streamsize bytesRead = file.gcount();
+					if (bytesRead <= 0)
+						break;
+					totalBytes += static_cast<uint64_t>(bytesRead);
+					hashChunk(stackBuf, bytesRead);
+				}
+			}
+			else
+			{
+				constexpr size_t	 heapBufSize = 262144u; // 256 KB
+				std::vector<uint8_t> heapBuf(heapBufSize);
+				while (file)
+				{
+					file.read(reinterpret_cast<char*>(heapBuf.data()), static_cast<std::streamsize>(heapBuf.size()));
+					const std::streamsize bytesRead = file.gcount();
+					if (bytesRead <= 0)
+						break;
+					totalBytes += static_cast<uint64_t>(bytesRead);
+					hashChunk(heapBuf.data(), bytesRead);
+				}
+			}
+
+			if (totalBytes == 0 || file.bad())
+				return 0;
+
+			return hash;
+		}
+
+		std::mutex													 g_keyMutexesMutex;
 		std::unordered_map<std::string, std::unique_ptr<std::mutex>> g_keyMutexes;
 	}
 
 	std::filesystem::path CacheManager::GetCacheRoot()
 	{
+		std::lock_guard lock(s_cacheConfigMutex);
 		if (s_cacheRoot.empty())
 		{
 			const std::string projectRoot = AssetPath::GetProjectRoot();
@@ -58,17 +225,26 @@ namespace BetterThanNothing
 
 	void CacheManager::SetCacheRoot(const std::string& path)
 	{
-		s_cacheRoot = path.empty() ? std::filesystem::path() : std::filesystem::path(path);
+		{
+			std::lock_guard lock(s_cacheConfigMutex);
+			s_cacheRoot = path.empty() ? std::filesystem::path() : std::filesystem::path(path);
+		}
+		FileHashIndex& index = GetFileHashIndex();
+		std::unique_lock lock(index.mutex);
+		index.loaded = false;
+		index.dirty = false;
+		index.loadedRoot.clear();
+		index.entries.clear();
 	}
 
 	void CacheManager::SetEnabled(const bool enabled)
 	{
-		s_enabled = enabled;
+		s_enabled.store(enabled, std::memory_order_relaxed);
 	}
 
 	bool CacheManager::IsEnabled()
 	{
-		return s_enabled;
+		return s_enabled.load(std::memory_order_relaxed);
 	}
 
 	uint64_t CacheManager::HashData(const void* data, const size_t size)
@@ -105,22 +281,170 @@ namespace BetterThanNothing
 
 	uint64_t CacheManager::HashFile(const std::filesystem::path& path)
 	{
-		std::ifstream file(path, std::ios::ate | std::ios::binary);
-		if (!file.is_open())
-			return 0;
+		bool				  eligibleForCache = false;
+		uint64_t			  fileSize = 0;
+		int64_t				  mtimeNs = 0;
+		std::string			  pathKey;
+		std::filesystem::path cacheRoot;
 
-		const std::streampos endPos = file.tellg();
-		if (endPos <= 0)
-			return 0;
+		if (IsEnabled())
+		{
+			std::error_code ec;
+			const uint64_t	sz = std::filesystem::file_size(path, ec);
+			if (!ec && sz > 0)
+			{
+				const auto ftime = std::filesystem::last_write_time(path, ec);
+				if (!ec)
+				{
+					const auto now = std::filesystem::file_time_type::clock::now();
+					// Racy-clean guard: skip stat cache if file was modified within the last 2 seconds.
+					if (now >= ftime && (now - ftime) >= RACY_CLEAN_WINDOW)
+					{
+						eligibleForCache = true;
+						fileSize = sz;
+						mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(ftime.time_since_epoch()).count();
+						pathKey = path.lexically_normal().generic_string();
+						// Lock-order rule: always fetch GetCacheRoot() BEFORE acquiring FileHashIndex::mutex.
+						cacheRoot = GetCacheRoot();
 
-		const auto	 fileSize = static_cast<size_t>(endPos);
-		std::vector<uint8_t> buffer(fileSize);
-		file.seekg(0, std::ios::beg);
-		file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(fileSize));
-		if (!file)
-			return 0;
+						FileHashIndex& index = GetFileHashIndex();
+						bool		   needLoad = false;
+						{
+							std::shared_lock lock(index.mutex);
+							if (index.loaded && index.loadedRoot == cacheRoot)
+							{
+								if (const auto it = index.entries.find(pathKey); it != index.entries.end())
+								{
+									if (it->second.fileSize == fileSize && it->second.mtimeNs == mtimeNs && it->second.contentHash != 0)
+										return it->second.contentHash;
+								}
+							}
+							else
+							{
+								needLoad = true;
+							}
+						}
 
-		return HashData(buffer.data(), buffer.size());
+						if (needLoad)
+						{
+							std::unique_lock lock(index.mutex);
+							if (!index.loaded || index.loadedRoot != cacheRoot)
+								LoadFileHashIndexUnlocked(index, cacheRoot);
+
+							if (const auto it = index.entries.find(pathKey); it != index.entries.end())
+							{
+								if (it->second.fileSize == fileSize && it->second.mtimeNs == mtimeNs && it->second.contentHash != 0)
+									return it->second.contentHash;
+							}
+						}
+					}
+				}
+			}
+		}
+
+		const uint64_t hash = ComputeFileHashRaw(path, fileSize);
+
+		if (eligibleForCache && hash != 0)
+		{
+			FileHashIndex&	 index = GetFileHashIndex();
+			std::unique_lock lock(index.mutex);
+			if (index.loaded && index.loadedRoot == cacheRoot)
+			{
+				auto& entry = index.entries[pathKey];
+				if (entry.fileSize != fileSize || entry.mtimeNs != mtimeNs || entry.contentHash != hash)
+				{
+					entry = FileHashEntry{fileSize, mtimeNs, hash};
+					index.dirty = true;
+				}
+			}
+		}
+
+		return hash;
+	}
+
+	void CacheManager::FlushFileHashCache()
+	{
+		if (!IsEnabled())
+			return;
+
+		std::filesystem::path targetDir;
+		std::vector<uint8_t>  buffer;
+
+		{
+			FileHashIndex&	 index = GetFileHashIndex();
+			std::unique_lock lock(index.mutex);
+			if (!index.loaded || !index.dirty || index.loadedRoot.empty())
+				return;
+
+			targetDir = index.loadedRoot;
+			const auto entryCount = static_cast<uint32_t>(index.entries.size());
+
+			size_t reserveBytes = sizeof(FileHashIndexHeader);
+			for (const auto& [key, entry] : index.entries)
+			{
+				(void)entry;
+				reserveBytes += sizeof(uint32_t) + key.size() + sizeof(uint64_t) + sizeof(int64_t) + sizeof(uint64_t);
+			}
+			buffer.reserve(reserveBytes);
+
+			auto appendBytes = [&](const void* src, const size_t count) {
+				const auto* bytes = static_cast<const uint8_t*>(src);
+				buffer.insert(buffer.end(), bytes, bytes + count);
+			};
+
+			FileHashIndexHeader header{FILE_HASH_INDEX_MAGIC, FILE_HASH_INDEX_VERSION, entryCount, 0u};
+			appendBytes(&header, sizeof(header));
+
+			for (const auto& [key, entry] : index.entries)
+			{
+				const auto pathLen = static_cast<uint32_t>(key.size());
+				appendBytes(&pathLen, sizeof(pathLen));
+				appendBytes(key.data(), pathLen);
+				appendBytes(&entry.fileSize, sizeof(entry.fileSize));
+				appendBytes(&entry.mtimeNs, sizeof(entry.mtimeNs));
+				appendBytes(&entry.contentHash, sizeof(entry.contentHash));
+			}
+
+			index.dirty = false;
+		}
+
+		std::error_code ec;
+		std::filesystem::create_directories(targetDir, ec);
+		if (ec)
+		{
+			Logger::Log<WARNING>("Failed to create cache directory {}: {}", targetDir.string(), ec.message());
+			return;
+		}
+
+		const std::filesystem::path finalPath = targetDir / "file_hashes.bin";
+		const std::filesystem::path tempPath =
+			finalPath.string() + ".tmp." + std::to_string(g_tempFileSeq.fetch_add(1u, std::memory_order_relaxed));
+
+		{
+			std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+			if (!file.is_open())
+				return;
+			file.write(reinterpret_cast<const char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
+			if (!file)
+			{
+				file.close();
+				std::filesystem::remove(tempPath, ec);
+				return;
+			}
+		}
+
+		std::filesystem::rename(tempPath, finalPath, ec);
+		if (ec)
+		{
+			std::filesystem::remove(finalPath, ec);
+			ec.clear();
+			std::filesystem::rename(tempPath, finalPath, ec);
+			if (ec)
+			{
+				Logger::Log<WARNING>("Failed to rename file hash index {} -> {}: {}", tempPath.string(), finalPath.string(), ec.message());
+				std::filesystem::remove(tempPath, ec);
+			}
+		}
 	}
 
 	std::string CacheManager::FormatHash(const uint64_t hash)
@@ -221,7 +545,8 @@ namespace BetterThanNothing
 		}
 
 		// Write to a unique temporary file first, then atomically rename
-		const std::filesystem::path tempPath = path.string() + ".tmp." + std::to_string(reinterpret_cast<uintptr_t>(&data));
+		const std::filesystem::path tempPath =
+			path.string() + ".tmp." + std::to_string(g_tempFileSeq.fetch_add(1u, std::memory_order_relaxed));
 
 		{
 			std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);

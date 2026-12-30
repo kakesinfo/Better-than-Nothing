@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <Common/JobSystem.hpp>
 #include <Terrain/TerrainGenerator.hpp>
 #include <numeric>
 
@@ -162,4 +163,16 @@ TEST(TerrainGeneratorTest, BakeHeightfieldMatchesWorldBoundsAndSamples)
 	EXPECT_NEAR(hf.heights[64u * 65u + 64u], gen.SampleHeight(hf.originX + hf.extentX, hf.originZ + hf.extentZ), 1e-4f);
 	// Center texel (32, 32) corresponds to world (0, 0) on the Sponza plateau
 	EXPECT_NEAR(hf.heights[32u * 65u + 32u], config.sponzaPlateau.targetHeight, 1e-4f);
+}
+
+TEST(TerrainGeneratorTest, ParallelBakeHeightfieldMatchesSequential)
+{
+	TerrainConfig config = TerrainConfig::CreateSponzaLandscapeDefaults();
+	config.heightfieldResolution = 65u;
+	const TerrainGenerator gen(config);
+	JobSystem			   jobSystem(4);
+
+	const TerrainHeightfieldData seq = gen.BakeHeightfield(nullptr);
+	const TerrainHeightfieldData par = gen.BakeHeightfield(&jobSystem);
+	EXPECT_EQ(par.heights, seq.heights);
 }

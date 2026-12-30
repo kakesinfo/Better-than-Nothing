@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ktx.h>
+#include <mutex>
 #include <sstream>
 #include <stb_image.h>
 #include <vector>
@@ -73,12 +74,8 @@ namespace BetterThanNothing
 		// Returns the compressed data in outBuffer. Returns true on success.
 		bool EncodeToBC7(const uint8_t* rgbaData, const uint32_t width, const uint32_t height, std::vector<uint8_t>& outBuffer)
 		{
-			static bool s_bc7Initialized = false;
-			if (!s_bc7Initialized)
-			{
-				bc7enc_compress_block_init();
-				s_bc7Initialized = true;
-			}
+			static std::once_flag s_bc7InitFlag;
+			std::call_once(s_bc7InitFlag, bc7enc_compress_block_init);
 
 			const uint32_t blocksX = (width + BC7_BLOCK_DIM - 1) / BC7_BLOCK_DIM;
 			const uint32_t blocksY = (height + BC7_BLOCK_DIM - 1) / BC7_BLOCK_DIM;

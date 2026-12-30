@@ -18,10 +18,12 @@
 
 #include <Common/CommandLine.hpp>
 #include <Common/EKey.hpp>
+#include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Core/Engine.hpp>
+#include <Core/FramePipeline.hpp>
 
 #include "Platform/Platform.hpp"
 
@@ -35,6 +37,7 @@
 #include <Editor/ViewportPanel.hpp>
 #include <Editor/WorldSettingsPanel.hpp>
 #include <Platform/LegacyInputManager.hpp>
+#include <Renderer/RenderFrameSnapshot.hpp>
 #include <Renderer/Renderer.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
 #include <ResourceManager/ResourceManager.hpp>
@@ -46,8 +49,12 @@
 #include <Scene/System/TransformSystem.hpp>
 #include <Scene/System/UpdateSystem.hpp>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <exception>
 #include <format>
+#include <mutex>
 #include <thread>
 
 namespace BetterThanNothing
@@ -128,8 +135,9 @@ namespace BetterThanNothing
 		if (cmdLine.HasFlag("no-validation"))
 			enableValidation = false;
 
+		m_jobSystem = std::make_unique<JobSystem>();
 		m_renderingDevice = RenderingDevice::Create({m_platform.get(), bufferingMode, enableValidation});
-		m_resourceManager = ResourceManager::Create(m_renderingDevice.get());
+		m_resourceManager = ResourceManager::Create(m_renderingDevice.get(), m_jobSystem.get());
 
 #ifndef NDEBUG
 		m_editor = Editor::Create(m_platform.get(), m_renderingDevice.get());
@@ -157,6 +165,9 @@ namespace BetterThanNothing
 
 	Engine::~Engine()
 	{
+		if (m_jobSystem)
+			m_jobSystem->Shutdown();
+
 		if (m_renderingDevice)
 			m_renderingDevice->WaitIdle();
 
@@ -167,21 +178,27 @@ namespace BetterThanNothing
 		m_resourceManager.reset();
 		m_renderingDevice.reset();
 		m_platform.reset();
+		m_jobSystem.reset();
 	}
 
 	void Engine::Run() const
 	{
-		bool shouldClose = false;
-		auto lastTime = std::chrono::steady_clock::now();
-
-		// Give the application access to command-line arguments before OnEnable
+		// Single-threaded startup on the main thread.
 		m_application->SetCommandLine(&m_cmdLine);
-
 		m_application->OnEnable(m_defaultScene.get());
 		TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
 		CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
 
 		m_platform->ShowWindow();
+
+#ifndef NDEBUG
+		if (m_editor)
+		{
+			m_editor->PublishSceneSnapshot(*m_defaultScene);
+			m_editor->PublishSettingsSnapshot(RenderSettings::Get());
+			m_editor->BuildUiFrame();
+		}
+#endif
 
 		// --- Benchmark mode: render a fixed number of frames then exit ---
 		int maxFrames = 0; // 0 = unlimited
@@ -192,57 +209,215 @@ namespace BetterThanNothing
 			else
 				Logger::Log<WARNING>("Invalid --frames value {} (expected > 0), ignoring", *framesOpt);
 		}
-		int frameCount = 0;
 
-		while (m_platform->IsRunning() && !shouldClose)
+		FramePipeline			framePipeline;
+		std::atomic<bool>		stopRequested{false};
+		std::mutex				mainMutex;
+		std::condition_variable mainCv;
+		bool					mainTickPending = false;
+		std::mutex				exceptionMutex;
+		std::exception_ptr		threadException = nullptr;
+
+		auto requestStop = [&]() {
+			stopRequested.store(true, std::memory_order_release);
+			framePipeline.Stop();
+			{
+				std::lock_guard lock(mainMutex);
+				mainTickPending = true;
+			}
+			mainCv.notify_all();
+		};
+
+		auto captureException = [&](std::exception_ptr e) {
+			{
+				std::lock_guard lock(exceptionMutex);
+				if (!threadException)
+					threadException = std::move(e);
+			}
+			requestStop();
+		};
+
+		// Dedicated audio thread (#24) will remain separate and real-time outside
+		// both JobSystem and this gameplay/render pipeline.
+		RenderFrameSnapshot renderSnapshot;
+		std::jthread		renderThread([&](std::stop_token) {
+			   try
+			   {
+				   auto lastRenderTime = std::chrono::steady_clock::now();
+				   int	renderedFrames = 0;
+
+				   while (!stopRequested.load(std::memory_order_acquire))
+				   {
+					   const auto frameStart = std::chrono::steady_clock::now();
+					   if (!framePipeline.Acquire(renderSnapshot))
+						   break;
+
+					   const auto  now = std::chrono::steady_clock::now();
+					   const float rawRenderDt = std::chrono::duration<float>(now - lastRenderTime).count();
+					   lastRenderTime = now;
+
+					   Metrics::BeginRecording();
+					   Metrics::SetFrameTime(rawRenderDt * 1000.0f);
+					   Metrics::SetFps(rawRenderDt > 0.0f ? (1.0f / rawRenderDt) : 0.0f);
+
+					   const bool rendered = m_renderer->RenderFrame(renderSnapshot);
+
+					   if (!rendered)
+					   {
+						   std::this_thread::sleep_for(std::chrono::milliseconds(5));
+						   continue;
+					   }
+
+					   Metrics::EndRecording();
+
+					   if (maxFrames > 0 && ++renderedFrames >= maxFrames)
+					   {
+						   Logger::Log<INFO>("Rendered {} frames, exiting (--frames {})", renderedFrames, maxFrames);
+						   requestStop();
+						   break;
+					   }
+
+					   const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - frameStart);
+					   const auto sleepDuration = RenderSettings::ComputeFrameSleepDuration(elapsed, renderSnapshot.settings.targetFps);
+					   if (sleepDuration.count() > 0)
+						   std::this_thread::sleep_for(sleepDuration);
+				   }
+			   }
+			   catch (...)
+			   {
+				   captureException(std::current_exception());
+			   }
+		});
+
+		RenderFrameSnapshot		gameplaySnapshot;
+		WeatherPresetController weatherController;
+		RenderSettingsData		gameplaySettings = RenderSettings::Get();
+		std::jthread			gameplayThread([&](std::stop_token) {
+			   try
+			   {
+				   auto		lastTime = std::chrono::steady_clock::now();
+				   uint64_t frameNumber = 0;
+#ifndef NDEBUG
+				   auto	  lastSceneSnapshotTime = lastTime;
+				   size_t lastSceneEntityCount = m_defaultScene->GetRegistry().storage<entt::entity>().free_list();
+#endif
+
+				   while (!stopRequested.load(std::memory_order_acquire))
+				   {
+					   const auto  currentTime = std::chrono::steady_clock::now();
+					   const float rawDeltaTime = std::chrono::duration<float>(currentTime - lastTime).count();
+					   lastTime = currentTime;
+					   const float deltaTime = std::clamp(rawDeltaTime, 0.0f, 0.1f);
+
+					   const auto [logicalWidth, logicalHeight] = m_platform->GetWindowLogicalSize();
+					   if (logicalWidth > 0 && logicalHeight > 0)
+					   {
+						   gameplaySettings.windowLogicalWidth = static_cast<uint32_t>(logicalWidth);
+						   gameplaySettings.windowLogicalHeight = static_cast<uint32_t>(logicalHeight);
+					   }
+
+#ifndef NDEBUG
+					   bool appliedSceneCommands = false;
+					   if (m_editor)
+					   {
+						   m_editor->ConsumePendingSettingsChanges(gameplaySettings);
+						   appliedSceneCommands = m_editor->ConsumeAndApplySceneCommands(*m_defaultScene);
+						   gameplaySettings.editorViewportHovered = m_editor->IsViewportHovered();
+						   gameplaySettings.editorViewportFocused = m_editor->IsViewportFocused();
+						   gameplaySettings.editorViewportActive = m_editor->HasViewportTexture();
+					   }
+#endif
+
+					   const InputSnapshot inputSnapshot = LegacyInputManager::CaptureAndResetFrame();
+					   {
+						   LegacyInputManager::ScopedThreadSnapshot bindInput(inputSnapshot);
+						   RenderSettings::ScopedThreadSnapshot		bindSettings(gameplaySettings);
+
+						   m_application->OnUpdate(m_defaultScene.get(), deltaTime);
+						   m_systemManager->Update(*m_defaultScene, deltaTime);
+						   weatherController.Apply(gameplaySettings, deltaTime);
+					   }
+
+#ifndef NDEBUG
+					   if (m_editor)
+					   {
+						   const size_t entityCount = m_defaultScene->GetRegistry().storage<entt::entity>().free_list();
+						   if (appliedSceneCommands || entityCount != lastSceneEntityCount || (currentTime - lastSceneSnapshotTime) >= std::chrono::milliseconds(50))
+						   {
+							   m_editor->PublishSceneSnapshot(*m_defaultScene);
+							   lastSceneSnapshotTime = currentTime;
+							   lastSceneEntityCount = entityCount;
+						   }
+						   m_editor->PublishSettingsSnapshot(gameplaySettings);
+					   }
+#endif
+
+					   ExtractRenderFrameSnapshot(*m_defaultScene, gameplaySettings, deltaTime, frameNumber++, gameplaySnapshot);
+					   if (!framePipeline.Publish(gameplaySnapshot))
+						   break;
+
+					   {
+						   std::lock_guard lock(mainMutex);
+						   mainTickPending = true;
+					   }
+					   mainCv.notify_one();
+				   }
+			   }
+			   catch (...)
+			   {
+				   captureException(std::current_exception());
+			   }
+		});
+
+		// Main thread: SDL event pumping, window ownership, and ImGui UI build (Debug).
+		bool tickReceived = true;
+		auto lastUiBuildTime = std::chrono::steady_clock::now();
+		while (!stopRequested.load(std::memory_order_acquire))
 		{
-			Metrics::BeginRecording();
+			const bool hadEvents = m_platform->PollEvents();
 
-			const auto	currentTime = std::chrono::steady_clock::now();
-			const float rawDeltaTime = std::chrono::duration<float>(currentTime - lastTime).count();
-			lastTime = currentTime;
-
-			const float deltaTime = std::clamp(rawDeltaTime, 0.0f, 0.1f);
-
-			Metrics::SetFrameTime(rawDeltaTime * 1000.0f);
-			Metrics::SetFps(rawDeltaTime > 0.0f ? (1.0f / rawDeltaTime) : 0.0f);
-
-			m_platform->PollEvents();
-
-			const auto [logicalWidth, logicalHeight] = m_platform->GetWindowLogicalSize();
-			if (logicalWidth > 0 && logicalHeight > 0)
+			if (!m_platform->IsRunning() || LegacyInputManager::IsKeyPressed(EKey::Escape))
 			{
-				auto& settings = RenderSettings::Get();
-				settings.windowLogicalWidth = static_cast<uint32_t>(logicalWidth);
-				settings.windowLogicalHeight = static_cast<uint32_t>(logicalHeight);
+				requestStop();
+				break;
 			}
 
-			if (LegacyInputManager::IsKeyPressed(EKey::Escape))
-				shouldClose = true;
-
-			m_application->OnUpdate(m_defaultScene.get(), deltaTime);
-			m_systemManager->Update(*m_defaultScene, deltaTime);
-
-			m_renderer->RenderFrame(m_defaultScene.get());
-
-			LegacyInputManager::EndFrame();
-
-			Metrics::EndRecording();
-
-			// --- Benchmark frame counting ---
-			if (maxFrames > 0 && ++frameCount >= maxFrames)
+#ifndef NDEBUG
+			if (m_editor)
 			{
-				Logger::Log<INFO>("Rendered {} frames, exiting (--frames {})", frameCount, maxFrames);
-				shouldClose = true;
+				const auto now = std::chrono::steady_clock::now();
+				if (hadEvents || tickReceived || (now - lastUiBuildTime) >= std::chrono::milliseconds(16))
+				{
+					m_editor->BuildUiFrame();
+					lastUiBuildTime = now;
+				}
 			}
+#else
+			(void)hadEvents;
+			(void)tickReceived;
+			(void)lastUiBuildTime;
+#endif
 
-			const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - currentTime);
-			const auto sleepDuration = RenderSettings::ComputeFrameSleepDuration(elapsed, RenderSettings::Get().targetFps);
-			if (sleepDuration.count() > 0)
-				std::this_thread::sleep_for(sleepDuration);
+			std::unique_lock lock(mainMutex);
+			mainCv.wait_for(lock, std::chrono::milliseconds(4), [&]() {
+				return mainTickPending || stopRequested.load(std::memory_order_acquire);
+			});
+			tickReceived = mainTickPending;
+			mainTickPending = false;
 		}
 
+		requestStop();
+		if (gameplayThread.joinable())
+			gameplayThread.join();
+		if (renderThread.joinable())
+			renderThread.join();
+
+		RenderSettings::Get() = gameplaySettings;
+
 		m_application->OnDisable();
+
+		if (threadException)
+			std::rethrow_exception(threadException);
 	}
 
 	int BootEngine(IEngineApplication* app, int argc, char** argv)

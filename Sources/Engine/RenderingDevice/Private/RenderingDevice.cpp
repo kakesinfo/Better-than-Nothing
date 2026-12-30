@@ -280,7 +280,7 @@ namespace BetterThanNothing
 		submitInfo.pCommandBuffers = &vkCmd;
 
 		const auto fence = RenderingApi::Fence::Create({m_self->device.get(), false});
-		if (vkQueueSubmit(m_self->graphicsQueue->Handle(), 1, &submitInfo, fence->Handle()) != VK_SUCCESS)
+		if (m_self->graphicsQueue->Submit(1, &submitInfo, fence->Handle()) != VK_SUCCESS)
 			throw std::runtime_error("Failed to submit batched upload command buffer!");
 
 		fence->Wait();
@@ -373,9 +373,8 @@ namespace BetterThanNothing
 		if (m_self->uploadRecording)
 			Internal_FlushUploadBuffer();
 
-		if (m_createInfo.platform->IsWindowResized())
+		if (m_createInfo.platform->ConsumeWindowResized())
 		{
-			m_createInfo.platform->SetWindowResized(false);
 			m_self->device->WaitIdle();
 			m_self->swapChain->RecreateSwapChain(static_cast<uint32_t>(windowWidth), static_cast<uint32_t>(windowHeight));
 			m_self->swapChainImageLayouts.assign(m_self->swapChain->GetImageCount(), VK_IMAGE_LAYOUT_UNDEFINED);
@@ -429,8 +428,7 @@ namespace BetterThanNothing
 		submitInfo.signalSemaphoreCount = 1;
 		submitInfo.pSignalSemaphores = signalSemaphores;
 
-		auto graphicsQueue = m_self->graphicsQueue->Handle();
-		if (vkQueueSubmit(graphicsQueue, 1, &submitInfo, m_self->inFlightFences.at(m_currentFrameIndex)->Handle()) != VK_SUCCESS)
+		if (m_self->graphicsQueue->Submit(1, &submitInfo, m_self->inFlightFences.at(m_currentFrameIndex)->Handle()) != VK_SUCCESS)
 			throw std::runtime_error("failed to submit draw command buffer!");
 
 		const VkSwapchainKHR swapChains[] = {m_self->swapChain->Handle()};
@@ -443,12 +441,12 @@ namespace BetterThanNothing
 		presentInfo.pSwapchains = swapChains;
 		presentInfo.pImageIndices = &imageIndex;
 
-		const VkResult presentResult = vkQueuePresentKHR(m_self->presentQueue->Handle(), &presentInfo);
+		const VkResult presentResult = m_self->presentQueue->Present(&presentInfo);
 
-		if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR || m_createInfo.platform->IsWindowResized())
+		const bool resized = m_createInfo.platform->ConsumeWindowResized();
+		if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR || resized)
 		{
 			const auto [windowWidth, windowHeight] = m_createInfo.platform->GetWindowSize();
-			m_createInfo.platform->SetWindowResized(false);
 			if (windowWidth > 0 && windowHeight > 0)
 			{
 				m_self->device->WaitIdle();

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <mutex>
@@ -64,33 +65,35 @@ namespace BetterThanNothing
 	public:
 		static void AddDrawCall(uint32_t vertexCount)
 		{
-			s_currentFrameMetrics.drawCalls++;
-			s_currentFrameMetrics.verticesRendered += vertexCount;
+			s_drawCalls.fetch_add(1u, std::memory_order_relaxed);
+			s_verticesRendered.fetch_add(vertexCount, std::memory_order_relaxed);
 		}
 
 		static void AddCulledDrawCall()
 		{
-			s_currentFrameMetrics.culledDrawCalls++;
+			s_culledDrawCalls.fetch_add(1u, std::memory_order_relaxed);
 		}
 
 		static void AddCulledLight()
 		{
-			s_currentFrameMetrics.culledLights++;
+			s_culledLights.fetch_add(1u, std::memory_order_relaxed);
 		}
 
 		static void SetPointLightCount(const uint32_t count)
 		{
+			std::lock_guard lock(s_mutex);
 			s_currentFrameMetrics.pointLights = count;
 		}
 
 		static void AddGpuCullDrawCounts(const uint32_t visibleCount, const uint32_t culledCount)
 		{
-			s_currentFrameMetrics.drawCalls += visibleCount;
-			s_currentFrameMetrics.culledDrawCalls += culledCount;
+			s_drawCalls.fetch_add(visibleCount, std::memory_order_relaxed);
+			s_culledDrawCalls.fetch_add(culledCount, std::memory_order_relaxed);
 		}
 
 		static void SetGpuCullStats(const uint32_t submitted, const uint32_t frustumCulled, const uint32_t occlusionCulled, const uint32_t visible, const float timeMs, const uint32_t validationMismatches)
 		{
+			std::lock_guard lock(s_mutex);
 			s_currentFrameMetrics.gpuCullSubmitted = submitted;
 			s_currentFrameMetrics.gpuCullFrustumCulled = frustumCulled;
 			s_currentFrameMetrics.gpuCullOcclusionCulled = occlusionCulled;
@@ -101,6 +104,7 @@ namespace BetterThanNothing
 
 		static void SetCloudStats(const uint32_t qualityPreset, const uint32_t shadowMapRes, const uint32_t maxSteps, const bool froxelAPActive)
 		{
+			std::lock_guard lock(s_mutex);
 			s_currentFrameMetrics.cloudQualityPreset = qualityPreset;
 			s_currentFrameMetrics.cloudShadowMapRes = shadowMapRes;
 			s_currentFrameMetrics.cloudMaxSteps = maxSteps;
@@ -109,21 +113,28 @@ namespace BetterThanNothing
 
 		static void SetTessellationStats(const uint32_t baseTriangles, const uint32_t subdividedTriangles, const uint32_t terrainChunks, const uint32_t waterChunks)
 		{
+			std::lock_guard lock(s_mutex);
 			s_currentFrameMetrics.tessBaseTriangles = baseTriangles;
 			s_currentFrameMetrics.tessSubdividedTriangles = subdividedTriangles;
 			s_currentFrameMetrics.tessTerrainChunks = terrainChunks;
 			s_currentFrameMetrics.tessWaterChunks = waterChunks;
 		}
 
-		static void SetFrameTime(const float frameTime) { s_currentFrameMetrics.frameTime = frameTime; }
+		static void SetFrameTime(const float frameTime)
+		{
+			std::lock_guard lock(s_mutex);
+			s_currentFrameMetrics.frameTime = frameTime;
+		}
 
 		static void SetFps(const float fps)
 		{
+			std::lock_guard lock(s_mutex);
 			s_currentFrameMetrics.fps = std::isfinite(fps) ? static_cast<int>(std::round(fps)) : 0;
 		}
 
 		static void SetCameraCoordinates(const float x, const float y, const float z)
 		{
+			std::lock_guard lock(s_mutex);
 			s_currentFrameMetrics.cameraX = x;
 			s_currentFrameMetrics.cameraY = y;
 			s_currentFrameMetrics.cameraZ = z;
@@ -131,6 +142,12 @@ namespace BetterThanNothing
 
 		static void BeginRecording()
 		{
+			s_drawCalls.store(0u, std::memory_order_relaxed);
+			s_culledDrawCalls.store(0u, std::memory_order_relaxed);
+			s_culledLights.store(0u, std::memory_order_relaxed);
+			s_verticesRendered.store(0u, std::memory_order_relaxed);
+
+			std::lock_guard lock(s_mutex);
 			s_currentFrameMetrics.drawCalls = 0;
 			s_currentFrameMetrics.culledDrawCalls = 0;
 			s_currentFrameMetrics.culledLights = 0;
@@ -151,11 +168,16 @@ namespace BetterThanNothing
 
 		static void EndRecording()
 		{
+			std::lock_guard lock(s_mutex);
+			s_currentFrameMetrics.drawCalls = s_drawCalls.load(std::memory_order_relaxed);
+			s_currentFrameMetrics.culledDrawCalls = s_culledDrawCalls.load(std::memory_order_relaxed);
+			s_currentFrameMetrics.culledLights = s_culledLights.load(std::memory_order_relaxed);
+			s_currentFrameMetrics.verticesRendered = s_verticesRendered.load(std::memory_order_relaxed);
+
 			s_currentFrameMetrics.frameCount++;
 			s_currentFrameMetrics.totalDrawCalls += s_currentFrameMetrics.drawCalls;
 			s_currentFrameMetrics.totalVerticesRendered += s_currentFrameMetrics.verticesRendered;
 
-			std::lock_guard lock(s_mutex);
 			s_lastFrameMetrics = s_currentFrameMetrics;
 		}
 
@@ -166,8 +188,12 @@ namespace BetterThanNothing
 		}
 
 	private:
-		static RenderMetricsData s_currentFrameMetrics;
-		static RenderMetricsData s_lastFrameMetrics;
-		static std::mutex		 s_mutex;
+		static std::atomic<uint32_t> s_drawCalls;
+		static std::atomic<uint32_t> s_culledDrawCalls;
+		static std::atomic<uint32_t> s_culledLights;
+		static std::atomic<uint32_t> s_verticesRendered;
+		static RenderMetricsData	 s_currentFrameMetrics;
+		static RenderMetricsData	 s_lastFrameMetrics;
+		static std::mutex			 s_mutex;
 	};
 }

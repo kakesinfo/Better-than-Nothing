@@ -22,6 +22,7 @@
 #include <Common/Logger.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Platform/LegacyInputManager.hpp>
+#include <ResourceManager/ResourceManager.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
@@ -166,6 +167,21 @@ namespace BetterThanNothing
 
 		TerrainSystem terrainSystem;
 		terrainSystem.BuildTerrainAndWater(scene);
+
+		// Preload all startup models (and their textures) in parallel before scattering/spawning entities.
+		if (ResourceManager* rm = scene->GetResourceManager())
+		{
+			const ModelPreloadRequest startupModels[] = {
+				{".assets/tree_elm/scene.gltf", true, 1.0f},
+				{".assets/main_sponza/NewSponza_Main_glTF_003.gltf", true, 1.0f},
+				{".assets/main_sponza/NewSponza_Curtains_glTF.gltf", true, 1.0f},
+				{".assets/main_sponza/NewSponza_IvyGrowth_glTF.gltf", true, 1.0f},
+				{".assets/robot/robot.obj", true, 1.0f},
+				{".assets/survival_guitar_backpack/scene.gltf", true, 1.0f},
+			};
+			rm->PreloadModelsParallel(startupModels);
+		}
+
 		terrainSystem.ScatterTrees(scene);
 
 		scene->LoadModel(".assets/main_sponza/NewSponza_Main_glTF_003.gltf", true);

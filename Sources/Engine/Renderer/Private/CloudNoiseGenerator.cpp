@@ -10,6 +10,7 @@
 
 #include <Renderer/CloudNoiseGenerator.hpp>
 
+#include <Common/JobSystem.hpp>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -224,7 +225,7 @@ namespace BetterThanNothing
 		}
 	} // namespace
 
-	std::vector<uint8_t> CloudNoiseGenerator::Generate3DNoise(const uint32_t size)
+	std::vector<uint8_t> CloudNoiseGenerator::Generate3DNoise(const uint32_t size, JobSystem* jobSystem)
 	{
 		if (size == 0)
 			return {};
@@ -258,7 +259,7 @@ namespace BetterThanNothing
 
 		const float invSize = 1.0f / static_cast<float>(size);
 
-		for (uint32_t z = 0; z < size; ++z)
+		auto generateSlice = [&](const uint32_t z) {
 			for (uint32_t y = 0; y < size; ++y)
 				for (uint32_t x = 0; x < size; ++x)
 				{
@@ -323,11 +324,18 @@ namespace BetterThanNothing
 					data[idx + 2] = ToByte(b);
 					data[idx + 3] = ToByte(billow);
 				}
+		};
+
+		if (jobSystem && size > 1u)
+			jobSystem->ParallelFor(size, generateSlice);
+		else
+			for (uint32_t z = 0; z < size; ++z)
+				generateSlice(z);
 
 		return data;
 	}
 
-	std::vector<uint8_t> CloudNoiseGenerator::GenerateCoverageMap(const uint32_t size)
+	std::vector<uint8_t> CloudNoiseGenerator::GenerateCoverageMap(const uint32_t size, JobSystem* jobSystem)
 	{
 		if (size == 0)
 			return {};
@@ -336,7 +344,7 @@ namespace BetterThanNothing
 
 		const float invSize = 1.0f / static_cast<float>(size);
 
-		for (uint32_t y = 0; y < size; ++y)
+		auto generateRow = [&](const uint32_t y) {
 			for (uint32_t x = 0; x < size; ++x)
 			{
 				const float u = static_cast<float>(x) * invSize;
@@ -362,6 +370,13 @@ namespace BetterThanNothing
 				data[idx + 2] = ToByte(std::clamp(erosionBias, 0.0f, 1.0f));
 				data[idx + 3] = 255u;
 			}
+		};
+
+		if (jobSystem && size > 1u)
+			jobSystem->ParallelFor(size, generateRow);
+		else
+			for (uint32_t y = 0; y < size; ++y)
+				generateRow(y);
 
 		return data;
 	}

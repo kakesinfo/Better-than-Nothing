@@ -28,10 +28,12 @@ namespace BetterThanNothing
 {
 	Platform::Platform(const PlatformCreateInfo& createInfo) : m_createInfo(createInfo)
 	{
-		m_running = true;
-		m_windowWidth = createInfo.windowWidth;
-		m_windowHeight = createInfo.windowHeight;
-		m_windowResized = false;
+		m_running.store(true, std::memory_order_relaxed);
+		m_windowWidth.store(createInfo.windowWidth, std::memory_order_relaxed);
+		m_windowHeight.store(createInfo.windowHeight, std::memory_order_relaxed);
+		m_windowLogicalWidth.store(createInfo.windowWidth, std::memory_order_relaxed);
+		m_windowLogicalHeight.store(createInfo.windowHeight, std::memory_order_relaxed);
+		m_windowResized.store(false, std::memory_order_relaxed);
 
 		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
 			throw std::runtime_error("Cannot init SDL: " + std::string(SDL_GetError()));
@@ -44,6 +46,8 @@ namespace BetterThanNothing
 
 		if (!m_window)
 			throw std::runtime_error("Cannot create SDL window: " + std::string(SDL_GetError()));
+
+		RefreshWindowSizes();
 	}
 
 	Platform::~Platform()
@@ -70,11 +74,13 @@ namespace BetterThanNothing
 		return Create(createInfo);
 	}
 
-	void Platform::PollEvents()
+	bool Platform::PollEvents()
 	{
+		bool	  hadEvents = false;
 		SDL_Event event;
 		while (SDL_PollEvent(&event))
 		{
+			hadEvents = true;
 			if (m_eventCallback && m_eventCallback(event))
 			continue;
 
@@ -85,6 +91,12 @@ namespace BetterThanNothing
 					break;
 				case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 					OnWindowResizeEvent();
+					break;
+				case SDL_EVENT_WINDOW_RESIZED:
+				case SDL_EVENT_WINDOW_MINIMIZED:
+				case SDL_EVENT_WINDOW_RESTORED:
+				case SDL_EVENT_WINDOW_EXPOSED:
+					RefreshWindowSizes();
 					break;
 				case SDL_EVENT_KEY_DOWN:
 					OnKeyEvent(event.key.scancode, EKeyAction::Pressed);
@@ -108,36 +120,58 @@ namespace BetterThanNothing
 					break;
 			}
 		}
+		return hadEvents;
 	}
 
 	void Platform::ShowWindow() const
 	{
 		if (!SDL_ShowWindow(m_window))
 			throw std::runtime_error("Cannot show SDL window: " + std::string(SDL_GetError()));
+		RefreshWindowSizes();
+	}
+
+	void Platform::RefreshWindowSizes() const
+	{
+		if (!m_window)
+			return;
+		int32_t pixelW = 0, pixelH = 0;
+		SDL_GetWindowSizeInPixels(m_window, &pixelW, &pixelH);
+		int32_t logicalW = 0, logicalH = 0;
+		SDL_GetWindowSize(m_window, &logicalW, &logicalH);
+		m_windowWidth.store(pixelW, std::memory_order_release);
+		m_windowHeight.store(pixelH, std::memory_order_release);
+		m_windowLogicalWidth.store(logicalW, std::memory_order_release);
+		m_windowLogicalHeight.store(logicalH, std::memory_order_release);
 	}
 
 	void Platform::SetWindowResized(const bool resized)
 	{
-		m_windowResized = resized;
+		m_windowResized.store(resized, std::memory_order_release);
 	}
 
 	bool Platform::IsWindowResized() const
 	{
-		return m_windowResized;
+		return m_windowResized.load(std::memory_order_acquire);
+	}
+
+	bool Platform::ConsumeWindowResized()
+	{
+		return m_windowResized.exchange(false, std::memory_order_acq_rel);
+	}
+
+	void Platform::RequestQuit()
+	{
+		m_running.store(false, std::memory_order_release);
 	}
 
 	auto Platform::GetWindowSize() const -> std::pair<int32_t, int32_t>
 	{
-		int32_t width, height;
-		SDL_GetWindowSizeInPixels(m_window, &width, &height);
-		return {width, height};
+		return {m_windowWidth.load(std::memory_order_acquire), m_windowHeight.load(std::memory_order_acquire)};
 	}
 
 	auto Platform::GetWindowLogicalSize() const -> std::pair<int32_t, int32_t>
 	{
-		int32_t width, height;
-		SDL_GetWindowSize(m_window, &width, &height);
-		return {width, height};
+		return {m_windowLogicalWidth.load(std::memory_order_acquire), m_windowLogicalHeight.load(std::memory_order_acquire)};
 	}
 
 	void* Platform::GetWindow() const
@@ -147,7 +181,7 @@ namespace BetterThanNothing
 
 	bool Platform::IsRunning() const
 	{
-		return m_running;
+		return m_running.load(std::memory_order_acquire);
 	}
 
 	void Platform::SetEventCallback(const std::function<bool(const SDL_Event&)>& callback)
@@ -162,13 +196,13 @@ namespace BetterThanNothing
 
 	void Platform::OnQuitEvent()
 	{
-		m_running = false;
+		m_running.store(false, std::memory_order_release);
 	}
 
 	void Platform::OnWindowResizeEvent()
 	{
-		SDL_GetWindowSizeInPixels(m_window, &m_windowWidth, &m_windowHeight);
-		m_windowResized = true;
+		RefreshWindowSizes();
+		m_windowResized.store(true, std::memory_order_release);
 	}
 
 	void Platform::OnKeyEvent(int32_t key, EKeyAction action)

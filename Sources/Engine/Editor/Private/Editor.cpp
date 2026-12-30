@@ -36,6 +36,7 @@
 
 #include <SDL3/SDL.h>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
@@ -51,19 +52,9 @@ namespace BetterThanNothing
 		VkPipelineRenderingCreateInfoKHR pipelineInfo = {};
 		std::vector<VkFormat>			 formats;
 
-		// ImGui viewport texture descriptor set cache (issue #60 C2).
-		// ImGui_ImplVulkan_AddTexture allocates a descriptor set from the
-		// pool on each call — calling it every frame would exhaust the pool
-		// (maxSets=1000) within seconds. We only re-register when the
-		// underlying viewport target handle changes (i.e. on resize).
 		Handle			cachedViewportTarget{};
 		VkDescriptorSet cachedDescriptorSet = VK_NULL_HANDLE;
 
-		// Deferred descriptor set destruction. When the viewport target is
-		// recreated (resize), the old ImGui descriptor set cannot be freed
-		// immediately — it may still be referenced by command buffers from
-		// in-flight frames. We queue retired sets and free them only after
-		// maxFramesInFlight + 1 frames have elapsed.
 		struct RetiredDescriptorSet
 		{
 			VkDescriptorSet set;
@@ -92,7 +83,6 @@ namespace BetterThanNothing
 		IMGUI_CHECKVERSION();
 		ImGui::CreateContext();
 
-		// Apply the "Obsidian & Portal Cyan" theme (issue #60 A1)
 		UiTheme::ApplyTheme(1.0f);
 		UiTheme::LoadFonts(1.0f);
 
@@ -117,7 +107,6 @@ namespace BetterThanNothing
 		initInfo.DescriptorPool = m_internals->imguiPool;
 		initInfo.MinImageCount = renderingDevice->GetSwapChain()->GetImageCount();
 		initInfo.ImageCount = renderingDevice->GetSwapChain()->GetImageCount();
-		// Note: Stencil format can be added if needed
 		initInfo.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
 		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo = m_internals->pipelineInfo;
 		initInfo.PipelineInfoMain.RenderPass = VK_NULL_HANDLE;
@@ -127,34 +116,31 @@ namespace BetterThanNothing
 			throw std::runtime_error("failed to initialize ImGui");
 
 		m_platform->SetEventCallback([this](const SDL_Event& event) -> bool {
-			ImGui_ImplSDL3_ProcessEvent(&event);
-
-			const ImGuiIO& io = ImGui::GetIO();
-
-			// Do not block mouse motion or button release when the user is already dragging the 3D viewport camera
-			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && io.WantCaptureMouse)
+			bool wantCaptureMouse = false;
+			bool wantCaptureKeyboard = false;
 			{
-				// Issue #60 C5: when the viewport is hovered, let mouse button
-				// events through so the camera controller can receive them.
-				// Otherwise swallow them as before (clicking on panels must not
-				// start a camera drag).
-				if (!m_viewportHovered)
-					return true;
-			}
-			if (event.type == SDL_EVENT_MOUSE_WHEEL && io.WantCaptureMouse)
-			{
-				if (!m_viewportHovered)
-					return true;
+				std::lock_guard lock(m_imguiContextMutex);
+				ImGui_ImplSDL3_ProcessEvent(&event);
+				const ImGuiIO& io = ImGui::GetIO();
+				wantCaptureMouse = io.WantCaptureMouse;
+				wantCaptureKeyboard = io.WantCaptureKeyboard;
 			}
 
-			// Always forward key releases so a key pressed in the viewport cannot
-			// remain latched when it is released over an ImGui panel.
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && wantCaptureMouse)
+			{
+				if (!m_viewportHovered.load(std::memory_order_acquire))
+					return true;
+			}
+			if (event.type == SDL_EVENT_MOUSE_WHEEL && wantCaptureMouse)
+			{
+				if (!m_viewportHovered.load(std::memory_order_acquire))
+					return true;
+			}
+
 			const bool isCapturedKeyboardInput = (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT);
-			if (isCapturedKeyboardInput && io.WantCaptureKeyboard)
+			if (isCapturedKeyboardInput && wantCaptureKeyboard)
 			{
-				// Issue #60 C5: let keyboard through when the viewport is focused
-				// so WASD camera movement works while the viewport has focus.
-				if (!m_viewportFocused)
+				if (!m_viewportFocused.load(std::memory_order_acquire))
 					return true;
 			}
 
@@ -170,9 +156,12 @@ namespace BetterThanNothing
 		if (m_renderingDevice)
 			m_renderingDevice->WaitIdle();
 
-		ImGui_ImplVulkan_Shutdown();
-		ImGui_ImplSDL3_Shutdown();
-		ImGui::DestroyContext();
+		{
+			std::lock_guard lock(m_imguiContextMutex);
+			ImGui_ImplVulkan_Shutdown();
+			ImGui_ImplSDL3_Shutdown();
+			ImGui::DestroyContext();
+		}
 
 		if (m_renderingDevice && m_internals && m_internals->imguiPool != VK_NULL_HANDLE)
 			vkDestroyDescriptorPool(m_renderingDevice->GetDevice()->Handle(), m_internals->imguiPool, nullptr);
@@ -183,9 +172,129 @@ namespace BetterThanNothing
 		return std::make_unique<Editor>(platform, renderingDevice);
 	}
 
+	void Editor::PublishSceneSnapshot(const Scene& scene)
+	{
+		auto next = std::make_shared<EditorSceneSnapshot>();
+		ExtractEditorSceneSnapshot(scene, *next);
+		std::lock_guard lock(m_sceneSnapshotMutex);
+		m_publishedSceneSnapshot = std::move(next);
+	}
+
+	void Editor::EnqueueSceneCommand(std::function<void(Scene&)> command)
+	{
+		if (!command)
+			return;
+		std::lock_guard lock(m_sceneCommandMutex);
+		m_sceneCommands.push_back(std::move(command));
+	}
+
+	bool Editor::ConsumeAndApplySceneCommands(Scene& scene)
+	{
+		std::deque<std::function<void(Scene&)>> localCommands;
+		{
+			std::lock_guard lock(m_sceneCommandMutex);
+			if (m_sceneCommands.empty())
+				return false;
+			localCommands.swap(m_sceneCommands);
+		}
+
+		for (auto& cmd : localCommands)
+		{
+			if (cmd)
+				cmd(scene);
+		}
+		return true;
+	}
+
+	void Editor::PublishSettingsSnapshot(const RenderSettingsData& settings)
+	{
+		std::lock_guard lock(m_settingsMutex);
+		m_gameplaySettings = settings;
+		m_hasGameplaySettings = true;
+	}
+
+	void Editor::ConsumePendingSettingsChanges(RenderSettingsData& settings)
+	{
+		RenderSettingsData pending{};
+		EWeatherPreset	   basePreset = EWeatherPreset::Custom;
+		{
+			std::lock_guard lock(m_settingsMutex);
+			if (!m_hasPendingEditorSettings)
+				return;
+			pending = m_pendingEditorSettings;
+			basePreset = m_pendingBaseWeatherPreset;
+			m_hasPendingEditorSettings = false;
+		}
+
+		// Preserve gameplay-owned runtime fields so editor snapshots never clobber them.
+		const uint32_t savedLogicalW = settings.windowLogicalWidth;
+		const uint32_t savedLogicalH = settings.windowLogicalHeight;
+		const bool	   savedHeightfieldEnabled = settings.enableWaterHeightfieldPrototype;
+		const bool	   savedHfRightActive = settings.waterHeightfieldRightMouseActive;
+		const bool	   savedHfRightPressed = settings.waterHeightfieldRightMousePressed;
+		const float	   savedHfMouseX = settings.waterHeightfieldMouseX;
+		const float	   savedHfMouseY = settings.waterHeightfieldMouseY;
+		const float	   savedHfPressX = settings.waterHeightfieldRightMousePressX;
+		const float	   savedHfPressY = settings.waterHeightfieldRightMousePressY;
+		const bool	   savedViewportHovered = settings.editorViewportHovered;
+		const bool	   savedViewportFocused = settings.editorViewportFocused;
+		const bool	   savedViewportActive = settings.editorViewportActive;
+
+		// Preserve active weather transition values if the user didn't change the preset.
+		const bool preserveWeatherLerp = (pending.weatherPreset == basePreset && pending.weatherPreset != EWeatherPreset::Custom);
+		const float savedMie = settings.atmosphereMieAnisotropy;
+		const float savedDensity = settings.atmosphereDensityScale;
+		const float savedMS = settings.atmosphereMultiScatteringFactor;
+		const float savedCloudCov = settings.cloudCoverage;
+		const float savedCloudDens = settings.cloudDensity;
+		const float savedCloudBot = settings.cloudLayerBottomM;
+		const float savedCloudTop = settings.cloudLayerTopM;
+		const float savedCloudAmbI = settings.cloudAmbientIntensity;
+		const float savedCloudAmbO = settings.cloudAmbientOcclusion;
+		const float savedCloudCovC = settings.cloudCoverageContrast;
+		const float savedCloudDet = settings.cloudDetailStrength;
+		const float savedCloudShad = settings.cloudShadowStrength;
+		const float savedSkyLum = settings.skyLuminanceNits;
+		const float savedIrr = settings.irradianceIntensity;
+
+		settings = pending;
+
+		settings.windowLogicalWidth = savedLogicalW;
+		settings.windowLogicalHeight = savedLogicalH;
+		settings.enableWaterHeightfieldPrototype = savedHeightfieldEnabled;
+		settings.waterHeightfieldRightMouseActive = savedHfRightActive;
+		settings.waterHeightfieldRightMousePressed = savedHfRightPressed;
+		settings.waterHeightfieldMouseX = savedHfMouseX;
+		settings.waterHeightfieldMouseY = savedHfMouseY;
+		settings.waterHeightfieldRightMousePressX = savedHfPressX;
+		settings.waterHeightfieldRightMousePressY = savedHfPressY;
+		settings.editorViewportHovered = savedViewportHovered;
+		settings.editorViewportFocused = savedViewportFocused;
+		settings.editorViewportActive = savedViewportActive;
+
+		if (preserveWeatherLerp)
+		{
+			settings.atmosphereMieAnisotropy = savedMie;
+			settings.atmosphereDensityScale = savedDensity;
+			settings.atmosphereMultiScatteringFactor = savedMS;
+			settings.cloudCoverage = savedCloudCov;
+			settings.cloudDensity = savedCloudDens;
+			settings.cloudLayerBottomM = savedCloudBot;
+			settings.cloudLayerTopM = savedCloudTop;
+			settings.cloudAmbientIntensity = savedCloudAmbI;
+			settings.cloudAmbientOcclusion = savedCloudAmbO;
+			settings.cloudCoverageContrast = savedCloudCovC;
+			settings.cloudDetailStrength = savedCloudDet;
+			settings.cloudShadowStrength = savedCloudShad;
+			settings.skyLuminanceNits = savedSkyLum;
+			settings.irradianceIntensity = savedIrr;
+		}
+	}
+
 	void Editor::RegisterViewportTexture(const Handle& textureHandle, const Handle& samplerHandle, const uint32_t width, const uint32_t height)
 	{
-		// Invalid handles → clear the viewport texture
+		std::lock_guard lock(m_imguiContextMutex);
+
 		if (!textureHandle.IsValid() || !samplerHandle.IsValid())
 		{
 			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
@@ -194,19 +303,14 @@ namespace BetterThanNothing
 				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
 			}
 			m_internals->cachedViewportTarget = {};
-			m_viewportTextureId = ImTextureID_Invalid;
-			m_viewportTextureWidth = 0;
-			m_viewportTextureHeight = 0;
+			m_viewportTextureId.store(ImTextureID_Invalid, std::memory_order_release);
+			m_viewportTextureWidth.store(0, std::memory_order_release);
+			m_viewportTextureHeight.store(0, std::memory_order_release);
 			return;
 		}
 
-		// Only re-register when the target handle changes (resize), not every
-		// frame — AddTexture allocates a descriptor set from the pool on each
-		// call and would exhaust it within seconds.
 		if (textureHandle != m_internals->cachedViewportTarget)
 		{
-			// Retire the previous descriptor set — it cannot be freed
-			// immediately as in-flight command buffers may still reference it.
 			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
 			{
 				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
@@ -225,19 +329,17 @@ namespace BetterThanNothing
 
 		if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
 		{
-			m_viewportTextureId = static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_internals->cachedDescriptorSet));
-			m_viewportTextureWidth = width;
-			m_viewportTextureHeight = height;
+			m_viewportTextureId.store(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_internals->cachedDescriptorSet)), std::memory_order_release);
+			m_viewportTextureWidth.store(width, std::memory_order_release);
+			m_viewportTextureHeight.store(height, std::memory_order_release);
 		}
 	}
 
-	void Editor::ProcessRetiredDescriptorSets()
+	void Editor::ProcessRetiredDescriptorSets() const
 	{
 		++m_internals->frameCounter;
 		const uint64_t maxFramesInFlight = m_renderingDevice->GetMaxFramesInFlight();
 
-		// Free retired descriptor sets that are old enough — the GPU has
-		// guaranteed finished with them after maxFramesInFlight+1 frames.
 		while (!m_internals->retiredSets.empty() && m_internals->frameCounter > m_internals->retiredSets.front().retireFrame + maxFramesInFlight + 1)
 		{
 			ImGui_ImplVulkan_RemoveTexture(m_internals->retiredSets.front().set);
@@ -292,7 +394,6 @@ namespace BetterThanNothing
 			ImGui::EndMenu();
 		}
 
-		// Right-aligned FPS badge (reference: Barista renderMainMenuBar)
 		const auto& metrics = Metrics::GetLastFrameMetrics();
 		char		fpsText[24];
 		std::snprintf(fpsText, sizeof(fpsText), "%d FPS", metrics.fps);
@@ -314,27 +415,17 @@ namespace BetterThanNothing
 		ImGui::EndMainMenuBar();
 	}
 
-	void Editor::RenderPanels(Scene* scene)
+	void Editor::RenderPanelsUnlocked(Scene* scene)
 	{
 		ImGui_ImplVulkan_NewFrame();
 		ImGui_ImplSDL3_NewFrame();
 		ImGui::NewFrame();
 
-		// Free retired ImGui descriptor sets whose GPU usage has completed
-		ProcessRetiredDescriptorSets();
-
-		// --- Top menu bar (issue #60, reference: Barista debug_overlay) ---
 		RenderMainMenuBar();
 
-		// --- Fullscreen dockspace (issue #60 B1) ---
 		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace");
 		ImGui::DockSpaceOverViewport(dockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
-		// Build the default layout on first run only (issue #60 B2).
-		// User layouts persist via imgui.ini — only apply the built-in default
-		// when the dockspace node has no split configuration (fresh start with
-		// no saved layout). Do NOT call DockBuilderRemoveNode here: it would
-		// destroy a layout loaded from imgui.ini.
 		if (!m_defaultLayoutBuilt)
 		{
 			const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceId);
@@ -343,9 +434,10 @@ namespace BetterThanNothing
 			m_defaultLayoutBuilt = true;
 		}
 
-		// Reset per-frame viewport hover state; ViewportPanel re-reports it.
-		m_viewportHovered = false;
-		m_viewportFocused = false;
+		bool hovered = false;
+		bool focused = false;
+		m_viewportHovered.store(false, std::memory_order_release);
+		m_viewportFocused.store(false, std::memory_order_release);
 
 		for (const auto& panel : m_panels)
 		{
@@ -358,17 +450,80 @@ namespace BetterThanNothing
 			ImGui::End();
 		}
 
-		// Publish viewport input state for CameraControllerSystem (issue #60 C5)
-		auto& settings = RenderSettings::Get();
-		settings.editorViewportHovered = m_viewportHovered;
-		settings.editorViewportFocused = m_viewportFocused;
-		settings.editorViewportActive = HasViewportTexture();
+		if (scene != nullptr)
+		{
+			hovered = m_viewportHovered.load(std::memory_order_acquire);
+			focused = m_viewportFocused.load(std::memory_order_acquire);
+
+			auto& settings = RenderSettings::Get();
+			settings.editorViewportHovered = hovered;
+			settings.editorViewportFocused = focused;
+			settings.editorViewportActive = HasViewportTexture();
+		}
 
 		ImGui::Render();
+		m_hasRenderedUiFrame.store(true, std::memory_order_release);
+	}
+
+	void Editor::RenderPanels(Scene* scene)
+	{
+		std::lock_guard lock(m_imguiContextMutex);
+		m_uiSceneSnapshot.reset();
+		RenderPanelsUnlocked(scene);
+	}
+
+	void Editor::BuildUiFrame()
+	{
+		{
+			std::lock_guard lock(m_sceneSnapshotMutex);
+			m_uiSceneSnapshot = m_publishedSceneSnapshot;
+		}
+
+		RenderSettingsData baseSettings{};
+		bool			   hasBase = false;
+		{
+			std::lock_guard lock(m_settingsMutex);
+			if (m_hasPendingEditorSettings)
+			{
+				baseSettings = m_pendingEditorSettings;
+				hasBase = true;
+			}
+			else if (m_hasGameplaySettings)
+			{
+				baseSettings = m_gameplaySettings;
+				hasBase = true;
+			}
+		}
+
+		RenderSettingsData editedSettings = hasBase ? baseSettings : RenderSettingsData{};
+		{
+			RenderSettings::ScopedThreadSnapshot bindSettings(editedSettings);
+			std::lock_guard						 lock(m_imguiContextMutex);
+			RenderPanelsUnlocked(nullptr);
+		}
+
+		if (hasBase && std::memcmp(&editedSettings, &baseSettings, sizeof(RenderSettingsData)) != 0)
+		{
+			std::lock_guard lock(m_settingsMutex);
+			if (!m_hasPendingEditorSettings)
+				m_pendingBaseWeatherPreset = baseSettings.weatherPreset;
+			m_pendingEditorSettings = editedSettings;
+			m_hasPendingEditorSettings = true;
+		}
 	}
 
 	void Editor::RenderDrawData() const
 	{
-		ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), m_renderingDevice->GetCurrentCommandBuffer()->Handle());
+		std::lock_guard lock(m_imguiContextMutex);
+		ProcessRetiredDescriptorSets();
+
+		if (!m_hasRenderedUiFrame.load(std::memory_order_acquire))
+			return;
+
+		ImDrawData* drawData = ImGui::GetDrawData();
+		if (!drawData)
+			return;
+
+		ImGui_ImplVulkan_RenderDrawData(drawData, m_renderingDevice->GetCurrentCommandBuffer()->Handle());
 	}
 }

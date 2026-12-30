@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "RenderFrameSnapshot.hpp"
 #include "RenderPass.hpp"
 #include "RenderingDevice/Handle.hpp"
 #include <Common/RenderSettings.hpp>
@@ -83,6 +84,7 @@ namespace BetterThanNothing
 
 		void AddPass(std::unique_ptr<IRenderPass> pass);
 		void RenderFrame(Scene* scene);
+		bool RenderFrame(const RenderFrameSnapshot& snapshot);
 
 	private:
 		void CreateGlobalUniformBuffers();
@@ -117,10 +119,9 @@ namespace BetterThanNothing
 		void CreateWaterReflectionCloudTargets();
 		void DestroyWaterReflectionCloudTargets();
 		void UpdateCloudShadowViewProj(const Vector3& cameraPos, const Vector3& sunDir, float worldSizeM, uint32_t resolution, Matrix4& outViewProj);
-		void ApplyWeatherPreset(float deltaTime);
 
-		void BuildDrawStreams(Scene* scene, uint32_t frameIndex, bool tlasValid);
-		bool BuildAccelerationStructures(Scene* scene, uint32_t frameIndex);
+		void BuildDrawStreams(const RenderFrameSnapshot& snapshot, uint32_t frameIndex, bool tlasValid);
+		bool BuildAccelerationStructures(const RenderFrameSnapshot& snapshot, uint32_t frameIndex);
 
 		RenderingDevice*			  m_renderingDevice = nullptr;
 		ResourceManager*			  m_resourceManager = nullptr;
@@ -346,12 +347,9 @@ namespace BetterThanNothing
 		std::chrono::steady_clock::time_point m_startTime = std::chrono::steady_clock::now();
 		float								  m_lastFrameElapsedSeconds = 0.0f;
 
-		// Weather preset transition state (issue #51): when a preset is selected,
-		// the renderer lerps atmosphere + cloud parameters toward the preset
-		// targets each frame. m_weatherTransitionActive tracks whether a
-		// transition is in progress; m_lastWeatherPreset enables early-out
-		// when already converged on the current preset.
-		bool		   m_weatherTransitionActive = false;
-		EWeatherPreset m_lastWeatherPreset = EWeatherPreset::Custom;
+		// Weather preset transition state (used only by the legacy RenderFrame(Scene*) wrapper).
+		WeatherPresetController m_weatherController;
+		RenderSettingsData		m_activeRenderSettings{};
+		RenderFrameSnapshot		m_legacySnapshot;
 	};
 }

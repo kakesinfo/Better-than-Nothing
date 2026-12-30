@@ -19,6 +19,7 @@
 #define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
 
 #include "Editor/ScenePanel.hpp"
+#include <Editor/Editor.hpp>
 #include <Editor/Panel.hpp>
 #include <Editor/UiTheme.hpp>
 #include <Scene/Scene.hpp>
@@ -32,6 +33,39 @@ namespace BetterThanNothing
 
 	void ScenePanel::DrawEntityNode(Scene* scene, const entt::entity entity)
 	{
+		const EditorSceneSnapshot* snapshot = m_ownerEditor ? m_ownerEditor->GetActiveUiSceneSnapshot() : nullptr;
+
+		if (snapshot)
+		{
+			const EditorEntitySnapshot* node = snapshot->Find(entity);
+			if (!node)
+				return;
+
+			const std::string name = !node->name.empty() ? node->name : ("Entity_" + std::to_string(static_cast<uint32_t>(entity)));
+			const bool		  hasChildren = !node->children.empty();
+
+			ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+			if (m_selectedEntity == entity)
+				flags |= ImGuiTreeNodeFlags_Selected;
+			if (!hasChildren)
+				flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+
+			const bool opened = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<uintptr_t>(entity)), flags, "%s", name.c_str());
+			if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+				m_selectedEntity = entity;
+
+			if (hasChildren && opened)
+			{
+				for (const entt::entity child : node->children)
+					DrawEntityNode(scene, child);
+				ImGui::TreePop();
+			}
+			return;
+		}
+
+		if (!scene)
+			return;
+
 		const SceneObject obj = scene->GetObject(entity);
 		if (!obj.IsValid())
 			return;
@@ -73,7 +107,192 @@ namespace BetterThanNothing
 
 	void ScenePanel::DrawInspector(Scene* scene)
 	{
-		if (m_selectedEntity == entt::null || !scene->GetRegistry().valid(m_selectedEntity))
+		const EditorSceneSnapshot* snapshot = m_ownerEditor ? m_ownerEditor->GetActiveUiSceneSnapshot() : nullptr;
+
+		if (snapshot && m_ownerEditor)
+		{
+			const EditorEntitySnapshot* node = snapshot->Find(m_selectedEntity);
+			if (!node)
+			{
+				m_selectedEntity = entt::null;
+				return;
+			}
+
+			const entt::entity entity = m_selectedEntity;
+
+			UiTheme::SectionHeader("Inspector");
+			if (!node->name.empty())
+				ImGui::Text("Name: %s", node->name.c_str());
+
+			if (node->hasTransform)
+			{
+				float pos[3] = {node->position.GetX(), node->position.GetY(), node->position.GetZ()};
+				if (ImGui::DragFloat3("Position", pos, 0.05f))
+				{
+					const Vector3 newPos(pos[0], pos[1], pos[2]);
+					m_ownerEditor->EnqueueSceneCommand([entity, newPos](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* t = s.GetRegistry().try_get<TransformComponent>(entity))
+								t->SetPosition(newPos);
+					});
+				}
+
+				float scale[3] = {node->scale.GetX(), node->scale.GetY(), node->scale.GetZ()};
+				if (ImGui::DragFloat3("Scale", scale, 0.01f))
+				{
+					const Vector3 newScale(scale[0], scale[1], scale[2]);
+					m_ownerEditor->EnqueueSceneCommand([entity, newScale](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* t = s.GetRegistry().try_get<TransformComponent>(entity))
+								t->SetScale(newScale);
+					});
+				}
+			}
+
+			if (node->hasCamera)
+			{
+				UiTheme::SectionHeader("Camera");
+				float aperture = node->aperture;
+				float shutterDenom = 1.0f / node->shutterSpeed;
+				float iso = node->iso;
+				float evComp = node->evCompensation;
+
+				bool exposureChanged = false;
+				exposureChanged |= UiTheme::LabelSliderFloat("Aperture", &aperture, 1.4f, 22.0f, "f/%.1f");
+				exposureChanged |= UiTheme::LabelSliderFloat("Shutter", &shutterDenom, 1.0f, 4000.0f, "1/%.0f s", 180.0f, ImGuiSliderFlags_Logarithmic);
+				exposureChanged |= UiTheme::LabelSliderFloat("ISO", &iso, 50.0f, 6400.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
+				exposureChanged |= UiTheme::LabelSliderFloat("EV Comp", &evComp, -5.0f, 5.0f, "%+.2f EV");
+				if (exposureChanged)
+				{
+					const float newShutter = 1.0f / shutterDenom;
+					m_ownerEditor->EnqueueSceneCommand([entity, aperture, newShutter, iso, evComp](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* cam = s.GetRegistry().try_get<CameraComponent>(entity))
+								cam->SetPhysicalExposure(aperture, newShutter, iso, evComp);
+					});
+				}
+
+				ImGui::TextDisabled("EV100: %.2f  (Pre-Exp: %.2e)", node->ev100, node->exposure);
+
+				auto enqueuePreset = [this, entity](const float a, const float sh, const float i, const float ev) {
+					m_ownerEditor->EnqueueSceneCommand([entity, a, sh, i, ev](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* cam = s.GetRegistry().try_get<CameraComponent>(entity))
+								cam->SetPhysicalExposure(a, sh, i, ev);
+					});
+				};
+				UiTheme::SectionHeader("Presets");
+				if (ImGui::SmallButton("Sunny 16"))
+					enqueuePreset(16.0f, 1.0f / 125.0f, 100.0f, 0.0f);
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Courtyard"))
+					enqueuePreset(11.0f, 1.0f / 125.0f, 100.0f, 0.0f);
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Indoor"))
+					enqueuePreset(2.8f, 1.0f / 60.0f, 400.0f, 0.0f);
+			}
+
+			if (node->hasDirectionalLight)
+			{
+				UiTheme::SectionHeader("Directional Light");
+				float dir[3] = {node->dirLightDirection.GetX(), node->dirLightDirection.GetY(), node->dirLightDirection.GetZ()};
+				if (ImGui::DragFloat3("Direction", dir, 0.02f))
+				{
+					const Vector3 newDir = Vector3(dir[0], dir[1], dir[2]).Normalized();
+					m_ownerEditor->EnqueueSceneCommand([entity, newDir](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
+								l->direction = newDir;
+					});
+				}
+
+				float color[3] = {node->dirLightColor.GetX(), node->dirLightColor.GetY(), node->dirLightColor.GetZ()};
+				if (ImGui::ColorEdit3("Color", color))
+				{
+					const Vector3 newColor(color[0], color[1], color[2]);
+					m_ownerEditor->EnqueueSceneCommand([entity, newColor](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
+								l->color = newColor;
+					});
+				}
+
+				float lux = node->dirLightIlluminanceLux;
+				if (ImGui::DragFloat("Illuminance", &lux, 500.0f, 0.0f, 150000.0f, "%.0f lx"))
+				{
+					m_ownerEditor->EnqueueSceneCommand([entity, lux](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
+								l->illuminanceLux = lux;
+					});
+				}
+				auto enqueueLux = [this, entity](const float val) {
+					m_ownerEditor->EnqueueSceneCommand([entity, val](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
+								l->illuminanceLux = val;
+					});
+				};
+				if (ImGui::SmallButton("Sun 100k"))
+					enqueueLux(100000.0f);
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Overcast 15k"))
+					enqueueLux(15000.0f);
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Sunset 3k"))
+					enqueueLux(3000.0f);
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Moon 0.25"))
+					enqueueLux(0.25f);
+			}
+
+			if (node->hasPointLight)
+			{
+				UiTheme::SectionHeader("Point Light");
+				float color[3] = {node->pointLightColor.GetX(), node->pointLightColor.GetY(), node->pointLightColor.GetZ()};
+				if (ImGui::ColorEdit3("Color", color))
+				{
+					const Vector3 newColor(color[0], color[1], color[2]);
+					m_ownerEditor->EnqueueSceneCommand([entity, newColor](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* l = s.GetRegistry().try_get<PointLightComponent>(entity))
+								l->color = newColor;
+					});
+				}
+
+				float power = node->pointLightPowerLm;
+				if (ImGui::DragFloat("Power", &power, 100.0f, 0.0f, 500000.0f, "%.0f lm"))
+				{
+					m_ownerEditor->EnqueueSceneCommand([entity, power](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* l = s.GetRegistry().try_get<PointLightComponent>(entity))
+								l->luminousPowerLm = power;
+					});
+				}
+				float radius = node->pointLightRadius;
+				if (ImGui::DragFloat("Radius", &radius, 0.5f, 0.5f, 200.0f, "%.1f m"))
+				{
+					m_ownerEditor->EnqueueSceneCommand([entity, radius](Scene& s) {
+						if (s.GetRegistry().valid(entity))
+							if (auto* l = s.GetRegistry().try_get<PointLightComponent>(entity))
+								l->radius = radius;
+					});
+				}
+				const float candela = node->pointLightPowerLm / (4.0f * 3.14159265359f);
+				ImGui::TextDisabled("Intensity: %.1f cd", candela);
+			}
+
+			if (node->hasMesh)
+			{
+				UiTheme::SectionHeader("Mesh");
+				ImGui::Text("Mesh ID: %llu", static_cast<unsigned long long>(node->meshId));
+				ImGui::Text("Material ID: %llu", static_cast<unsigned long long>(node->materialId));
+				ImGui::Text("Texture ID: %llu", static_cast<unsigned long long>(node->textureId));
+			}
+			return;
+		}
+
+		if (!scene || m_selectedEntity == entt::null || !scene->GetRegistry().valid(m_selectedEntity))
 		{
 			m_selectedEntity = entt::null;
 			return;
@@ -174,20 +393,29 @@ namespace BetterThanNothing
 
 	void ScenePanel::OnRender(Scene* scene)
 	{
-		if (!scene)
+		const EditorSceneSnapshot* snapshot = m_ownerEditor ? m_ownerEditor->GetActiveUiSceneSnapshot() : nullptr;
+		if (!snapshot && !scene)
 			return;
 
 		UiTheme::SectionHeader("Hierarchy");
 		const float hierarchyHeight = m_selectedEntity != entt::null ? ImGui::GetContentRegionAvail().y * 0.55f : 0.0f;
 		if (ImGui::BeginChild("SceneHierarchy", ImVec2(0.0f, hierarchyHeight), false))
 		{
-			for (const entt::entity entity : scene->GetView<NameComponent>())
+			if (snapshot)
 			{
-				const auto* hierarchy = scene->GetRegistry().try_get<HierarchyComponent>(entity);
-				if (hierarchy && hierarchy->parent != entt::null)
-					continue;
+				for (const entt::entity entity : snapshot->rootEntities)
+					DrawEntityNode(scene, entity);
+			}
+			else if (scene)
+			{
+				for (const entt::entity entity : scene->GetView<NameComponent>())
+				{
+					const auto* hierarchy = scene->GetRegistry().try_get<HierarchyComponent>(entity);
+					if (hierarchy && hierarchy->parent != entt::null)
+						continue;
 
-				DrawEntityNode(scene, entity);
+					DrawEntityNode(scene, entity);
+				}
 			}
 		}
 		ImGui::EndChild();

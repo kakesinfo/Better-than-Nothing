@@ -16,6 +16,11 @@
  * 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "ModelCache.hpp"
+
+#include <Common/AssetPath.hpp>
+#include <Common/CacheManager.hpp>
+#include <Common/Logger.hpp>
 #include <ResourceImporter/Importer.hpp>
 #include <ResourceImporter/ResourceImporter.hpp>
 #include <ResourceImporter/ResourceImporter_Types.hpp>
@@ -23,6 +28,7 @@
 #include <cctype>
 #include <filesystem>
 #include <glslang/Include/glslang_c_interface.h>
+#include <mutex>
 
 namespace BetterThanNothing
 {
@@ -45,18 +51,52 @@ namespace BetterThanNothing
 		return m_textureImporter->Import({input, maxDimension, colorSpace});
 	}
 
-	ImportedModel ResourceImporter::ImportModel(const std::string& path, bool preTransform, const float lightIntensityScale) const
+	ImportedModel ResourceImporter::ImportModel(const std::string& path, const bool preTransform, const float lightIntensityScale, JobSystem* jobSystem) const
 	{
-		std::string ext = std::filesystem::path(path).extension().string();
+		const std::string resolvedPath = AssetPath::Resolve(path);
+		std::string		  ext = std::filesystem::path(resolvedPath).extension().string();
 		std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-		if (ext == ".obj")
-			return m_objImporter->Import({path, preTransform});
+		if (ext != ".obj" && ext != ".gltf" && ext != ".glb")
+			throw std::runtime_error("Unsupported model file type: " + path);
 
-		if (ext == ".gltf" || ext == ".glb")
-			return m_gltfImporter->Import({path, preTransform, lightIntensityScale});
+		auto runImport = [&]() -> ImportedModel {
+			if (ext == ".obj")
+				return m_objImporter->Import({resolvedPath, preTransform, lightIntensityScale, jobSystem});
+			return m_gltfImporter->Import({resolvedPath, preTransform, lightIntensityScale, jobSystem});
+		};
 
-		throw std::runtime_error("Unsupported model file type: " + path);
+		if (!CacheManager::IsEnabled())
+			return runImport();
+
+		const std::string cacheKey = ComputeModelCacheKey(resolvedPath, preTransform, lightIntensityScale);
+		std::mutex&		  keyMutex = CacheManager::GetKeyMutex("Models", cacheKey);
+		std::lock_guard	  keyLock(keyMutex);
+
+		std::vector<uint8_t> cachedBytes;
+		if (CacheManager::TryRead("Models", cacheKey, "bmesh", cachedBytes))
+		{
+			ImportedModel cachedModel;
+			if (DeserializeImportedModel(cachedBytes, cachedModel))
+			{
+				cachedModel.path = path;
+				Logger::Log<INFO>("Model cache hit: {} (key: {}, {} submeshes, {} nodes)",
+					resolvedPath, cacheKey, cachedModel.meshes.size(), cachedModel.nodes.size());
+				return cachedModel;
+			}
+			Logger::Log<WARNING>("Model cache entry invalid, reimporting: {}", resolvedPath);
+		}
+
+		ImportedModel model = runImport();
+		model.path = path;
+
+		std::vector<uint8_t> serialized;
+		if (SerializeImportedModel(model, serialized))
+		{
+			CacheManager::TryWrite("Models", cacheKey, "bmesh", serialized.data(), serialized.size());
+		}
+
+		return model;
 	}
 
 	ImportedShader ResourceImporter::ImportShader(const std::string& path) const

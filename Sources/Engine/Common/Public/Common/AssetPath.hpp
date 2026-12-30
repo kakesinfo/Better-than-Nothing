@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -36,5 +37,6 @@ namespace BetterThanNothing
 
 	private:
 		static std::string s_projectRoot;
+		static std::mutex  s_projectRootMutex;
 	};
 }

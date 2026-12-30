@@ -20,8 +20,11 @@
 
 namespace BetterThanNothing
 {
-
-	RenderMetricsData Metrics::s_currentFrameMetrics = {};
-	RenderMetricsData Metrics::s_lastFrameMetrics = {};
-	std::mutex		  Metrics::s_mutex = {};
+	std::atomic<uint32_t> Metrics::s_drawCalls{0u};
+	std::atomic<uint32_t> Metrics::s_culledDrawCalls{0u};
+	std::atomic<uint32_t> Metrics::s_culledLights{0u};
+	std::atomic<uint32_t> Metrics::s_verticesRendered{0u};
+	RenderMetricsData	  Metrics::s_currentFrameMetrics = {};
+	RenderMetricsData	  Metrics::s_lastFrameMetrics = {};
+	std::mutex			  Metrics::s_mutex = {};
 }

@@ -28,6 +28,8 @@
 
 namespace BetterThanNothing
 {
+	class JobSystem;
+
 	struct TerrainHeightfieldData
 	{
 		uint32_t		   width = 0;
@@ -59,7 +61,7 @@ namespace BetterThanNothing
 		[[nodiscard]] MeshData GenerateChunkMesh(int32_t chunkX, int32_t chunkZ) const;
 		[[nodiscard]] MeshData GenerateWaterChunkMesh(int32_t chunkX, int32_t chunkZ) const;
 		[[nodiscard]] MeshData GenerateGrassChunkMesh(int32_t chunkX, int32_t chunkZ) const;
-		[[nodiscard]] TerrainHeightfieldData BakeHeightfield() const;
+		[[nodiscard]] TerrainHeightfieldData BakeHeightfield(JobSystem* jobSystem = nullptr) const;
 
 	private:
 		TerrainConfig m_config;
