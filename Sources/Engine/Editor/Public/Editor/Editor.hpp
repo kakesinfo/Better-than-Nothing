@@ -71,10 +71,10 @@ namespace BetterThanNothing
 		void PublishSceneSnapshot(const Scene& scene);
 		[[nodiscard]] const EditorSceneSnapshot* GetActiveUiSceneSnapshot() const noexcept
 		{
-			return m_uiSceneSnapshotValid ? &m_uiSceneSnapshot : nullptr;
+			return m_uiSceneSnapshot.get();
 		}
 		void EnqueueSceneCommand(std::function<void(Scene&)> command);
-		void ConsumeAndApplySceneCommands(Scene& scene);
+		bool ConsumeAndApplySceneCommands(Scene& scene);
 
 		// --- Thread-safe RenderSettings sync (Main <-> Gameplay) ---
 		void PublishSettingsSnapshot(const RenderSettingsData& settings);
@@ -129,14 +129,11 @@ namespace BetterThanNothing
 		std::atomic<bool>  m_hasRenderedUiFrame{false};
 
 		// Scene snapshot (Gameplay -> Main) and command queue (Main -> Gameplay)
-		mutable std::mutex					  m_sceneSnapshotMutex;
-		EditorSceneSnapshot					  m_publishedSceneSnapshot;
-		EditorSceneSnapshot					  m_stagingSceneSnapshot;
-		EditorSceneSnapshot					  m_uiSceneSnapshot;
-		bool								  m_hasPublishedSceneSnapshot = false;
-		bool								  m_uiSceneSnapshotValid = false;
-		std::mutex							  m_sceneCommandMutex;
-		std::deque<std::function<void(Scene&)>> m_sceneCommands;
+		mutable std::mutex						  m_sceneSnapshotMutex;
+		std::shared_ptr<const EditorSceneSnapshot> m_publishedSceneSnapshot;
+		std::shared_ptr<const EditorSceneSnapshot> m_uiSceneSnapshot;
+		std::mutex								  m_sceneCommandMutex;
+		std::deque<std::function<void(Scene&)>>	  m_sceneCommands;
 
 		// RenderSettings snapshot (Gameplay -> Main) and pending edits (Main -> Gameplay)
 		mutable std::mutex m_settingsMutex;

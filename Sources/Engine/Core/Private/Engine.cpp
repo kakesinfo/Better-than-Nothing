@@ -297,6 +297,10 @@ namespace BetterThanNothing
 			   {
 				   auto		lastTime = std::chrono::steady_clock::now();
 				   uint64_t frameNumber = 0;
+#ifndef NDEBUG
+				   auto	  lastSceneSnapshotTime = lastTime;
+				   size_t lastSceneEntityCount = m_defaultScene->GetRegistry().storage<entt::entity>().free_list();
+#endif
 
 				   while (!stopRequested.load(std::memory_order_acquire))
 				   {
@@ -313,10 +317,11 @@ namespace BetterThanNothing
 					   }
 
 #ifndef NDEBUG
+					   bool appliedSceneCommands = false;
 					   if (m_editor)
 					   {
 						   m_editor->ConsumePendingSettingsChanges(gameplaySettings);
-						   m_editor->ConsumeAndApplySceneCommands(*m_defaultScene);
+						   appliedSceneCommands = m_editor->ConsumeAndApplySceneCommands(*m_defaultScene);
 						   gameplaySettings.editorViewportHovered = m_editor->IsViewportHovered();
 						   gameplaySettings.editorViewportFocused = m_editor->IsViewportFocused();
 						   gameplaySettings.editorViewportActive = m_editor->HasViewportTexture();
@@ -336,7 +341,13 @@ namespace BetterThanNothing
 #ifndef NDEBUG
 					   if (m_editor)
 					   {
-						   m_editor->PublishSceneSnapshot(*m_defaultScene);
+						   const size_t entityCount = m_defaultScene->GetRegistry().storage<entt::entity>().free_list();
+						   if (appliedSceneCommands || entityCount != lastSceneEntityCount || (currentTime - lastSceneSnapshotTime) >= std::chrono::milliseconds(50))
+						   {
+							   m_editor->PublishSceneSnapshot(*m_defaultScene);
+							   lastSceneSnapshotTime = currentTime;
+							   lastSceneEntityCount = entityCount;
+						   }
 						   m_editor->PublishSettingsSnapshot(gameplaySettings);
 					   }
 #endif
@@ -359,9 +370,11 @@ namespace BetterThanNothing
 		});
 
 		// Main thread: SDL event pumping, window ownership, and ImGui UI build (Debug).
+		bool tickReceived = true;
+		auto lastUiBuildTime = std::chrono::steady_clock::now();
 		while (!stopRequested.load(std::memory_order_acquire))
 		{
-			m_platform->PollEvents();
+			const bool hadEvents = m_platform->PollEvents();
 
 			if (!m_platform->IsRunning() || LegacyInputManager::IsKeyPressed(EKey::Escape))
 			{
@@ -371,13 +384,25 @@ namespace BetterThanNothing
 
 #ifndef NDEBUG
 			if (m_editor)
-				m_editor->BuildUiFrame();
+			{
+				const auto now = std::chrono::steady_clock::now();
+				if (hadEvents || tickReceived || (now - lastUiBuildTime) >= std::chrono::milliseconds(16))
+				{
+					m_editor->BuildUiFrame();
+					lastUiBuildTime = now;
+				}
+			}
+#else
+			(void)hadEvents;
+			(void)tickReceived;
+			(void)lastUiBuildTime;
 #endif
 
 			std::unique_lock lock(mainMutex);
 			mainCv.wait_for(lock, std::chrono::milliseconds(4), [&]() {
 				return mainTickPending || stopRequested.load(std::memory_order_acquire);
 			});
+			tickReceived = mainTickPending;
 			mainTickPending = false;
 		}
 

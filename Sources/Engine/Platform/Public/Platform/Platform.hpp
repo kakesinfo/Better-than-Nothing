@@ -53,7 +53,7 @@ namespace BetterThanNothing
 		static std::unique_ptr<Platform> Create(const PlatformCreateInfo& createInfo);
 		static std::unique_ptr<Platform> Create(std::string windowTitle, int32_t windowWidth, int32_t windowHeight);
 
-		void PollEvents();
+		bool PollEvents();
 
 		void				ShowWindow() const;
 		void				SetWindowResized(bool resized);

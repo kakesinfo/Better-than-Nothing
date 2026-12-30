@@ -54,7 +54,8 @@ namespace BetterThanNothing
 	private:
 		mutable std::mutex		m_mutex;
 		std::condition_variable m_cv;
-		uint32_t				m_pending = 0;
+		std::atomic<uint32_t>	m_pending{0};
+		bool					m_notified = true;
 	};
 
 	class JobSystem
@@ -70,7 +71,7 @@ namespace BetterThanNothing
 
 		void Submit(std::function<void()> task, JobCounter* counter = nullptr);
 		void Dispatch(uint32_t count, const std::function<void(uint32_t)>& task, JobCounter* counter = nullptr);
-		void ParallelFor(uint32_t count, const std::function<void(uint32_t)>& task);
+		void ParallelFor(uint32_t count, const std::function<void(uint32_t)>& task, uint32_t grainSize = 0);
 		void Wait(JobCounter& counter);
 		void Shutdown();
 

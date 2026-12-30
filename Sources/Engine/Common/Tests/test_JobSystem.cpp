@@ -124,3 +124,54 @@ TEST(JobSystemTest, DefaultWorkerCountIsAtLeastTwo)
 	JobSystem jobSystem;
 	EXPECT_GE(jobSystem.GetWorkerCount(), 2u);
 }
+
+TEST(JobSystemTest, ParallelForWithCustomGrainSizeAndLargeCount)
+{
+	constexpr uint32_t kCount = 4096;
+	JobSystem		   jobSystem(4);
+
+	std::vector<int>		  defaultResults(kCount, 0);
+	std::mutex				  threadSetMutex;
+	std::set<std::thread::id> threadIds;
+
+	jobSystem.ParallelFor(kCount, [&](const uint32_t i) {
+		if ((i & 127u) == 0u)
+		{
+			std::lock_guard lock(threadSetMutex);
+			threadIds.insert(std::this_thread::get_id());
+		}
+		defaultResults[i] = static_cast<int>(i * 3u + 7u);
+	});
+
+	for (uint32_t i = 0; i < kCount; ++i)
+		EXPECT_EQ(defaultResults[i], static_cast<int>(i * 3u + 7u));
+	EXPECT_GE(threadIds.size(), 1u);
+
+	std::vector<int> customResults(kCount, 0);
+	jobSystem.ParallelFor(
+		kCount,
+		[&](const uint32_t i) { customResults[i] = static_cast<int>(i + 1u); },
+		17u);
+
+	const int64_t expectedSum = static_cast<int64_t>(kCount) * (kCount + 1) / 2;
+	const int64_t actualSum = std::accumulate(customResults.begin(), customResults.end(), int64_t{0});
+	EXPECT_EQ(actualSum, expectedSum);
+}
+
+TEST(JobSystemTest, JobCounterAtomicDoneStressIsRaceFree)
+{
+	JobSystem jobSystem(4);
+
+	for (int iter = 0; iter < 50; ++iter)
+	{
+		JobCounter		 counter;
+		std::atomic<int> count{0};
+		jobSystem.Dispatch(
+			16u,
+			[&](uint32_t) { count.fetch_add(1, std::memory_order_relaxed); },
+			&counter);
+		jobSystem.Wait(counter);
+		EXPECT_EQ(count.load(std::memory_order_relaxed), 16);
+		EXPECT_TRUE(counter.IsComplete());
+	}
+}

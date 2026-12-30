@@ -174,10 +174,10 @@ namespace BetterThanNothing
 
 	void Editor::PublishSceneSnapshot(const Scene& scene)
 	{
-		ExtractEditorSceneSnapshot(scene, m_stagingSceneSnapshot);
+		auto next = std::make_shared<EditorSceneSnapshot>();
+		ExtractEditorSceneSnapshot(scene, *next);
 		std::lock_guard lock(m_sceneSnapshotMutex);
-		std::swap(m_publishedSceneSnapshot, m_stagingSceneSnapshot);
-		m_hasPublishedSceneSnapshot = true;
+		m_publishedSceneSnapshot = std::move(next);
 	}
 
 	void Editor::EnqueueSceneCommand(std::function<void(Scene&)> command)
@@ -188,13 +188,13 @@ namespace BetterThanNothing
 		m_sceneCommands.push_back(std::move(command));
 	}
 
-	void Editor::ConsumeAndApplySceneCommands(Scene& scene)
+	bool Editor::ConsumeAndApplySceneCommands(Scene& scene)
 	{
 		std::deque<std::function<void(Scene&)>> localCommands;
 		{
 			std::lock_guard lock(m_sceneCommandMutex);
 			if (m_sceneCommands.empty())
-				return;
+				return false;
 			localCommands.swap(m_sceneCommands);
 		}
 
@@ -203,6 +203,7 @@ namespace BetterThanNothing
 			if (cmd)
 				cmd(scene);
 		}
+		return true;
 	}
 
 	void Editor::PublishSettingsSnapshot(const RenderSettingsData& settings)
@@ -467,7 +468,7 @@ namespace BetterThanNothing
 	void Editor::RenderPanels(Scene* scene)
 	{
 		std::lock_guard lock(m_imguiContextMutex);
-		m_uiSceneSnapshotValid = false;
+		m_uiSceneSnapshot.reset();
 		RenderPanelsUnlocked(scene);
 	}
 
@@ -475,15 +476,7 @@ namespace BetterThanNothing
 	{
 		{
 			std::lock_guard lock(m_sceneSnapshotMutex);
-			if (m_hasPublishedSceneSnapshot)
-			{
-				m_uiSceneSnapshot = m_publishedSceneSnapshot;
-				m_uiSceneSnapshotValid = true;
-			}
-			else
-			{
-				m_uiSceneSnapshotValid = false;
-			}
+			m_uiSceneSnapshot = m_publishedSceneSnapshot;
 		}
 
 		RenderSettingsData baseSettings{};

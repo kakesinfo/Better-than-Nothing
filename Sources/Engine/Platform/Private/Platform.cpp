@@ -74,11 +74,13 @@ namespace BetterThanNothing
 		return Create(createInfo);
 	}
 
-	void Platform::PollEvents()
+	bool Platform::PollEvents()
 	{
+		bool	  hadEvents = false;
 		SDL_Event event;
 		while (SDL_PollEvent(&event))
 		{
+			hadEvents = true;
 			if (m_eventCallback && m_eventCallback(event))
 			continue;
 
@@ -118,6 +120,7 @@ namespace BetterThanNothing
 					break;
 			}
 		}
+		return hadEvents;
 	}
 
 	void Platform::ShowWindow() const

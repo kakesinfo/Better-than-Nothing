@@ -30,43 +30,44 @@ namespace BetterThanNothing
 		thread_local JobSystem* t_currentJobSystem = nullptr;
 	}
 
-	JobCounter::JobCounter(const uint32_t initialCount) noexcept : m_pending(initialCount) {}
+	JobCounter::JobCounter(const uint32_t initialCount) noexcept : m_pending(initialCount), m_notified(initialCount == 0u) {}
 
 	void JobCounter::Add(const uint32_t count)
 	{
 		if (count == 0)
 			return;
 		std::lock_guard lock(m_mutex);
-		m_pending += count;
+		m_notified = false;
+		m_pending.fetch_add(count, std::memory_order_acq_rel);
 	}
 
 	void JobCounter::Done()
 	{
-		std::lock_guard lock(m_mutex);
-		if (m_pending > 0)
+		if (m_pending.fetch_sub(1u, std::memory_order_acq_rel) == 1u)
 		{
-			--m_pending;
-			if (m_pending == 0)
+			std::lock_guard lock(m_mutex);
+			if (m_pending.load(std::memory_order_acquire) == 0u)
+			{
+				m_notified = true;
 				m_cv.notify_all();
+			}
 		}
 	}
 
 	void JobCounter::Wait()
 	{
 		std::unique_lock lock(m_mutex);
-		m_cv.wait(lock, [this]() { return m_pending == 0; });
+		m_cv.wait(lock, [this]() { return m_notified && m_pending.load(std::memory_order_acquire) == 0u; });
 	}
 
 	uint32_t JobCounter::GetPending() const noexcept
 	{
-		std::lock_guard lock(m_mutex);
-		return m_pending;
+		return m_pending.load(std::memory_order_acquire);
 	}
 
 	bool JobCounter::IsComplete() const noexcept
 	{
-		std::lock_guard lock(m_mutex);
-		return m_pending == 0;
+		return m_pending.load(std::memory_order_acquire) == 0u;
 	}
 
 	JobSystem::JobSystem(const uint32_t workerCount)
@@ -154,7 +155,7 @@ namespace BetterThanNothing
 		m_queueCv.notify_all();
 	}
 
-	void JobSystem::ParallelFor(const uint32_t count, const std::function<void(uint32_t)>& task)
+	void JobSystem::ParallelFor(const uint32_t count, const std::function<void(uint32_t)>& task, const uint32_t grainSize)
 	{
 		if (count == 0 || !task)
 			return;
@@ -165,8 +166,56 @@ namespace BetterThanNothing
 			return;
 		}
 
-		JobCounter counter;
-		Dispatch(count, task, &counter);
+		const uint32_t workerSlots = std::max(1u, m_workerCount);
+		const uint32_t chunkSize = (grainSize > 0u) ? grainSize : std::max(1u, count / (workerSlots * 8u));
+		const uint32_t numChunks = (count + chunkSize - 1u) / chunkSize;
+		const uint32_t workerJobs = std::min(m_workerCount, numChunks > 1u ? numChunks - 1u : 0u);
+
+		std::atomic<uint32_t> nextIndex{0u};
+		JobCounter			  counter;
+
+		auto runLoop = [&nextIndex, count, chunkSize, &task]() {
+			for (;;)
+			{
+				const uint32_t start = nextIndex.fetch_add(chunkSize, std::memory_order_relaxed);
+				if (start >= count)
+					break;
+				const uint32_t end = std::min(start + chunkSize, count);
+				for (uint32_t i = start; i < end; ++i)
+					task(i);
+			}
+		};
+
+		if (workerJobs > 0u)
+		{
+			bool pushed = false;
+			{
+				std::lock_guard lock(m_queueMutex);
+				if (!m_stopping)
+				{
+					counter.Add(workerJobs);
+					for (uint32_t w = 0u; w < workerJobs; ++w)
+						m_queue.push_back(JobEntry{runLoop, &counter});
+					pushed = true;
+				}
+			}
+			if (pushed)
+				m_queueCv.notify_all();
+		}
+
+		try
+		{
+			runLoop();
+		}
+		catch (const std::exception& e)
+		{
+			Logger::Log<ERROR>("Unhandled exception in JobSystem ParallelFor caller: {}", e.what());
+		}
+		catch (...)
+		{
+			Logger::Log<ERROR>("Unhandled unknown exception in JobSystem ParallelFor caller");
+		}
+
 		Wait(counter);
 	}
 
@@ -205,6 +254,10 @@ namespace BetterThanNothing
 			if (hasJob)
 				ExecuteJob(entry);
 		}
+
+		// Always synchronize with Done()'s mutex release before returning so
+		// callers can safely destroy stack-allocated JobCounters immediately.
+		counter.Wait();
 	}
 
 	void JobSystem::Shutdown()
