@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -112,6 +113,7 @@ namespace BetterThanNothing
 	};
 
 	enum class EShaderType : uint32_t;
+	class JobSystem;
 	class RenderingDevice;
 	class ResourceImporter;
 	class PipelineBlueprint;
@@ -119,7 +121,7 @@ namespace BetterThanNothing
 	class ResourceManager
 	{
 	public:
-		explicit ResourceManager(RenderingDevice* renderingDevice);
+		explicit ResourceManager(RenderingDevice* renderingDevice, JobSystem* jobSystem = nullptr);
 		~ResourceManager();
 
 		ResourceManager(const ResourceManager&) = delete;
@@ -127,7 +129,7 @@ namespace BetterThanNothing
 		ResourceManager(ResourceManager&&) = delete;
 		ResourceManager& operator=(ResourceManager&&) = delete;
 
-		static std::unique_ptr<ResourceManager> Create(RenderingDevice* renderingDevice);
+		static std::unique_ptr<ResourceManager> Create(RenderingDevice* renderingDevice, JobSystem* jobSystem = nullptr);
 
 	private:
 		ResourceId GenerateUniqueResourceId();
@@ -161,7 +163,9 @@ namespace BetterThanNothing
 		ResourceId CreateSolidColorTexture(const std::string& cacheKey, uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool isSRGB = true);
 
 		RenderingDevice*														m_renderingDevice;
+		JobSystem*																m_jobSystem = nullptr;
 		std::unique_ptr<ResourceImporter>										m_importer;
+		mutable std::shared_mutex												m_resourceMutex;
 		std::unordered_map<ResourceId, std::unique_ptr<MeshResourceCache>>		m_meshes;
 		std::unordered_map<ResourceId, std::unique_ptr<TextureResourceCache>>	m_textures;
 		std::unordered_map<ResourceId, std::unique_ptr<MaterialResourceCache>>	m_materials;

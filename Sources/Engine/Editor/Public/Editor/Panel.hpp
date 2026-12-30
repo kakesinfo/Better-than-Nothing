@@ -22,6 +22,7 @@
 
 namespace BetterThanNothing
 {
+	class Editor;
 	class Scene;
 
 	class Panel
@@ -32,10 +33,14 @@ namespace BetterThanNothing
 
 		virtual void OnRender(Scene* scene) = 0;
 
+		void							 SetEditor(Editor* editor) { m_ownerEditor = editor; }
 		void							 SetOpen(const bool isOpen) { m_isOpen = isOpen; }
 		[[nodiscard]] bool				 IsOpen() const { return m_isOpen; }
 		[[nodiscard]] bool*				 GetOpenPtr() { return &m_isOpen; }
 		[[nodiscard]] const std::string& GetName() const { return m_name; }
+
+	protected:
+		Editor* m_ownerEditor = nullptr;
 
 	private:
 		std::string m_name;

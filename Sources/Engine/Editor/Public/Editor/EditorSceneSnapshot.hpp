@@ -1,0 +1,177 @@
+/*
+ *	Better than Nothing
+ *	Copyright (C) 2026 kakesinfo
+ *
+ *	This program is free software: you can redistribute it and/or modify
+ *	it under the terms of the GNU General Public License as published by
+ *	the Free Software Foundation, either version 3 of the License, or
+ *	(at your option) any later version.
+ *
+ *	This program is distributed in the hope that it will be useful,
+ *	but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *	GNU General Public License for more details.
+ *
+ *	You should have received a copy of the GNU General Public License
+ *	along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include <Common/ResourceId.hpp>
+#include <Math/Vector3.hpp>
+#include <Scene/Scene.hpp>
+#include <Scene/SceneObject_Components.hpp>
+#include <entt/entt.hpp>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace BetterThanNothing
+{
+	struct EditorEntitySnapshot
+	{
+		entt::entity			  entity = entt::null;
+		std::string				  name;
+		entt::entity			  parent = entt::null;
+		std::vector<entt::entity> children;
+
+		bool	hasTransform = false;
+		Vector3 position = Vector3::Zero;
+		Vector3 scale = Vector3::One;
+
+		bool  hasCamera = false;
+		float aperture = 11.0f;
+		float shutterSpeed = 1.0f / 125.0f;
+		float iso = 100.0f;
+		float evCompensation = 0.0f;
+		float ev100 = 0.0f;
+		float exposure = 1.0f;
+
+		bool	hasDirectionalLight = false;
+		Vector3 dirLightDirection = Vector3(0.0f, -1.0f, 0.0f);
+		Vector3 dirLightColor = Vector3::One;
+		float	dirLightIlluminanceLux = 0.0f;
+
+		bool	hasPointLight = false;
+		Vector3 pointLightColor = Vector3::One;
+		float	pointLightPowerLm = 0.0f;
+		float	pointLightRadius = 25.0f;
+
+		bool	   hasMesh = false;
+		ResourceId meshId = InvalidResourceId;
+		ResourceId materialId = InvalidResourceId;
+		ResourceId textureId = InvalidResourceId;
+	};
+
+	struct EditorSceneSnapshot
+	{
+		std::vector<EditorEntitySnapshot>		  entities;
+		std::unordered_map<entt::entity, size_t>  entityIndex;
+		std::vector<entt::entity>				  rootEntities;
+		std::optional<Vector3>					  primaryDirectionalLightDirection;
+		entt::entity							  primaryDirectionalLightEntity = entt::null;
+
+		void Clear() noexcept
+		{
+			entities.clear();
+			entityIndex.clear();
+			rootEntities.clear();
+			primaryDirectionalLightDirection.reset();
+			primaryDirectionalLightEntity = entt::null;
+		}
+
+		[[nodiscard]] const EditorEntitySnapshot* Find(const entt::entity entity) const noexcept
+		{
+			const auto it = entityIndex.find(entity);
+			if (it == entityIndex.end())
+				return nullptr;
+			return &entities[it->second];
+		}
+	};
+
+	inline void ExtractEditorSceneSnapshot(const Scene& scene, EditorSceneSnapshot& out)
+	{
+		out.Clear();
+		const auto& registry = scene.GetRegistry();
+
+		if (const auto dirView = scene.GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
+		{
+			const entt::entity e = *dirView.begin();
+			out.primaryDirectionalLightEntity = e;
+			out.primaryDirectionalLightDirection = dirView.get<DirectionalLightComponent>(e).direction;
+		}
+
+		const auto nameView = scene.GetView<NameComponent>();
+		out.entities.reserve(nameView.size());
+		for (const entt::entity entity : nameView)
+		{
+			EditorEntitySnapshot snap{};
+			snap.entity = entity;
+			snap.name = nameView.get<NameComponent>(entity).name;
+
+			if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity))
+			{
+				snap.parent = hierarchy->parent;
+				entt::entity child = hierarchy->firstChild;
+				while (child != entt::null && registry.valid(child))
+				{
+					snap.children.push_back(child);
+					if (const auto* childHierarchy = registry.try_get<HierarchyComponent>(child))
+						child = childHierarchy->nextSibling;
+					else
+						break;
+				}
+			}
+
+			if (const auto* transform = registry.try_get<TransformComponent>(entity))
+			{
+				snap.hasTransform = true;
+				snap.position = transform->position;
+				snap.scale = transform->scale;
+			}
+
+			if (const auto* cam = registry.try_get<CameraComponent>(entity))
+			{
+				snap.hasCamera = true;
+				snap.aperture = cam->aperture;
+				snap.shutterSpeed = cam->shutterSpeed;
+				snap.iso = cam->iso;
+				snap.evCompensation = cam->evCompensation;
+				snap.ev100 = cam->GetEV100();
+				snap.exposure = cam->GetExposure();
+			}
+
+			if (const auto* dirLight = registry.try_get<DirectionalLightComponent>(entity))
+			{
+				snap.hasDirectionalLight = true;
+				snap.dirLightDirection = dirLight->direction;
+				snap.dirLightColor = dirLight->color;
+				snap.dirLightIlluminanceLux = dirLight->illuminanceLux;
+			}
+
+			if (const auto* pointLight = registry.try_get<PointLightComponent>(entity))
+			{
+				snap.hasPointLight = true;
+				snap.pointLightColor = pointLight->color;
+				snap.pointLightPowerLm = pointLight->luminousPowerLm;
+				snap.pointLightRadius = pointLight->radius;
+			}
+
+			if (const auto* meshComp = registry.try_get<MeshComponent>(entity))
+			{
+				snap.hasMesh = true;
+				snap.meshId = meshComp->meshId;
+				snap.materialId = meshComp->materialId;
+				snap.textureId = meshComp->textureId;
+			}
+
+			const size_t idx = out.entities.size();
+			out.entityIndex[entity] = idx;
+			if (snap.parent == entt::null)
+				out.rootEntities.push_back(entity);
+			out.entities.push_back(std::move(snap));
+		}
+	}
+}

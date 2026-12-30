@@ -3,6 +3,7 @@
 #include <Common/EMouseButton.hpp>
 #include <Math/Vector2.hpp>
 #include <gtest/gtest.h>
+#include <thread>
 
 using namespace BetterThanNothing;
 
@@ -102,4 +103,62 @@ TEST(LegacyInputManagerTest, HeldMouseButtonDoesNotRetriggerEdge)
 	EXPECT_FALSE(LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right));
 	LegacyInputManager::PressMouseButton(kRight);
 	EXPECT_FALSE(LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right));
+}
+
+TEST(LegacyInputManagerTest, CaptureAndResetFrameProvidesIsolatedThreadSnapshot)
+{
+	LegacyInputManager::Initialize();
+	LegacyInputManager::UpdateMousePosition(10.0f, 20.0f);
+	LegacyInputManager::UpdateMousePosition(25.0f, 40.0f);
+	LegacyInputManager::UpdateKey(static_cast<int>(EKey::H), EKeyAction::Pressed);
+	LegacyInputManager::UpdateKey(static_cast<int>(EKey::H), EKeyAction::Released);
+
+	const InputSnapshot snapshot = LegacyInputManager::CaptureAndResetFrame();
+
+	// Live state must have reset frame edges and mouse delta.
+	EXPECT_FALSE(LegacyInputManager::WasKeyPressedThisFrame(EKey::H));
+	EXPECT_EQ(LegacyInputManager::GetMouseDelta(), Vector2::Zero);
+
+	// Bound snapshot must still expose the captured frame's latched state.
+	{
+		LegacyInputManager::ScopedThreadSnapshot bind(snapshot);
+		EXPECT_TRUE(LegacyInputManager::WasKeyPressedThisFrame(EKey::H));
+		EXPECT_FALSE(LegacyInputManager::IsKeyPressed(EKey::H));
+		const Vector2 delta = LegacyInputManager::GetMouseDelta();
+		EXPECT_FLOAT_EQ(delta.GetX(), 15.0f);
+		EXPECT_FLOAT_EQ(delta.GetY(), 20.0f);
+	}
+}
+
+TEST(LegacyInputManagerTest, ConcurrentProducerAndSnapshotConsumerHaveNoRaces)
+{
+	LegacyInputManager::Initialize();
+	constexpr int kIterations = 2000;
+
+	std::jthread producer([&]() {
+		for (int i = 0; i < kIterations; ++i)
+		{
+			LegacyInputManager::UpdateKey(static_cast<int>(EKey::W), (i & 1) ? EKeyAction::Pressed : EKeyAction::Released);
+			LegacyInputManager::UpdateMousePosition(static_cast<float>(i), static_cast<float>(i * 2));
+			LegacyInputManager::UpdateMouseButton(kRight, (i & 1) ? EMouseButtonAction::Pressed : EMouseButtonAction::Released, static_cast<float>(i), 10.0f);
+			LegacyInputManager::UpdateMouseScroll(1.0f);
+		}
+	});
+
+	for (int i = 0; i < kIterations; ++i)
+	{
+		const InputSnapshot						 snapshot = LegacyInputManager::CaptureAndResetFrame();
+		LegacyInputManager::ScopedThreadSnapshot bind(snapshot);
+		(void)LegacyInputManager::IsKeyPressed(EKey::W);
+		(void)LegacyInputManager::WasKeyPressedThisFrame(EKey::W);
+		(void)LegacyInputManager::IsMouseButtonPressed(EMouseButton::Right);
+		(void)LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right);
+		(void)LegacyInputManager::GetMouseButtonPressPosition(EMouseButton::Right);
+		(void)LegacyInputManager::GetMousePosition();
+		(void)LegacyInputManager::GetLastMousePosition();
+		(void)LegacyInputManager::GetMouseDelta();
+		(void)LegacyInputManager::GetMouseScroll();
+	}
+
+	producer.join();
 }

@@ -22,6 +22,7 @@
 #include <Data/Graphics/GpuCullData.hpp>
 #include <Math/Matrix4.hpp>
 #include <Math/Vector3.hpp>
+#include <Renderer/RenderFrameSnapshot.hpp>
 #include <RenderingDevice/DrawStream.hpp>
 #include <RenderingDevice/Handle.hpp>
 
@@ -79,9 +80,11 @@ namespace BetterThanNothing
 		explicit RenderSystem(ResourceManager* resourceManager);
 
 		void												CollectTlasInstances(Scene& scene);
+		void												CollectTlasInstances(const RenderFrameSnapshot& snapshot);
 		[[nodiscard]] const std::vector<TlasInstanceInput>& GetTlasInstances() const { return m_tlasInstancesScratch; }
 
 		void BuildDrawStreams(Scene& scene, const RenderViewContext& context);
+		void BuildDrawStreams(const RenderFrameSnapshot& snapshot, const RenderViewContext& context);
 
 		[[nodiscard]] static bool	  ShouldIncludeInAccelerationStructure(const bool isGrassChunk) noexcept { return !isGrassChunk; }
 		[[nodiscard]] static uint32_t CompareCpuVsGpuVisibility(std::span<const uint8_t> cpuVisible, std::span<const uint32_t> gpuVisible, bool hiZEnabled) noexcept;
@@ -122,6 +125,7 @@ namespace BetterThanNothing
 		std::vector<GpuCullObjectData> m_gpuObjects;
 		std::vector<GpuCullObjectData> m_prevGpuObjects;
 		std::vector<uint8_t>		   m_cpuFrustumVisible;
+		RenderFrameSnapshot			   m_snapshotScratch;
 		bool						   m_gpuObjectsDirty = true;
 		uint32_t					   m_cpuFrustumCulledOpaque = 0u;
 	};

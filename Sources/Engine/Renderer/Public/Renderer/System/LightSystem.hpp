@@ -29,6 +29,7 @@
 namespace BetterThanNothing
 {
 	class Scene;
+	struct RenderFrameSnapshot;
 
 	// GPU light buffer capacity ceiling; the actual uploaded count is the live
 	// RenderSettings::maxPointLights value (nearest-to-camera selection).
@@ -54,9 +55,12 @@ namespace BetterThanNothing
 	{
 	public:
 		const LightFrameData&				Update(const Scene& scene, const Matrix4& unjitteredViewProj, const Vector3& cameraPosition);
+		const LightFrameData&				Update(const RenderFrameSnapshot& snapshot, const Matrix4& unjitteredViewProj, const Vector3& cameraPosition);
 		[[nodiscard]] const LightFrameData& GetFrameData() const { return m_frameData; }
 
 	private:
+		const LightFrameData& FinalizeSelection(const Vector3& cameraPosition);
+
 		LightFrameData				 m_frameData;
 		std::vector<LightData>		 m_collectedScratch;
 		std::vector<uint32_t>		 m_entityIdsScratch;

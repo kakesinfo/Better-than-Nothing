@@ -1757,129 +1757,6 @@ namespace BetterThanNothing
 	// atmosphere (Mie anisotropy, density) and clouds (coverage, layer altitude,
 	// ambient, coverage contrast). Values are lerped toward these targets each
 	// frame when a preset is active.
-	namespace
-	{
-		struct WeatherPresetTargets
-		{
-			float atmosphereMieAnisotropy;
-			float atmosphereDensityScale;
-			float atmosphereMultiScatteringFactor;
-			float cloudCoverage;
-			float cloudDensity;
-			float cloudLayerBottomM;
-			float cloudLayerTopM;
-			float cloudAmbientIntensity;
-			float cloudAmbientOcclusion;
-			float cloudCoverageContrast;
-			float cloudDetailStrength;
-			float cloudShadowStrength;
-			float skyLuminanceNits;
-			float irradianceIntensity;
-		};
-
-		constexpr WeatherPresetTargets kWeatherPresets[] = {
-			// Custom (unused — manual control)
-			{0.80f, 1.00f, 1.00f, 0.52f, 1.00f, 1350.0f, 3450.0f, 1.00f, 0.80f, 1.00f, 0.28f, 0.65f, 4000.0f, 1.00f},
-			// Clear: crisp blue sky, few small clouds, high sun
-			{0.80f, 0.85f, 1.00f, 0.15f, 0.80f, 1800.0f, 3200.0f, 1.10f, 0.60f, 0.80f, 0.22f, 0.40f, 4500.0f, 1.10f},
-			// Partly Cloudy: classic cumulus fields
-			{0.80f, 1.00f, 1.00f, 0.52f, 1.00f, 1350.0f, 3450.0f, 1.00f, 0.80f, 1.00f, 0.28f, 0.65f, 4000.0f, 1.00f},
-			// Overcast: thick uniform grey cover, low layer
-			{0.60f, 1.40f, 1.20f, 0.92f, 1.60f, 800.0f, 2400.0f, 0.70f, 1.20f, 0.60f, 0.35f, 0.85f, 2500.0f, 0.80f},
-			// Rain: dark low clouds, high density, strong shadows
-			{0.50f, 1.80f, 1.40f, 0.95f, 2.00f, 500.0f, 2000.0f, 0.50f, 1.50f, 0.40f, 0.40f, 0.95f, 1800.0f, 0.60f},
-			// Fog: very high atmospheric density, no clouds visible, muted light
-			{0.30f, 3.00f, 1.50f, 0.00f, 1.00f, 1350.0f, 3450.0f, 0.80f, 0.50f, 1.00f, 0.28f, 0.00f, 3000.0f, 0.70f},
-		};
-	}
-
-	void Renderer::ApplyWeatherPreset(const float deltaTime)
-	{
-		auto& settings = RenderSettings::Get();
-
-		const auto preset = settings.weatherPreset;
-		if (preset == EWeatherPreset::Custom)
-		{
-			m_weatherTransitionActive = false;
-			m_lastWeatherPreset = EWeatherPreset::Custom;
-			return;
-		}
-
-		const int idx = static_cast<int>(preset);
-		if (idx < 0 || idx >= static_cast<int>(std::size(kWeatherPresets)))
-			return;
-
-		const auto& target = kWeatherPresets[idx];
-
-		// Early-out: if we already converged on this preset last frame, skip
-		// entirely. This prevents per-frame LUT rebuilds from tiny residual
-		// lerp deltas after the transition has visually completed.
-		if (!m_weatherTransitionActive && m_lastWeatherPreset == preset)
-			return;
-
-		// Exponential smoothing toward the target: frame-rate independent.
-		const float speed = std::max(settings.weatherTransitionSpeed, 0.01f);
-		const float blend = 1.0f - std::exp(-speed * deltaTime);
-
-		auto lerpTo = [blend](float& current, const float targetValue) { current += (targetValue - current) * blend; };
-
-		lerpTo(settings.atmosphereMieAnisotropy, target.atmosphereMieAnisotropy);
-		lerpTo(settings.atmosphereDensityScale, target.atmosphereDensityScale);
-		lerpTo(settings.atmosphereMultiScatteringFactor, target.atmosphereMultiScatteringFactor);
-		lerpTo(settings.cloudCoverage, target.cloudCoverage);
-		lerpTo(settings.cloudDensity, target.cloudDensity);
-		lerpTo(settings.cloudLayerBottomM, target.cloudLayerBottomM);
-		lerpTo(settings.cloudLayerTopM, target.cloudLayerTopM);
-		lerpTo(settings.cloudAmbientIntensity, target.cloudAmbientIntensity);
-		lerpTo(settings.cloudAmbientOcclusion, target.cloudAmbientOcclusion);
-		lerpTo(settings.cloudCoverageContrast, target.cloudCoverageContrast);
-		lerpTo(settings.cloudDetailStrength, target.cloudDetailStrength);
-		lerpTo(settings.cloudShadowStrength, target.cloudShadowStrength);
-		lerpTo(settings.skyLuminanceNits, target.skyLuminanceNits);
-		lerpTo(settings.irradianceIntensity, target.irradianceIntensity);
-
-		// Check convergence across ALL 14 lerped parameters.
-		// Use tighter epsilons matching the LUT dirty-flag thresholds so we
-		// don't snap while the LUTs would still detect a change.
-		const bool converged =
-			std::abs(settings.atmosphereMieAnisotropy - target.atmosphereMieAnisotropy) < 1e-4f &&
-			std::abs(settings.atmosphereDensityScale - target.atmosphereDensityScale) < 1e-4f &&
-			std::abs(settings.atmosphereMultiScatteringFactor - target.atmosphereMultiScatteringFactor) < 1e-4f &&
-			std::abs(settings.cloudCoverage - target.cloudCoverage) < 1e-4f && std::abs(settings.cloudDensity - target.cloudDensity) < 1e-4f &&
-			std::abs(settings.cloudLayerBottomM - target.cloudLayerBottomM) < 0.01f && std::abs(settings.cloudLayerTopM - target.cloudLayerTopM) < 0.01f &&
-			std::abs(settings.cloudAmbientIntensity - target.cloudAmbientIntensity) < 1e-4f &&
-			std::abs(settings.cloudAmbientOcclusion - target.cloudAmbientOcclusion) < 1e-4f &&
-			std::abs(settings.cloudCoverageContrast - target.cloudCoverageContrast) < 1e-4f &&
-			std::abs(settings.cloudDetailStrength - target.cloudDetailStrength) < 1e-4f && std::abs(settings.cloudShadowStrength - target.cloudShadowStrength) < 1e-4f &&
-			std::abs(settings.skyLuminanceNits - target.skyLuminanceNits) < 1e-2f && std::abs(settings.irradianceIntensity - target.irradianceIntensity) < 1e-4f;
-
-		if (converged)
-		{
-			// Snap all values exactly to target to eliminate residual lerp
-			// deltas that would otherwise trigger LUT rebuilds every frame.
-			settings.atmosphereMieAnisotropy = target.atmosphereMieAnisotropy;
-			settings.atmosphereDensityScale = target.atmosphereDensityScale;
-			settings.atmosphereMultiScatteringFactor = target.atmosphereMultiScatteringFactor;
-			settings.cloudCoverage = target.cloudCoverage;
-			settings.cloudDensity = target.cloudDensity;
-			settings.cloudLayerBottomM = target.cloudLayerBottomM;
-			settings.cloudLayerTopM = target.cloudLayerTopM;
-			settings.cloudAmbientIntensity = target.cloudAmbientIntensity;
-			settings.cloudAmbientOcclusion = target.cloudAmbientOcclusion;
-			settings.cloudCoverageContrast = target.cloudCoverageContrast;
-			settings.cloudDetailStrength = target.cloudDetailStrength;
-			settings.cloudShadowStrength = target.cloudShadowStrength;
-			settings.skyLuminanceNits = target.skyLuminanceNits;
-			settings.irradianceIntensity = target.irradianceIntensity;
-			m_weatherTransitionActive = false;
-		}
-		else
-		{
-			m_weatherTransitionActive = true;
-		}
-		m_lastWeatherPreset = preset;
-	}
-
 	void Renderer::AddPass(std::unique_ptr<IRenderPass> pass)
 	{
 		m_passes.push_back(std::move(pass));
@@ -2694,6 +2571,21 @@ namespace BetterThanNothing
 		if (!scene || !scene->HasCamera())
 			return;
 
+		const float elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
+		const float deltaTime = (m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds) ? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f) : (1.0f / 60.0f);
+		m_weatherController.Apply(RenderSettings::Get(), deltaTime);
+		ExtractRenderFrameSnapshot(*scene, RenderSettings::Get(), deltaTime, m_frameIndex, m_legacySnapshot);
+		RenderFrame(m_legacySnapshot);
+	}
+
+	bool Renderer::RenderFrame(const RenderFrameSnapshot& snapshot)
+	{
+		if (!snapshot.camera.valid)
+			return false;
+
+		m_activeRenderSettings = snapshot.settings;
+		RenderSettings::ScopedThreadSnapshot bindSettings(m_activeRenderSettings);
+
 		// --- Determine editor viewport state BEFORE BeginFrame ---
 		// We only need to know IF the editor viewport is active here;
 		// the actual dimensions are read AFTER BeginFrame (see below).
@@ -2715,7 +2607,7 @@ namespace BetterThanNothing
 		// case no fence is acquired and returning is safe.
 		const auto imageIndexOpt = m_renderingDevice->BeginFrame();
 		if (!imageIndexOpt)
-			return;
+			return false;
 
 		const uint32_t imageIndex = imageIndexOpt.value();
 
@@ -2740,7 +2632,7 @@ namespace BetterThanNothing
 			// Unexpected after a successful BeginFrame, but ensure the frame
 			// is properly ended to avoid leaking the fence.
 			m_renderingDevice->EndFrame(imageIndex);
-			return;
+			return false;
 		}
 
 		// --- Resize debounce (issue #60) ---
@@ -2801,8 +2693,8 @@ namespace BetterThanNothing
 		const uint32_t viewportHeight = renderHeight;
 
 		const auto gpuCullStartTime = std::chrono::steady_clock::now();
-		const bool tlasValid = BuildAccelerationStructures(scene, frameIndex);
-		BuildDrawStreams(scene, frameIndex, tlasValid);
+		const bool tlasValid = BuildAccelerationStructures(snapshot, frameIndex);
+		BuildDrawStreams(snapshot, frameIndex, tlasValid);
 
 		const auto& settings = RenderSettings::Get();
 		const bool	gpuCullActive = settings.enableGPUCulling && m_hiZPyramid.IsValid() &&
@@ -2936,7 +2828,7 @@ namespace BetterThanNothing
 		ctx.renderingDevice = m_renderingDevice;
 		ctx.resourceManager = m_resourceManager;
 		ctx.editor = m_editor;
-		ctx.scene = scene;
+		ctx.scene = nullptr;
 		ctx.frameIndex = frameIndex;
 		ctx.temporalFrameIndex = m_frameIndex > 0u ? m_frameIndex - 1u : 0u;
 		ctx.swapChainImageIndex = imageIndex;
@@ -3138,19 +3030,17 @@ namespace BetterThanNothing
 		m_resetShadowHistory = false;
 
 		m_renderingDevice->EndFrame(imageIndex);
+		return true;
 	}
 
-	bool Renderer::BuildAccelerationStructures(Scene* scene, const uint32_t frameIndex)
+	bool Renderer::BuildAccelerationStructures(const RenderFrameSnapshot& snapshot, const uint32_t frameIndex)
 	{
 		const auto& settings = RenderSettings::Get();
 		const bool needTlas = m_rtSupported && (settings.enableRTShadows || settings.aoMode == EAOMode::RTAO || settings.enableRTLightShadows);
 		if (!needTlas)
 			return false;
 
-		// RenderSystem collects and filters the TLAS instances (grass/water/alpha/
-		// heavy-mesh rules); the renderer keeps the GPU work: BLAS cache lookups,
-		// BLAS creation and the TLAS build itself.
-		m_renderSystem->CollectTlasInstances(*scene);
+		m_renderSystem->CollectTlasInstances(snapshot);
 		const auto& instances = m_renderSystem->GetTlasInstances();
 		if (instances.empty())
 			return false;
@@ -3208,7 +3098,7 @@ namespace BetterThanNothing
 		return m_tlasHandles[frameIndex].IsValid();
 	}
 
-	void Renderer::BuildDrawStreams(Scene* scene, const uint32_t frameIndex, const bool tlasValid)
+	void Renderer::BuildDrawStreams(const RenderFrameSnapshot& snapshot, const uint32_t frameIndex, const bool tlasValid)
 	{
 		m_taaJitterOffsetUvX = 0.0f;
 		m_taaJitterOffsetUvY = 0.0f;
@@ -3220,28 +3110,16 @@ namespace BetterThanNothing
 		const float aspectRatio =
 			(m_renderHeight > 0) ? static_cast<float>(m_renderWidth) / static_cast<float>(m_renderHeight) : m_renderingDevice->GetAspectRatio();
 
-		// Compute deltaTime early so weather preset transitions can be applied
-		// before any settings are read (issue #51).
 		const float elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
-		const float deltaTime = (m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds) ? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f) : (1.0f / 60.0f);
+		const float deltaTime = snapshot.deltaTime > 0.0f
+			? std::clamp(snapshot.deltaTime, 0.001f, 0.1f)
+			: ((m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds) ? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f) : (1.0f / 60.0f));
 		m_lastFrameElapsedSeconds = elapsedTime;
 
-		ApplyWeatherPreset(deltaTime);
-
-		// The camera is a scene entity; CameraSystem caches its view state every frame.
-		const SceneObject	   cameraObject = scene->GetCamera();
-		const CameraComponent* camera = &cameraObject.GetComponent<CameraComponent>();
-
-		Vector3 dirLightDirection = Vector3(0.0f, -1.0f, 0.0f);
-		Vector3 dirLightColor = Vector3::One;
-		float	dirLightIntensity = 0.0f;
-		if (const auto dirLightView = scene->GetView<DirectionalLightComponent>(); dirLightView.begin() != dirLightView.end())
-		{
-			const auto& dirLight = dirLightView.get<DirectionalLightComponent>(*dirLightView.begin());
-			dirLightDirection = dirLight.direction;
-			dirLightColor = dirLight.color;
-			dirLightIntensity = dirLight.illuminanceLux;
-		}
+		const CameraSnapshot& camera = snapshot.camera;
+		const Vector3		  dirLightDirection = snapshot.directionalLight.direction;
+		const Vector3		  dirLightColor = snapshot.directionalLight.color;
+		const float			  dirLightIntensity = snapshot.directionalLight.illuminanceLux;
 
 		const auto& settings = RenderSettings::Get();
 		// Issue #60 C3: use the active render dimensions (viewport when editor
@@ -3251,15 +3129,13 @@ namespace BetterThanNothing
 		const uint32_t swapW = m_renderWidth;
 		const uint32_t swapH = m_renderHeight;
 
-		const Matrix4& viewMatrix = camera->viewMatrix;
-		const Matrix4  projMatrix = camera->GetProjectionMatrix(aspectRatio);
+		const Matrix4& viewMatrix = camera.viewMatrix;
+		const Matrix4  projMatrix = camera.GetProjectionMatrix(aspectRatio);
 		const Matrix4  unjitteredViewProj = projMatrix * viewMatrix;
 
 		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
 		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
-		// LightSystem collects/culls/selects the frame's lights; the renderer only
-		// uploads the resulting LightFrameData to the GPU light buffer.
-		const LightFrameData& lightFrame = m_lightSystem->Update(*scene, unjitteredViewProj, camera->worldPosition);
+		const LightFrameData& lightFrame = m_lightSystem->Update(snapshot, unjitteredViewProj, camera.worldPosition);
 		const uint32_t		  pointLightCount = lightFrame.Count();
 		if (pointLightCount > 0)
 			m_renderingDevice->CopyDataToBuffer(m_pointLightBuffer.at(frameIndex), lightFrame.lights.data(), pointLightCount * sizeof(LightData));
@@ -3270,7 +3146,7 @@ namespace BetterThanNothing
 		m_denoiserProjection = projMatrix;
 		m_denoiserInverseProjection = projMatrix.Inverted();
 		m_denoiserInverseViewProj = unjitteredViewProj.Inverted();
-		m_denoiserCameraPosition = camera->worldPosition;
+		m_denoiserCameraPosition = camera.worldPosition;
 		Matrix4 jitteredProj = projMatrix;
 		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && swapW > 0 && swapH > 0)
 		{
@@ -3292,8 +3168,8 @@ namespace BetterThanNothing
 		globalUniform->sunAngularRadius = settings.sunAngularRadius;
 		globalUniform->lightColor = dirLightColor;
 		globalUniform->sunIlluminanceLux = dirLightIntensity;
-		globalUniform->cameraPosition = camera->worldPosition;
-		globalUniform->cameraExposure = camera->GetExposure();
+		globalUniform->cameraPosition = camera.worldPosition;
+		globalUniform->cameraExposure = camera.exposure;
 		globalUniform->pointLightCount = pointLightCount;
 		globalUniform->tileCountX = m_lightTileCountX;
 		globalUniform->tileCountY = m_lightTileCountY;
@@ -3307,19 +3183,16 @@ namespace BetterThanNothing
 		globalUniform->debugView = static_cast<uint32_t>(settings.debugView);
 		globalUniform->toneMapMode = static_cast<uint32_t>(settings.toneMapMode);
 
-		const WaterSystemComponent* waterSystem = nullptr;
-		const auto					waterSystemView = scene->GetView<WaterSystemComponent>();
-		if (waterSystemView.begin() != waterSystemView.end())
-			waterSystem = &waterSystemView.get<WaterSystemComponent>(*waterSystemView.begin());
+		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
 		const WaterCameraEvaluation waterCamera =
-			EvaluateWaterCameraCoverage(camera->worldPosition, elapsedTime, settings.waterLevel, settings.waterWaveScale, settings.waterSubmersionBlendWidth, waterSystem);
+			EvaluateWaterCameraCoverage(camera.worldPosition, elapsedTime, settings.waterLevel, settings.waterWaveScale, settings.waterSubmersionBlendWidth, waterSystem);
 		if (waterCamera.coverage > 0.001f)
 			m_waterFoamHistoryValid = false; // never accumulate half-submerged foam
 
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
 		if (sunMoved)
 			m_resetShadowHistory = true;
-		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, camera->worldPosition) > 100.0f)
+		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, camera.worldPosition) > 100.0f)
 			m_waterFoamHistoryValid = false; // camera cut/teleport: do not reproject stale foam
 
 		uint32_t flags = 0u;
@@ -3476,7 +3349,7 @@ namespace BetterThanNothing
 		globalUniform->cloudShadowMapWorldSizeM = settings.cloudShadowMapWorldSizeM;
 		globalUniform->apFroxelMaxDistM = settings.apFroxelMaxDistM;
 		UpdateCloudShadowViewProj(
-			camera->worldPosition,
+			camera.worldPosition,
 			Vector3(-dirLightDirection.GetX(), -dirLightDirection.GetY(), -dirLightDirection.GetZ()),
 			settings.cloudShadowMapWorldSizeM,
 			m_cloudShadowMapRes,
@@ -3519,7 +3392,7 @@ namespace BetterThanNothing
 			m_waterReflectionViewProj = m_waterReflectionProjection * reflectedView;
 			m_waterReflectionInverseProjection = m_waterReflectionProjection.Inverted();
 			m_waterReflectionInverseViewProj = m_waterReflectionViewProj.Inverted();
-			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera->worldPosition, settings.waterLevel);
+			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera.worldPosition, settings.waterLevel);
 			waterReflectionCullViewProj = projMatrix * reflectedView;
 
 			const auto reflectionUniform = GetWaterReflectionUniformBuffer(frameIndex);
@@ -3549,7 +3422,7 @@ namespace BetterThanNothing
 			m_waterReflectionProjection = Matrix4::Identity;
 			m_waterReflectionInverseProjection = Matrix4::Identity;
 			m_waterReflectionInverseViewProj = Matrix4::Identity;
-			m_waterReflectionCameraPosition = camera->worldPosition;
+			m_waterReflectionCameraPosition = camera.worldPosition;
 		}
 
 		m_waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
@@ -3597,7 +3470,7 @@ namespace BetterThanNothing
 		m_prevUnjitteredViewProj = unjitteredViewProj;
 		++m_frameIndex;
 
-		Metrics::SetCameraCoordinates(camera->worldPosition.GetX(), camera->worldPosition.GetY(), camera->worldPosition.GetZ());
+		Metrics::SetCameraCoordinates(camera.worldPosition.GetX(), camera.worldPosition.GetY(), camera.worldPosition.GetZ());
 
 		// Bind the TLAS to the forward PointLights set for opt-in per-light RT
 		// shadow rays. Always written: VK_NULL_HANDLE when the feature is off
@@ -3617,7 +3490,7 @@ namespace BetterThanNothing
 		viewContext.reflectionViewProj = waterReflectionCullViewProj;
 		viewContext.reflectionEnabled = m_waterReflectionEnabled;
 		viewContext.refractionEnabled = m_waterRefractionEnabled;
-		viewContext.cameraPosition = camera->worldPosition;
+		viewContext.cameraPosition = camera.worldPosition;
 		viewContext.reflectionCameraPosition = m_waterReflectionCameraPosition;
 		viewContext.waterCameraCoverage = waterCamera.coverage;
 		viewContext.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
@@ -3626,7 +3499,7 @@ namespace BetterThanNothing
 		viewContext.pointLightDescriptorSet = pointLightSetHandle;
 		viewContext.waterDescriptorSet = m_waterDescriptorSets[frameIndex];
 		viewContext.forwardIblDescriptorSet = m_forwardIblDescriptorSet;
-		m_renderSystem->BuildDrawStreams(*scene, viewContext);
+		m_renderSystem->BuildDrawStreams(snapshot, viewContext);
 	}
 
 	void Renderer::CreateGlobalUniformBuffers()

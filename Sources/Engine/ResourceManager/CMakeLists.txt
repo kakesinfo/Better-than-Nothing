@@ -59,7 +59,10 @@ if(TARGET GTest::gtest_main)
         target_link_libraries(${PROJECT_NAME}_test
             PRIVATE
                 ${PROJECT_NAME}
+                Engine::Common
+                Engine::Data
                 Engine::RenderingDevice
+                Engine::ResourceImporter
                 GTest::gtest_main
         )
         add_test(NAME ${PROJECT_NAME}_test COMMAND ${PROJECT_NAME}_test)

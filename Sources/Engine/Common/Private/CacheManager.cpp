@@ -25,7 +25,8 @@
 namespace BetterThanNothing
 {
 	std::filesystem::path CacheManager::s_cacheRoot;
-	bool				  CacheManager::s_enabled = true;
+	std::mutex			  CacheManager::s_cacheConfigMutex;
+	std::atomic<bool>	  CacheManager::s_enabled{true};
 
 	namespace
 	{
@@ -45,6 +46,7 @@ namespace BetterThanNothing
 
 	std::filesystem::path CacheManager::GetCacheRoot()
 	{
+		std::lock_guard lock(s_cacheConfigMutex);
 		if (s_cacheRoot.empty())
 		{
 			const std::string projectRoot = AssetPath::GetProjectRoot();
@@ -58,17 +60,18 @@ namespace BetterThanNothing
 
 	void CacheManager::SetCacheRoot(const std::string& path)
 	{
+		std::lock_guard lock(s_cacheConfigMutex);
 		s_cacheRoot = path.empty() ? std::filesystem::path() : std::filesystem::path(path);
 	}
 
 	void CacheManager::SetEnabled(const bool enabled)
 	{
-		s_enabled = enabled;
+		s_enabled.store(enabled, std::memory_order_relaxed);
 	}
 
 	bool CacheManager::IsEnabled()
 	{
-		return s_enabled;
+		return s_enabled.load(std::memory_order_relaxed);
 	}
 
 	uint64_t CacheManager::HashData(const void* data, const size_t size)

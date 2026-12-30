@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
@@ -75,6 +76,7 @@ namespace BetterThanNothing
 
 	private:
 		static std::filesystem::path s_cacheRoot;
-		static bool				   s_enabled;
+		static std::mutex			 s_cacheConfigMutex;
+		static std::atomic<bool>	 s_enabled;
 	};
 }

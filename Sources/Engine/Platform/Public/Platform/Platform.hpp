@@ -20,6 +20,7 @@
 
 #include <Common/EKey.hpp>
 #include <Common/EMouseButton.hpp>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -57,6 +58,8 @@ namespace BetterThanNothing
 		void				ShowWindow() const;
 		void				SetWindowResized(bool resized);
 		[[nodiscard]] bool	IsWindowResized() const;
+		[[nodiscard]] bool	ConsumeWindowResized();
+		void				RequestQuit();
 		[[nodiscard]] auto	GetWindowSize() const -> std::pair<int32_t, int32_t>;
 		[[nodiscard]] auto	GetWindowLogicalSize() const -> std::pair<int32_t, int32_t>;
 		[[nodiscard]] void* GetWindow() const;
@@ -66,6 +69,7 @@ namespace BetterThanNothing
 		void ClearEventCallback();
 
 	protected:
+		void RefreshWindowSizes() const;
 		void OnQuitEvent();
 		void OnWindowResizeEvent();
 		void OnKeyEvent(int32_t key, EKeyAction action);
@@ -77,9 +81,11 @@ namespace BetterThanNothing
 		const PlatformCreateInfo			  m_createInfo;
 		SDL_Window*							  m_window;
 		std::function<bool(const SDL_Event&)> m_eventCallback;
-		bool								  m_running;
-		int32_t								  m_windowWidth;
-		int32_t								  m_windowHeight;
-		bool								  m_windowResized;
+		std::atomic<bool>					  m_running{true};
+		mutable std::atomic<int32_t>		  m_windowWidth{0};
+		mutable std::atomic<int32_t>		  m_windowHeight{0};
+		mutable std::atomic<int32_t>		  m_windowLogicalWidth{0};
+		mutable std::atomic<int32_t>		  m_windowLogicalHeight{0};
+		std::atomic<bool>					  m_windowResized{false};
 	};
 }

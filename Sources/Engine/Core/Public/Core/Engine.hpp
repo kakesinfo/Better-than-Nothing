@@ -23,6 +23,7 @@
 namespace BetterThanNothing
 {
 	class Platform;
+	class JobSystem;
 	class RenderingDevice;
 	class ResourceManager;
 	class Editor;
@@ -45,6 +46,7 @@ namespace BetterThanNothing
 		void Run() const;
 
 	private:
+		std::unique_ptr<JobSystem>		 m_jobSystem;
 		std::unique_ptr<Platform>		 m_platform;
 		std::unique_ptr<RenderingDevice> m_renderingDevice;
 		std::unique_ptr<ResourceManager> m_resourceManager;

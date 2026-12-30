@@ -19,6 +19,7 @@
 #define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
 
 #include <Common/RenderSettings.hpp>
+#include <Editor/Editor.hpp>
 #include <Editor/UiTheme.hpp>
 #include <Editor/WorldSettingsPanel.hpp>
 #include <Scene/Scene.hpp>
@@ -40,29 +41,54 @@ namespace BetterThanNothing
 
 		// --- Sun ---
 		UiTheme::SectionHeader("SUN");
-		if (scene)
+		const EditorSceneSnapshot* snapshot = m_ownerEditor ? m_ownerEditor->GetActiveUiSceneSnapshot() : nullptr;
+		Vector3					   currentDir{};
+		bool					   hasDirLight = false;
+		if (snapshot && snapshot->primaryDirectionalLightDirection.has_value())
+		{
+			currentDir = *snapshot->primaryDirectionalLightDirection;
+			hasDirLight = true;
+		}
+		else if (scene)
 		{
 			if (auto dirView = scene->GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
 			{
-				auto&			dirLight = dirView.get<DirectionalLightComponent>(*dirView.begin());
-				const Vector3	sunDir = (dirLight.direction * -1.0f).Normalized();
-				constexpr float kRadToDeg = 180.0f / 3.14159265359f;
-				constexpr float kDegToRad = 3.14159265359f / 180.0f;
+				currentDir = dirView.get<DirectionalLightComponent>(*dirView.begin()).direction;
+				hasDirLight = true;
+			}
+		}
 
-				float elevationDeg = std::asin(std::clamp(sunDir.GetY(), -1.0f, 1.0f)) * kRadToDeg;
-				float azimuthDeg = std::atan2(sunDir.GetZ(), sunDir.GetX()) * kRadToDeg;
-				if (azimuthDeg < 0.0f)
-					azimuthDeg += 360.0f;
+		if (hasDirLight)
+		{
+			const Vector3	sunDir = (currentDir * -1.0f).Normalized();
+			constexpr float kRadToDeg = 180.0f / 3.14159265359f;
+			constexpr float kDegToRad = 3.14159265359f / 180.0f;
 
-				bool sunChanged = false;
-				sunChanged |= UiTheme::LabelSliderFloat("Elevation", &elevationDeg, -5.0f, 89.0f, "%.1f deg");
-				sunChanged |= UiTheme::LabelSliderFloat("Azimuth", &azimuthDeg, 0.0f, 360.0f, "%.1f deg");
-				if (sunChanged)
+			float elevationDeg = std::asin(std::clamp(sunDir.GetY(), -1.0f, 1.0f)) * kRadToDeg;
+			float azimuthDeg = std::atan2(sunDir.GetZ(), sunDir.GetX()) * kRadToDeg;
+			if (azimuthDeg < 0.0f)
+				azimuthDeg += 360.0f;
+
+			bool sunChanged = false;
+			sunChanged |= UiTheme::LabelSliderFloat("Elevation", &elevationDeg, -5.0f, 89.0f, "%.1f deg");
+			sunChanged |= UiTheme::LabelSliderFloat("Azimuth", &azimuthDeg, 0.0f, 360.0f, "%.1f deg");
+			if (sunChanged)
+			{
+				const float	  elevRad = elevationDeg * kDegToRad;
+				const float	  azimRad = azimuthDeg * kDegToRad;
+				const Vector3 newSunDir(std::cos(elevRad) * std::cos(azimRad), std::sin(elevRad), std::cos(elevRad) * std::sin(azimRad));
+				const Vector3 newDir = (newSunDir * -1.0f).Normalized();
+				if (m_ownerEditor && snapshot)
 				{
-					const float elevRad = elevationDeg * kDegToRad;
-					const float azimRad = azimuthDeg * kDegToRad;
-					const Vector3 newSunDir(std::cos(elevRad) * std::cos(azimRad), std::sin(elevRad), std::cos(elevRad) * std::sin(azimRad));
-					dirLight.direction = (newSunDir * -1.0f).Normalized();
+					m_ownerEditor->EnqueueSceneCommand([newDir](Scene& s) {
+						if (auto dirView = s.GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
+							dirView.get<DirectionalLightComponent>(*dirView.begin()).direction = newDir;
+					});
+				}
+				else if (scene)
+				{
+					if (auto dirView = scene->GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
+						dirView.get<DirectionalLightComponent>(*dirView.begin()).direction = newDir;
 				}
 			}
 		}

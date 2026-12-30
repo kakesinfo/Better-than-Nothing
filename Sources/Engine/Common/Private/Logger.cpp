@@ -31,9 +31,9 @@
 
 namespace BetterThanNothing
 {
-	uint8_t				Logger::s_currentLogLevel = INFO;
-	std::mutex			Logger::s_printMutex{};
-	Logger::LogCallback Logger::s_logCallback{};
+	std::atomic<uint8_t> Logger::s_currentLogLevel{INFO};
+	std::mutex			 Logger::s_printMutex{};
+	Logger::LogCallback	 Logger::s_logCallback{};
 
 	void Logger::SetLogCallback(LogCallback callback)
 	{
@@ -145,7 +145,7 @@ namespace BetterThanNothing
 
 	void Logger::Print(const uint8_t level, const std::source_location& location, const std::string_view message)
 	{
-		if (level < s_currentLogLevel)
+		if (level < s_currentLogLevel.load(std::memory_order_relaxed))
 			return;
 
 		std::lock_guard lock(s_printMutex);

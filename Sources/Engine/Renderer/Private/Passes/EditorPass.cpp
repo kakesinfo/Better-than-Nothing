@@ -45,17 +45,9 @@ namespace BetterThanNothing
 			ctx.editor->RegisterViewportTexture(Handle{}, Handle{}, 0, 0);
 		}
 
-		ctx.editor->RenderPanels(ctx.scene);
-
-		// --- Render the dockspace UI to the swapchain ---
-		// When the viewport path is active, the swapchain was NOT written by
-		// PostProcessPass (the scene went to the offscreen target instead).
-		// Use LoadOp::Clear to avoid sampling undefined swapchain content.
-		// Otherwise keep LoadOp::Load (release-style direct rendering path
-		// where the scene is already on the swapchain).
-		// NOTE: Always use the swapchain extent here — ctx.viewportWidth/Height
-		// reflect the editor viewport dimensions when active, but this pass
-		// renders to the swapchain which has its own extent.
+		// ImGui UI building runs on the Main thread (Editor::BuildUiFrame) so
+		// SDL events and ImGui context mutations never race with the render thread.
+		// RenderDrawData submits the completed draw lists to the command buffer.
 		const auto [swapWidth, swapHeight] = renderingDevice->GetSwapChainExtent();
 
 		ColorAttachmentDesc colorAttachment{};
