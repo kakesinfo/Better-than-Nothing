@@ -49,6 +49,11 @@ namespace BetterThanNothing
 		const std::array<Handle, 2> taaSets = {ctx.globalDescriptorSet, ctx.taaDescriptorSet};
 		renderingDevice->BindComputeDescriptorSets("PostProcess::TAA", 0, taaSets);
 
+		TaaPushConstants taaPush{};
+		taaPush.jitterOffsetUvX = ctx.taaJitterOffsetUvX;
+		taaPush.jitterOffsetUvY = ctx.taaJitterOffsetUvY;
+		renderingDevice->PushComputeConstants("PostProcess::TAA", &taaPush, sizeof(taaPush));
+
 		const uint32_t groupX = (ctx.viewportWidth + 7) / 8;
 		const uint32_t groupY = (ctx.viewportHeight + 7) / 8;
 		renderingDevice->Dispatch(groupX, groupY, 1);

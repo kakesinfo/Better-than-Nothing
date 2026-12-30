@@ -225,10 +225,13 @@ void main() {
             viewDist = length(toWorld);
             viewDir = toWorld / max(viewDist, 1e-6);
         } else {
-            vec4 farPos = globalUniforms.invViewProj * vec4(inUV * 2.0 - 1.0, 1.0, 1.0);
-            float safeW = abs(farPos.w) > 1e-6 ? farPos.w : 1e-6;
-            vec3 toFar = farPos.xyz / safeW - globalUniforms.cameraPosition;
-            viewDir = toFar / max(length(toFar), 1e-6);
+            vec2 ndc = inUV * 2.0 - 1.0;
+            vec3 viewRay = vec3(
+                (ndc.x + globalUniforms.proj[2][0]) / globalUniforms.proj[0][0],
+                (ndc.y + globalUniforms.proj[2][1]) / globalUniforms.proj[1][1],
+                -1.0
+            );
+            viewDir = normalize(transpose(mat3(globalUniforms.view)) * viewRay);
         }
         float surfaceY = waterClip.camera.w;
         float camDepth = max(surfaceY - globalUniforms.cameraPosition.y, 0.05);

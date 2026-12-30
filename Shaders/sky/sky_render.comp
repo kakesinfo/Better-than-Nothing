@@ -64,9 +64,7 @@ void main() {
     if (depth < 1.0)
         return;
 
-    vec4 clipPos = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
-    vec4 worldPos = globalUniforms.invViewProj * clipPos;
-    vec3 rayDir = normalize(worldPos.xyz / worldPos.w - globalUniforms.cameraPosition);
+    vec3 rayDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
 
     // Compute camera-rotation motion vector for sky pixels so FSR 4.1.2 / TAA reproject the sky smoothly
     vec4 farWorld = vec4(globalUniforms.cameraPosition + rayDir * 10000.0, 1.0);

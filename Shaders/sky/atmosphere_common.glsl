@@ -137,4 +137,21 @@ float DirectionalMSModulation(float cosViewSun, vec3 sunTrans, float viewZenith)
     return forwardLobe * shadowFactor * horizonBoost;
 }
 
+// Reconstructs a unit world-space view ray directly from projection and view
+// matrices without inverting viewProj or projecting to the far plane.
+// Avoids catastrophic float32 cancellation at high altitudes / large camera
+// coordinates (where invViewProj * vec4(ndc, 1, 1) subtracts ~camPos/near and
+// divides by 1/far, causing multi-pixel vertical jitter when TAA varies proj).
+// Works for jittered projections (proj[2][0] = -jitterX, proj[2][1] = -jitterY)
+// and orthogonal reflected views (water planar reflection).
+vec3 ReconstructWorldRayDir(vec2 uv, mat4 proj, mat4 view) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec3 viewRay = vec3(
+        (ndc.x + proj[2][0]) / proj[0][0],
+        (ndc.y + proj[2][1]) / proj[1][1],
+        -1.0
+    );
+    return normalize(transpose(mat3(view)) * viewRay);
+}
+
 #endif // ATMOSPHERE_COMMON_GLSL

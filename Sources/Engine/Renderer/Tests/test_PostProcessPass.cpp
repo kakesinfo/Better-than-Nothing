@@ -17,3 +17,14 @@ TEST(PostProcessPassTest, NameAndPingPongIndexAlternation)
 	EXPECT_EQ(readIdx, 1u);
 	EXPECT_EQ(writeIdx, 0u);
 }
+
+TEST(PostProcessPassTest, TaaPushConstantsDefaultsToZeroAndMatchesStd430Size)
+{
+	static_assert(sizeof(TaaPushConstants) == 16);
+
+	const TaaPushConstants push{};
+	EXPECT_FLOAT_EQ(push.jitterOffsetUvX, 0.0f);
+	EXPECT_FLOAT_EQ(push.jitterOffsetUvY, 0.0f);
+	EXPECT_FLOAT_EQ(push.padding[0], 0.0f);
+	EXPECT_FLOAT_EQ(push.padding[1], 0.0f);
+}
