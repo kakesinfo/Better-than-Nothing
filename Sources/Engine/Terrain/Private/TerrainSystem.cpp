@@ -168,6 +168,7 @@ namespace BetterThanNothing
 		RenderSettings::Get().terrainHeightfieldExtentX = heightfield.extentX;
 		RenderSettings::Get().terrainHeightfieldExtentZ = heightfield.extentZ;
 		const ResourceId heightfieldTexId = rm->CreateFloatTexture("TerrainHeightfield", heightfield.heights.data(), heightfield.width, heightfield.height);
+		RenderSettings::Get().terrainHeightfieldTextureId = heightfieldTexId;
 
 		TerrainMaterialCreateInfo matInfo{};
 		matInfo.name = "SponzaTerrainMaterial";

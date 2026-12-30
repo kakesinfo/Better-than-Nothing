@@ -135,6 +135,8 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterTessMaxFactor;
 } globalUniforms;
 
+layout(set = 1, binding = 14) uniform sampler2D terrainHeightfield;
+
 layout(location = 0) in vec3 inBaseWorld[];
 layout(location = 1) in vec3 inPrevBaseWorld[];
 layout(location = 2) in vec3 inColor[];
@@ -150,6 +152,18 @@ layout(location = 7) out vec2 outBaseWorldXZ;
 
 #include "wave_common.glsl"
 
+vec2 WorldToHeightfieldUV(vec2 worldXZ) {
+    vec2 origin = vec2(globalUniforms.terrainHeightfieldOriginX, globalUniforms.terrainHeightfieldOriginZ);
+    vec2 extent = max(vec2(globalUniforms.terrainHeightfieldExtentX, globalUniforms.terrainHeightfieldExtentZ), vec2(1e-3));
+    vec2 norm = clamp((worldXZ - origin) / extent, 0.0, 1.0);
+    vec2 texSize = vec2(textureSize(terrainHeightfield, 0));
+    return (norm * (texSize - 1.0) + 0.5) / texSize;
+}
+
+float SampleTerrainHeight(vec2 worldXZ) {
+    return textureLod(terrainHeightfield, WorldToHeightfieldUV(worldXZ), 0.0).r;
+}
+
 void main() {
     vec3 b = gl_TessCoord;
 
@@ -158,6 +172,10 @@ void main() {
     vec3 color = b.x * inColor[0] + b.y * inColor[1] + b.z * inColor[2];
 
     float depthHint = max(color.x, 0.0);
+    vec2 hfSize = vec2(textureSize(terrainHeightfield, 0));
+    if (hfSize.x > 1.0 && hfSize.y > 1.0) {
+        depthHint = max(globalUniforms.waterLevel - SampleTerrainHeight(baseWorld.xz), 0.0);
+    }
     vec2 flowDir = color.yz * globalUniforms.waterFlowStrength;
     float shoreAtten = WaveShoalingScale(depthHint, globalUniforms.waterWaveScale);
     float t = globalUniforms.time;

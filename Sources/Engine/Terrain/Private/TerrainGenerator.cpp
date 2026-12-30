@@ -238,13 +238,22 @@ namespace BetterThanNothing
 				const float x1 = x0 + step;
 				const float z0 = originZ + static_cast<float>(z) * step;
 				const float z1 = z0 + step;
+				const float xm = 0.5f * (x0 + x1);
+				const float zm = 0.5f * (z0 + z1);
 
 				const float h00 = SampleHeight(x0, z0);
 				const float h10 = SampleHeight(x1, z0);
 				const float h01 = SampleHeight(x0, z1);
 				const float h11 = SampleHeight(x1, z1);
 
-				const float minH = std::min({h00, h10, h01, h11});
+				// Test a 3x3 grid inside each coarse quad so shallow shoreline coves
+				// dipping below waterY between the 4 corners are not culled away.
+				const float minH = std::min({
+					h00, h10, h01, h11,
+					SampleHeight(xm, z0), SampleHeight(xm, z1),
+					SampleHeight(x0, zm), SampleHeight(x1, zm),
+					SampleHeight(xm, zm)
+				});
 				if (minH > waterY + 0.35f)
 					continue;
 

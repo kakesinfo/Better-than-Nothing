@@ -834,8 +834,12 @@ namespace BetterThanNothing
 		// 3=irradiance, 4=prefilteredEnv, 5=brdf, 6=planar reflection,
 		// 7=per-frame water view data, 8=refraction color, 9=refraction depth,
 		// 10=foam history, 11=current persistent foam state,
-		// 12=photographic foam detail texture.
-		const std::array<DescriptorBindingDesc, 14> waterBindings = {{
+		// 12=photographic foam detail texture, 13=cloud shadow map,
+		// 14=baked R32F terrain heightfield (for exact shoreline depth in water TES).
+		ShaderStageFlags waterHeightfieldStages = ShaderStageFlags::Fragment;
+		if (m_tessellationSupported)
+			waterHeightfieldStages = waterHeightfieldStages | ShaderStageFlags::TessellationEvaluation;
+		const std::array<DescriptorBindingDesc, 15> waterBindings = {{
 			{.binding = 0, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 1, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
@@ -850,6 +854,7 @@ namespace BetterThanNothing
 			{.binding = 11, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 12, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
 			{.binding = 13, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Fragment},
+			{.binding = 14, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = waterHeightfieldStages},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Water::Surface", waterBindings);
 		m_renderingDevice->CreatePipelineLayout("Water::Surface", [&](PipelineLayoutBlueprint* blueprint) {
@@ -2536,6 +2541,16 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 12, m_waterFoamTexture, m_waterFoamSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(set, 13, m_cloudShadowMap, m_linearClampSampler);
 
+			ResourceId hfId = RenderSettings::Get().terrainHeightfieldTextureId;
+			if (hfId == InvalidResourceId)
+			{
+				constexpr float zeroHeight = 0.0f;
+				hfId = m_resourceManager->CreateFloatTexture("__builtin_zero_r32f__", &zeroHeight, 1u, 1u);
+			}
+			const TextureResourceCache* hfTex = m_resourceManager->GetTextureData(hfId);
+			m_renderingDevice->UpdateDescriptorCombinedImage(set, 14, hfTex->textureHandle, hfTex->samplerHandle);
+			m_boundWaterHeightfieldId = hfId;
+
 			const Handle compositeSet = m_waterUnderwaterCompositeDescriptorSets[i];
 			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 0, m_waterSceneColorCopy, m_linearClampSampler);
 			m_renderingDevice->UpdateDescriptorCombinedImage(compositeSet, 1, m_waterUnderwaterColor, m_linearClampSampler);
@@ -3436,6 +3451,17 @@ namespace BetterThanNothing
 		globalUniform->tessMaxDistance = std::max(settings.tessMaxDistance, globalUniform->tessMinDistance + 1.0f);
 		globalUniform->tessMaxFactor = std::clamp(settings.tessMaxFactor, 1.0f, deviceMaxTess);
 		globalUniform->waterTessMaxFactor = std::clamp(settings.waterTessMaxFactor, 1.0f, deviceMaxTess);
+
+		if (settings.terrainHeightfieldTextureId != InvalidResourceId &&
+			settings.terrainHeightfieldTextureId != m_boundWaterHeightfieldId &&
+			!m_waterDescriptorSets.empty())
+		{
+			m_renderingDevice->WaitIdle();
+			const TextureResourceCache* hfTex = m_resourceManager->GetTextureData(settings.terrainHeightfieldTextureId);
+			for (const Handle& waterSet : m_waterDescriptorSets)
+				m_renderingDevice->UpdateDescriptorCombinedImage(waterSet, 14, hfTex->textureHandle, hfTex->samplerHandle);
+			m_boundWaterHeightfieldId = settings.terrainHeightfieldTextureId;
+		}
 
 		globalUniform->cloudSilverIntensity = settings.cloudSilverIntensity;
 		globalUniform->cloudSilverSpread = settings.cloudSilverSpread;

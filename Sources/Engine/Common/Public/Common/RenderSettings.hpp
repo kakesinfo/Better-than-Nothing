@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <Common/ResourceId.hpp>
 #include <chrono>
 #include <cstdint>
 
@@ -252,8 +253,9 @@ namespace BetterThanNothing
 		float waterTessMaxFactor = 4.0f;
 		float terrainHeightfieldOriginX = -1024.0f;
 		float terrainHeightfieldOriginZ = -1024.0f;
-		float terrainHeightfieldExtentX = 2048.0f;
-		float terrainHeightfieldExtentZ = 2048.0f;
+		float	   terrainHeightfieldExtentX = 2048.0f;
+		float	   terrainHeightfieldExtentZ = 2048.0f;
+		ResourceId terrainHeightfieldTextureId = InvalidResourceId;
 
 		// Editor viewport input state (debug builds only, issue #60 C5).
 		// Updated by the Editor during RenderPanels; read by CameraControllerSystem
