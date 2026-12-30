@@ -19,6 +19,7 @@
 #include "Renderer/System/LightSystem.hpp"
 
 #include "Renderer/RenderFrameSnapshot.hpp"
+#include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
@@ -140,45 +141,104 @@ namespace BetterThanNothing
 		m_collectedScratch.clear();
 		m_entityIdsScratch.clear();
 
-		const Frustum cullFrustum = Frustum::FromViewProjection(unjitteredViewProj);
+		const Frustum  cullFrustum = Frustum::FromViewProjection(unjitteredViewProj);
+		const size_t   pointCount = snapshot.pointLights.size();
+		const size_t   spotCount = snapshot.spotLights.size();
+		const size_t   totalCount = pointCount + spotCount;
 
-		for (const PointLightSnapshot& light : snapshot.pointLights)
-		{
-			if (!cullFrustum.IntersectsSphere(light.position, light.radius * kCullRadiusMargin))
+		auto evalItem = [&](const size_t index, std::vector<LightData>& outLights, std::vector<uint32_t>& outIds, uint32_t& outCulled) {
+			if (index < pointCount)
 			{
-				Metrics::AddCulledLight();
-				continue;
+				const PointLightSnapshot& light = snapshot.pointLights[index];
+				if (!cullFrustum.IntersectsSphere(light.position, light.radius * kCullRadiusMargin))
+				{
+					++outCulled;
+					return;
+				}
+				LightData data{};
+				data.position = light.position;
+				data.radius = light.radius;
+				data.color = light.color;
+				data.luminousPowerLm = light.luminousPowerLm;
+				data.type = ELightType::Point;
+				outLights.push_back(data);
+				outIds.push_back(light.entityId);
+			}
+			else
+			{
+				const SpotLightSnapshot& light = snapshot.spotLights[index - pointCount];
+				if (!cullFrustum.IntersectsSphere(light.position, light.radius * kCullRadiusMargin))
+				{
+					++outCulled;
+					return;
+				}
+				LightData data{};
+				data.position = light.position;
+				data.radius = light.radius;
+				data.color = light.color;
+				data.luminousPowerLm = light.luminousPowerLm;
+				data.direction = light.direction;
+				data.cosInnerCone = light.cosInnerCone;
+				data.cosOuterCone = light.cosOuterCone;
+				data.type = ELightType::Spot;
+				outLights.push_back(data);
+				outIds.push_back(light.entityId);
+			}
+		};
+
+		if (m_jobSystem && m_jobSystem->GetWorkerCount() > 0 && totalCount >= kParallelThreshold)
+		{
+			constexpr size_t minChunkSize = 256u;
+			const size_t	 maxChunks = static_cast<size_t>(m_jobSystem->GetWorkerCount()) + 1u;
+			const size_t	 numChunks = std::max<size_t>(1u, std::min(maxChunks, (totalCount + minChunkSize - 1u) / minChunkSize));
+			const size_t	 chunkSize = (totalCount + numChunks - 1u) / numChunks;
+
+			m_chunkScratch.resize(numChunks);
+			for (auto& chunk : m_chunkScratch)
+			{
+				chunk.lights.clear();
+				chunk.entityIds.clear();
+				chunk.culledCount = 0u;
 			}
 
-			LightData data{};
-			data.position = light.position;
-			data.radius = light.radius;
-			data.color = light.color;
-			data.luminousPowerLm = light.luminousPowerLm;
-			data.type = ELightType::Point;
-			m_collectedScratch.push_back(data);
-			m_entityIdsScratch.push_back(light.entityId);
+			m_jobSystem->ParallelFor(
+				static_cast<uint32_t>(numChunks),
+				[&](const uint32_t chunkIdx) {
+					const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+					if (begin >= totalCount)
+						return;
+					const size_t	  end = std::min(begin + chunkSize, totalCount);
+					LightChunkResult& chunk = m_chunkScratch[chunkIdx];
+					for (size_t i = begin; i < end; ++i)
+						evalItem(i, chunk.lights, chunk.entityIds, chunk.culledCount);
+				},
+				1u
+			);
+
+			size_t	 totalVisible = 0u;
+			uint32_t totalCulled = 0u;
+			for (const auto& chunk : m_chunkScratch)
+			{
+				totalVisible += chunk.lights.size();
+				totalCulled += chunk.culledCount;
+			}
+			m_collectedScratch.reserve(totalVisible);
+			m_entityIdsScratch.reserve(totalVisible);
+			for (const auto& chunk : m_chunkScratch)
+			{
+				m_collectedScratch.insert(m_collectedScratch.end(), chunk.lights.begin(), chunk.lights.end());
+				m_entityIdsScratch.insert(m_entityIdsScratch.end(), chunk.entityIds.begin(), chunk.entityIds.end());
+			}
+			Metrics::AddCulledLights(totalCulled);
 		}
-
-		for (const SpotLightSnapshot& light : snapshot.spotLights)
+		else
 		{
-			if (!cullFrustum.IntersectsSphere(light.position, light.radius * kCullRadiusMargin))
-			{
-				Metrics::AddCulledLight();
-				continue;
-			}
-
-			LightData data{};
-			data.position = light.position;
-			data.radius = light.radius;
-			data.color = light.color;
-			data.luminousPowerLm = light.luminousPowerLm;
-			data.direction = light.direction;
-			data.cosInnerCone = light.cosInnerCone;
-			data.cosOuterCone = light.cosOuterCone;
-			data.type = ELightType::Spot;
-			m_collectedScratch.push_back(data);
-			m_entityIdsScratch.push_back(light.entityId);
+			uint32_t culledCount = 0u;
+			m_collectedScratch.reserve(totalCount);
+			m_entityIdsScratch.reserve(totalCount);
+			for (size_t i = 0; i < totalCount; ++i)
+				evalItem(i, m_collectedScratch, m_entityIdsScratch, culledCount);
+			Metrics::AddCulledLights(culledCount);
 		}
 
 		return FinalizeSelection(cameraPosition);

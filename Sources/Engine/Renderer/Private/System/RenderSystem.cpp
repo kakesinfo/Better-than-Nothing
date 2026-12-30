@@ -18,6 +18,7 @@
 
 #include "Renderer/System/RenderSystem.hpp"
 
+#include <Common/JobSystem.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Data/Graphics/DynamicUniformData.hpp>
@@ -85,7 +86,8 @@ namespace BetterThanNothing
 		return dirty;
 	}
 
-	RenderSystem::RenderSystem(ResourceManager* resourceManager) : m_resourceManager(resourceManager)
+	RenderSystem::RenderSystem(ResourceManager* resourceManager, JobSystem* jobSystem)
+		: m_resourceManager(resourceManager), m_jobSystem(jobSystem ? jobSystem : (resourceManager ? resourceManager->GetJobSystem() : nullptr))
 	{
 		m_opaqueDrawStream = std::make_unique<DrawStream>();
 		m_transparentDrawStream = std::make_unique<DrawStream>();
@@ -97,6 +99,23 @@ namespace BetterThanNothing
 		m_waterRefractionDrawStream = std::make_unique<DrawStream>();
 		m_waterRefractionTransparentDrawStream = std::make_unique<DrawStream>();
 		m_waterFoamDrawStream = std::make_unique<DrawStream>();
+
+		SetJobSystem(m_jobSystem);
+	}
+
+	void RenderSystem::SetJobSystem(JobSystem* jobSystem) noexcept
+	{
+		m_jobSystem = jobSystem;
+		m_opaqueDrawStream->SetJobSystem(jobSystem);
+		m_transparentDrawStream->SetJobSystem(jobSystem);
+		m_transparentBeforeWaterDrawStream->SetJobSystem(jobSystem);
+		m_waterDrawStream->SetJobSystem(jobSystem);
+		m_underwaterDrawStream->SetJobSystem(jobSystem);
+		m_waterReflectionDrawStream->SetJobSystem(jobSystem);
+		m_waterReflectionTransparentDrawStream->SetJobSystem(jobSystem);
+		m_waterRefractionDrawStream->SetJobSystem(jobSystem);
+		m_waterRefractionTransparentDrawStream->SetJobSystem(jobSystem);
+		m_waterFoamDrawStream->SetJobSystem(jobSystem);
 	}
 
 	void RenderSystem::CollectTlasInstances(Scene& scene)
@@ -111,6 +130,7 @@ namespace BetterThanNothing
 		m_tlasInstancesScratch.clear();
 
 		const bool useTess = settings.tessellationSupported && settings.enableTessellation;
+		const auto readView = m_resourceManager->AcquireReadView();
 
 		for (const RenderableSnapshot& item : snapshot.renderables)
 		{
@@ -130,12 +150,12 @@ namespace BetterThanNothing
 
 			if (item.materialId != InvalidResourceId)
 			{
-				const MaterialResourceCache* material = m_resourceManager->GetMaterialData(item.materialId);
+				const MaterialResourceCache* material = readView.FindMaterial(item.materialId);
 				if (material && material->alphaMode == EAlphaMode::Blend)
 					continue;
 			}
 
-			const MeshResourceCache* meshData = m_resourceManager->GetMeshData(item.meshId);
+			const MeshResourceCache* meshData = readView.FindMesh(item.meshId);
 			if (!meshData || !meshData->vertexBuffer.IsValid() || !meshData->indexBuffer.IsValid() || meshData->indexCount == 0)
 				continue;
 
@@ -186,19 +206,40 @@ namespace BetterThanNothing
 		}
 
 		const bool useTess = settings.tessellationSupported && settings.enableTessellation;
-		uint32_t   tessBaseTriangles = 0u;
-		uint32_t   tessSubdividedTriangles = 0u;
-		uint32_t   tessTerrainChunks = 0u;
-		uint32_t   tessWaterChunks = 0u;
 
+		// Pre-pass: resolve any lazy fallback materials BEFORE acquiring the
+		// ResourceManager ReadView (shared_lock), avoiding a shared_lock ->
+		// unique_lock deadlock inside CreateMaterial().
+		m_fallbackMaterialsScratch.clear();
 		for (const RenderableSnapshot& item : snapshot.renderables)
 		{
-			if (item.meshId == InvalidResourceId)
+			if (item.meshId == InvalidResourceId || item.materialId != InvalidResourceId)
 				continue;
+			if (HasRenderableFlag(item.flags, RenderableFlags::WaterChunk) || HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
+				continue;
+			if (m_fallbackMaterialsScratch.contains(item.textureId))
+				continue;
+			MaterialCreateInfo fallbackMat{};
+			fallbackMat.diffuseTextureId = item.textureId;
+			m_fallbackMaterialsScratch[item.textureId] = m_resourceManager->CreateMaterial(fallbackMat);
+		}
 
-			const MeshResourceCache* meshData = m_resourceManager->GetMeshData(item.meshId);
+		// Acquire ONE shared lock for the entire culling pass.
+		const auto readView = m_resourceManager->AcquireReadView();
+
+		const PipelineResourceCache* waterPipe = readView.FindPipeline(useTess ? "Water::SurfaceTess" : "Water::Surface");
+		const PipelineResourceCache* underwaterPipe = readView.FindPipeline(useTess ? "Water::UnderwaterTess" : "Water::Underwater");
+		const PipelineResourceCache* foamPipe = readView.FindPipeline(useTess ? "Water::FoamTess" : "Water::Foam");
+		const PipelineResourceCache* grassPipe = readView.FindPipeline("GBuffer::Grass");
+		const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
+
+		const auto processItem = [&](const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
+			if (item.meshId == InvalidResourceId)
+				return;
+
+			const MeshResourceCache* meshData = readView.FindMesh(item.meshId);
 			if (!meshData)
-				continue;
+				return;
 
 			// Hybrid culling mode (CPU frustum + GPU Hi-Z occlusion):
 			const bool inMainView = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, item.worldMatrix);
@@ -208,19 +249,16 @@ namespace BetterThanNothing
 			if (!inMainView && !inReflectionView)
 			{
 				if (useGpuCull)
-					++m_cpuFrustumCulledOpaque;
+					++cpuFrustumCulledOpaque;
 				else
-					Metrics::AddCulledDrawCall();
-				continue;
+					++culledDrawCalls;
+				return;
 			}
 
 			if (HasRenderableFlag(item.flags, RenderableFlags::WaterChunk))
 			{
-				if (!inMainView)
-					continue;
-				const PipelineResourceCache* waterPipe = m_resourceManager->GetPipelineData(useTess ? "Water::SurfaceTess" : "Water::Surface");
-				if (!waterPipe)
-					continue;
+				if (!inMainView || !waterPipe)
+					return;
 				const Vector3  worldCenter = (meshData->boundsMin + meshData->boundsMax) * 0.5f;
 				const float	   distToCam = Vector3::Distance(context.cameraPosition, item.worldMatrix.TransformPoint(worldCenter));
 				const uint32_t baseTris = meshData->indexCount / 3u;
@@ -231,7 +269,7 @@ namespace BetterThanNothing
 
 				DrawPacket packet{};
 				packet.pipeline = waterPipe->pipeline;
-				packet.pipelineLayoutName = waterPipe->layoutName;
+				packet.pipelineLayout = waterPipe->pipelineLayout;
 				packet.vertexBuffer = meshData->vertexBuffer;
 				packet.indexBuffer = meshData->indexBuffer;
 				packet.indexCount = meshData->indexCount;
@@ -240,34 +278,31 @@ namespace BetterThanNothing
 				packet.descriptorSetCount = 2;
 				packet.SetPushConstant(DynamicUniformData{item.worldMatrix, item.prevWorldMatrix}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, item.worldMatrix.GetTranslation());
-				m_waterDrawStream->Draw(packet);
-				const PipelineResourceCache* underwaterPipe = m_resourceManager->GetPipelineData(useTess ? "Water::UnderwaterTess" : "Water::Underwater");
+				emitWater(packet);
 				if (underwaterPipe)
 				{
 					DrawPacket underwaterPacket = packet;
 					underwaterPacket.pipeline = underwaterPipe->pipeline;
-					underwaterPacket.pipelineLayoutName = underwaterPipe->layoutName;
-					m_underwaterDrawStream->Draw(underwaterPacket);
+					underwaterPacket.pipelineLayout = underwaterPipe->pipelineLayout;
+					emitUnderwater(underwaterPacket);
 				}
-				const PipelineResourceCache* foamPipe = m_resourceManager->GetPipelineData(useTess ? "Water::FoamTess" : "Water::Foam");
 				if (foamPipe)
 				{
 					DrawPacket foamPacket = packet;
 					foamPacket.pipeline = foamPipe->pipeline;
-					foamPacket.pipelineLayoutName = foamPipe->layoutName;
-					m_waterFoamDrawStream->Draw(foamPacket);
+					foamPacket.pipelineLayout = foamPipe->pipelineLayout;
+					emitFoam(foamPacket);
 				}
-				continue;
+				return;
 			}
 
 			if (HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
 			{
-				if (!settings.enableProceduralGrass)
-					continue;
-				const PipelineResourceCache* grassPipe = m_resourceManager->GetPipelineData("GBuffer::Grass");
-				DrawPacket					 packet{};
+				if (!settings.enableProceduralGrass || !grassPipe)
+					return;
+				DrawPacket packet{};
 				packet.pipeline = grassPipe->pipeline;
-				packet.pipelineLayoutName = grassPipe->layoutName;
+				packet.pipelineLayout = grassPipe->pipelineLayout;
 				packet.vertexBuffer = meshData->vertexBuffer;
 				packet.indexBuffer = meshData->indexBuffer;
 				packet.indexCount = meshData->indexCount;
@@ -277,9 +312,9 @@ namespace BetterThanNothing
 				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, item.worldMatrix.GetTranslation());
 				if (inMainView)
 				{
-					if (useGpuCull && m_gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
+					if (useGpuCull && gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
 					{
-						const uint32_t objId = static_cast<uint32_t>(m_gpuObjects.size());
+						const uint32_t objId = static_cast<uint32_t>(gpuObjects.size());
 						uint32_t	   viewMask = GpuCullViewBits::Main;
 						if (context.reflectionEnabled)
 							viewMask |= GpuCullViewBits::WaterReflection;
@@ -292,16 +327,14 @@ namespace BetterThanNothing
 						gpuObj.objectId = objId;
 						gpuObj.indexCount = meshData->indexCount;
 						gpuObj.viewMask = viewMask;
-						m_gpuObjects.push_back(gpuObj);
-						if (settings.validateGPUCulling)
-							m_cpuFrustumVisible.push_back(1u);
+						gpuObjects.push_back(gpuObj);
 						packet.indirectCommandIndex = objId;
 					}
-					m_opaqueDrawStream->Draw(packet);
+					emitOpaque(packet);
 				}
 				else if (useGpuCull)
 				{
-					++m_cpuFrustumCulledOpaque;
+					++cpuFrustumCulledOpaque;
 				}
 				if (inReflectionView)
 				{
@@ -309,31 +342,35 @@ namespace BetterThanNothing
 					reflectionPacket.indirectCommandIndex = UINT32_MAX;
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, item.worldMatrix.GetTranslation());
-					m_waterReflectionDrawStream->Draw(reflectionPacket);
+					emitReflection(reflectionPacket);
 				}
 				if (inMainView && context.refractionEnabled)
 				{
 					DrawPacket refractionPacket = packet;
 					refractionPacket.indirectCommandIndex = UINT32_MAX;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
-					m_waterRefractionDrawStream->Draw(refractionPacket);
+					emitRefraction(refractionPacket);
 				}
-				continue;
+				return;
 			}
 
-			// Resolve Material (cached lazy fallback if entity only set textureId).
+			// Resolve Material (pre-pass already ensured fallback materials exist).
 			ResourceId materialId = item.materialId;
 			if (materialId == InvalidResourceId)
 			{
-				MaterialCreateInfo fallbackMat{};
-				fallbackMat.diffuseTextureId = item.textureId;
-				materialId = m_resourceManager->CreateMaterial(fallbackMat);
+				const auto it = m_fallbackMaterialsScratch.find(item.textureId);
+				if (it == m_fallbackMaterialsScratch.end())
+					return;
+				materialId = it->second;
 			}
 
-			const MaterialResourceCache* material = m_resourceManager->GetMaterialData(materialId);
+			const MaterialResourceCache* material = readView.FindMaterial(materialId);
+			if (!material)
+				return;
 			const bool					 isTerrainChunk = HasRenderableFlag(item.flags, RenderableFlags::TerrainChunk);
-			const std::string			 pipelineKey = (isTerrainChunk && useTess) ? std::string("GBuffer::TerrainTess") : material->pipelineName;
-			const PipelineResourceCache* pipeline = m_resourceManager->GetPipelineData(pipelineKey);
+			const PipelineResourceCache* pipeline = (isTerrainChunk && useTess) ? terrainTessPipe : readView.FindPipeline(material->pipelineName);
+			if (!pipeline)
+				return;
 
 			if (isTerrainChunk && inMainView)
 			{
@@ -351,26 +388,27 @@ namespace BetterThanNothing
 
 			DrawPacket packet{};
 			packet.pipeline = pipeline->pipeline;
-			packet.pipelineLayoutName = pipeline->layoutName;
+			packet.pipelineLayout = pipeline->pipelineLayout;
 			packet.vertexBuffer = meshData->vertexBuffer;
 			packet.indexBuffer = meshData->indexBuffer;
 			packet.indexCount = meshData->indexCount;
 			packet.descriptorSets[0] = context.globalDescriptorSet;
 			packet.descriptorSets[1] = material->descriptorSetHandle;
-			if (pipeline->layoutName == "GBuffer::Terrain")
+			switch (pipeline->bindingKind)
 			{
-				packet.descriptorSetCount = 2;
-			}
-			else if (pipeline->layoutName == "Forward::PBR")
-			{
-				packet.descriptorSets[2] = context.pointLightDescriptorSet;
-				packet.descriptorSets[3] = context.forwardIblDescriptorSet;
-				packet.descriptorSetCount = 4;
-			}
-			else
-			{
-				packet.descriptorSets[2] = context.pointLightDescriptorSet;
-				packet.descriptorSetCount = 3;
+				case EPipelineLayoutBindingKind::Terrain2Set:
+					packet.descriptorSetCount = 2;
+					break;
+				case EPipelineLayoutBindingKind::ForwardPBR4Set:
+					packet.descriptorSets[2] = context.pointLightDescriptorSet;
+					packet.descriptorSets[3] = context.forwardIblDescriptorSet;
+					packet.descriptorSetCount = 4;
+					break;
+				case EPipelineLayoutBindingKind::Standard3Set:
+				default:
+					packet.descriptorSets[2] = context.pointLightDescriptorSet;
+					packet.descriptorSetCount = 3;
+					break;
 			}
 			packet.SetPushConstant(DynamicUniformData{item.worldMatrix, item.prevWorldMatrix}, ShaderStageFlags::Vertex);
 			packet.distanceToCamera = distance;
@@ -383,9 +421,9 @@ namespace BetterThanNothing
 					const WaterBoundsY bounds = ComputeWorldBoundsY(meshData->boundsMin, meshData->boundsMax, item.worldMatrix);
 					const bool		   cameraAboveWater = context.waterCameraCoverage < 0.5f;
 					if (ShouldRenderTransparentBeforeWater(bounds, cameraAboveWater, settings.waterLevel))
-						m_transparentBeforeWaterDrawStream->Draw(packet);
+						emitTransparentBeforeWater(packet);
 					else
-						m_transparentDrawStream->Draw(packet);
+						emitTransparent(packet);
 				}
 				if (inReflectionView)
 				{
@@ -393,23 +431,23 @@ namespace BetterThanNothing
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, item.worldMatrix.GetTranslation());
 					reflectionPacket.sortBackToFront = true;
-					m_waterReflectionTransparentDrawStream->Draw(reflectionPacket);
+					emitReflectionTransparent(reflectionPacket);
 				}
 				if (inMainView && context.refractionEnabled)
 				{
 					DrawPacket refractionPacket = packet;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
 					refractionPacket.sortBackToFront = true;
-					m_waterRefractionTransparentDrawStream->Draw(refractionPacket);
+					emitRefractionTransparent(refractionPacket);
 				}
 			}
 			else
 			{
 				if (inMainView)
 				{
-					if (useGpuCull && m_gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
+					if (useGpuCull && gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
 					{
-						const uint32_t objId = static_cast<uint32_t>(m_gpuObjects.size());
+						const uint32_t objId = static_cast<uint32_t>(gpuObjects.size());
 						uint32_t	   viewMask = GpuCullViewBits::Main;
 						if (context.reflectionEnabled)
 							viewMask |= GpuCullViewBits::WaterReflection;
@@ -422,16 +460,14 @@ namespace BetterThanNothing
 						gpuObj.objectId = objId;
 						gpuObj.indexCount = meshData->indexCount;
 						gpuObj.viewMask = viewMask;
-						m_gpuObjects.push_back(gpuObj);
-						if (settings.validateGPUCulling)
-							m_cpuFrustumVisible.push_back(1u);
+						gpuObjects.push_back(gpuObj);
 						packet.indirectCommandIndex = objId;
 					}
-					m_opaqueDrawStream->Draw(packet);
+					emitOpaque(packet);
 				}
 				else if (useGpuCull)
 				{
-					++m_cpuFrustumCulledOpaque;
+					++cpuFrustumCulledOpaque;
 				}
 				if (inReflectionView)
 				{
@@ -440,7 +476,7 @@ namespace BetterThanNothing
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, item.worldMatrix.GetTranslation());
 					reflectionPacket.sortBackToFront = false;
-					m_waterReflectionDrawStream->Draw(reflectionPacket);
+					emitReflection(reflectionPacket);
 				}
 				if (inMainView && context.refractionEnabled)
 				{
@@ -448,14 +484,162 @@ namespace BetterThanNothing
 					refractionPacket.indirectCommandIndex = UINT32_MAX;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
 					refractionPacket.sortBackToFront = false;
-					m_waterRefractionDrawStream->Draw(refractionPacket);
+					emitRefraction(refractionPacket);
 				}
 			}
 
 			if (inMainView && (!useGpuCull || isTransparent))
-				Metrics::AddDrawCall(meshData->vertexCount);
+			{
+				++drawCalls;
+				verticesRendered += meshData->vertexCount;
+			}
+		};
+
+		uint32_t culledDrawCalls = 0u;
+		uint32_t drawCalls = 0u;
+		uint32_t verticesRendered = 0u;
+		uint32_t tessBaseTriangles = 0u;
+		uint32_t tessSubdividedTriangles = 0u;
+		uint32_t tessTerrainChunks = 0u;
+		uint32_t tessWaterChunks = 0u;
+
+		const size_t itemCount = snapshot.renderables.size();
+		if (m_jobSystem && m_jobSystem->GetWorkerCount() > 0 && itemCount >= kParallelThreshold)
+		{
+			constexpr size_t minChunkSize = 256u;
+			const size_t	 maxChunks = static_cast<size_t>(m_jobSystem->GetWorkerCount()) + 1u;
+			const size_t	 numChunks = std::max<size_t>(1u, std::min(maxChunks, (itemCount + minChunkSize - 1u) / minChunkSize));
+			const size_t	 chunkSize = (itemCount + numChunks - 1u) / numChunks;
+
+			m_chunkScratch.resize(numChunks);
+			for (ChunkOutput& chunk : m_chunkScratch)
+				chunk.Clear();
+
+			m_jobSystem->ParallelFor(
+				static_cast<uint32_t>(numChunks),
+				[&](const uint32_t chunkIdx) {
+					const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+					if (begin >= itemCount)
+						return;
+					const size_t end = std::min(begin + chunkSize, itemCount);
+					ChunkOutput& chunk = m_chunkScratch[chunkIdx];
+					for (size_t i = begin; i < end; ++i)
+					{
+						processItem(
+							snapshot.renderables[i],
+							[&](const DrawPacket& p) { chunk.opaque.push_back(p); },
+							[&](const DrawPacket& p) { chunk.transparent.push_back(p); },
+							[&](const DrawPacket& p) { chunk.transparentBeforeWater.push_back(p); },
+							[&](const DrawPacket& p) { chunk.water.push_back(p); },
+							[&](const DrawPacket& p) { chunk.underwater.push_back(p); },
+							[&](const DrawPacket& p) { chunk.waterFoam.push_back(p); },
+							[&](const DrawPacket& p) { chunk.waterReflection.push_back(p); },
+							[&](const DrawPacket& p) { chunk.waterReflectionTransparent.push_back(p); },
+							[&](const DrawPacket& p) { chunk.waterRefraction.push_back(p); },
+							[&](const DrawPacket& p) { chunk.waterRefractionTransparent.push_back(p); },
+							chunk.gpuObjects,
+							chunk.cpuFrustumCulledOpaque,
+							chunk.culledDrawCalls,
+							chunk.drawCalls,
+							chunk.verticesRendered,
+							chunk.tessBaseTriangles,
+							chunk.tessSubdividedTriangles,
+							chunk.tessTerrainChunks,
+							chunk.tessWaterChunks
+						);
+					}
+				},
+				1u
+			);
+
+			for (const ChunkOutput& chunk : m_chunkScratch)
+			{
+				const uint32_t baseObjId = static_cast<uint32_t>(m_gpuObjects.size());
+				if (useGpuCull)
+				{
+					const size_t remaining = m_gpuObjects.size() < MAX_GPU_CULL_OBJECTS ? (MAX_GPU_CULL_OBJECTS - m_gpuObjects.size()) : 0u;
+					const size_t copyCount = std::min(chunk.gpuObjects.size(), remaining);
+					for (size_t i = 0; i < copyCount; ++i)
+					{
+						GpuCullObjectData obj = chunk.gpuObjects[i];
+						obj.objectId = baseObjId + static_cast<uint32_t>(i);
+						m_gpuObjects.push_back(obj);
+					}
+					if (settings.validateGPUCulling && copyCount > 0u)
+						m_cpuFrustumVisible.insert(m_cpuFrustumVisible.end(), copyCount, 1u);
+				}
+
+				for (DrawPacket p : chunk.opaque)
+				{
+					if (p.indirectCommandIndex != UINT32_MAX)
+					{
+						const uint64_t remapped = static_cast<uint64_t>(baseObjId) + static_cast<uint64_t>(p.indirectCommandIndex);
+						p.indirectCommandIndex = (remapped < MAX_GPU_CULL_OBJECTS) ? static_cast<uint32_t>(remapped) : UINT32_MAX;
+					}
+					m_opaqueDrawStream->Draw(p);
+				}
+				for (const DrawPacket& p : chunk.transparent)
+					m_transparentDrawStream->Draw(p);
+				for (const DrawPacket& p : chunk.transparentBeforeWater)
+					m_transparentBeforeWaterDrawStream->Draw(p);
+				for (const DrawPacket& p : chunk.water)
+					m_waterDrawStream->Draw(p);
+				for (const DrawPacket& p : chunk.underwater)
+					m_underwaterDrawStream->Draw(p);
+				for (const DrawPacket& p : chunk.waterFoam)
+					m_waterFoamDrawStream->Draw(p);
+				for (const DrawPacket& p : chunk.waterReflection)
+					m_waterReflectionDrawStream->Draw(p);
+				for (const DrawPacket& p : chunk.waterReflectionTransparent)
+					m_waterReflectionTransparentDrawStream->Draw(p);
+				for (const DrawPacket& p : chunk.waterRefraction)
+					m_waterRefractionDrawStream->Draw(p);
+				for (const DrawPacket& p : chunk.waterRefractionTransparent)
+					m_waterRefractionTransparentDrawStream->Draw(p);
+
+				m_cpuFrustumCulledOpaque += chunk.cpuFrustumCulledOpaque;
+				culledDrawCalls += chunk.culledDrawCalls;
+				drawCalls += chunk.drawCalls;
+				verticesRendered += chunk.verticesRendered;
+				tessBaseTriangles += chunk.tessBaseTriangles;
+				tessSubdividedTriangles += chunk.tessSubdividedTriangles;
+				tessTerrainChunks += chunk.tessTerrainChunks;
+				tessWaterChunks += chunk.tessWaterChunks;
+			}
+		}
+		else
+		{
+			for (const RenderableSnapshot& item : snapshot.renderables)
+			{
+				processItem(
+					item,
+					[&](const DrawPacket& p) { m_opaqueDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_transparentDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_transparentBeforeWaterDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_underwaterDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterFoamDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterReflectionDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterReflectionTransparentDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterRefractionDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterRefractionTransparentDrawStream->Draw(p); },
+					m_gpuObjects,
+					m_cpuFrustumCulledOpaque,
+					culledDrawCalls,
+					drawCalls,
+					verticesRendered,
+					tessBaseTriangles,
+					tessSubdividedTriangles,
+					tessTerrainChunks,
+					tessWaterChunks
+				);
+			}
+			if (useGpuCull && settings.validateGPUCulling)
+				m_cpuFrustumVisible.assign(m_gpuObjects.size(), 1u);
 		}
 
+		Metrics::AddCulledDrawCalls(culledDrawCalls);
+		Metrics::AddDrawCalls(drawCalls, verticesRendered);
 		Metrics::SetTessellationStats(tessBaseTriangles, tessSubdividedTriangles, tessTerrainChunks, tessWaterChunks);
 
 		if (useGpuCull)

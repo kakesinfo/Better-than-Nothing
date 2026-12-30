@@ -26,7 +26,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -34,6 +33,7 @@ namespace BetterThanNothing
 {
 	class DrawStreamView;
 	class DrawStreamViewIterator;
+	class JobSystem;
 
 	// Layout-identical to VkDrawIndexedIndirectCommand (20 bytes).
 	struct DrawIndexedIndirectCommand
@@ -52,7 +52,7 @@ namespace BetterThanNothing
 		static constexpr uint32_t MaxPushConstantSize = 128;
 
 		Handle									   pipeline{};
-		std::string								   pipelineLayoutName;
+		Handle									   pipelineLayout{};
 		Handle									   vertexBuffer{};
 		Handle									   indexBuffer{};
 		uint32_t								   indexCount = 0;
@@ -76,6 +76,7 @@ namespace BetterThanNothing
 			pushConstantStages = stages;
 		}
 	};
+	static_assert(std::is_trivially_copyable_v<DrawPacket>, "DrawPacket must be trivially copyable (no heap allocations)");
 
 	struct DrawPacketSortKey
 	{
@@ -88,9 +89,12 @@ namespace BetterThanNothing
 	class DrawStream
 	{
 	public:
+		static constexpr size_t kParallelSortThreshold = 1024u;
+
 		DrawStream() = default;
 		~DrawStream() = default;
 
+		void						 SetJobSystem(JobSystem* jobSystem) noexcept { m_jobSystem = jobSystem; }
 		void						 Reset(std::uint32_t newSize);
 		void						 Draw(const DrawPacket& drawPacket);
 		void						 SetIndirectBuffers(Handle perObjectIndirectBuffer, Handle compactedIndirectBuffer = {}, Handle countBuffer = {});
@@ -99,13 +103,15 @@ namespace BetterThanNothing
 		[[nodiscard]] Handle		 GetCompactedIndirectBuffer() const { return m_compactedIndirectBuffer; }
 		[[nodiscard]] Handle		 GetCountBuffer() const { return m_countBuffer; }
 		[[nodiscard]] bool			 IsIndirectEnabled() const { return m_indirectBuffer.IsValid(); }
-		[[nodiscard]] DrawStreamView Build();
+		[[nodiscard]] DrawStreamView Build(JobSystem* jobSystem = nullptr);
 		[[nodiscard]] bool			 Empty() const { return m_packets.empty(); }
 		[[nodiscard]] size_t		 Size() const { return m_packets.size(); }
 
 	private:
+		JobSystem*					   m_jobSystem = nullptr;
 		std::vector<DrawPacket>		   m_packets;
 		std::vector<DrawPacketSortKey> m_sortKeys;
+		std::vector<DrawPacketSortKey> m_sortScratch;
 		Handle						   m_indirectBuffer{};
 		Handle						   m_compactedIndirectBuffer{};
 		Handle						   m_countBuffer{};

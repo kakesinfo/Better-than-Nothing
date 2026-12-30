@@ -43,6 +43,15 @@
 
 namespace BetterThanNothing
 {
+	static EPipelineLayoutBindingKind ClassifyPipelineLayoutBindingKind(const std::string_view layoutName) noexcept
+	{
+		if (layoutName == "GBuffer::Terrain")
+			return EPipelineLayoutBindingKind::Terrain2Set;
+		if (layoutName == "Forward::PBR")
+			return EPipelineLayoutBindingKind::ForwardPBR4Set;
+		return EPipelineLayoutBindingKind::Standard3Set;
+	}
+
 	static EAlphaMode ConvertAlphaMode(const EImportedAlphaMode mode)
 	{
 		switch (mode)
@@ -107,9 +116,9 @@ namespace BetterThanNothing
 
 		std::unique_lock lock(m_resourceMutex);
 
-		for (const auto& [id, pipeline] : m_pipelines)
+		for (const auto& pipeline : m_pipelines)
 		{
-			if (pipeline->pipeline.IsValid())
+			if (pipeline && pipeline->pipeline.IsValid())
 				m_renderingDevice->DestroyPipeline(pipeline->pipeline);
 		}
 		m_pipelines.clear();
@@ -123,8 +132,10 @@ namespace BetterThanNothing
 		m_shaders.clear();
 		m_shadersLUT.clear();
 
-		for (const auto& [id, mesh] : m_meshes)
+		for (const auto& mesh : m_meshes)
 		{
+			if (!mesh)
+				continue;
 			if (mesh->vertexBuffer.IsValid())
 				m_renderingDevice->DestroyBuffer(mesh->vertexBuffer);
 			if (mesh->indexBuffer.IsValid())
@@ -132,8 +143,10 @@ namespace BetterThanNothing
 		}
 		m_meshes.clear();
 
-		for (const auto& [id, material] : m_materials)
+		for (const auto& material : m_materials)
 		{
+			if (!material)
+				continue;
 			if (material->descriptorSetHandle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(material->descriptorSetHandle);
 			if (material->uniformBufferHandle.IsValid())
@@ -141,6 +154,7 @@ namespace BetterThanNothing
 		}
 		m_materials.clear();
 		m_materialsLUT.clear();
+		m_materialCount = 0;
 
 		for (const auto& [id, texture] : m_textures)
 		{
@@ -155,6 +169,7 @@ namespace BetterThanNothing
 		m_models.clear();
 		m_modelsLUT.clear();
 		m_freeIds.clear();
+		m_nextResourceId = 0;
 	}
 
 	ResourceId ResourceManager::CreateSolidColorTexture(const std::string& cacheKey, const uint8_t r, const uint8_t g, const uint8_t b, const uint8_t a, const bool isSRGB)
@@ -301,10 +316,11 @@ namespace BetterThanNothing
 			m_renderingDevice->DestroyBuffer(material->uniformBufferHandle);
 			return it->second;
 		}
-		material->name = info.name.empty() ? ("Material_" + std::to_string(m_materials.size())) : info.name;
+		material->name = info.name.empty() ? ("Material_" + std::to_string(m_materialCount)) : info.name;
 		const ResourceId materialId = GenerateUniqueResourceId();
-		m_materials[materialId] = std::move(material);
+		StoreDense(m_materials, materialId, std::move(material));
 		m_materialsLUT[cacheKey] = materialId;
+		++m_materialCount;
 
 		return materialId;
 	}
@@ -409,8 +425,9 @@ namespace BetterThanNothing
 			return it->second;
 		}
 		const ResourceId materialId = GenerateUniqueResourceId();
-		m_materials[materialId] = std::move(material);
+		StoreDense(m_materials, materialId, std::move(material));
 		m_materialsLUT[matName] = materialId;
+		++m_materialCount;
 		return materialId;
 	}
 
@@ -441,7 +458,7 @@ namespace BetterThanNothing
 
 		std::unique_lock lock(m_resourceMutex);
 		const ResourceId meshId = GenerateUniqueResourceId();
-		m_meshes[meshId] = std::move(meshGpuData);
+		StoreDense(m_meshes, meshId, std::move(meshGpuData));
 		return meshId;
 	}
 
@@ -519,7 +536,7 @@ namespace BetterThanNothing
 
 				std::unique_lock lock(m_resourceMutex);
 				const ResourceId meshId = GenerateUniqueResourceId();
-				m_meshes[meshId] = std::move(meshGpuData);
+				StoreDense(m_meshes, meshId, std::move(meshGpuData));
 				meshResource.id = meshId;
 			}
 
@@ -1083,6 +1100,8 @@ namespace BetterThanNothing
 		cache->name = name;
 		cache->layoutName = desc.layoutName;
 		cache->pipeline = m_renderingDevice->CreatePipeline(desc);
+		cache->pipelineLayout = m_renderingDevice->GetPipelineLayoutHandle(desc.layoutName);
+		cache->bindingKind = ClassifyPipelineLayoutBindingKind(desc.layoutName);
 
 		ResourceId pipelineId = InvalidResourceId;
 		{
@@ -1093,7 +1112,7 @@ namespace BetterThanNothing
 				return it->second;
 			}
 			pipelineId = GenerateUniqueResourceId();
-			m_pipelines[pipelineId] = std::move(cache);
+			StoreDense(m_pipelines, pipelineId, std::move(cache));
 			m_pipelinesLUT[name] = pipelineId;
 		}
 
@@ -1114,6 +1133,8 @@ namespace BetterThanNothing
 		cache->name = name;
 		cache->layoutName = layoutName;
 		cache->pipeline = m_renderingDevice->CreateComputePipeline(GetShaderData(shaderId)->module, layoutName);
+		cache->pipelineLayout = m_renderingDevice->GetPipelineLayoutHandle(layoutName);
+		cache->bindingKind = ClassifyPipelineLayoutBindingKind(layoutName);
 
 		ResourceId pipelineId = InvalidResourceId;
 		{
@@ -1124,7 +1145,7 @@ namespace BetterThanNothing
 				return it->second;
 			}
 			pipelineId = GenerateUniqueResourceId();
-			m_pipelines[pipelineId] = std::move(cache);
+			StoreDense(m_pipelines, pipelineId, std::move(cache));
 			m_pipelinesLUT[name] = pipelineId;
 		}
 
@@ -1132,13 +1153,46 @@ namespace BetterThanNothing
 		return pipelineId;
 	}
 
+	ResourceManager::ReadView::ReadView(const ResourceManager& manager) noexcept
+		: m_manager(manager), m_lock(manager.m_resourceMutex)
+	{
+	}
+
+	const MeshResourceCache* ResourceManager::ReadView::FindMesh(const ResourceId id) const noexcept
+	{
+		if (id == InvalidResourceId || id >= m_manager.m_meshes.size())
+			return nullptr;
+		return m_manager.m_meshes[static_cast<size_t>(id)].get();
+	}
+
+	const MaterialResourceCache* ResourceManager::ReadView::FindMaterial(const ResourceId id) const noexcept
+	{
+		if (id == InvalidResourceId || id >= m_manager.m_materials.size())
+			return nullptr;
+		return m_manager.m_materials[static_cast<size_t>(id)].get();
+	}
+
+	const PipelineResourceCache* ResourceManager::ReadView::FindPipeline(const ResourceId id) const noexcept
+	{
+		if (id == InvalidResourceId || id >= m_manager.m_pipelines.size())
+			return nullptr;
+		return m_manager.m_pipelines[static_cast<size_t>(id)].get();
+	}
+
+	const PipelineResourceCache* ResourceManager::ReadView::FindPipeline(const std::string_view name) const noexcept
+	{
+		const auto lutIt = m_manager.m_pipelinesLUT.find(name);
+		if (lutIt == m_manager.m_pipelinesLUT.end())
+			return nullptr;
+		return FindPipeline(lutIt->second);
+	}
+
 	MeshResourceCache* ResourceManager::GetMeshData(const ResourceId id) const
 	{
 		std::shared_lock lock(m_resourceMutex);
-		const auto		 it = m_meshes.find(id);
-		if (it == m_meshes.end())
+		if (id == InvalidResourceId || id >= m_meshes.size() || !m_meshes[static_cast<size_t>(id)])
 			throw std::runtime_error("No MeshResourceCache for ResourceId: " + std::to_string(id));
-		return it->second.get();
+		return m_meshes[static_cast<size_t>(id)].get();
 	}
 
 	TextureResourceCache* ResourceManager::GetTextureData(const ResourceId id) const
@@ -1153,10 +1207,9 @@ namespace BetterThanNothing
 	MaterialResourceCache* ResourceManager::GetMaterialData(const ResourceId id) const
 	{
 		std::shared_lock lock(m_resourceMutex);
-		const auto		 it = m_materials.find(id);
-		if (it == m_materials.end())
+		if (id == InvalidResourceId || id >= m_materials.size() || !m_materials[static_cast<size_t>(id)])
 			throw std::runtime_error("No MaterialResourceCache for ResourceId: " + std::to_string(id));
-		return it->second.get();
+		return m_materials[static_cast<size_t>(id)].get();
 	}
 
 	const ModelResource* ResourceManager::GetModelData(const ResourceId id) const
@@ -1177,12 +1230,57 @@ namespace BetterThanNothing
 		return it->second.get();
 	}
 
-	PipelineResourceCache* ResourceManager::GetPipelineData(const std::string& name) const
+	PipelineResourceCache* ResourceManager::GetPipelineData(const ResourceId id) const
+	{
+		std::shared_lock lock(m_resourceMutex);
+		if (id == InvalidResourceId || id >= m_pipelines.size() || !m_pipelines[static_cast<size_t>(id)])
+			throw std::runtime_error("No PipelineResourceCache for ResourceId: " + std::to_string(id));
+		return m_pipelines[static_cast<size_t>(id)].get();
+	}
+
+	PipelineResourceCache* ResourceManager::GetPipelineData(const std::string_view name) const
 	{
 		std::shared_lock lock(m_resourceMutex);
 		const auto		 lutIt = m_pipelinesLUT.find(name);
-		if (lutIt == m_pipelinesLUT.end())
-			throw std::runtime_error("No PipelineResourceCache for name: " + name);
-		return m_pipelines.at(lutIt->second).get();
+		if (lutIt == m_pipelinesLUT.end() || lutIt->second >= m_pipelines.size() || !m_pipelines[static_cast<size_t>(lutIt->second)])
+			throw std::runtime_error("No PipelineResourceCache for name: " + std::string(name));
+		return m_pipelines[static_cast<size_t>(lutIt->second)].get();
+	}
+
+	ResourceId ResourceManager::RegisterMeshCacheForTest(const MeshResourceCache& cache)
+	{
+		std::unique_lock lock(m_resourceMutex);
+		const ResourceId id = GenerateUniqueResourceId();
+		StoreDense(m_meshes, id, std::make_unique<MeshResourceCache>(cache));
+		return id;
+	}
+
+	ResourceId ResourceManager::RegisterMaterialCacheForTest(const MaterialResourceCache& cache)
+	{
+		std::unique_lock lock(m_resourceMutex);
+		const ResourceId id = GenerateUniqueResourceId();
+		StoreDense(m_materials, id, std::make_unique<MaterialResourceCache>(cache));
+		++m_materialCount;
+		return id;
+	}
+
+	ResourceId ResourceManager::RegisterPipelineCacheForTest(const PipelineResourceCache& cache)
+	{
+		std::unique_lock lock(m_resourceMutex);
+		if (const auto it = m_pipelinesLUT.find(cache.name); it != m_pipelinesLUT.end())
+		{
+			auto copy = std::make_unique<PipelineResourceCache>(cache);
+			if (!copy->layoutName.empty())
+				copy->bindingKind = ClassifyPipelineLayoutBindingKind(copy->layoutName);
+			StoreDense(m_pipelines, it->second, std::move(copy));
+			return it->second;
+		}
+		const ResourceId id = GenerateUniqueResourceId();
+		auto			 copy = std::make_unique<PipelineResourceCache>(cache);
+		if (!copy->layoutName.empty())
+			copy->bindingKind = ClassifyPipelineLayoutBindingKind(copy->layoutName);
+		m_pipelinesLUT[copy->name] = id;
+		StoreDense(m_pipelines, id, std::move(copy));
+		return id;
 	}
 }

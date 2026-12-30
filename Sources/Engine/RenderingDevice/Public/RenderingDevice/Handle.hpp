@@ -32,6 +32,7 @@ namespace BetterThanNothing
 		Sampler,
 		Shader,
 		Pipeline,
+		PipelineLayout,
 		AccelerationStructure
 	};
 

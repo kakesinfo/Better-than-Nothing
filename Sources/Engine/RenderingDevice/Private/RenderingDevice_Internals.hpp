@@ -45,9 +45,31 @@
 #include <RenderingDevice/DescriptorSetUpdateRequest.hpp>
 #include <RenderingDevice/HandleRegistry.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace BetterThanNothing
 {
+	struct TransparentStringHash
+	{
+		using is_transparent = void;
+
+		size_t operator()(const std::string_view sv) const noexcept
+		{
+			return std::hash<std::string_view>{}(sv);
+		}
+		size_t operator()(const std::string& s) const noexcept
+		{
+			return std::hash<std::string_view>{}(s);
+		}
+		size_t operator()(const char* s) const noexcept
+		{
+			return std::hash<std::string_view>{}(s);
+		}
+	};
+
 	struct UploadSlice
 	{
 		std::unique_ptr<StagingBuffer>				 stagingBuffer;
@@ -78,8 +100,9 @@ namespace BetterThanNothing
 		std::vector<DeletionQueue>								  frameDeletionQueues;
 		std::vector<VkImageLayout>								  swapChainImageLayouts;
 
-		std::unordered_map<std::string, std::unique_ptr<RenderingApi::DescriptorSetLayout>> descriptorLayouts;
-		std::unordered_map<std::string, std::unique_ptr<RenderingApi::PipelineLayout>>		pipelineLayouts;
+		std::unordered_map<std::string, std::unique_ptr<RenderingApi::DescriptorSetLayout>>		 descriptorLayouts;
+		std::vector<std::unique_ptr<RenderingApi::PipelineLayout>>								 pipelineLayoutStorage;
+		std::unordered_map<std::string, uint32_t, TransparentStringHash, std::equal_to<>>		 pipelineLayoutLUT;
 
 		std::vector<UploadSlice> uploadSlices;
 		uint32_t				 activeUploadSlice = 0;

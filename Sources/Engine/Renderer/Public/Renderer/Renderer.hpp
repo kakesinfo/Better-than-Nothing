@@ -120,8 +120,38 @@ namespace BetterThanNothing
 		void DestroyWaterReflectionCloudTargets();
 		void UpdateCloudShadowViewProj(const Vector3& cameraPos, const Vector3& sunDir, float worldSizeM, uint32_t resolution, Matrix4& outViewProj);
 
-		void BuildDrawStreams(const RenderFrameSnapshot& snapshot, uint32_t frameIndex, bool tlasValid);
-		bool BuildAccelerationStructures(const RenderFrameSnapshot& snapshot, uint32_t frameIndex);
+		struct PreparedCpuFrame
+		{
+			bool	 valid = false;
+			bool	 tlasInstancesCollected = false;
+			bool	 waterReflectionEnabled = false;
+			bool	 waterRefractionEnabled = false;
+			uint32_t width = 0;
+			uint32_t height = 0;
+			uint32_t frameIndex = 0;
+			float	 elapsedTime = 0.0f;
+			float	 deltaTime = 1.0f / 60.0f;
+			float	 taaJitterOffsetUvX = 0.0f;
+			float	 taaJitterOffsetUvY = 0.0f;
+			float	 waterCameraCoverage = 0.0f;
+			int32_t	 waterCameraBodyIndex = -1;
+			float	 waterCameraStaticDepth = 0.0f;
+			float	 waterCameraSurfaceY = 0.0f;
+			Matrix4	 viewMatrix = Matrix4::Identity;
+			Matrix4	 projMatrix = Matrix4::Identity;
+			Matrix4	 unjitteredViewProj = Matrix4::Identity;
+			Matrix4	 jitteredProj = Matrix4::Identity;
+			Matrix4	 viewProj = Matrix4::Identity;
+			Matrix4	 reflectedView = Matrix4::Identity;
+			Matrix4	 waterReflectionProj = Matrix4::Identity;
+			Matrix4	 waterReflectionViewProj = Matrix4::Identity;
+			Matrix4	 waterReflectionCullViewProj = Matrix4::Identity;
+			Vector3	 waterReflectionCameraPosition = Vector3::Zero;
+		};
+
+		PreparedCpuFrame PrepareCpuFrame(const RenderFrameSnapshot& snapshot, uint32_t renderWidth, uint32_t renderHeight, uint32_t frameIndex);
+		void			 BuildDrawStreams(const RenderFrameSnapshot& snapshot, uint32_t frameIndex, bool tlasValid, const PreparedCpuFrame& prepared);
+		bool			 BuildAccelerationStructures(const RenderFrameSnapshot& snapshot, uint32_t frameIndex, bool tlasInstancesPrecollected);
 
 		RenderingDevice*			  m_renderingDevice = nullptr;
 		ResourceManager*			  m_resourceManager = nullptr;

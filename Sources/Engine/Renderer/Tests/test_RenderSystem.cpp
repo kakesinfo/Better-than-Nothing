@@ -1,6 +1,9 @@
+#include <Common/JobSystem.hpp>
 #include <Common/RenderSettings.hpp>
+#include <Renderer/RenderFrameSnapshot.hpp>
 #include <Renderer/System/RenderSystem.hpp>
 #include <ResourceManager/ResourceManager.hpp>
+#include <ResourceManager/ResourceManager_Types.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
@@ -134,4 +137,138 @@ TEST(RenderSystemTessellationTest, EstimateTessellatedTrianglesScalesQuadratical
 	EXPECT_EQ(RenderSystem::EstimateTessellatedTriangles(128u, 2.0f), 512u);
 	EXPECT_EQ(RenderSystem::EstimateTessellatedTriangles(128u, 4.0f), 2048u);
 	EXPECT_EQ(RenderSystem::EstimateTessellatedTriangles(0u, 8.0f), 0u);
+}
+
+TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDeterministically)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 24u;
+	mesh.indexCount = 36u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache opaqueMat{};
+	opaqueMat.pipelineName = "GBuffer::Opaque";
+	opaqueMat.alphaMode = EAlphaMode::Opaque;
+	opaqueMat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	const ResourceId opaqueMatId = rm.RegisterMaterialCacheForTest(opaqueMat);
+
+	MaterialResourceCache transMat{};
+	transMat.pipelineName = "Forward::PBR";
+	transMat.alphaMode = EAlphaMode::Blend;
+	transMat.descriptorSetHandle = Handle(11u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	const ResourceId transMatId = rm.RegisterMaterialCacheForTest(transMat);
+
+	PipelineResourceCache opaquePipe{};
+	opaquePipe.name = "GBuffer::Opaque";
+	opaquePipe.layoutName = "GBuffer::Standard";
+	opaquePipe.pipeline = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	opaquePipe.pipelineLayout = Handle(1u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(opaquePipe);
+
+	PipelineResourceCache pbrPipe{};
+	pbrPipe.name = "Forward::PBR";
+	pbrPipe.layoutName = "Forward::PBR";
+	pbrPipe.pipeline = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	pbrPipe.pipelineLayout = Handle(2u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(pbrPipe);
+
+	PipelineResourceCache grassPipe{};
+	grassPipe.name = "GBuffer::Grass";
+	grassPipe.layoutName = "GBuffer::Grass";
+	grassPipe.pipeline = Handle(3u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	grassPipe.pipelineLayout = Handle(3u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(grassPipe);
+
+	PipelineResourceCache waterPipe{};
+	waterPipe.name = "Water::Surface";
+	waterPipe.layoutName = "Water::Surface";
+	waterPipe.pipeline = Handle(4u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	waterPipe.pipelineLayout = Handle(4u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(waterPipe);
+
+	RenderFrameSnapshot snapshot{};
+	constexpr uint32_t	kRenderables = 2048u;
+	snapshot.renderables.reserve(kRenderables);
+	for (uint32_t i = 0; i < kRenderables; ++i)
+	{
+		RenderableSnapshot item{};
+		item.meshId = meshId;
+		const float z = (i % 4u == 0u) ? 20.0f : -10.0f - static_cast<float>(i % 30u);
+		const float x = static_cast<float>(static_cast<int>(i % 15u) - 7);
+		item.worldMatrix = Matrix4::Identity.Translate(x, 0.0f, z);
+		item.prevWorldMatrix = item.worldMatrix;
+		if (i % 16u == 0u)
+			item.flags = RenderableFlags::WaterChunk;
+		else if (i % 8u == 0u)
+			item.flags = RenderableFlags::GrassChunk;
+		else if (i % 5u == 0u)
+			item.materialId = transMatId;
+		else
+			item.materialId = opaqueMatId;
+		snapshot.renderables.push_back(item);
+	}
+
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Perspective(90.0f, 1.0f, 0.1f, 100.0f);
+	ctx.reflectionViewProj = ctx.mainViewProj;
+	ctx.reflectionEnabled = true;
+	ctx.refractionEnabled = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.reflectionGlobalDescriptorSet = Handle(101u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.refractionGlobalDescriptorSet = Handle(102u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.pointLightDescriptorSet = Handle(103u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.waterDescriptorSet = Handle(104u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.forwardIblDescriptorSet = Handle(105u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	const bool prevGrass = settings.enableProceduralGrass;
+	const bool prevTess = settings.enableTessellation;
+	settings.enableGPUCulling = true;
+	settings.enableProceduralGrass = true;
+	settings.enableTessellation = false;
+
+	JobSystem	 js(4);
+	RenderSystem seqSys(&rm, nullptr);
+	RenderSystem parSys(&rm, &js);
+
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+
+	EXPECT_EQ(parSys.GetOpaqueStream()->Size(), seqSys.GetOpaqueStream()->Size());
+	EXPECT_EQ(parSys.GetTransparentStream()->Size(), seqSys.GetTransparentStream()->Size());
+	EXPECT_EQ(parSys.GetTransparentBeforeWaterStream()->Size(), seqSys.GetTransparentBeforeWaterStream()->Size());
+	EXPECT_EQ(parSys.GetWaterStream()->Size(), seqSys.GetWaterStream()->Size());
+	EXPECT_EQ(parSys.GetWaterReflectionStream()->Size(), seqSys.GetWaterReflectionStream()->Size());
+	EXPECT_EQ(parSys.GetWaterRefractionStream()->Size(), seqSys.GetWaterRefractionStream()->Size());
+	EXPECT_EQ(parSys.GetGpuObjects().size(), seqSys.GetGpuObjects().size());
+	EXPECT_EQ(parSys.GetCpuFrustumCulledOpaque(), seqSys.GetCpuFrustumCulledOpaque());
+
+	for (size_t i = 0; i < seqSys.GetGpuObjects().size(); ++i)
+		EXPECT_EQ(parSys.GetGpuObjects()[i].objectId, seqSys.GetGpuObjects()[i].objectId);
+
+	// Verify parallel vs sequential Build() produces identical DrawPacket order
+	const auto seqOpaque = seqSys.GetOpaqueStream()->Build();
+	const auto parOpaque = parSys.GetOpaqueStream()->Build();
+	auto	   sIt = seqOpaque.begin();
+	auto	   pIt = parOpaque.begin();
+	for (; sIt != seqOpaque.end() && pIt != parOpaque.end(); ++sIt, ++pIt)
+	{
+		EXPECT_EQ(pIt->pipeline, sIt->pipeline);
+		EXPECT_EQ(pIt->pipelineLayout, sIt->pipelineLayout);
+		EXPECT_EQ(pIt->descriptorSetCount, sIt->descriptorSetCount);
+		EXPECT_EQ(pIt->indirectCommandIndex, sIt->indirectCommandIndex);
+	}
+	EXPECT_EQ(sIt, seqOpaque.end());
+	EXPECT_EQ(pIt, parOpaque.end());
+
+	settings.enableGPUCulling = prevGpuCull;
+	settings.enableProceduralGrass = prevGrass;
+	settings.enableTessellation = prevTess;
 }

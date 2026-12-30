@@ -28,10 +28,12 @@
 
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace BetterThanNothing
 {
+	class JobSystem;
 	class ResourceManager;
 	class Scene;
 
@@ -77,8 +79,11 @@ namespace BetterThanNothing
 	class RenderSystem
 	{
 	public:
-		explicit RenderSystem(ResourceManager* resourceManager);
+		static constexpr uint32_t kParallelThreshold = 1024u;
 
+		explicit RenderSystem(ResourceManager* resourceManager, JobSystem* jobSystem = nullptr);
+
+		void												SetJobSystem(JobSystem* jobSystem) noexcept;
 		void												CollectTlasInstances(Scene& scene);
 		void												CollectTlasInstances(const RenderFrameSnapshot& snapshot);
 		[[nodiscard]] const std::vector<TlasInstanceInput>& GetTlasInstances() const { return m_tlasInstancesScratch; }
@@ -108,7 +113,54 @@ namespace BetterThanNothing
 		[[nodiscard]] DrawStream* GetWaterFoamStream() const { return m_waterFoamDrawStream.get(); }
 
 	private:
+		struct ChunkOutput
+		{
+			std::vector<DrawPacket>		   opaque;
+			std::vector<DrawPacket>		   transparent;
+			std::vector<DrawPacket>		   transparentBeforeWater;
+			std::vector<DrawPacket>		   water;
+			std::vector<DrawPacket>		   underwater;
+			std::vector<DrawPacket>		   waterReflection;
+			std::vector<DrawPacket>		   waterReflectionTransparent;
+			std::vector<DrawPacket>		   waterRefraction;
+			std::vector<DrawPacket>		   waterRefractionTransparent;
+			std::vector<DrawPacket>		   waterFoam;
+			std::vector<GpuCullObjectData> gpuObjects;
+			uint32_t					   cpuFrustumCulledOpaque = 0u;
+			uint32_t					   culledDrawCalls = 0u;
+			uint32_t					   drawCalls = 0u;
+			uint32_t					   verticesRendered = 0u;
+			uint32_t					   tessBaseTriangles = 0u;
+			uint32_t					   tessSubdividedTriangles = 0u;
+			uint32_t					   tessTerrainChunks = 0u;
+			uint32_t					   tessWaterChunks = 0u;
+
+			void Clear() noexcept
+			{
+				opaque.clear();
+				transparent.clear();
+				transparentBeforeWater.clear();
+				water.clear();
+				underwater.clear();
+				waterReflection.clear();
+				waterReflectionTransparent.clear();
+				waterRefraction.clear();
+				waterRefractionTransparent.clear();
+				waterFoam.clear();
+				gpuObjects.clear();
+				cpuFrustumCulledOpaque = 0u;
+				culledDrawCalls = 0u;
+				drawCalls = 0u;
+				verticesRendered = 0u;
+				tessBaseTriangles = 0u;
+				tessSubdividedTriangles = 0u;
+				tessTerrainChunks = 0u;
+				tessWaterChunks = 0u;
+			}
+		};
+
 		ResourceManager* m_resourceManager = nullptr;
+		JobSystem*		 m_jobSystem = nullptr;
 
 		std::unique_ptr<DrawStream> m_opaqueDrawStream;
 		std::unique_ptr<DrawStream> m_transparentDrawStream;
@@ -121,12 +173,14 @@ namespace BetterThanNothing
 		std::unique_ptr<DrawStream> m_waterRefractionTransparentDrawStream;
 		std::unique_ptr<DrawStream> m_waterFoamDrawStream;
 
-		std::vector<TlasInstanceInput> m_tlasInstancesScratch;
-		std::vector<GpuCullObjectData> m_gpuObjects;
-		std::vector<GpuCullObjectData> m_prevGpuObjects;
-		std::vector<uint8_t>		   m_cpuFrustumVisible;
-		RenderFrameSnapshot			   m_snapshotScratch;
-		bool						   m_gpuObjectsDirty = true;
-		uint32_t					   m_cpuFrustumCulledOpaque = 0u;
+		std::vector<TlasInstanceInput>			  m_tlasInstancesScratch;
+		std::vector<GpuCullObjectData>			  m_gpuObjects;
+		std::vector<GpuCullObjectData>			  m_prevGpuObjects;
+		std::vector<uint8_t>					  m_cpuFrustumVisible;
+		std::vector<ChunkOutput>				  m_chunkScratch;
+		std::unordered_map<ResourceId, ResourceId> m_fallbackMaterialsScratch;
+		RenderFrameSnapshot						  m_snapshotScratch;
+		bool									  m_gpuObjectsDirty = true;
+		uint32_t								  m_cpuFrustumCulledOpaque = 0u;
 	};
 }

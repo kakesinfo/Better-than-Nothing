@@ -243,7 +243,8 @@ namespace BetterThanNothing
 		depthStencil.front = {};
 		depthStencil.back = {};
 
-		if (!self->pipelineLayouts.contains(desc.layoutName))
+		const auto layoutIt = self->pipelineLayoutLUT.find(desc.layoutName);
+		if (layoutIt == self->pipelineLayoutLUT.end())
 			return false;
 
 		VkGraphicsPipelineCreateInfo pipelineInfo{};
@@ -259,7 +260,7 @@ namespace BetterThanNothing
 		pipelineInfo.pDepthStencilState = &depthStencil;
 		pipelineInfo.pColorBlendState = &colorBlending;
 		pipelineInfo.pDynamicState = &dynamicState;
-		pipelineInfo.layout = self->pipelineLayouts.at(desc.layoutName)->Handle();
+		pipelineInfo.layout = self->pipelineLayoutStorage[layoutIt->second]->Handle();
 		pipelineInfo.pNext = &pipelineRenderingInfo;
 		pipelineInfo.renderPass = VK_NULL_HANDLE;
 		pipelineInfo.subpass = 0;
@@ -285,9 +286,9 @@ namespace BetterThanNothing
 
 	Handle RenderingDevice::CreateComputePipeline(const Handle& computeShader, const std::string_view layoutName)
 	{
-		const std::string layoutKey(layoutName);
-		if (!m_self->pipelineLayouts.contains(layoutKey))
-			throw std::runtime_error("Pipeline layout does not exist: " + layoutKey);
+		const auto layoutIt = m_self->pipelineLayoutLUT.find(layoutName);
+		if (layoutIt == m_self->pipelineLayoutLUT.end())
+			throw std::runtime_error("Pipeline layout does not exist: " + std::string(layoutName));
 
 		const auto* shader = m_self->shaders.Get(computeShader);
 
@@ -297,7 +298,7 @@ namespace BetterThanNothing
 		pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
 		pipelineInfo.stage.module = shader->module;
 		pipelineInfo.stage.pName = "main";
-		pipelineInfo.layout = m_self->pipelineLayouts.at(layoutKey)->Handle();
+		pipelineInfo.layout = m_self->pipelineLayoutStorage[layoutIt->second]->Handle();
 
 		const Handle handle = m_self->pipelines.Allocate();
 		if (vkCreateComputePipelines(m_self->device->Handle(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_self->pipelines.Get(handle)->pipeline) != VK_SUCCESS)
