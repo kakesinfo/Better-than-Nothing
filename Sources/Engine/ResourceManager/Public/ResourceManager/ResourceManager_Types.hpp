@@ -76,10 +76,19 @@ namespace BetterThanNothing
 		Handle		module;
 	};
 
+	enum class EPipelineLayoutBindingKind : uint8_t
+	{
+		Standard3Set = 0,
+		Terrain2Set,
+		ForwardPBR4Set
+	};
+
 	struct PipelineResourceCache
 	{
-		std::string name;
-		std::string layoutName;
-		Handle		pipeline;
+		std::string				   name;
+		std::string				   layoutName;
+		Handle					   pipeline;
+		Handle					   pipelineLayout{};
+		EPipelineLayoutBindingKind bindingKind = EPipelineLayoutBindingKind::Standard3Set;
 	};
 }

@@ -1102,8 +1102,8 @@ namespace BetterThanNothing
 
 		// Draw streams and mesh/TLAS collection live in the RenderSystem; the
 		// renderer consumes the streams for pass execution.
-		m_renderSystem = std::make_unique<RenderSystem>(m_resourceManager);
-		m_lightSystem = std::make_unique<LightSystem>();
+		m_renderSystem = std::make_unique<RenderSystem>(m_resourceManager, m_resourceManager ? m_resourceManager->GetJobSystem() : nullptr);
+		m_lightSystem = std::make_unique<LightSystem>(m_resourceManager ? m_resourceManager->GetJobSystem() : nullptr);
 
 		m_waterFoamTextureId = m_resourceManager->LoadTexture("Assets/Textures/Water/foam_photo.png", 1024, false);
 		if (const TextureResourceCache* foamTexture = m_resourceManager->GetTextureData(m_waterFoamTextureId))
@@ -2682,6 +2682,13 @@ namespace BetterThanNothing
 		}
 #endif
 
+		// Run CPU-side culling & snapshot prep BEFORE BeginFrame()'s GPU fence wait
+		// so CPU frame preparation overlaps with GPU execution of the previous frame.
+		const uint32_t	 preBeginFrameIndex = m_renderingDevice->GetCurrentFrameIndex();
+		PreparedCpuFrame prepared{};
+		if (m_renderWidth > 0 && m_renderHeight > 0)
+			prepared = PrepareCpuFrame(snapshot, m_renderWidth, m_renderHeight, preBeginFrameIndex);
+
 		// BeginFrame() MUST be called before reading the swapchain extent:
 		// it recreates the swapchain on OS window resize, so an extent read
 		// before BeginFrame would be stale (causing renderArea larger than
@@ -2775,9 +2782,12 @@ namespace BetterThanNothing
 		const uint32_t viewportWidth = renderWidth;
 		const uint32_t viewportHeight = renderHeight;
 
+		if (!prepared.valid || swapchainChanged || prepared.width != renderWidth || prepared.height != renderHeight || prepared.frameIndex != frameIndex)
+			prepared = PrepareCpuFrame(snapshot, renderWidth, renderHeight, frameIndex);
+
 		const auto gpuCullStartTime = std::chrono::steady_clock::now();
-		const bool tlasValid = BuildAccelerationStructures(snapshot, frameIndex);
-		BuildDrawStreams(snapshot, frameIndex, tlasValid);
+		const bool tlasValid = BuildAccelerationStructures(snapshot, frameIndex, prepared.tlasInstancesCollected);
+		BuildDrawStreams(snapshot, frameIndex, tlasValid, prepared);
 
 		const auto& settings = RenderSettings::Get();
 		const bool	gpuCullActive = settings.enableGPUCulling && m_hiZPyramid.IsValid() &&
@@ -3116,14 +3126,15 @@ namespace BetterThanNothing
 		return true;
 	}
 
-	bool Renderer::BuildAccelerationStructures(const RenderFrameSnapshot& snapshot, const uint32_t frameIndex)
+	bool Renderer::BuildAccelerationStructures(const RenderFrameSnapshot& snapshot, const uint32_t frameIndex, const bool tlasInstancesPrecollected)
 	{
 		const auto& settings = RenderSettings::Get();
 		const bool needTlas = m_rtSupported && (settings.enableRTShadows || settings.aoMode == EAOMode::RTAO || settings.enableRTLightShadows);
 		if (!needTlas)
 			return false;
 
-		m_renderSystem->CollectTlasInstances(snapshot);
+		if (!tlasInstancesPrecollected)
+			m_renderSystem->CollectTlasInstances(snapshot);
 		const auto& instances = m_renderSystem->GetTlasInstances();
 		if (instances.empty())
 			return false;
@@ -3181,22 +3192,107 @@ namespace BetterThanNothing
 		return m_tlasHandles[frameIndex].IsValid();
 	}
 
-	void Renderer::BuildDrawStreams(const RenderFrameSnapshot& snapshot, const uint32_t frameIndex, const bool tlasValid)
+	Renderer::PreparedCpuFrame Renderer::PrepareCpuFrame(const RenderFrameSnapshot& snapshot, const uint32_t renderWidth, const uint32_t renderHeight, const uint32_t frameIndex)
 	{
-		m_taaJitterOffsetUvX = 0.0f;
-		m_taaJitterOffsetUvY = 0.0f;
+		PreparedCpuFrame out{};
+		out.valid = true;
+		out.width = renderWidth;
+		out.height = renderHeight;
+		out.frameIndex = frameIndex;
 
-		// Issue #60 C3: use the active render dimensions (viewport when editor
-		// is active, swapchain otherwise) for the camera projection aspect ratio.
-		// This keeps the rendered image undistorted regardless of the docked
-		// viewport's shape.
 		const float aspectRatio =
-			(m_renderHeight > 0) ? static_cast<float>(m_renderWidth) / static_cast<float>(m_renderHeight) : m_renderingDevice->GetAspectRatio();
+			(renderHeight > 0) ? static_cast<float>(renderWidth) / static_cast<float>(renderHeight) : m_renderingDevice->GetAspectRatio();
 
-		const float elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
-		const float deltaTime = snapshot.deltaTime > 0.0f
+		out.elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
+		out.deltaTime = snapshot.deltaTime > 0.0f
 			? std::clamp(snapshot.deltaTime, 0.001f, 0.1f)
-			: ((m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds) ? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f) : (1.0f / 60.0f));
+			: ((m_frameIndex > 0 && out.elapsedTime > m_lastFrameElapsedSeconds) ? std::clamp(out.elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f) : (1.0f / 60.0f));
+
+		const auto&			  settings = RenderSettings::Get();
+		const CameraSnapshot& camera = snapshot.camera;
+
+		out.viewMatrix = camera.viewMatrix;
+		out.projMatrix = camera.GetProjectionMatrix(aspectRatio);
+		out.unjitteredViewProj = out.projMatrix * out.viewMatrix;
+
+		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
+		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
+		m_lightSystem->Update(snapshot, out.unjitteredViewProj, camera.worldPosition);
+
+		out.jitteredProj = out.projMatrix;
+		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && renderWidth > 0 && renderHeight > 0)
+		{
+			const Vector2 jitterNdc = ComputeTaaJitterNdc(m_frameIndex, renderWidth, renderHeight);
+			out.jitteredProj = Matrix4::Identity.Translate(jitterNdc.GetX(), jitterNdc.GetY(), 0.0f) * out.projMatrix;
+			out.taaJitterOffsetUvX = jitterNdc.GetX() * 0.5f;
+			out.taaJitterOffsetUvY = jitterNdc.GetY() * 0.5f;
+		}
+		out.viewProj = out.jitteredProj * out.viewMatrix;
+
+		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
+		const WaterCameraEvaluation waterCamera =
+			EvaluateWaterCameraCoverage(camera.worldPosition, out.elapsedTime, settings.waterLevel, settings.waterWaveScale, settings.waterSubmersionBlendWidth, waterSystem);
+		out.waterCameraCoverage = waterCamera.coverage;
+		out.waterCameraBodyIndex = waterCamera.bodyIndex;
+		out.waterCameraStaticDepth = waterCamera.staticDepth;
+		out.waterCameraSurfaceY = waterCamera.surfaceY;
+
+		const bool waterDebugAllowed = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
+		out.waterReflectionEnabled = waterDebugAllowed && settings.enableWaterPlanarReflection && settings.waterPlanarReflectionStrength > 0.001f &&
+									 waterCamera.coverage < 0.999f && m_waterReflectionTargets.IsValid() &&
+									 m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
+		out.waterReflectionCullViewProj = out.unjitteredViewProj;
+		if (out.waterReflectionEnabled)
+		{
+			out.reflectedView = WaterReflectionPass::MakeReflectedView(out.viewMatrix, settings.waterLevel);
+			out.waterReflectionProj = WaterReflectionPass::MakeReflectionProjection(out.projMatrix);
+			out.waterReflectionViewProj = out.waterReflectionProj * out.reflectedView;
+			out.waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera.worldPosition, settings.waterLevel);
+			out.waterReflectionCullViewProj = out.projMatrix * out.reflectedView;
+		}
+		else
+		{
+			out.waterReflectionCameraPosition = camera.worldPosition;
+		}
+
+		out.waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
+									 waterCamera.coverage < 0.999f && m_waterRefractionTargets.IsValid() &&
+									 m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
+
+		const bool needTlas = m_rtSupported && (settings.enableRTShadows || settings.aoMode == EAOMode::RTAO || settings.enableRTLightShadows);
+		if (needTlas)
+		{
+			m_renderSystem->CollectTlasInstances(snapshot);
+			out.tlasInstancesCollected = true;
+		}
+
+		const Handle pointLightSetHandle = m_pointLightDescriptorSets.size() > frameIndex ? m_pointLightDescriptorSets[frameIndex] : Handle{};
+		RenderViewContext viewContext{};
+		viewContext.mainViewProj = m_gpuCullFrozen ? m_frozenViewProj : out.viewProj;
+		viewContext.reflectionViewProj = out.waterReflectionCullViewProj;
+		viewContext.reflectionEnabled = out.waterReflectionEnabled;
+		viewContext.refractionEnabled = out.waterRefractionEnabled;
+		viewContext.cameraPosition = camera.worldPosition;
+		viewContext.reflectionCameraPosition = out.waterReflectionCameraPosition;
+		viewContext.waterCameraCoverage = waterCamera.coverage;
+		viewContext.globalDescriptorSet = m_globalDescriptorSets.size() > frameIndex ? m_globalDescriptorSets[frameIndex] : Handle{};
+		viewContext.reflectionGlobalDescriptorSet = out.waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
+		viewContext.refractionGlobalDescriptorSet = out.waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
+		viewContext.pointLightDescriptorSet = pointLightSetHandle;
+		viewContext.waterDescriptorSet = m_waterDescriptorSets.size() > frameIndex ? m_waterDescriptorSets[frameIndex] : Handle{};
+		viewContext.forwardIblDescriptorSet = m_forwardIblDescriptorSet;
+		m_renderSystem->BuildDrawStreams(snapshot, viewContext);
+
+		return out;
+	}
+
+	void Renderer::BuildDrawStreams(const RenderFrameSnapshot& snapshot, const uint32_t frameIndex, const bool tlasValid, const PreparedCpuFrame& prepared)
+	{
+		m_taaJitterOffsetUvX = prepared.taaJitterOffsetUvX;
+		m_taaJitterOffsetUvY = prepared.taaJitterOffsetUvY;
+
+		const float elapsedTime = prepared.elapsedTime;
+		const float deltaTime = prepared.deltaTime;
 		m_lastFrameElapsedSeconds = elapsedTime;
 
 		const CameraSnapshot& camera = snapshot.camera;
@@ -3204,21 +3300,15 @@ namespace BetterThanNothing
 		const Vector3		  dirLightColor = snapshot.directionalLight.color;
 		const float			  dirLightIntensity = snapshot.directionalLight.illuminanceLux;
 
-		const auto& settings = RenderSettings::Get();
-		// Issue #60 C3: use the active render dimensions (viewport when editor
-		// is active, swapchain otherwise) for TAA jitter and shader uniforms.
-		// Using the swapchain extent here while rendering to viewport-sized
-		// targets would misplace screen-space effects (clouds, sky, water).
+		const auto&	   settings = RenderSettings::Get();
 		const uint32_t swapW = m_renderWidth;
 		const uint32_t swapH = m_renderHeight;
 
-		const Matrix4& viewMatrix = camera.viewMatrix;
-		const Matrix4  projMatrix = camera.GetProjectionMatrix(aspectRatio);
-		const Matrix4  unjitteredViewProj = projMatrix * viewMatrix;
+		const Matrix4& viewMatrix = prepared.viewMatrix;
+		const Matrix4& projMatrix = prepared.projMatrix;
+		const Matrix4& unjitteredViewProj = prepared.unjitteredViewProj;
 
-		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
-		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
-		const LightFrameData& lightFrame = m_lightSystem->Update(snapshot, unjitteredViewProj, camera.worldPosition);
+		const LightFrameData& lightFrame = m_lightSystem->GetFrameData();
 		const uint32_t		  pointLightCount = lightFrame.Count();
 		if (pointLightCount > 0)
 			m_renderingDevice->CopyDataToBuffer(m_pointLightBuffer.at(frameIndex), lightFrame.lights.data(), pointLightCount * sizeof(LightData));
@@ -3230,15 +3320,8 @@ namespace BetterThanNothing
 		m_denoiserInverseProjection = projMatrix.Inverted();
 		m_denoiserInverseViewProj = unjitteredViewProj.Inverted();
 		m_denoiserCameraPosition = camera.worldPosition;
-		Matrix4 jitteredProj = projMatrix;
-		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && swapW > 0 && swapH > 0)
-		{
-			const Vector2 jitterNdc = ComputeTaaJitterNdc(m_frameIndex, swapW, swapH);
-			jitteredProj = Matrix4::Identity.Translate(jitterNdc.GetX(), jitterNdc.GetY(), 0.0f) * projMatrix;
-			m_taaJitterOffsetUvX = jitterNdc.GetX() * 0.5f;
-			m_taaJitterOffsetUvY = jitterNdc.GetY() * 0.5f;
-		}
-		const Matrix4 viewProj = jitteredProj * viewMatrix;
+		const Matrix4& jitteredProj = prepared.jitteredProj;
+		const Matrix4& viewProj = prepared.viewProj;
 
 		const auto globalUniform = GetGlobalUniformBuffer(frameIndex);
 		globalUniform->view = viewMatrix;
@@ -3267,9 +3350,7 @@ namespace BetterThanNothing
 		globalUniform->toneMapMode = static_cast<uint32_t>(settings.toneMapMode);
 
 		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
-		const WaterCameraEvaluation waterCamera =
-			EvaluateWaterCameraCoverage(camera.worldPosition, elapsedTime, settings.waterLevel, settings.waterWaveScale, settings.waterSubmersionBlendWidth, waterSystem);
-		if (waterCamera.coverage > 0.001f)
+		if (prepared.waterCameraCoverage > 0.001f)
 			m_waterFoamHistoryValid = false; // never accumulate half-submerged foam
 
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
@@ -3453,11 +3534,7 @@ namespace BetterThanNothing
 		*GetWaterClipBuffer(1, frameIndex) = WaterClipData{};
 		*GetWaterClipBuffer(2, frameIndex) = WaterClipData{};
 
-		const bool waterDebugAllowed = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
-		m_waterReflectionEnabled = waterDebugAllowed && settings.enableWaterPlanarReflection && settings.waterPlanarReflectionStrength > 0.001f &&
-								   waterCamera.coverage < 0.999f && m_waterReflectionTargets.IsValid() &&
-								   m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
-		Matrix4		  waterReflectionCullViewProj = unjitteredViewProj;
+		m_waterReflectionEnabled = prepared.waterReflectionEnabled;
 		WaterViewData waterView{};
 		waterView.params = Vector4(
 			0.0f, 0.0f, static_cast<float>(std::max(1u, m_waterRefractionTargets.width)),
@@ -3465,18 +3542,12 @@ namespace BetterThanNothing
 		);
 		if (m_waterReflectionEnabled)
 		{
-			// Reflect the world across y=waterLevel, then mirror the camera view.
-			// The mirrored view reverses winding; flipping clip X restores it.
-			// Water sampling uses this exact same matrix, so the flip only changes
-			// the target parametrization and not the reflected result.
-			const Matrix4 reflectWorld = WaterReflectionPass::ReflectWorld(settings.waterLevel);
-			const Matrix4 reflectedView = WaterReflectionPass::MakeReflectedView(viewMatrix, settings.waterLevel);
-			m_waterReflectionProjection = WaterReflectionPass::MakeReflectionProjection(projMatrix);
-			m_waterReflectionViewProj = m_waterReflectionProjection * reflectedView;
+			const Matrix4& reflectedView = prepared.reflectedView;
+			m_waterReflectionProjection = prepared.waterReflectionProj;
+			m_waterReflectionViewProj = prepared.waterReflectionViewProj;
 			m_waterReflectionInverseProjection = m_waterReflectionProjection.Inverted();
 			m_waterReflectionInverseViewProj = m_waterReflectionViewProj.Inverted();
-			m_waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera.worldPosition, settings.waterLevel);
-			waterReflectionCullViewProj = projMatrix * reflectedView;
+			m_waterReflectionCameraPosition = prepared.waterReflectionCameraPosition;
 
 			const auto reflectionUniform = GetWaterReflectionUniformBuffer(frameIndex);
 			*reflectionUniform = *globalUniform;
@@ -3508,9 +3579,7 @@ namespace BetterThanNothing
 			m_waterReflectionCameraPosition = camera.worldPosition;
 		}
 
-		m_waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
-								   waterCamera.coverage < 0.999f && m_waterRefractionTargets.IsValid() &&
-								   m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
+		m_waterRefractionEnabled = prepared.waterRefractionEnabled;
 		if (m_waterRefractionEnabled)
 		{
 			// Same camera as the main view, but independent uniforms allow the
@@ -3532,7 +3601,7 @@ namespace BetterThanNothing
 			clip->submersionBlendWidth = settings.waterSubmersionBlendWidth;
 			clip->camera =
 				useMainCamera
-					? Vector4(waterCamera.coverage, static_cast<float>(waterCamera.bodyIndex + 1), waterCamera.staticDepth, waterCamera.surfaceY)
+					? Vector4(prepared.waterCameraCoverage, static_cast<float>(prepared.waterCameraBodyIndex + 1), prepared.waterCameraStaticDepth, prepared.waterCameraSurfaceY)
 					: Vector4(0.0f, 0.0f, 0.0f, settings.waterLevel);
 			if (waterSystem == nullptr)
 				return;
@@ -3565,24 +3634,6 @@ namespace BetterThanNothing
 			const Handle tlasHandle = (tlasValid && settings.enableRTLightShadows) ? m_tlasHandles[frameIndex] : Handle{};
 			m_renderingDevice->UpdateDescriptorAccelerationStructure(pointLightSetHandle, 3, tlasHandle);
 		}
-
-		// RenderSystem collects the draw packets (mesh filtering + frustum culling)
-		// into its streams; the renderer consumes them for pass execution.
-		RenderViewContext viewContext{};
-		viewContext.mainViewProj = m_gpuCullFrozen ? m_frozenViewProj : viewProj;
-		viewContext.reflectionViewProj = waterReflectionCullViewProj;
-		viewContext.reflectionEnabled = m_waterReflectionEnabled;
-		viewContext.refractionEnabled = m_waterRefractionEnabled;
-		viewContext.cameraPosition = camera.worldPosition;
-		viewContext.reflectionCameraPosition = m_waterReflectionCameraPosition;
-		viewContext.waterCameraCoverage = waterCamera.coverage;
-		viewContext.globalDescriptorSet = m_globalDescriptorSets[frameIndex];
-		viewContext.reflectionGlobalDescriptorSet = m_waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
-		viewContext.refractionGlobalDescriptorSet = m_waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
-		viewContext.pointLightDescriptorSet = pointLightSetHandle;
-		viewContext.waterDescriptorSet = m_waterDescriptorSets[frameIndex];
-		viewContext.forwardIblDescriptorSet = m_forwardIblDescriptorSet;
-		m_renderSystem->BuildDrawStreams(snapshot, viewContext);
 	}
 
 	void Renderer::CreateGlobalUniformBuffers()

@@ -198,7 +198,8 @@ namespace BetterThanNothing
 			m_self->shaders.Destroy(idx);
 		});
 
-		m_self->pipelineLayouts.clear();
+		m_self->pipelineLayoutStorage.clear();
+		m_self->pipelineLayoutLUT.clear();
 
 		m_self->samplersLUT.clear();
 		m_self->samplers.ForEachActive([&](const uint32_t idx, RenderingApi::Sampler& sampler) {
@@ -403,16 +404,46 @@ namespace BetterThanNothing
 		PipelineLayoutBlueprint blueprint(this);
 		callback(&blueprint);
 
-		m_self->pipelineLayouts[name] = blueprint.Build();
+		auto layout = blueprint.Build();
+		if (const auto it = m_self->pipelineLayoutLUT.find(name); it != m_self->pipelineLayoutLUT.end())
+		{
+			m_self->pipelineLayoutStorage[it->second] = std::move(layout);
+			return;
+		}
+
+		const auto index = static_cast<uint32_t>(m_self->pipelineLayoutStorage.size());
+		m_self->pipelineLayoutStorage.push_back(std::move(layout));
+		m_self->pipelineLayoutLUT.emplace(name, index);
 	}
 
-	RenderingApi::PipelineLayout* RenderingDevice::GetPipelineLayout(const std::string& name) const
+	RenderingApi::PipelineLayout* RenderingDevice::GetPipelineLayout(const std::string_view name) const
 	{
-		const auto it = m_self->pipelineLayouts.find(name);
-		if (it == m_self->pipelineLayouts.end())
-			throw std::runtime_error("Pipeline layout does not exist: " + name);
+		const auto it = m_self->pipelineLayoutLUT.find(name);
+		if (it == m_self->pipelineLayoutLUT.end())
+			throw std::runtime_error("Pipeline layout does not exist: " + std::string(name));
 
-		return it->second.get();
+		return m_self->pipelineLayoutStorage[it->second].get();
+	}
+
+	RenderingApi::PipelineLayout* RenderingDevice::GetPipelineLayout(const Handle& handle) const
+	{
+		if (!handle.IsValid() || handle.GetType() != static_cast<uint8_t>(HandleType::PipelineLayout))
+			throw std::runtime_error("Invalid pipeline layout handle!");
+
+		const uint32_t index = handle.GetId();
+		if (index >= m_self->pipelineLayoutStorage.size() || !m_self->pipelineLayoutStorage[index])
+			throw std::runtime_error("Pipeline layout handle out of bounds!");
+
+		return m_self->pipelineLayoutStorage[index].get();
+	}
+
+	Handle RenderingDevice::GetPipelineLayoutHandle(const std::string_view name) const
+	{
+		const auto it = m_self->pipelineLayoutLUT.find(name);
+		if (it == m_self->pipelineLayoutLUT.end())
+			throw std::runtime_error("Pipeline layout does not exist: " + std::string(name));
+
+		return Handle(it->second, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
 	}
 
 	std::optional<uint32_t> RenderingDevice::BeginFrame()
@@ -669,7 +700,7 @@ namespace BetterThanNothing
 		const RenderingApi::Buffer* indirectBuf = drawStream.GetIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetIndirectBuffer()) : nullptr;
 
 		Handle												  lastPipeline{};
-		std::string											  lastLayoutName;
+		Handle												  lastPipelineLayout{};
 		VkPipelineLayout									  currentVkLayout = VK_NULL_HANDLE;
 		std::array<Handle, DrawPacket::MaxDescriptorSets>	  lastDescriptorSets{};
 		Handle												  lastVertexBuffer{};
@@ -684,10 +715,10 @@ namespace BetterThanNothing
 				lastPipeline = packet.pipeline;
 			}
 
-			if (lastLayoutName != packet.pipelineLayoutName)
+			if (lastPipelineLayout != packet.pipelineLayout)
 			{
-				currentVkLayout = GetPipelineLayout(packet.pipelineLayoutName)->Handle();
-				lastLayoutName = packet.pipelineLayoutName;
+				currentVkLayout = GetPipelineLayout(packet.pipelineLayout)->Handle();
+				lastPipelineLayout = packet.pipelineLayout;
 				lastDescriptorSets.fill({});
 			}
 
@@ -739,7 +770,7 @@ namespace BetterThanNothing
 	{
 		const auto			   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		const auto*			   p = GetPipeline(pipeline);
-		const VkPipelineLayout vkLayout = GetPipelineLayout(std::string(layoutName))->Handle();
+		const VkPipelineLayout vkLayout = GetPipelineLayout(layoutName)->Handle();
 
 		cmd->BindPipeline(p->pipeline, VK_PIPELINE_BIND_POINT_GRAPHICS);
 		for (uint32_t i = 0; i < static_cast<uint32_t>(descriptorSets.size()); ++i)
@@ -760,7 +791,7 @@ namespace BetterThanNothing
 
 	void RenderingDevice::BindComputeDescriptorSets(const std::string_view layoutName, const uint32_t firstSet, const std::span<const Handle> sets)
 	{
-		const VkPipelineLayout layout = GetPipelineLayout(std::string(layoutName))->Handle();
+		const VkPipelineLayout layout = GetPipelineLayout(layoutName)->Handle();
 		auto*				   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		for (uint32_t i = 0; i < static_cast<uint32_t>(sets.size()); ++i)
 		{
@@ -817,7 +848,7 @@ namespace BetterThanNothing
 
 	void RenderingDevice::PushComputeConstants(const std::string_view layoutName, const void* data, const uint32_t size)
 	{
-		const VkPipelineLayout layout = GetPipelineLayout(std::string(layoutName))->Handle();
+		const VkPipelineLayout layout = GetPipelineLayout(layoutName)->Handle();
 		m_self->commandBuffers[m_currentFrameIndex]->PushConstants(layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, size, data);
 	}
 

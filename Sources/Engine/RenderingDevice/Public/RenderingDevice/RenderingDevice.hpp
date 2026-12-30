@@ -117,7 +117,9 @@ namespace BetterThanNothing
 		[[nodiscard]] RenderingApi::DescriptorSetLayout* GetDescriptorSetLayout(const std::string& name) const;
 
 		void CreatePipelineLayout(const std::string& name, const std::function<void(PipelineLayoutBlueprint*)>& callback);
-		[[nodiscard]] RenderingApi::PipelineLayout* GetPipelineLayout(const std::string& name) const;
+		[[nodiscard]] RenderingApi::PipelineLayout* GetPipelineLayout(std::string_view name) const;
+		[[nodiscard]] RenderingApi::PipelineLayout* GetPipelineLayout(const Handle& handle) const;
+		[[nodiscard]] Handle						GetPipelineLayoutHandle(std::string_view name) const;
 
 		// Upload batching (batches multiple buffer/texture uploads into minimal GPU submissions)
 		void BeginUploadBatch();

@@ -120,6 +120,7 @@ namespace BetterThanNothing
 		if (!pipeline || !pipeline->pipeline.IsValid())
 			return false;
 		m_pipeline = pipeline->pipeline;
+		m_pipelineLayout = pipeline->pipelineLayout.IsValid() ? pipeline->pipelineLayout : device->GetPipelineLayoutHandle(kLayoutName);
 
 		std::vector<GridVertex> vertices;
 		vertices.reserve(WaterHeightfieldSimulation::kValueCount);
@@ -228,7 +229,7 @@ namespace BetterThanNothing
 
 		DrawPacket packet{};
 		packet.pipeline = m_pipeline;
-		packet.pipelineLayoutName = kLayoutName;
+		packet.pipelineLayout = m_pipelineLayout;
 		packet.vertexBuffer = m_vertexBuffer;
 		packet.indexBuffer = m_indexBuffer;
 		packet.indexCount = m_indexCount;

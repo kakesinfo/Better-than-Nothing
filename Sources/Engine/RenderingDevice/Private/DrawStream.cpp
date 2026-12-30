@@ -17,6 +17,7 @@
  */
 
 #include "RenderingDevice/DrawStream.hpp"
+#include <Common/JobSystem.hpp>
 #include <algorithm>
 #include <bit>
 
@@ -24,7 +25,9 @@ namespace BetterThanNothing
 {
 	bool DrawPacketSortKey::operator<(const DrawPacketSortKey& other) const
 	{
-		return key < other.key;
+		if (key != other.key)
+			return key < other.key;
+		return packetId < other.packetId;
 	}
 
 	void DrawStream::Reset(const std::uint32_t newSize)
@@ -80,9 +83,67 @@ namespace BetterThanNothing
 		m_sortKeys.push_back(sortKey);
 	}
 
-	DrawStreamView DrawStream::Build()
+	DrawStreamView DrawStream::Build(JobSystem* jobSystem)
 	{
-		std::sort(m_sortKeys.begin(), m_sortKeys.end());
+		const size_t	 count = m_sortKeys.size();
+		JobSystem* const activeJs = jobSystem ? jobSystem : m_jobSystem;
+
+		if (activeJs && activeJs->GetWorkerCount() > 0 && count >= kParallelSortThreshold)
+		{
+			constexpr size_t minChunkSize = 256u;
+			const size_t	 maxChunks = static_cast<size_t>(activeJs->GetWorkerCount()) + 1u;
+			const size_t	 numChunks = std::max<size_t>(1u, std::min(maxChunks, (count + minChunkSize - 1u) / minChunkSize));
+			const size_t	 chunkSize = (count + numChunks - 1u) / numChunks;
+
+			if (numChunks <= 1u)
+			{
+				std::sort(m_sortKeys.begin(), m_sortKeys.end());
+			}
+			else
+			{
+				activeJs->ParallelFor(
+					static_cast<uint32_t>(numChunks),
+					[&](const uint32_t chunkIdx) {
+						const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+						if (begin >= count)
+							return;
+						const size_t end = std::min(begin + chunkSize, count);
+						std::sort(m_sortKeys.begin() + static_cast<std::ptrdiff_t>(begin), m_sortKeys.begin() + static_cast<std::ptrdiff_t>(end));
+					},
+					1u
+				);
+
+				m_sortScratch.resize(count);
+				DrawPacketSortKey* src = m_sortKeys.data();
+				DrawPacketSortKey* dst = m_sortScratch.data();
+
+				for (size_t width = chunkSize; width < count; width *= 2u)
+				{
+					const size_t pairCount = (count + 2u * width - 1u) / (2u * width);
+					activeJs->ParallelFor(
+						static_cast<uint32_t>(pairCount),
+						[&](const uint32_t pairIdx) {
+							const size_t left = static_cast<size_t>(pairIdx) * 2u * width;
+							const size_t mid = std::min(left + width, count);
+							const size_t right = std::min(left + 2u * width, count);
+							if (mid < right)
+								std::merge(src + left, src + mid, src + mid, src + right, dst + left);
+							else
+								std::copy(src + left, src + right, dst + left);
+						},
+						1u
+					);
+					std::swap(src, dst);
+				}
+
+				if (src != m_sortKeys.data())
+					m_sortKeys.swap(m_sortScratch);
+			}
+		}
+		else
+		{
+			std::sort(m_sortKeys.begin(), m_sortKeys.end());
+		}
 
 		return DrawStreamView{m_packets.data(), m_sortKeys.data(), m_packets.size(), m_indirectBuffer, m_compactedIndirectBuffer, m_countBuffer};
 	}

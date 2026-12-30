@@ -1,7 +1,9 @@
+#include <Common/JobSystem.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Math/Matrix4.hpp>
 #include <Math/Quaternion.hpp>
 #include <Math/Vector3.hpp>
+#include <Renderer/RenderFrameSnapshot.hpp>
 #include <Renderer/System/LightSystem.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
@@ -118,4 +120,57 @@ TEST(LightSystemTest, CapsUploadToTheNearestLights)
 	// The farthest light must be excluded; the two nearest are kept.
 	for (const LightData& light : frame.lights)
 		EXPECT_NE(light.position.GetZ(), -50.0f);
+}
+
+TEST(LightSystemTest, ParallelUpdateMatchesSequentialDeterministically)
+{
+	RenderFrameSnapshot snapshot{};
+	snapshot.pointLights.reserve(4500u);
+	snapshot.spotLights.reserve(500u);
+
+	for (uint32_t i = 0; i < 4500u; ++i)
+	{
+		PointLightSnapshot light{};
+		light.entityId = i + 1u;
+		const float z = (i % 3u == 0u) ? 20.0f : -10.0f - static_cast<float>(i % 40u);
+		const float x = static_cast<float>(static_cast<int>(i % 21u) - 10);
+		light.position = Vector3(x, 0.0f, z);
+		light.radius = 5.0f;
+		light.luminousPowerLm = 100.0f;
+		snapshot.pointLights.push_back(light);
+	}
+	for (uint32_t i = 0; i < 500u; ++i)
+	{
+		SpotLightSnapshot light{};
+		light.entityId = 5000u + i;
+		const float z = (i % 2u == 0u) ? 20.0f : -15.0f - static_cast<float>(i % 25u);
+		light.position = Vector3(0.0f, 1.0f, z);
+		light.direction = Vector3(0.0f, -1.0f, 0.0f);
+		light.radius = 6.0f;
+		light.luminousPowerLm = 150.0f;
+		light.cosInnerCone = std::cos(0.2f);
+		light.cosOuterCone = std::cos(0.5f);
+		snapshot.spotLights.push_back(light);
+	}
+
+	ScopedMaxPointLights maxPointLights(MAX_LIGHT_CAPACITY);
+	const Matrix4		 vp = MakeViewProj();
+
+	JobSystem	js(4);
+	LightSystem seqSystem(nullptr);
+	LightSystem parSystem(&js);
+
+	const LightFrameData& seqFrame = seqSystem.Update(snapshot, vp, Vector3::Zero);
+	const LightFrameData& parFrame = parSystem.Update(snapshot, vp, Vector3::Zero);
+
+	ASSERT_EQ(parFrame.Count(), seqFrame.Count());
+	EXPECT_GT(seqFrame.Count(), 1000u);
+	for (uint32_t i = 0; i < seqFrame.Count(); ++i)
+	{
+		EXPECT_EQ(parFrame.lights[i].type, seqFrame.lights[i].type);
+		EXPECT_FLOAT_EQ(parFrame.lights[i].position.GetX(), seqFrame.lights[i].position.GetX());
+		EXPECT_FLOAT_EQ(parFrame.lights[i].position.GetY(), seqFrame.lights[i].position.GetY());
+		EXPECT_FLOAT_EQ(parFrame.lights[i].position.GetZ(), seqFrame.lights[i].position.GetZ());
+		EXPECT_FLOAT_EQ(parFrame.lights[i].radius, seqFrame.lights[i].radius);
+	}
 }

@@ -28,6 +28,7 @@
 
 namespace BetterThanNothing
 {
+	class JobSystem;
 	class Scene;
 	struct RenderFrameSnapshot;
 
@@ -54,19 +55,33 @@ namespace BetterThanNothing
 	class LightSystem
 	{
 	public:
+		static constexpr uint32_t kParallelThreshold = 1024u;
+
+		explicit LightSystem(JobSystem* jobSystem = nullptr) : m_jobSystem(jobSystem) {}
+
+		void								SetJobSystem(JobSystem* jobSystem) noexcept { m_jobSystem = jobSystem; }
 		const LightFrameData&				Update(const Scene& scene, const Matrix4& unjitteredViewProj, const Vector3& cameraPosition);
 		const LightFrameData&				Update(const RenderFrameSnapshot& snapshot, const Matrix4& unjitteredViewProj, const Vector3& cameraPosition);
 		[[nodiscard]] const LightFrameData& GetFrameData() const { return m_frameData; }
 
 	private:
+		struct LightChunkResult
+		{
+			std::vector<LightData> lights;
+			std::vector<uint32_t>  entityIds;
+			uint32_t			   culledCount = 0u;
+		};
+
 		const LightFrameData& FinalizeSelection(const Vector3& cameraPosition);
 
-		LightFrameData				 m_frameData;
-		std::vector<LightData>		 m_collectedScratch;
-		std::vector<uint32_t>		 m_entityIdsScratch;
-		std::vector<uint32_t>		 m_selectionScratch;
-		std::vector<LightData>		 m_selectedScratch;
-		std::unordered_set<uint32_t> m_prevSelectedEntities;
-		bool						 m_warnedLightLimit = false;
+		JobSystem*					  m_jobSystem = nullptr;
+		LightFrameData				  m_frameData;
+		std::vector<LightData>		  m_collectedScratch;
+		std::vector<uint32_t>		  m_entityIdsScratch;
+		std::vector<uint32_t>		  m_selectionScratch;
+		std::vector<LightData>		  m_selectedScratch;
+		std::vector<LightChunkResult> m_chunkScratch;
+		std::unordered_set<uint32_t>  m_prevSelectedEntities;
+		bool						  m_warnedLightLimit = false;
 	};
 }

@@ -69,14 +69,36 @@ namespace BetterThanNothing
 			s_verticesRendered.fetch_add(vertexCount, std::memory_order_relaxed);
 		}
 
+		static void AddDrawCalls(const uint32_t count, const uint32_t vertexCount)
+		{
+			if (count == 0u && vertexCount == 0u)
+				return;
+			s_drawCalls.fetch_add(count, std::memory_order_relaxed);
+			s_verticesRendered.fetch_add(vertexCount, std::memory_order_relaxed);
+		}
+
 		static void AddCulledDrawCall()
 		{
 			s_culledDrawCalls.fetch_add(1u, std::memory_order_relaxed);
 		}
 
+		static void AddCulledDrawCalls(const uint32_t count)
+		{
+			if (count == 0u)
+				return;
+			s_culledDrawCalls.fetch_add(count, std::memory_order_relaxed);
+		}
+
 		static void AddCulledLight()
 		{
 			s_culledLights.fetch_add(1u, std::memory_order_relaxed);
+		}
+
+		static void AddCulledLights(const uint32_t count)
+		{
+			if (count == 0u)
+				return;
+			s_culledLights.fetch_add(count, std::memory_order_relaxed);
 		}
 
 		static void SetPointLightCount(const uint32_t count)

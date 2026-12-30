@@ -44,6 +44,7 @@ namespace BetterThanNothing
 
 		RenderingDevice* m_renderingDevice = nullptr;
 		Handle m_pipeline{};
+		Handle m_pipelineLayout{};
 		Handle m_vertexBuffer{};
 		Handle m_indexBuffer{};
 		uint32_t m_indexCount = 0;

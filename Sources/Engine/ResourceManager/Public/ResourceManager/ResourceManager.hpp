@@ -187,32 +187,82 @@ namespace BetterThanNothing
 
 		void Clear();
 
+		// RAII read view holding a single shared lock across hot-path lookups
+		// so RenderSystem can cull and collect draw packets in parallel with
+		// zero per-object locking. Never call mutating ResourceManager APIs
+		// while a ReadView is alive.
+		class ReadView
+		{
+		public:
+			explicit ReadView(const ResourceManager& manager) noexcept;
+
+			ReadView(const ReadView&) = delete;
+			ReadView& operator=(const ReadView&) = delete;
+			ReadView(ReadView&&) noexcept = default;
+			ReadView& operator=(ReadView&&) = delete;
+
+			[[nodiscard]] const MeshResourceCache*	   FindMesh(ResourceId id) const noexcept;
+			[[nodiscard]] const MaterialResourceCache* FindMaterial(ResourceId id) const noexcept;
+			[[nodiscard]] const PipelineResourceCache* FindPipeline(ResourceId id) const noexcept;
+			[[nodiscard]] const PipelineResourceCache* FindPipeline(std::string_view name) const noexcept;
+
+		private:
+			const ResourceManager&			 m_manager;
+			std::shared_lock<std::shared_mutex> m_lock;
+		};
+
+		[[nodiscard]] ReadView AcquireReadView() const noexcept { return ReadView(*this); }
+
 		[[nodiscard]] MeshResourceCache*	 GetMeshData(ResourceId id) const;
 		[[nodiscard]] TextureResourceCache*	 GetTextureData(ResourceId id) const;
 		[[nodiscard]] MaterialResourceCache* GetMaterialData(ResourceId id) const;
 		[[nodiscard]] const ModelResource*	 GetModelData(ResourceId id) const;
 		[[nodiscard]] ShaderResourceCache*	 GetShaderData(ResourceId id) const;
-		[[nodiscard]] PipelineResourceCache* GetPipelineData(const std::string& name) const;
+		[[nodiscard]] PipelineResourceCache* GetPipelineData(ResourceId id) const;
+		[[nodiscard]] PipelineResourceCache* GetPipelineData(std::string_view name) const;
+
+		// CPU-only registration helpers for unit tests and benchmarks without a GPU device.
+		ResourceId RegisterMeshCacheForTest(const MeshResourceCache& cache);
+		ResourceId RegisterMaterialCacheForTest(const MaterialResourceCache& cache);
+		ResourceId RegisterPipelineCacheForTest(const PipelineResourceCache& cache);
 
 	private:
+		struct TransparentStringHash
+		{
+			using is_transparent = void;
+
+			size_t operator()(const std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+			size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+			size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s); }
+		};
+
+		template <typename T>
+		static void StoreDense(std::vector<std::unique_ptr<T>>& storage, ResourceId id, std::unique_ptr<T> value)
+		{
+			if (id >= storage.size())
+				storage.resize(static_cast<size_t>(id) + 1);
+			storage[static_cast<size_t>(id)] = std::move(value);
+		}
+
 		ResourceId CreateSolidColorTexture(const std::string& cacheKey, uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool isSRGB = true);
 
 		RenderingDevice*														m_renderingDevice;
 		JobSystem*																m_jobSystem = nullptr;
 		std::unique_ptr<ResourceImporter>										m_importer;
 		mutable std::shared_mutex												m_resourceMutex;
-		std::unordered_map<ResourceId, std::unique_ptr<MeshResourceCache>>		m_meshes;
+		std::vector<std::unique_ptr<MeshResourceCache>>							m_meshes;
 		std::unordered_map<ResourceId, std::unique_ptr<TextureResourceCache>>	m_textures;
-		std::unordered_map<ResourceId, std::unique_ptr<MaterialResourceCache>>	m_materials;
+		std::vector<std::unique_ptr<MaterialResourceCache>>						m_materials;
 		std::unordered_map<ResourceId, std::unique_ptr<ShaderResourceCache>>	m_shaders;
-		std::unordered_map<ResourceId, std::unique_ptr<PipelineResourceCache>>	m_pipelines;
+		std::vector<std::unique_ptr<PipelineResourceCache>>						m_pipelines;
 		std::unordered_map<ResourceId, ModelResource>							m_models;
 		std::unordered_map<std::string, ResourceId>								m_texturesLUT;
 		std::unordered_map<std::string, ResourceId>								m_materialsLUT;
 		std::unordered_map<std::string, ResourceId>								m_modelsLUT;
 		std::unordered_map<std::string, ResourceId>								m_shadersLUT;
-		std::unordered_map<std::string, ResourceId>								m_pipelinesLUT;
+		std::unordered_map<std::string, ResourceId, TransparentStringHash, std::equal_to<>> m_pipelinesLUT;
 		std::vector<ResourceId>													m_freeIds;
 		ResourceId																m_nextResourceId = 0;
+		size_t																	m_materialCount = 0;
 	};
 }
