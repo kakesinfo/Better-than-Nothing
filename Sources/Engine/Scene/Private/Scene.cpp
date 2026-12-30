@@ -19,6 +19,7 @@
 #include "Scene/Scene.hpp"
 #include "Scene/SceneObject.hpp"
 #include "Scene/SceneObject_Components.hpp"
+#include "Scene/System/HierarchySystem.hpp"
 #include <ResourceManager/ResourceManager.hpp>
 #include <filesystem>
 #include <functional>
@@ -132,135 +133,22 @@ namespace BetterThanNothing
 
 	void Scene::DestroyEntity(const entt::entity entity)
 	{
-		if (entity == entt::null || !m_registry.valid(entity))
-			return;
-
-		// Do not keep a stale handle to the primary camera. Recursive destruction
-		// reaches this branch when the camera is destroyed through one of its parents.
-		if (entity == m_cameraEntity)
-			m_cameraEntity = entt::null;
-
-		// Recursively destroy all children first
-		if (const auto* hierarchy = m_registry.try_get<HierarchyComponent>(entity))
-		{
-			entt::entity child = hierarchy->firstChild;
-			while (child != entt::null)
-			{
-				entt::entity nextSibling = entt::null;
-				if (const auto* childHierarchy = m_registry.try_get<HierarchyComponent>(child))
-					nextSibling = childHierarchy->nextSibling;
-
-				DestroyEntity(child);
-				child = nextSibling;
-			}
-		}
-
-		DetachFromParent(entity);
-		m_registry.destroy(entity);
+		HierarchySystem::DestroyEntity(m_registry, entity, &m_cameraEntity);
 	}
 
 	bool Scene::IsDescendantOf(const entt::entity entity, const entt::entity potentialAncestor) const
 	{
-		if (entity == entt::null || potentialAncestor == entt::null)
-			return false;
-
-		entt::entity current = entity;
-		while (current != entt::null && m_registry.valid(current))
-		{
-			if (current == potentialAncestor)
-				return true;
-
-			const auto* hierarchy = m_registry.try_get<HierarchyComponent>(current);
-			if (!hierarchy)
-				break;
-			current = hierarchy->parent;
-		}
-		return false;
-	}
-
-	void Scene::DetachFromParent(const entt::entity child)
-	{
-		auto* childHierarchy = m_registry.try_get<HierarchyComponent>(child);
-		if (!childHierarchy || childHierarchy->parent == entt::null)
-			return;
-
-		const entt::entity oldParent = childHierarchy->parent;
-		if (m_registry.valid(oldParent))
-		{
-			if (auto* parentHierarchy = m_registry.try_get<HierarchyComponent>(oldParent))
-			{
-				if (parentHierarchy->firstChild == child)
-					parentHierarchy->firstChild = childHierarchy->nextSibling;
-
-				if (parentHierarchy->childCount > 0)
-					--parentHierarchy->childCount;
-			}
-		}
-
-		if (childHierarchy->prevSibling != entt::null && m_registry.valid(childHierarchy->prevSibling))
-		{
-			if (auto* prevHierarchy = m_registry.try_get<HierarchyComponent>(childHierarchy->prevSibling))
-				prevHierarchy->nextSibling = childHierarchy->nextSibling;
-		}
-
-		if (childHierarchy->nextSibling != entt::null && m_registry.valid(childHierarchy->nextSibling))
-		{
-			if (auto* nextHierarchy = m_registry.try_get<HierarchyComponent>(childHierarchy->nextSibling))
-				nextHierarchy->prevSibling = childHierarchy->prevSibling;
-		}
-
-		childHierarchy->parent = entt::null;
-		childHierarchy->prevSibling = entt::null;
-		childHierarchy->nextSibling = entt::null;
+		return HierarchySystem::IsDescendantOf(m_registry, entity, potentialAncestor);
 	}
 
 	void Scene::SetParent(const entt::entity child, const entt::entity parent)
 	{
-		if (child == entt::null || !m_registry.valid(child))
-			return;
-
-		if (parent == entt::null)
-		{
-			RemoveParent(child);
-			return;
-		}
-
-		if (!m_registry.valid(parent) || child == parent || IsDescendantOf(parent, child))
-			return;
-
-		auto& childHierarchy = m_registry.get_or_emplace<HierarchyComponent>(child);
-		if (childHierarchy.parent == parent)
-			return;
-
-		DetachFromParent(child);
-
-		auto& parentHierarchy = m_registry.get_or_emplace<HierarchyComponent>(parent);
-		childHierarchy.parent = parent;
-		childHierarchy.prevSibling = entt::null;
-		childHierarchy.nextSibling = parentHierarchy.firstChild;
-
-		if (parentHierarchy.firstChild != entt::null && m_registry.valid(parentHierarchy.firstChild))
-		{
-			if (auto* firstHierarchy = m_registry.try_get<HierarchyComponent>(parentHierarchy.firstChild))
-				firstHierarchy->prevSibling = child;
-		}
-
-		parentHierarchy.firstChild = child;
-		++parentHierarchy.childCount;
-
-		if (auto* transform = m_registry.try_get<TransformComponent>(child))
-			transform->MarkDirty();
+		HierarchySystem::SetParent(m_registry, child, parent);
 	}
 
 	void Scene::RemoveParent(const entt::entity child)
 	{
-		if (child == entt::null || !m_registry.valid(child))
-			return;
-
-		DetachFromParent(child);
-
-		if (auto* transform = m_registry.try_get<TransformComponent>(child))
-			transform->MarkDirty();
+		HierarchySystem::RemoveParent(m_registry, child);
 	}
 
 	SceneObject Scene::LoadModel(const std::string& path, const bool preTransform, const float lightIntensityScale)

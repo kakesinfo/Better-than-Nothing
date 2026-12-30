@@ -82,8 +82,6 @@ namespace BetterThanNothing
 		}
 
 	private:
-		void DetachFromParent(entt::entity child);
-
 		ResourceManager*	 m_resourceManager = nullptr;
 		entt::registry		 m_registry;
 		entt::entity		 m_cameraEntity = entt::null;

@@ -30,7 +30,11 @@ namespace BetterThanNothing
 {
 	class Scene;
 
-	class TerrainSystem
+	// One-shot procedural landscape, grass, water basin, and tree scatter builder.
+	// Unlike per-frame ECS systems (TransformSystem, CameraSystem, WaterSystem,
+	// GrassSystem, etc.), TerrainBuilder runs once during scene setup to populate
+	// entities and components in the registry.
+	class TerrainBuilder
 	{
 	public:
 		enum class TerrainTextureType : uint32_t
@@ -54,7 +58,7 @@ namespace BetterThanNothing
 		static constexpr TerrainTextureType Grass003Texture = TerrainTextureType::Grass003Texture;
 		static constexpr TerrainTextureType Grass004Texture = TerrainTextureType::Grass004Texture;
 
-		explicit TerrainSystem(const TerrainConfig& config = TerrainConfig::CreateSponzaLandscapeDefaults());
+		explicit TerrainBuilder(const TerrainConfig& config = TerrainConfig::CreateSponzaLandscapeDefaults());
 
 		static void								 mapTexture(TerrainTextureType type, const std::string& texturePath);
 		[[nodiscard]] static const std::array<std::string, 8>& GetTextureOverrides();

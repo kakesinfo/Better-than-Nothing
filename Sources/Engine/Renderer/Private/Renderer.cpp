@@ -20,7 +20,6 @@
 #include "Renderer/CloudNoiseGenerator.hpp"
 #include "Renderer/LightSelection.hpp"
 #include "Renderer/RenderSettings.hpp"
-#include "Renderer/WaterCoverage.hpp"
 #include "Renderer/WaterTransparentRouting.hpp"
 
 #include "Passes/AOPass.hpp"
@@ -51,8 +50,10 @@
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Data/Graphics/VertexData.hpp>
 #include <Editor/Editor.hpp>
+#include <Renderer/System/GrassSystem.hpp>
 #include <Renderer/System/LightSystem.hpp>
 #include <Renderer/System/RenderSystem.hpp>
+#include <Renderer/System/WaterSystem.hpp>
 #include <RenderingDevice/Blueprint/PipelineLayoutBlueprint.hpp>
 #include <RenderingDevice/BufferDescription.hpp>
 #include <RenderingDevice/DrawStream.hpp>
@@ -1129,10 +1130,12 @@ namespace BetterThanNothing
 		if (progress)
 			progress->BeginStage("Initializing renderer resources...", 0.55f, 0.15f);
 
-		// Draw streams and mesh/TLAS collection live in the RenderSystem; the
-		// renderer consumes the streams for pass execution.
+		// Draw streams and mesh/TLAS collection live in RenderSystem; per-frame
+		// light, water and grass state live in their dedicated systems.
 		m_renderSystem = std::make_unique<RenderSystem>(m_resourceManager, m_resourceManager ? m_resourceManager->GetJobSystem() : nullptr);
 		m_lightSystem = std::make_unique<LightSystem>(m_resourceManager ? m_resourceManager->GetJobSystem() : nullptr);
+		m_waterSystem = std::make_unique<WaterSystem>();
+		m_grassSystem = std::make_unique<GrassSystem>();
 
 		m_waterFoamTextureId = m_resourceManager->LoadTexture("Assets/Textures/Water/foam_photo.png", 1024, false);
 		if (const TextureResourceCache* foamTexture = m_resourceManager->GetTextureData(m_waterFoamTextureId))
@@ -2051,8 +2054,8 @@ namespace BetterThanNothing
 		m_waterFoamCurrent = createTarget(TextureFormat::R16_SFLOAT, foamUsage);
 		m_waterFoamHistory = createTarget(TextureFormat::R16_SFLOAT, foamUsage);
 		m_waterFoamTargetsNeedClear = true;
-		m_waterFoamHistoryValid = false;
-		m_hasPreviousCameraPosition = false;
+		if (m_waterSystem)
+			m_waterSystem->ResetHistory();
 
 		m_taaHistory[0] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_taaHistory[1] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
@@ -2653,7 +2656,8 @@ namespace BetterThanNothing
 		destroyWaterTargets(m_waterRefractionTargets);
 		destroyIfValid(m_waterFoamCurrent);
 		destroyIfValid(m_waterFoamHistory);
-		m_waterFoamHistoryValid = false;
+		if (m_waterSystem)
+			m_waterSystem->InvalidateFoamHistory();
 
 		auto destroyBufferIfValid = [&](Handle& handle) {
 			if (handle.IsValid())
@@ -3027,20 +3031,21 @@ namespace BetterThanNothing
 		ctx.waterReflectionGlobalDescriptorSet = m_waterReflectionGlobalDescriptorSets.size() > frameIndex ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
 		ctx.waterReflectionDeferredDescriptorSet = m_waterReflectionDeferredDescriptorSets.size() > frameIndex ? m_waterReflectionDeferredDescriptorSets[frameIndex] : Handle{};
 		ctx.waterReflectionSkyDescriptorSet = m_waterReflectionSkyDescriptorSets.size() > frameIndex ? m_waterReflectionSkyDescriptorSets[frameIndex] : Handle{};
-		ctx.waterReflectionViewProj = m_waterReflectionViewProj;
-		ctx.waterReflectionProjection = m_waterReflectionProjection;
-		ctx.waterReflectionInverseProjection = m_waterReflectionInverseProjection;
-		ctx.waterReflectionInverseViewProj = m_waterReflectionInverseViewProj;
-		ctx.waterReflectionCameraPosition = m_waterReflectionCameraPosition;
+		const WaterFrameData& waterFrame = m_waterSystem->GetFrameData();
+		ctx.waterReflectionViewProj = waterFrame.reflectionViewProj;
+		ctx.waterReflectionProjection = waterFrame.reflectionProjection;
+		ctx.waterReflectionInverseProjection = waterFrame.reflectionInverseProjection;
+		ctx.waterReflectionInverseViewProj = waterFrame.reflectionInverseViewProj;
+		ctx.waterReflectionCameraPosition = waterFrame.reflectionCameraPosition;
 		ctx.waterReflectionStream = m_renderSystem->GetWaterReflectionStream();
 		ctx.waterReflectionTransparentStream = m_renderSystem->GetWaterReflectionTransparentStream();
-		ctx.waterReflectionEnabled = m_waterReflectionEnabled;
+		ctx.waterReflectionEnabled = waterFrame.reflectionEnabled;
 		ctx.waterRefractionTargets = m_waterRefractionTargets;
 		ctx.waterRefractionGlobalDescriptorSet = m_waterRefractionGlobalDescriptorSets.size() > frameIndex ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
 		ctx.waterRefractionDeferredDescriptorSet = m_waterRefractionDeferredDescriptorSets.size() > frameIndex ? m_waterRefractionDeferredDescriptorSets[frameIndex] : Handle{};
 		ctx.waterRefractionStream = m_renderSystem->GetWaterRefractionStream();
 		ctx.waterRefractionTransparentStream = m_renderSystem->GetWaterRefractionTransparentStream();
-		ctx.waterRefractionEnabled = m_waterRefractionEnabled;
+		ctx.waterRefractionEnabled = waterFrame.refractionEnabled;
 		ctx.waterFoamCurrent = m_waterFoamCurrent;
 		ctx.waterFoamHistory = m_waterFoamHistory;
 		ctx.waterFoamTargetsNeedClear = m_waterFoamTargetsNeedClear;
@@ -3183,10 +3188,7 @@ namespace BetterThanNothing
 			m_hiZValid = true;
 
 		m_waterFoamTargetsNeedClear = ctx.waterFoamTargetsNeedClear;
-		if (ctx.waterFoamWritten)
-			m_waterFoamHistoryValid = true;
-		m_previousCameraPosition = ctx.cameraPosition;
-		m_hasPreviousCameraPosition = true;
+		m_waterSystem->CommitFrame(ctx.cameraPosition, ctx.waterFoamWritten);
 
 		if (m_depthTarget.IsValid() && m_prevDepthTarget.IsValid())
 			m_renderingDevice->CopyTexture(m_depthTarget, m_prevDepthTarget);
@@ -3318,6 +3320,13 @@ namespace BetterThanNothing
 		out.projMatrix = camera.GetProjectionMatrix(aspectRatio);
 		out.unjitteredViewProj = out.projMatrix * out.viewMatrix;
 
+		// Per-frame renderer system scheduling order (after TransformSystem and
+		// CameraSystem have run on the gameplay thread):
+		//   1. LightSystem  — frustum-culls and selects punctual lights
+		//   2. WaterSystem  — evaluates submersion, planar reflection/refraction views & clip planes
+		//   3. GrassSystem  — gathers wind/fade uniforms and grass enable/chunk state
+		//   4. RenderSystem — collects TLAS instances and builds draw streams using the above
+		//
 		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
 		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
 		m_lightSystem->Update(snapshot, out.unjitteredViewProj, out.cameraPosition);
@@ -3332,35 +3341,25 @@ namespace BetterThanNothing
 		}
 		out.viewProj = out.jitteredProj * out.viewMatrix;
 
-		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
-		const WaterCameraEvaluation waterCamera =
-			EvaluateWaterCameraCoverage(out.cameraPosition, out.elapsedTime, settings.waterLevel, settings.waterWaveScale, settings.waterSubmersionBlendWidth, waterSystem);
-		out.waterCameraCoverage = waterCamera.coverage;
-		out.waterCameraBodyIndex = waterCamera.bodyIndex;
-		out.waterCameraStaticDepth = waterCamera.staticDepth;
-		out.waterCameraSurfaceY = waterCamera.surfaceY;
+		const float deviceMaxTess = m_tessellationSupported
+			? std::max(1.0f, static_cast<float>(m_renderingDevice->GetMaxTessellationGenerationLevel()))
+			: 1.0f;
+		WaterViewContext waterCtx{};
+		waterCtx.viewMatrix = out.viewMatrix;
+		waterCtx.projMatrix = out.projMatrix;
+		waterCtx.unjitteredViewProj = out.unjitteredViewProj;
+		waterCtx.cameraPosition = out.cameraPosition;
+		waterCtx.elapsedTime = out.elapsedTime;
+		waterCtx.reflectionTargetsValid = m_waterReflectionTargets.IsValid() && m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
+		waterCtx.reflectionWidth = m_waterReflectionTargets.width;
+		waterCtx.reflectionHeight = m_waterReflectionTargets.height;
+		waterCtx.refractionTargetsValid = m_waterRefractionTargets.IsValid() && m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
+		waterCtx.refractionWidth = m_waterRefractionTargets.width;
+		waterCtx.refractionHeight = m_waterRefractionTargets.height;
+		waterCtx.deviceMaxTessellation = deviceMaxTess;
+		const WaterFrameData& waterFrame = m_waterSystem->Update(snapshot, waterCtx);
 
-		const bool waterDebugAllowed = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
-		out.waterReflectionEnabled = waterDebugAllowed && settings.enableWaterPlanarReflection && settings.waterPlanarReflectionStrength > 0.001f &&
-									 waterCamera.coverage < 0.999f && m_waterReflectionTargets.IsValid() &&
-									 m_waterReflectionGlobalDescriptorSets.size() > frameIndex;
-		out.waterReflectionCullViewProj = out.unjitteredViewProj;
-		if (out.waterReflectionEnabled)
-		{
-			out.reflectedView = WaterReflectionPass::MakeReflectedView(out.viewMatrix, settings.waterLevel);
-			out.waterReflectionProj = WaterReflectionPass::MakeReflectionProjection(out.projMatrix);
-			out.waterReflectionViewProj = out.waterReflectionProj * out.reflectedView;
-			out.waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(out.cameraPosition, settings.waterLevel);
-			out.waterReflectionCullViewProj = out.projMatrix * out.reflectedView;
-		}
-		else
-		{
-			out.waterReflectionCameraPosition = out.cameraPosition;
-		}
-
-		out.waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
-									 waterCamera.coverage < 0.999f && m_waterRefractionTargets.IsValid() &&
-									 m_waterRefractionGlobalDescriptorSets.size() > frameIndex;
+		const GrassFrameData& grassFrame = m_grassSystem->Update(snapshot);
 
 		const bool needTlas = m_rtSupported && (settings.enableRTShadows || settings.aoMode == EAOMode::RTAO || settings.enableRTLightShadows);
 		if (needTlas)
@@ -3372,15 +3371,16 @@ namespace BetterThanNothing
 		const Handle pointLightSetHandle = m_pointLightDescriptorSets.size() > frameIndex ? m_pointLightDescriptorSets[frameIndex] : Handle{};
 		RenderViewContext viewContext{};
 		viewContext.mainViewProj = m_gpuCullFrozen ? m_frozenViewProj : out.viewProj;
-		viewContext.reflectionViewProj = out.waterReflectionCullViewProj;
-		viewContext.reflectionEnabled = out.waterReflectionEnabled;
-		viewContext.refractionEnabled = out.waterRefractionEnabled;
+		viewContext.reflectionViewProj = waterFrame.reflectionCullViewProj;
+		viewContext.reflectionEnabled = waterFrame.reflectionEnabled;
+		viewContext.refractionEnabled = waterFrame.refractionEnabled;
+		viewContext.grassEnabled = grassFrame.enabled;
 		viewContext.cameraPosition = out.cameraPosition;
-		viewContext.reflectionCameraPosition = out.waterReflectionCameraPosition;
-		viewContext.waterCameraCoverage = waterCamera.coverage;
+		viewContext.reflectionCameraPosition = waterFrame.reflectionCameraPosition;
+		viewContext.waterCameraCoverage = waterFrame.camera.coverage;
 		viewContext.globalDescriptorSet = m_globalDescriptorSets.size() > frameIndex ? m_globalDescriptorSets[frameIndex] : Handle{};
-		viewContext.reflectionGlobalDescriptorSet = out.waterReflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
-		viewContext.refractionGlobalDescriptorSet = out.waterRefractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
+		viewContext.reflectionGlobalDescriptorSet = waterFrame.reflectionEnabled ? m_waterReflectionGlobalDescriptorSets[frameIndex] : Handle{};
+		viewContext.refractionGlobalDescriptorSet = waterFrame.refractionEnabled ? m_waterRefractionGlobalDescriptorSets[frameIndex] : Handle{};
 		viewContext.pointLightDescriptorSet = pointLightSetHandle;
 		viewContext.waterDescriptorSet = m_waterDescriptorSets.size() > frameIndex ? m_waterDescriptorSets[frameIndex] : Handle{};
 		viewContext.forwardIblDescriptorSet = m_forwardIblDescriptorSet;
@@ -3453,15 +3453,9 @@ namespace BetterThanNothing
 		globalUniform->debugView = static_cast<uint32_t>(settings.debugView);
 		globalUniform->toneMapMode = static_cast<uint32_t>(settings.toneMapMode);
 
-		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
-		if (prepared.waterCameraCoverage > 0.001f)
-			m_waterFoamHistoryValid = false; // never accumulate half-submerged foam
-
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
 		if (sunMoved)
 			m_resetShadowHistory = true;
-		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, prepared.cameraPosition) > 100.0f)
-			m_waterFoamHistoryValid = false; // camera cut/teleport: do not reproject stale foam
 
 		uint32_t flags = 0u;
 		if (m_rtSupported && settings.enableRTShadows && tlasValid)
@@ -3489,8 +3483,6 @@ namespace BetterThanNothing
 			flags |= GlobalRenderFlags::LightTilingEnabled;
 		if (settings.enableBloom && m_bloomTargetsA.size() > frameIndex && m_bloomTargetsA[frameIndex].IsValid())
 			flags |= GlobalRenderFlags::BloomEnabled;
-		if (m_waterFoamHistoryValid)
-			flags |= GlobalRenderFlags::WaterFoamHistoryValid;
 		if (m_rtSupported && settings.enableRTLightShadows && tlasValid)
 			flags |= GlobalRenderFlags::RTLightShadowsEnabled;
 
@@ -3505,22 +3497,6 @@ namespace BetterThanNothing
 		globalUniform->aoPower = settings.aoStrength;
 		globalUniform->irradianceIntensity = settings.irradianceIntensity;
 		globalUniform->time = elapsedTime;
-		globalUniform->waterLevel = settings.waterLevel;
-		globalUniform->waterWaveScale = settings.waterWaveScale;
-		globalUniform->waterFoamIntensity = settings.waterFoamIntensity;
-		globalUniform->waterCausticsIntensity = settings.waterCausticsIntensity;
-		globalUniform->waterFlowStrength = settings.waterFlowStrength;
-		globalUniform->waterDetailNormalStrength = settings.waterDetailNormalStrength;
-		globalUniform->waterSSRStrength = settings.waterSSRStrength;
-		globalUniform->waterUnderwaterFogDensity = settings.waterUnderwaterFogDensity;
-		globalUniform->waterSpecularAAStrength = settings.waterSpecularAAStrength;
-		globalUniform->waterMurkiness = settings.waterMurkiness;
-		globalUniform->waterWindSpeed = settings.waterWindSpeed;
-		globalUniform->waterFoamPersistence = settings.waterFoamPersistence;
-		globalUniform->waterFoamLifetime = settings.waterFoamLifetime;
-		globalUniform->grassWindStrength = settings.grassWindStrength;
-		globalUniform->grassWindSpeed = settings.grassWindSpeed;
-		globalUniform->grassFadeDistance = settings.grassFadeDistance;
 		globalUniform->deltaTime = deltaTime;
 		globalUniform->cloudCoverage = settings.cloudCoverage;
 		globalUniform->cloudDensity = settings.cloudDensity;
@@ -3591,7 +3567,12 @@ namespace BetterThanNothing
 		globalUniform->tessMinDistance = std::max(settings.tessMinDistance, 0.0f);
 		globalUniform->tessMaxDistance = std::max(settings.tessMaxDistance, globalUniform->tessMinDistance + 1.0f);
 		globalUniform->tessMaxFactor = std::clamp(settings.tessMaxFactor, 1.0f, deviceMaxTess);
-		globalUniform->waterTessMaxFactor = std::clamp(settings.waterTessMaxFactor, 1.0f, deviceMaxTess);
+
+		// Apply WaterSystem and GrassSystem uniforms after the final globalUniform->flags
+		// assignment so WaterFoamHistoryValid is never clobbered.
+		const WaterFrameData& waterFrame = m_waterSystem->GetFrameData();
+		m_waterSystem->ApplyToGlobalUniforms(*globalUniform);
+		m_grassSystem->ApplyToGlobalUniforms(*globalUniform);
 
 		if (settings.terrainHeightfieldTextureId != InvalidResourceId &&
 			settings.terrainHeightfieldTextureId != m_boundWaterHeightfieldId &&
@@ -3634,93 +3615,16 @@ namespace BetterThanNothing
 
 		// Main view never clips geometry. Offscreen water views use independent
 		// clip UBOs because all passes are recorded before the frame is submitted.
-		*GetWaterClipBuffer(0, frameIndex) = WaterClipData{};
-		*GetWaterClipBuffer(1, frameIndex) = WaterClipData{};
-		*GetWaterClipBuffer(2, frameIndex) = WaterClipData{};
+		*GetWaterClipBuffer(0, frameIndex) = waterFrame.clipData[0];
+		*GetWaterClipBuffer(1, frameIndex) = waterFrame.clipData[1];
+		*GetWaterClipBuffer(2, frameIndex) = waterFrame.clipData[2];
 
-		m_waterReflectionEnabled = prepared.waterReflectionEnabled;
-		WaterViewData waterView{};
-		waterView.params = Vector4(
-			0.0f, 0.0f, static_cast<float>(std::max(1u, m_waterRefractionTargets.width)),
-			static_cast<float>(std::max(1u, m_waterRefractionTargets.height))
-		);
-		if (m_waterReflectionEnabled)
-		{
-			const Matrix4& reflectedView = prepared.reflectedView;
-			m_waterReflectionProjection = prepared.waterReflectionProj;
-			m_waterReflectionViewProj = prepared.waterReflectionViewProj;
-			m_waterReflectionInverseProjection = m_waterReflectionProjection.Inverted();
-			m_waterReflectionInverseViewProj = m_waterReflectionViewProj.Inverted();
-			m_waterReflectionCameraPosition = prepared.waterReflectionCameraPosition;
+		if (waterFrame.reflectionEnabled)
+			m_waterSystem->BuildReflectionUniforms(*globalUniform, *GetWaterReflectionUniformBuffer(frameIndex));
+		if (waterFrame.refractionEnabled)
+			m_waterSystem->BuildRefractionUniforms(*globalUniform, *GetWaterRefractionUniformBuffer(frameIndex));
 
-			const auto reflectionUniform = GetWaterReflectionUniformBuffer(frameIndex);
-			*reflectionUniform = *globalUniform;
-			reflectionUniform->view = reflectedView;
-			reflectionUniform->projection = m_waterReflectionProjection;
-			reflectionUniform->viewProj = m_waterReflectionViewProj;
-			reflectionUniform->invViewProj = m_waterReflectionInverseViewProj;
-			reflectionUniform->unjitteredViewProj = m_waterReflectionViewProj;
-			reflectionUniform->prevUnjitteredViewProj = m_waterReflectionViewProj;
-			reflectionUniform->cameraPosition = m_waterReflectionCameraPosition;
-			reflectionUniform->screenWidth = m_waterReflectionTargets.width;
-			reflectionUniform->screenHeight = m_waterReflectionTargets.height;
-			reflectionUniform->tileCountX = (m_waterReflectionTargets.width + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
-			reflectionUniform->tileCountY = (m_waterReflectionTargets.height + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
-			reflectionUniform->debugView = static_cast<uint32_t>(EDebugViewMode::Final);
-			reflectionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled | GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled | GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved | GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled | GlobalRenderFlags::RTLightShadowsEnabled);
-
-			*GetWaterClipBuffer(1, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, true);
-
-			waterView.reflectionViewProj = m_waterReflectionViewProj;
-			waterView.params.SetX(settings.waterPlanarReflectionStrength);
-		}
-		else
-		{
-			m_waterReflectionViewProj = Matrix4::Identity;
-			m_waterReflectionProjection = Matrix4::Identity;
-			m_waterReflectionInverseProjection = Matrix4::Identity;
-			m_waterReflectionInverseViewProj = Matrix4::Identity;
-			m_waterReflectionCameraPosition = prepared.cameraPosition;
-		}
-
-		m_waterRefractionEnabled = prepared.waterRefractionEnabled;
-		if (m_waterRefractionEnabled)
-		{
-			// Same camera as the main view, but independent uniforms allow the
-			// offscreen resolution and disabled history/RT flags to differ.
-			const auto refractionUniform = GetWaterRefractionUniformBuffer(frameIndex);
-			*refractionUniform = *globalUniform;
-			refractionUniform->screenWidth = m_waterRefractionTargets.width;
-			refractionUniform->screenHeight = m_waterRefractionTargets.height;
-			refractionUniform->tileCountX = (m_waterRefractionTargets.width + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
-			refractionUniform->tileCountY = (m_waterRefractionTargets.height + LIGHT_TILE_SIZE_PX - 1u) / LIGHT_TILE_SIZE_PX;
-			refractionUniform->debugView = static_cast<uint32_t>(EDebugViewMode::Final);
-			refractionUniform->flags &= ~(GlobalRenderFlags::RTShadowsEnabled | GlobalRenderFlags::ShadowDenoiserEnabled | GlobalRenderFlags::TAAEnabled | GlobalRenderFlags::HistoryValid | GlobalRenderFlags::AOEnabled | GlobalRenderFlags::BendSSSEnabled | GlobalRenderFlags::VolumetricCloudsEnabled | GlobalRenderFlags::SunMoved | GlobalRenderFlags::BloomEnabled | GlobalRenderFlags::LightTilingEnabled | GlobalRenderFlags::RTLightShadowsEnabled);
-			*GetWaterClipBuffer(2, frameIndex) = WaterReflectionPass::MakeClipPlane(settings.waterLevel, false);
-			waterView.params.SetY(settings.waterRefractionTargetStrength);
-		}
-		auto uploadWaterClip = [&](const uint32_t viewIndex, const bool useMainCamera) {
-			WaterClipData* clip = GetWaterClipBuffer(viewIndex, frameIndex);
-			clip->bodyCount = waterSystem != nullptr ? static_cast<uint32_t>(std::min(waterSystem->bodies.size(), static_cast<std::size_t>(MAX_WATER_BODIES))) : 0u;
-			clip->submersionBlendWidth = settings.waterSubmersionBlendWidth;
-			clip->camera =
-				useMainCamera
-					? Vector4(prepared.waterCameraCoverage, static_cast<float>(prepared.waterCameraBodyIndex + 1), prepared.waterCameraStaticDepth, prepared.waterCameraSurfaceY)
-					: Vector4(0.0f, 0.0f, 0.0f, settings.waterLevel);
-			if (waterSystem == nullptr)
-				return;
-			for (uint32_t i = 0; i < clip->bodyCount; ++i)
-			{
-				const WaterBodyDescriptor& body = waterSystem->bodies[i];
-				clip->bodies[i].ellipse = Vector4(body.centerX, body.centerZ, 1.0f / std::max(body.radiusX, 1e-3f), 1.0f / std::max(body.radiusZ, 1e-3f));
-				clip->bodies[i].params = Vector4(body.waterLevel, std::max(body.depth, 0.05f), body.blendMargin, std::max(body.outerRadius, 1.001f));
-			}
-		};
-		uploadWaterClip(0u, true);
-		uploadWaterClip(1u, false); // reflected view: no main-camera underwater fog
-		uploadWaterClip(2u, false); // refraction view: avoid fogging the target twice
-
-		*GetWaterViewBuffer(frameIndex) = waterView;
+		*GetWaterViewBuffer(frameIndex) = waterFrame.viewData;
 
 		m_lightDirection = dirLightDirection;
 		m_prevUnjitteredViewProj = unjitteredViewProj;

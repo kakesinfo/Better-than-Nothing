@@ -83,7 +83,7 @@ namespace BetterThanNothing
 		if (step <= 0.0f || !std::isfinite(worldX) || !std::isfinite(worldZ))
 			return 0.0f;
 
-		// TerrainSystem generates only the configured inclusive chunk rectangle.
+		// TerrainBuilder generates only the configured inclusive chunk rectangle.
 		// Do not invent natural water outside the meshes that can actually render it.
 		const float minWorldX = static_cast<float>(m_config.chunkMinX) * m_config.chunkSize;
 		const float maxWorldX = static_cast<float>(m_config.chunkMaxX + 1) * m_config.chunkSize;

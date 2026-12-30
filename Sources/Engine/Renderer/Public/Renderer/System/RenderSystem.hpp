@@ -55,6 +55,7 @@ namespace BetterThanNothing
 		Matrix4 reflectionViewProj = Matrix4::Identity; // mirrored water view
 		bool	reflectionEnabled = false;
 		bool	refractionEnabled = false;
+		bool	grassEnabled = true;
 		Vector3 cameraPosition = Vector3::Zero;
 		Vector3 reflectionCameraPosition = Vector3::Zero;
 		float	waterCameraCoverage = 0.0f;
