@@ -69,18 +69,25 @@ namespace BetterThanNothing
 		int32_t windowWidth = 1280;
 		int32_t windowHeight = 720;
 		bool	windowFullscreen = false;
+		bool	explicitWindowSize = false;
 
 		if (const auto w = cmdLine.GetInt("width"))
 		{
 			if (*w > 0)
+			{
 				windowWidth = *w;
+				explicitWindowSize = true;
+			}
 			else
 				Logger::Log<WARNING>("Invalid --width value {} (expected > 0), using default {}", *w, windowWidth);
 		}
 		if (const auto h = cmdLine.GetInt("height"))
 		{
 			if (*h > 0)
+			{
 				windowHeight = *h;
+				explicitWindowSize = true;
+			}
 			else
 				Logger::Log<WARNING>("Invalid --height value {} (expected > 0), using default {}", *h, windowHeight);
 		}
@@ -93,6 +100,7 @@ namespace BetterThanNothing
 			.windowHeight = windowHeight,
 			.windowFullscreen = windowFullscreen,
 			.windowResizable = true,
+			.windowMaximized = !windowFullscreen && !explicitWindowSize,
 		};
 		m_platform = Platform::Create(platformCreateInfo);
 		LegacyInputManager::Initialize();
