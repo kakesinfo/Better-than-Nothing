@@ -70,7 +70,7 @@ namespace BetterThanNothing
 		{
 			const auto& dirLight = dirLightView.get<DirectionalLightComponent>(*dirLightView.begin());
 			out.directionalLight.direction = dirLight.direction;
-			out.directionalLight.prevDirection = dirLight.direction;
+			out.directionalLight.prevDirection = dirLight.hasPrevState ? dirLight.prevDirection : dirLight.direction;
 			out.directionalLight.color = dirLight.color;
 			out.directionalLight.illuminanceLux = dirLight.illuminanceLux;
 		}
@@ -142,7 +142,7 @@ namespace BetterThanNothing
 			item.materialId = meshComp.materialId;
 			item.textureId = meshComp.textureId;
 			item.worldMatrix = transform.worldMatrix;
-			item.prevWorldMatrix = transform.prevWorldMatrix;
+			item.prevWorldMatrix = transform.hasPrevWorldMatrix ? transform.prevWorldMatrix : transform.worldMatrix;
 			item.flags = flags;
 			out.renderables.push_back(item);
 		}

@@ -173,24 +173,33 @@ namespace BetterThanNothing
 	void RenderSystem::CommitFrameHistory(const RenderFrameSnapshot& snapshot)
 	{
 		const float alpha = std::clamp(snapshot.interpolationAlpha, 0.0f, 1.0f);
+		const bool	useCached = m_hasResolvedWorldMatrices && m_resolvedWorldMatrices.size() == snapshot.renderables.size() &&
+								m_resolvedWorldMatrixValid.size() == snapshot.renderables.size();
 		m_currRenderWorldMatrices.clear();
 		m_currRenderWorldMatrices.reserve(snapshot.renderables.size());
-		for (const RenderableSnapshot& item : snapshot.renderables)
+		for (size_t i = 0; i < snapshot.renderables.size(); ++i)
 		{
+			const RenderableSnapshot& item = snapshot.renderables[i];
 			if (item.entityId == RenderableSnapshot::InvalidEntityId)
 				continue;
+			const Matrix4 worldMatrix =
+				(useCached && m_resolvedWorldMatrixValid[i]) ? m_resolvedWorldMatrices[i] : Matrix4::InterpolateTRS(item.prevWorldMatrix, item.worldMatrix, alpha);
 			m_currRenderWorldMatrices[item.entityId] = RenderTransformHistoryEntry{
-				Matrix4::InterpolateTRS(item.prevWorldMatrix, item.worldMatrix, alpha),
+				worldMatrix,
 				item.teleportGeneration
 			};
 		}
 		m_prevRenderWorldMatrices.swap(m_currRenderWorldMatrices);
+		m_hasResolvedWorldMatrices = false;
 	}
 
 	void RenderSystem::ResetFrameHistory() noexcept
 	{
 		m_prevRenderWorldMatrices.clear();
 		m_currRenderWorldMatrices.clear();
+		m_resolvedWorldMatrices.clear();
+		m_resolvedWorldMatrixValid.clear();
+		m_hasResolvedWorldMatrices = false;
 	}
 
 	Matrix4 RenderSystem::ResolvePrevRenderWorldMatrix(const RenderableSnapshot& item, const Matrix4& currentRenderWorld) const noexcept
@@ -272,7 +281,7 @@ namespace BetterThanNothing
 		const PipelineResourceCache* grassPipe = readView.FindPipeline("GBuffer::Grass");
 		const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
 
-		const auto processItem = [&](const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
+		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
 			if (item.meshId == InvalidResourceId)
 				return;
 
@@ -283,6 +292,8 @@ namespace BetterThanNothing
 			// Interpolate between previous and current fixed simulation states for rendering,
 			// while keeping previous-render world matrices separate for TAA/motion vectors.
 			const Matrix4 worldMatrix = Matrix4::InterpolateTRS(item.prevWorldMatrix, item.worldMatrix, alpha);
+			m_resolvedWorldMatrices[itemIndex] = worldMatrix;
+			m_resolvedWorldMatrixValid[itemIndex] = 1u;
 			const Matrix4 prevRenderWorld = ResolvePrevRenderWorldMatrix(item, worldMatrix);
 
 			// Hybrid culling mode (CPU frustum + GPU Hi-Z occlusion):
@@ -548,6 +559,9 @@ namespace BetterThanNothing
 		uint32_t tessWaterChunks = 0u;
 
 		const size_t itemCount = snapshot.renderables.size();
+		m_resolvedWorldMatrices.resize(itemCount);
+		m_resolvedWorldMatrixValid.assign(itemCount, 0u);
+		m_hasResolvedWorldMatrices = false;
 		if (m_jobSystem && m_jobSystem->GetWorkerCount() > 0 && itemCount >= kParallelThreshold)
 		{
 			constexpr size_t minChunkSize = 256u;
@@ -570,6 +584,7 @@ namespace BetterThanNothing
 					for (size_t i = begin; i < end; ++i)
 					{
 						processItem(
+							i,
 							snapshot.renderables[i],
 							[&](const DrawPacket& p) { chunk.opaque.push_back(p); },
 							[&](const DrawPacket& p) { chunk.transparent.push_back(p); },
@@ -653,10 +668,11 @@ namespace BetterThanNothing
 		}
 		else
 		{
-			for (const RenderableSnapshot& item : snapshot.renderables)
+			for (size_t i = 0; i < itemCount; ++i)
 			{
 				processItem(
-					item,
+					i,
+					snapshot.renderables[i],
 					[&](const DrawPacket& p) { m_opaqueDrawStream->Draw(p); },
 					[&](const DrawPacket& p) { m_transparentDrawStream->Draw(p); },
 					[&](const DrawPacket& p) { m_transparentBeforeWaterDrawStream->Draw(p); },
@@ -681,6 +697,8 @@ namespace BetterThanNothing
 			if (useGpuCull && settings.validateGPUCulling)
 				m_cpuFrustumVisible.assign(m_gpuObjects.size(), 1u);
 		}
+
+		m_hasResolvedWorldMatrices = true;
 
 		Metrics::AddCulledDrawCalls(culledDrawCalls);
 		Metrics::AddDrawCalls(drawCalls, verticesRendered);

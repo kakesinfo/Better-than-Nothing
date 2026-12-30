@@ -191,6 +191,9 @@ namespace BetterThanNothing
 		std::unordered_map<ResourceId, ResourceId> m_fallbackMaterialsScratch;
 		std::unordered_map<uint32_t, RenderTransformHistoryEntry> m_prevRenderWorldMatrices;
 		std::unordered_map<uint32_t, RenderTransformHistoryEntry> m_currRenderWorldMatrices;
+		std::vector<Matrix4>									  m_resolvedWorldMatrices;
+		std::vector<uint8_t>									  m_resolvedWorldMatrixValid;
+		bool													  m_hasResolvedWorldMatrices = false;
 		RenderFrameSnapshot						  m_snapshotScratch;
 		bool									  m_gpuObjectsDirty = true;
 		uint32_t								  m_cpuFrustumCulledOpaque = 0u;

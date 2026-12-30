@@ -92,10 +92,16 @@ namespace BetterThanNothing
 
 			m_totalSteps += steps;
 			m_simulationTime += static_cast<double>(steps) * dtD;
-			result.alpha = config.enableInterpolation ? static_cast<float>(std::clamp(m_accumulator / dtD, 0.0, 1.0)) : 1.0f;
+			// After dropping excess accumulator time, display the latest simulated state
+			// (alpha = 1.0) rather than backstepping a full fixed step.
+			result.alpha = (!config.enableInterpolation || result.droppedAccumulator)
+							   ? 1.0f
+							   : static_cast<float>(std::clamp(m_accumulator / dtD, 0.0, 1.0));
 			return result;
 		}
 
+		// Clears only the fractional accumulator; monotonic total step count and
+		// simulation time counters are preserved.
 		void Reset() noexcept { m_accumulator = 0.0; }
 
 		[[nodiscard]] double   GetAccumulator() const noexcept { return m_accumulator; }

@@ -120,7 +120,7 @@ namespace BetterThanNothing
 			if (simRateIdx < IM_ARRAYSIZE(kSimDtValues))
 				settings.fixedDeltaTime = kSimDtValues[simRateIdx];
 		}
-		UiTheme::LabelSliderInt("Max Substeps", &settings.maxSimulationSubsteps, 1, 16, "%d");
+		UiTheme::LabelSliderInt("Max Substeps", &settings.maxSimulationSubsteps, 1, 64, "%d");
 		UiTheme::LabelToggle("Render Interpolation", &settings.enableRenderInterpolation);
 
 		// --- Post-Processing ---

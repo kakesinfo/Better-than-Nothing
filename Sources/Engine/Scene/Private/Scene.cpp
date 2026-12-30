@@ -384,6 +384,8 @@ namespace BetterThanNothing
 			const entt::entity entity = *view.begin();
 			auto&			   light = view.get<DirectionalLightComponent>(entity);
 			light.direction = data.revDirection;
+			light.prevDirection = data.revDirection;
+			light.hasPrevState = true;
 			light.color = data.color;
 			light.illuminanceLux = data.illuminanceLux;
 			return GetObject(entity);
@@ -392,6 +394,8 @@ namespace BetterThanNothing
 		SceneObject obj = CreateObject(name);
 		auto&		light = obj.AddComponent<DirectionalLightComponent>();
 		light.direction = data.revDirection;
+		light.prevDirection = data.revDirection;
+		light.hasPrevState = true;
 		light.color = data.color;
 		light.illuminanceLux = data.illuminanceLux;
 		return obj;

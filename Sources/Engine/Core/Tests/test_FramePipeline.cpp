@@ -1,4 +1,5 @@
 #include <Core/FramePipeline.hpp>
+#include <atomic>
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
@@ -52,4 +53,26 @@ TEST(FramePipelineTest, StopUnblocksWaitingConsumerAndProducer)
 
 	RenderFrameSnapshot producerSnap;
 	EXPECT_FALSE(pipeline.Publish(producerSnap));
+}
+
+TEST(FramePipelineTest, StopUnblocksWaitingProducerWhenSlotIsFull)
+{
+	FramePipeline		pipeline;
+	RenderFrameSnapshot first;
+	first.frameNumber = 1u;
+	ASSERT_TRUE(pipeline.Publish(first));
+
+	std::atomic<bool> producerReturnedFalse{false};
+	std::jthread	  producer([&]() {
+		 RenderFrameSnapshot second;
+		 second.frameNumber = 2u;
+		 if (!pipeline.Publish(second))
+			 producerReturnedFalse.store(true, std::memory_order_release);
+	});
+
+	std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	pipeline.Stop();
+	producer.join();
+
+	EXPECT_TRUE(producerReturnedFalse.load(std::memory_order_acquire));
 }

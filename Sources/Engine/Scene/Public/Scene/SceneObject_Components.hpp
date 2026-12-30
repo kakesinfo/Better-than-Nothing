@@ -149,8 +149,27 @@ namespace BetterThanNothing
 	struct DirectionalLightComponent : Component
 	{
 		Vector3 direction = Vector3(0.0f, -1.0f, 0.0f);
+		Vector3 prevDirection = Vector3(0.0f, -1.0f, 0.0f);
 		Vector3 color = Vector3::One;
 		float	illuminanceLux = 100000.0f;
+		bool	hasPrevState = false;
+
+		void ResetInterpolationHistory()
+		{
+			hasPrevState = false;
+			prevDirection = direction;
+		}
+
+		static void BeginSimulationStep(entt::registry& registry)
+		{
+			const auto view = registry.view<DirectionalLightComponent>();
+			for (const entt::entity entity : view)
+			{
+				auto& light = view.get<DirectionalLightComponent>(entity);
+				light.prevDirection = light.direction;
+				light.hasPrevState = true;
+			}
+		}
 	};
 
 	struct PointLightComponent : Component

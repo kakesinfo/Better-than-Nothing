@@ -82,13 +82,21 @@ namespace BetterThanNothing
 				{
 					m_ownerEditor->EnqueueSceneCommand([newDir](Scene& s) {
 						if (auto dirView = s.GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
-							dirView.get<DirectionalLightComponent>(*dirView.begin()).direction = newDir;
+						{
+							auto& light = dirView.get<DirectionalLightComponent>(*dirView.begin());
+							light.direction = newDir;
+							light.ResetInterpolationHistory();
+						}
 					});
 				}
 				else if (scene)
 				{
 					if (auto dirView = scene->GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
-						dirView.get<DirectionalLightComponent>(*dirView.begin()).direction = newDir;
+					{
+						auto& light = dirView.get<DirectionalLightComponent>(*dirView.begin());
+						light.direction = newDir;
+						light.ResetInterpolationHistory();
+					}
 				}
 			}
 		}

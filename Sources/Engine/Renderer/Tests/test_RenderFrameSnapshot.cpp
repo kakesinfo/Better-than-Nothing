@@ -228,3 +228,67 @@ TEST(RenderFrameSnapshotTest, RenderSystemTracksPreviousRenderHistoryAcrossMulti
 	snapshot.renderables[0].worldMatrix = Matrix4::Identity.Translate(100.0f, 0.0f, 0.0f);
 	EXPECT_NEAR(renderSystem.ResolvePrevRenderWorldMatrix(snapshot.renderables[0], snapshot.renderables[0].worldMatrix).GetTranslation().GetX(), 100.0f, 1e-4f);
 }
+
+TEST(RenderFrameSnapshotTest, EndToEndTeleportPreventsInterpolationSlideAndGhosting)
+{
+	Scene		 scene(nullptr);
+	SceneObject obj = scene.CreateObject("Teleportable");
+	obj.AddComponent<MeshComponent>().meshId = 1u;
+	obj.GetTransform().SetPosition(Vector3(0.0f, 0.0f, 0.0f));
+	TransformSystem::UpdateTransforms(scene.GetRegistry());
+
+	RenderFrameSnapshot snapshot;
+	ExtractRenderFrameSnapshot(scene, RenderSettings::Get(), 1.0f / 60.0f, 0u, snapshot, 0.5f);
+	ASSERT_EQ(snapshot.renderables.size(), 1u);
+
+	ResourceManager resourceManager(nullptr);
+	RenderSystem	renderSystem(&resourceManager);
+	renderSystem.CommitFrameHistory(snapshot);
+
+	// Simulate editor position teleport: SetPosition + ResetInterpolationHistory.
+	obj.GetTransform().SetPosition(Vector3(50.0f, 0.0f, 0.0f));
+	obj.GetTransform().ResetInterpolationHistory();
+	TransformSystem::UpdateTransforms(scene.GetRegistry());
+
+	ExtractRenderFrameSnapshot(scene, RenderSettings::Get(), 1.0f / 60.0f, 1u, snapshot, 0.5f);
+	ASSERT_EQ(snapshot.renderables.size(), 1u);
+	EXPECT_EQ(snapshot.renderables[0].teleportGeneration, 1u);
+
+	const Matrix4 interpWorld = Matrix4::InterpolateTRS(snapshot.renderables[0].prevWorldMatrix, snapshot.renderables[0].worldMatrix, snapshot.interpolationAlpha);
+	EXPECT_NEAR(interpWorld.GetTranslation().GetX(), 50.0f, 1e-4f);
+	EXPECT_NEAR(renderSystem.ResolvePrevRenderWorldMatrix(snapshot.renderables[0], interpWorld).GetTranslation().GetX(), 50.0f, 1e-4f);
+}
+
+TEST(RenderFrameSnapshotTest, DirectionalLightInterpolatesAndResetsHistory)
+{
+	Scene				scene(nullptr);
+	DirectionalLightData dir{};
+	dir.revDirection = Vector3(0.0f, -1.0f, 0.0f);
+	dir.color = Vector3::One;
+	dir.illuminanceLux = 100000.0f;
+	scene.SetDirectionalLight(dir);
+
+	// Next fixed simulation step rotates the sun.
+	DirectionalLightComponent::BeginSimulationStep(scene.GetRegistry());
+	auto view = scene.GetView<DirectionalLightComponent>();
+	auto& light = view.get<DirectionalLightComponent>(*view.begin());
+	light.direction = Vector3(1.0f, 0.0f, 0.0f);
+
+	RenderFrameSnapshot snapshot;
+	ExtractRenderFrameSnapshot(scene, RenderSettings::Get(), 1.0f / 60.0f, 1u, snapshot, 0.5f);
+
+	const Vector3 at0 = snapshot.directionalLight.GetInterpolatedDirection(0.0f);
+	const Vector3 atMid = snapshot.directionalLight.GetInterpolatedDirection(0.5f);
+	const Vector3 at1 = snapshot.directionalLight.GetInterpolatedDirection(1.0f);
+	EXPECT_NEAR(at0.GetY(), -1.0f, 1e-4f);
+	EXPECT_NEAR(atMid.GetX(), std::sqrt(0.5f), 1e-4f);
+	EXPECT_NEAR(atMid.GetY(), -std::sqrt(0.5f), 1e-4f);
+	EXPECT_NEAR(at1.GetX(), 1.0f, 1e-4f);
+
+	// Resetting interpolation history snaps prevDirection to direction.
+	light.ResetInterpolationHistory();
+	ExtractRenderFrameSnapshot(scene, RenderSettings::Get(), 1.0f / 60.0f, 2u, snapshot, 0.5f);
+	const Vector3 afterReset = snapshot.directionalLight.GetInterpolatedDirection(0.0f);
+	EXPECT_NEAR(afterReset.GetX(), 1.0f, 1e-4f);
+	EXPECT_NEAR(afterReset.GetY(), 0.0f, 1e-4f);
+}

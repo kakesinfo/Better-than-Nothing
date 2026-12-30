@@ -52,6 +52,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <exception>
 #include <format>
@@ -327,6 +328,7 @@ namespace BetterThanNothing
 		WeatherPresetController weatherController;
 		RenderSettingsData		gameplaySettings = RenderSettings::Get();
 		FixedTimestepClock		simClock;
+		float					lastFixedDeltaTime = gameplaySettings.fixedDeltaTime;
 		std::jthread			gameplayThread([&](std::stop_token) {
 			   try
 			   {
@@ -366,6 +368,12 @@ namespace BetterThanNothing
 					   // OR-latches new presses across any substeps run this iteration.
 					   gameplaySettings.waterHeightfieldRightMousePressed = false;
 
+					   if (std::abs(gameplaySettings.fixedDeltaTime - lastFixedDeltaTime) > 1e-7f)
+					   {
+						   simClock.Reset();
+						   lastFixedDeltaTime = gameplaySettings.fixedDeltaTime;
+					   }
+
 					   const FixedTimestepConfig simConfig{
 						   .fixedDeltaTime = gameplaySettings.fixedDeltaTime,
 						   .maxFrameTime = gameplaySettings.maxFrameTime,
@@ -387,6 +395,7 @@ namespace BetterThanNothing
 								   LegacyInputManager::ScopedThreadSnapshot bindInput(stepInput);
 								   RenderSettings::ScopedThreadSnapshot		bindSettings(gameplaySettings);
 
+								   DirectionalLightComponent::BeginSimulationStep(m_defaultScene->GetRegistry());
 								   m_application->OnUpdate(m_defaultScene.get(), step.fixedDeltaTime);
 								   m_systemManager->Update(*m_defaultScene, step.fixedDeltaTime);
 								   weatherController.Apply(gameplaySettings, step.fixedDeltaTime);

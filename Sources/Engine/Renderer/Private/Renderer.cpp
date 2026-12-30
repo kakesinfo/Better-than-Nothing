@@ -3320,7 +3320,8 @@ namespace BetterThanNothing
 		m_lastFrameElapsedSeconds = elapsedTime;
 
 		const CameraSnapshot& camera = snapshot.camera;
-		const Vector3		  dirLightDirection = snapshot.directionalLight.direction;
+		const float			  alpha = std::clamp(snapshot.interpolationAlpha, 0.0f, 1.0f);
+		const Vector3		  dirLightDirection = snapshot.directionalLight.GetInterpolatedDirection(alpha);
 		const Vector3		  dirLightColor = snapshot.directionalLight.color;
 		const float			  dirLightIntensity = snapshot.directionalLight.illuminanceLux;
 
