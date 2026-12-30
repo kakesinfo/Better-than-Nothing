@@ -3297,10 +3297,17 @@ namespace BetterThanNothing
 		{
 			m_lastCloudQualityPreset = settings.cloudQualityPreset;
 			m_cloudHistoryValid = false;
+			// Ensure no in-flight command buffers reference the old cloud shadow
+			// map image view or descriptor sets before destroying/rebinding them.
+			m_renderingDevice->WaitIdle();
 			EnsureCloudShadowMap(settings.cloudShadowMapResolution);
 			// Rebind updated shadow map in active descriptor sets.
 			for (size_t i = 0; i < m_deferredDescriptorSets.size(); ++i)
 				m_renderingDevice->UpdateDescriptorCombinedImage(m_deferredDescriptorSets[i], 23, m_cloudShadowMap, m_linearClampSampler);
+			for (size_t i = 0; i < m_waterReflectionDeferredDescriptorSets.size(); ++i)
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_waterReflectionDeferredDescriptorSets[i], 23, m_cloudShadowMap, m_linearClampSampler);
+			for (size_t i = 0; i < m_waterRefractionDeferredDescriptorSets.size(); ++i)
+				m_renderingDevice->UpdateDescriptorCombinedImage(m_waterRefractionDeferredDescriptorSets[i], 23, m_cloudShadowMap, m_linearClampSampler);
 			for (size_t i = 0; i < m_cloudCompositeDescriptorSets.size(); ++i)
 				m_renderingDevice->UpdateDescriptorCombinedImage(m_cloudCompositeDescriptorSets[i], 9, m_cloudShadowMap, m_linearClampSampler);
 			for (size_t i = 0; i < m_apFroxelDescriptorSets.size(); ++i)
