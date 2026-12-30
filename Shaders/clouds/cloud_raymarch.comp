@@ -164,9 +164,7 @@ void main() {
         return;
 
     vec2 uv = (vec2(pixel) + 0.5) / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
-    vec4 clipPos = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
-    vec4 worldPos = globalUniforms.invViewProj * clipPos;
-    vec3 rayDir = normalize(worldPos.xyz / worldPos.w - globalUniforms.cameraPosition);
+    vec3 rayDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
 
     const float layerBottom = globalUniforms.cloudLayerBottomM;
     const float layerTop = globalUniforms.cloudLayerTopM;

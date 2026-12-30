@@ -84,3 +84,32 @@ TEST(HaltonJitterTest, ProjectionJitterUvShiftMatchesCompensationOffset)
 		}
 	}
 }
+
+TEST(HaltonJitterTest, HighAltitudeRayReconstructionStableUnderTaaJitter)
+{
+	constexpr uint32_t width = 800u;
+	constexpr uint32_t height = 450u;
+	const Matrix4	   proj = Matrix4::Perspective(60.0f, static_cast<float>(width) / static_cast<float>(height), 0.1f, 1000.0f);
+
+	// Camera at 5000 m altitude pitched -15 deg down (matches issue #68 reproduction).
+	const Matrix4 view = Matrix4::Identity.Rotate(15.0f, 1.0f, 0.0f, 0.0f).Translate(-38.174f, -5000.0f, -26.938f);
+	const glm::mat3 invRot = glm::transpose(glm::mat3(view.Value()));
+
+	const glm::vec2 ndcU(0.0f, -0.3f);
+	const glm::mat4& pUnjit = proj.Value();
+	const glm::vec3 refRay = glm::normalize(invRot * glm::vec3((ndcU.x + pUnjit[2][0]) / pUnjit[0][0], (ndcU.y + pUnjit[2][1]) / pUnjit[1][1], -1.0f));
+
+	for (uint32_t frame = 0; frame < 16u; ++frame)
+	{
+		const Vector2 jitterNdc = Renderer::ComputeTaaJitterNdc(frame, width, height);
+		const Matrix4 jitteredProj = Matrix4::Identity.Translate(jitterNdc.GetX(), jitterNdc.GetY(), 0.0f) * proj;
+		const glm::mat4& pJit = jitteredProj.Value();
+
+		const glm::vec2 ndcJ(ndcU.x + jitterNdc.GetX(), ndcU.y + jitterNdc.GetY());
+		const glm::vec3 ray = glm::normalize(invRot * glm::vec3((ndcJ.x + pJit[2][0]) / pJit[0][0], (ndcJ.y + pJit[2][1]) / pJit[1][1], -1.0f));
+
+		EXPECT_NEAR(ray.x, refRay.x, 1e-5f);
+		EXPECT_NEAR(ray.y, refRay.y, 1e-5f);
+		EXPECT_NEAR(ray.z, refRay.z, 1e-5f);
+	}
+}
