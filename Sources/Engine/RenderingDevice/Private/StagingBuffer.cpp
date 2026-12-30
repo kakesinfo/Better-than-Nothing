@@ -18,16 +18,16 @@
 
 #include "StagingBuffer.hpp"
 
-#include "Common/Logger.hpp"
 #include "RenderingApi/Core/Allocator.hpp"
 #include <algorithm>
 #include <cstring>
+#include <stdexcept>
 
 namespace BetterThanNothing
 {
-	StagingBuffer::StagingBuffer(RenderingApi::Allocator* allocator, const uint64_t size) : m_allocator(allocator)
+	StagingBuffer::StagingBuffer(RenderingApi::Allocator* allocator, const uint64_t sizeBytes) : m_allocator(allocator)
 	{
-		AllocateBuffer(size * 1024 * 1024);
+		AllocateBuffer(sizeBytes);
 	}
 
 	StagingBuffer::~StagingBuffer()
@@ -38,6 +38,9 @@ namespace BetterThanNothing
 
 	void StagingBuffer::AllocateBuffer(const uint64_t sizeBytes)
 	{
+		if (sizeBytes == 0)
+			throw std::runtime_error("Staging buffer size must be greater than zero");
+
 		if (m_allocator && m_buffer != VK_NULL_HANDLE)
 		{
 			m_allocator->DestroyBuffer(m_buffer, m_bufferAlloc);
@@ -63,37 +66,88 @@ namespace BetterThanNothing
 			throw std::runtime_error("Failed to map staging buffer");
 	}
 
-	std::unique_ptr<StagingBuffer> StagingBuffer::Create(RenderingApi::Allocator* allocator, uint64_t size)
+	std::unique_ptr<StagingBuffer> StagingBuffer::Create(RenderingApi::Allocator* allocator, const uint64_t sizeBytes)
 	{
-		return std::make_unique<StagingBuffer>(allocator, size);
+		return std::make_unique<StagingBuffer>(allocator, sizeBytes);
+	}
+
+	uint64_t StagingBuffer::AlignOffset(const uint64_t offset, const uint64_t alignment)
+	{
+		const uint64_t alignMask = alignment > 1 ? (alignment - 1) : 0;
+		return (offset + alignMask) & ~alignMask;
+	}
+
+	std::vector<StagingBufferChunk> StagingBuffer::PlanChunkedUpload(
+		const uint64_t totalSize,
+		const uint64_t sliceCapacity,
+		const uint32_t sliceCount,
+		const uint32_t initialSliceIndex,
+		const uint64_t initialSliceOffset,
+		const uint64_t alignment
+	)
+	{
+		std::vector<StagingBufferChunk> chunks;
+		if (totalSize == 0 || sliceCapacity == 0 || sliceCount == 0)
+			return chunks;
+
+		uint32_t sliceIndex = initialSliceIndex % sliceCount;
+		uint64_t sliceOffset = initialSliceOffset;
+		uint64_t dstOffset = 0;
+		uint64_t remaining = totalSize;
+
+		while (remaining > 0)
+		{
+			uint64_t alignedOffset = AlignOffset(sliceOffset, alignment);
+			if (alignedOffset >= sliceCapacity)
+			{
+				sliceIndex = (sliceIndex + 1) % sliceCount;
+				sliceOffset = 0;
+				alignedOffset = 0;
+			}
+
+			const uint64_t available = sliceCapacity - alignedOffset;
+			const uint64_t chunkSize = std::min(remaining, available);
+
+			StagingBufferChunk chunk{};
+			chunk.sliceIndex = sliceIndex;
+			chunk.srcOffset = alignedOffset;
+			chunk.dstOffset = dstOffset;
+			chunk.size = chunkSize;
+
+			dstOffset += chunkSize;
+			remaining -= chunkSize;
+			sliceOffset = alignedOffset + chunkSize;
+
+			if (remaining > 0)
+			{
+				chunk.submitAfter = true;
+				sliceIndex = (sliceIndex + 1) % sliceCount;
+				sliceOffset = 0;
+			}
+
+			chunks.push_back(chunk);
+		}
+
+		return chunks;
 	}
 
 	bool StagingBuffer::CanFit(const uint64_t dataSize, const uint64_t alignment) const
 	{
-		const uint64_t alignMask = alignment > 1 ? (alignment - 1) : 0;
-		const uint64_t alignedOffset = (m_offset + alignMask) & ~alignMask;
-		return (dataSize + alignedOffset) <= m_size;
+		return dataSize <= GetAvailableSpace(alignment);
+	}
+
+	uint64_t StagingBuffer::GetAvailableSpace(const uint64_t alignment) const
+	{
+		const uint64_t alignedOffset = AlignOffset(m_offset, alignment);
+		return alignedOffset <= m_size ? (m_size - alignedOffset) : 0;
 	}
 
 	uint64_t StagingBuffer::Stage(const void* data, const uint64_t dataSize, const uint64_t alignment)
 	{
-		const uint64_t alignMask = alignment > 1 ? (alignment - 1) : 0;
-		uint64_t	   alignedOffset = (m_offset + alignMask) & ~alignMask;
+		const uint64_t alignedOffset = AlignOffset(m_offset, alignment);
 
-		if (dataSize + alignedOffset > m_size)
-		{
-			if (m_offset == 0)
-			{
-				const uint64_t newSize = std::max(m_size * 2, dataSize + alignMask + 1);
-				Logger::Log<WARNING>("StagingBuffer resized from {} bytes to {} bytes", m_size, newSize);
-				AllocateBuffer(newSize);
-				alignedOffset = 0;
-			}
-			else
-			{
-				throw std::runtime_error("Staging buffer is too small");
-			}
-		}
+		if (alignedOffset > m_size || dataSize > m_size - alignedOffset)
+			throw std::runtime_error("Staging buffer slice capacity exceeded");
 
 		auto* destination = static_cast<uint8_t*>(m_bufferAllocInfo.pMappedData) + alignedOffset;
 
@@ -107,6 +161,15 @@ namespace BetterThanNothing
 	VkBuffer StagingBuffer::GetBuffer() const
 	{
 		return m_buffer;
+	}
+
+	void StagingBuffer::Flush() const
+	{
+		if (m_offset == 0)
+			return;
+
+		if (m_allocator->FlushAllocation(m_bufferAlloc, 0, m_offset) != VK_SUCCESS)
+			throw std::runtime_error("Failed to flush staging buffer allocation");
 	}
 
 	void StagingBuffer::Reset()

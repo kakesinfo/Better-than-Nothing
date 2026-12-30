@@ -40,7 +40,7 @@ namespace BetterThanNothing
 		if (!m_self->device->IsRayQuerySupported() || vertexCount == 0 || indexCount < 3)
 			return {};
 
-		if (m_self->uploadRecording)
+		if (Internal_HasPendingUploads())
 			Internal_FlushUploadBuffer();
 
 		const RenderingApi::Buffer* vb = GetBuffer(vertexBuffer);

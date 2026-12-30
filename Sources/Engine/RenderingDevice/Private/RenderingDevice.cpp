@@ -159,8 +159,15 @@ namespace BetterThanNothing
 		Logger::Log<INFO>("Msaa: {}x", static_cast<uint32_t>(m_self->device->GetMaxMsaaSamples()));
 
 		m_self->descriptorAllocator = std::make_unique<DescriptorAllocator>(m_self->device.get(), 512);
-		m_self->stagingBuffer = StagingBuffer::Create(m_self->allocator.get(), 128);
-		m_self->uploadCommandBuffer = RenderingApi::CommandBuffer::Create({m_self->device.get(), m_self->commandPool.get()});
+		m_self->uploadSlices.reserve(RenderingDeviceInternals::kUploadRingSliceCount);
+		for (uint32_t i = 0; i < RenderingDeviceInternals::kUploadRingSliceCount; ++i)
+		{
+			UploadSlice slice{};
+			slice.stagingBuffer = StagingBuffer::Create(m_self->allocator.get(), RenderingDeviceInternals::kUploadRingSliceSizeBytes);
+			slice.commandBuffer = RenderingApi::CommandBuffer::Create({m_self->device.get(), m_self->commandPool.get()});
+			slice.fence = RenderingApi::Fence::Create({m_self->device.get(), true});
+			m_self->uploadSlices.push_back(std::move(slice));
+		}
 
 		Internal_CreateCommandBuffers();
 		Internal_CreateSyncObjects();
@@ -170,7 +177,7 @@ namespace BetterThanNothing
 	{
 		m_self->shuttingDown = true;
 
-		if (m_self->uploadRecording)
+		if (Internal_HasPendingUploads())
 			Internal_FlushUploadBuffer();
 
 		m_self->device->WaitIdle();
@@ -247,44 +254,89 @@ namespace BetterThanNothing
 			return;
 
 		--m_self->uploadBatchDepth;
-		if (m_self->uploadBatchDepth == 0 && m_self->uploadRecording)
+		if (m_self->uploadBatchDepth == 0 && Internal_HasPendingUploads())
 			Internal_FlushUploadBuffer();
 	}
 
-	void RenderingDevice::Internal_EnsureUploadBuffer(const uint64_t requiredStagingBytes, const uint64_t alignment)
+	bool RenderingDevice::Internal_HasPendingUploads() const
 	{
-		if (m_self->uploadRecording && !m_self->stagingBuffer->CanFit(requiredStagingBytes, alignment))
-			Internal_FlushUploadBuffer();
-
-		if (!m_self->uploadRecording)
+		for (const auto& slice : m_self->uploadSlices)
 		{
-			m_self->uploadCommandBuffer->Reset();
-			m_self->uploadCommandBuffer->BeginRecording(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-			m_self->uploadRecording = true;
+			if (slice.recording || slice.inFlight)
+				return true;
 		}
+		return false;
 	}
 
-	void RenderingDevice::Internal_FlushUploadBuffer()
+	void RenderingDevice::Internal_BeginActiveUploadSlice()
 	{
-		if (!m_self->uploadRecording)
+		UploadSlice& slice = m_self->uploadSlices[m_self->activeUploadSlice];
+		if (slice.recording)
 			return;
 
-		m_self->uploadCommandBuffer->EndRecording();
-		m_self->uploadRecording = false;
+		if (slice.inFlight)
+		{
+			slice.fence->Wait();
+			slice.inFlight = false;
+		}
 
-		const VkCommandBuffer vkCmd = m_self->uploadCommandBuffer->Handle();
+		slice.stagingBuffer->Reset();
+		slice.commandBuffer->Reset();
+		slice.commandBuffer->BeginRecording(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+		slice.recording = true;
+	}
+
+	void RenderingDevice::Internal_SubmitActiveUploadSlice()
+	{
+		UploadSlice& slice = m_self->uploadSlices[m_self->activeUploadSlice];
+		if (!slice.recording)
+			return;
+
+		slice.stagingBuffer->Flush();
+		slice.commandBuffer->EndRecording();
+		slice.recording = false;
+
+		const VkCommandBuffer vkCmd = slice.commandBuffer->Handle();
 
 		VkSubmitInfo submitInfo{};
 		submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 		submitInfo.commandBufferCount = 1;
 		submitInfo.pCommandBuffers = &vkCmd;
 
-		const auto fence = RenderingApi::Fence::Create({m_self->device.get(), false});
-		if (m_self->graphicsQueue->Submit(1, &submitInfo, fence->Handle()) != VK_SUCCESS)
+		slice.fence->Reset();
+		if (m_self->graphicsQueue->Submit(1, &submitInfo, slice.fence->Handle()) != VK_SUCCESS)
 			throw std::runtime_error("Failed to submit batched upload command buffer!");
 
-		fence->Wait();
-		m_self->stagingBuffer->Reset();
+		slice.inFlight = true;
+		m_self->activeUploadSlice = (m_self->activeUploadSlice + 1) % static_cast<uint32_t>(m_self->uploadSlices.size());
+	}
+
+	void RenderingDevice::Internal_WaitAllUploadSlices()
+	{
+		for (auto& slice : m_self->uploadSlices)
+		{
+			if (slice.inFlight)
+			{
+				slice.fence->Wait();
+				slice.inFlight = false;
+				slice.stagingBuffer->Reset();
+			}
+		}
+	}
+
+	void RenderingDevice::Internal_EnsureUploadBuffer(const uint64_t requiredStagingBytes, const uint64_t alignment)
+	{
+		UploadSlice& slice = m_self->uploadSlices[m_self->activeUploadSlice];
+		if (slice.recording && !slice.stagingBuffer->CanFit(requiredStagingBytes, alignment))
+			Internal_SubmitActiveUploadSlice();
+
+		Internal_BeginActiveUploadSlice();
+	}
+
+	void RenderingDevice::Internal_FlushUploadBuffer()
+	{
+		Internal_SubmitActiveUploadSlice();
+		Internal_WaitAllUploadSlices();
 	}
 
 	void RenderingDevice::Internal_CreateCommandBuffers()
@@ -370,7 +422,7 @@ namespace BetterThanNothing
 		if (windowWidth <= 0 || windowHeight <= 0)
 			return std::nullopt;
 
-		if (m_self->uploadRecording)
+		if (Internal_HasPendingUploads())
 			Internal_FlushUploadBuffer();
 
 		if (m_createInfo.platform->ConsumeWindowResized())

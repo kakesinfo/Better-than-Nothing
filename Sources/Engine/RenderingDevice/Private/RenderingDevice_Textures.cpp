@@ -188,89 +188,126 @@ namespace BetterThanNothing
 		RenderingApi::Texture* texture = m_self->textures.Get(desc.destination);
 
 		// Compressed formats (BC7, etc.) require buffer offset alignment to the texel block size (16 bytes)
-		const bool isCompressed = (desc.format == VK_FORMAT_BC7_UNORM_BLOCK || desc.format == VK_FORMAT_BC7_SRGB_BLOCK);
+		const bool	   isCompressed = (desc.format == VK_FORMAT_BC7_UNORM_BLOCK || desc.format == VK_FORMAT_BC7_SRGB_BLOCK);
 		const uint64_t alignment = isCompressed ? 16 : 4;
 
-		Internal_EnsureUploadBuffer(desc.dataSize, alignment);
+		auto recordUpload = [&](RenderingApi::CommandBuffer* commandBuffer, VkBuffer srcBuffer, const uint64_t offset) {
+			commandBuffer->TransitionImageLayout2(texture->value, texture->aspectMask, texture->mipLevels, desc.oldLayout, desc.newLayout);
+			commandBuffer->CopyBufferToImage(srcBuffer, texture->value, texture->width, texture->height, texture->depth, offset);
 
-		const uint64_t				 offset = m_self->stagingBuffer->Stage(desc.data, desc.dataSize, alignment);
-		RenderingApi::CommandBuffer* commandBuffer = m_self->uploadCommandBuffer.get();
-
-		commandBuffer->TransitionImageLayout2(texture->value, texture->aspectMask, texture->mipLevels, desc.oldLayout, desc.newLayout);
-		commandBuffer->CopyBufferToImage(m_self->stagingBuffer->GetBuffer(), texture->value, texture->width, texture->height, texture->depth, offset);
-
-		if (!generateMipmaps || texture->mipLevels <= 1)
-		{
-			commandBuffer->TransitionImageLayout2(texture->value, texture->aspectMask, texture->mipLevels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-		}
-		else
-		{
-			VkImageMemoryBarrier2 barrier{};
-			barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			barrier.image = texture->value;
-			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-
-			VkDependencyInfo depInfo{};
-			depInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-			depInfo.imageMemoryBarrierCount = 1;
-			depInfo.pImageMemoryBarriers = &barrier;
-
-			auto mipWidth = static_cast<std::int32_t>(texture->width);
-			auto mipHeight = static_cast<std::int32_t>(texture->height);
-			for (std::uint8_t i = 1; i < texture->mipLevels; i++)
+			if (!generateMipmaps || texture->mipLevels <= 1)
 			{
-				barrier.subresourceRange.baseMipLevel = i - 1;
+				commandBuffer->TransitionImageLayout2(texture->value, texture->aspectMask, texture->mipLevels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+			}
+			else
+			{
+				VkImageMemoryBarrier2 barrier{};
+				barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+				barrier.image = texture->value;
+				barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+				VkDependencyInfo depInfo{};
+				depInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+				depInfo.imageMemoryBarrierCount = 1;
+				depInfo.pImageMemoryBarriers = &barrier;
+
+				auto mipWidth = static_cast<std::int32_t>(texture->width);
+				auto mipHeight = static_cast<std::int32_t>(texture->height);
+				for (std::uint8_t i = 1; i < texture->mipLevels; i++)
+				{
+					barrier.subresourceRange.baseMipLevel = i - 1;
+					barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+					barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+					barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+					barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+					barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+					barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+
+					commandBuffer->PipelineBarrier2(depInfo);
+
+					VkImageBlit blit{};
+					blit.srcOffsets[0] = {0, 0, 0};
+					blit.srcOffsets[1] = {mipWidth, mipHeight, 1};
+					blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(i - 1), 0, 1};
+					blit.dstOffsets[0] = {0, 0, 0};
+					blit.dstOffsets[1] = {mipWidth > 1 ? mipWidth / 2 : 1, mipHeight > 1 ? mipHeight / 2 : 1, 1};
+					blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(i), 0, 1};
+
+					commandBuffer->BlitImage(texture->value, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture->value, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &blit, VK_FILTER_LINEAR);
+
+					barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+					barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+					barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+					barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+					barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+					barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+
+					commandBuffer->PipelineBarrier2(depInfo);
+
+					if (mipWidth > 1)
+						mipWidth /= 2;
+					if (mipHeight > 1)
+						mipHeight /= 2;
+				}
+
+				barrier.subresourceRange.baseMipLevel = texture->mipLevels - 1;
 				barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-				barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-				barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-				barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-				barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-				barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-
-				commandBuffer->PipelineBarrier2(depInfo);
-
-				VkImageBlit blit{};
-				blit.srcOffsets[0] = {0, 0, 0};
-				blit.srcOffsets[1] = {mipWidth, mipHeight, 1};
-				blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(i - 1), 0, 1};
-				blit.dstOffsets[0] = {0, 0, 0};
-				blit.dstOffsets[1] = {mipWidth > 1 ? mipWidth / 2 : 1, mipHeight > 1 ? mipHeight / 2 : 1, 1};
-				blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(i), 0, 1};
-
-				commandBuffer->BlitImage(texture->value, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture->value, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &blit, VK_FILTER_LINEAR);
-
-				barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 				barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 				barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-				barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+				barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
 				barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 				barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
 
 				commandBuffer->PipelineBarrier2(depInfo);
-
-				if (mipWidth > 1)
-					mipWidth /= 2;
-				if (mipHeight > 1)
-					mipHeight /= 2;
 			}
+		};
 
-			barrier.subresourceRange.baseMipLevel = texture->mipLevels - 1;
-			barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-			barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-			barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+		if (desc.dataSize <= m_self->uploadSlices[0].stagingBuffer->GetSize())
+		{
+			Internal_EnsureUploadBuffer(desc.dataSize, alignment);
 
-			commandBuffer->PipelineBarrier2(depInfo);
+			UploadSlice&   slice = m_self->uploadSlices[m_self->activeUploadSlice];
+			const uint64_t offset = slice.stagingBuffer->Stage(desc.data, desc.dataSize, alignment);
+			recordUpload(slice.commandBuffer.get(), slice.stagingBuffer->GetBuffer(), offset);
+
+			if (m_self->uploadBatchDepth == 0)
+				Internal_FlushUploadBuffer();
+		}
+		else
+		{
+			// Rare oversized texture (> single ring slice): use a transient staging buffer
+			// that is released immediately after submit completes so the persistent ring stays bounded.
+			Internal_SubmitActiveUploadSlice();
+			Internal_BeginActiveUploadSlice();
+
+			auto transient = StagingBuffer::Create(m_self->allocator.get(), static_cast<uint64_t>(desc.dataSize) + alignment);
+			const uint64_t offset = transient->Stage(desc.data, desc.dataSize, alignment);
+			transient->Flush();
+
+			UploadSlice& slice = m_self->uploadSlices[m_self->activeUploadSlice];
+			recordUpload(slice.commandBuffer.get(), transient->GetBuffer(), offset);
+			slice.commandBuffer->EndRecording();
+			slice.recording = false;
+
+			const VkCommandBuffer vkCmd = slice.commandBuffer->Handle();
+			VkSubmitInfo		  submitInfo{};
+			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+			submitInfo.commandBufferCount = 1;
+			submitInfo.pCommandBuffers = &vkCmd;
+
+			slice.fence->Reset();
+			if (m_self->graphicsQueue->Submit(1, &submitInfo, slice.fence->Handle()) != VK_SUCCESS)
+				throw std::runtime_error("Failed to submit oversized texture upload command buffer!");
+
+			slice.fence->Wait();
+			slice.inFlight = false;
+			slice.stagingBuffer->Reset();
+			m_self->activeUploadSlice = (m_self->activeUploadSlice + 1) % static_cast<uint32_t>(m_self->uploadSlices.size());
 		}
 
 		texture->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-		if (m_self->uploadBatchDepth == 0)
-			Internal_FlushUploadBuffer();
 	}
 
 	Handle RenderingDevice::CreateTexture(const TextureCreateInfo& desc)

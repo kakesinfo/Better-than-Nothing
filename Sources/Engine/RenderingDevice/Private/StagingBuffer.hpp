@@ -18,7 +18,11 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <vector>
+#include <vma/vk_mem_alloc.h>
+#include <vulkan/vulkan.h>
 
 namespace BetterThanNothing
 {
@@ -27,12 +31,21 @@ namespace BetterThanNothing
 		class Allocator;
 	}
 
+	struct StagingBufferChunk
+	{
+		uint32_t sliceIndex = 0;
+		uint64_t srcOffset = 0;
+		uint64_t dstOffset = 0;
+		uint64_t size = 0;
+		bool	 submitAfter = false;
+	};
+
 	class StagingBuffer
 	{
 	public:
 		/// @param allocator The allocator to use to create/destroy the staging buffer.
-		/// @param size The staging buffer size in megabytes.
-		explicit StagingBuffer(RenderingApi::Allocator* allocator, uint64_t size);
+		/// @param sizeBytes The fixed staging buffer slice size in bytes.
+		explicit StagingBuffer(RenderingApi::Allocator* allocator, uint64_t sizeBytes);
 		~StagingBuffer();
 
 		StagingBuffer(const StagingBuffer&) = delete;
@@ -40,13 +53,25 @@ namespace BetterThanNothing
 		StagingBuffer(StagingBuffer&& other) = delete;
 		StagingBuffer& operator=(StagingBuffer&& other) = delete;
 
-		[[nodiscard]] static std::unique_ptr<StagingBuffer> Create(RenderingApi::Allocator* allocator, uint64_t size);
+		[[nodiscard]] static std::unique_ptr<StagingBuffer> Create(RenderingApi::Allocator* allocator, uint64_t sizeBytes);
+
+		[[nodiscard]] static uint64_t AlignOffset(uint64_t offset, uint64_t alignment);
+		[[nodiscard]] static std::vector<StagingBufferChunk> PlanChunkedUpload(
+			uint64_t totalSize,
+			uint64_t sliceCapacity,
+			uint32_t sliceCount,
+			uint32_t initialSliceIndex,
+			uint64_t initialSliceOffset,
+			uint64_t alignment = 4
+		);
 
 		uint64_t			   Stage(const void* data, uint64_t dataSize, uint64_t alignment = 4);
 		[[nodiscard]] bool	   CanFit(uint64_t dataSize, uint64_t alignment = 4) const;
+		[[nodiscard]] uint64_t GetAvailableSpace(uint64_t alignment = 4) const;
 		[[nodiscard]] uint64_t GetSize() const { return m_size; }
 		[[nodiscard]] uint64_t GetOffset() const { return m_offset; }
 		[[nodiscard]] VkBuffer GetBuffer() const;
+		void				   Flush() const;
 		void				   Reset();
 
 	private:

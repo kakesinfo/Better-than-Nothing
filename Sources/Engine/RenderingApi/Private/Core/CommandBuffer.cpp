@@ -164,11 +164,18 @@ namespace BetterThanNothing::RenderingApi
 		vkCmdDispatch(m_commandBuffer, groupX, groupY, groupZ);
 	}
 
-	void CommandBuffer::CopyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, const uint64_t bufferSize, const uint64_t offset)
+	VkBufferCopy CommandBuffer::MakeBufferCopyRegion(const uint64_t size, const uint64_t srcOffset, const uint64_t dstOffset)
 	{
 		VkBufferCopy copyRegion{};
-		copyRegion.size = bufferSize;
-		copyRegion.srcOffset = offset;
+		copyRegion.srcOffset = srcOffset;
+		copyRegion.dstOffset = dstOffset;
+		copyRegion.size = size;
+		return copyRegion;
+	}
+
+	void CommandBuffer::CopyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, const uint64_t bufferSize, const uint64_t srcOffset, const uint64_t dstOffset)
+	{
+		const VkBufferCopy copyRegion = MakeBufferCopyRegion(bufferSize, srcOffset, dstOffset);
 
 		vkCmdCopyBuffer(m_commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
 	}

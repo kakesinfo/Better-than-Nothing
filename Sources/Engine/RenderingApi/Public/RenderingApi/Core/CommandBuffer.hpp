@@ -76,7 +76,8 @@ namespace BetterThanNothing::RenderingApi
 		void FillBuffer(VkBuffer dstBuffer, VkDeviceSize dstOffset, VkDeviceSize size, uint32_t data) const;
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) const;
 
-		void CopyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, uint64_t bufferSize, uint64_t offset);
+		void CopyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, uint64_t bufferSize, uint64_t srcOffset = 0, uint64_t dstOffset = 0);
+		[[nodiscard]] static VkBufferCopy MakeBufferCopyRegion(uint64_t size, uint64_t srcOffset = 0, uint64_t dstOffset = 0);
 		void TransitionImageLayout(VkImage image, VkFormat format, VkImageLayout oldLayout, VkImageLayout newLayout, uint32_t mipLevels);
 		void TransitionImageLayout2(VkImage image, VkImageAspectFlags aspectMask, uint32_t mipLevels, VkImageLayout oldLayout, VkImageLayout newLayout) const;
 		void CopyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height, uint32_t depth, uint64_t offset);
