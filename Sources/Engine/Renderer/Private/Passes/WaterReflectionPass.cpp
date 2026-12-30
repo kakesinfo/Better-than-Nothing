@@ -88,11 +88,13 @@ namespace BetterThanNothing
 		reflection.prevDepthTarget = {};
 		reflection.prevNormalTarget = {};
 		// Clouds are main-view only (the reflection uniforms strip the
-		// VolumetricCloudsEnabled flag): invalidate the cloud target/sets
-		// inherited from the main context so the cloud dispatches skip.
-		reflection.cloudTarget = {};
+		// VolumetricCloudsEnabled flag): invalidate the cloud/froxel handles
+		// inherited from the main context so the main-view dispatches skip.
 		reflection.cloudRaymarchDescriptorSet = {};
+		reflection.cloudReprojectDescriptorSet = {};
 		reflection.cloudCompositeDescriptorSet = {};
+		reflection.apFroxelDescriptorSet = {};
+		reflection.cloudShadowMapDescriptorSet = {};
 		reflection.globalDescriptorSet = ctx.waterReflectionGlobalDescriptorSet;
 		reflection.deferredLightingDescriptorSet = ctx.waterReflectionDeferredDescriptorSet;
 		reflection.skyRenderDescriptorSet = ctx.waterReflectionSkyDescriptorSet;

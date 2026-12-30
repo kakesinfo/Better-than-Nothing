@@ -63,11 +63,13 @@ namespace BetterThanNothing
 		refraction.prevDepthTarget = {};
 		refraction.prevNormalTarget = {};
 		// Defensive (review nit): no sky/cloud pass runs in the refraction
-		// context today, but invalidate the inherited cloud handles so a future
-		// sky/cloud pass added here cannot touch the main view's cloud target.
-		refraction.cloudTarget = {};
+		// context today, but invalidate the inherited cloud/froxel handles so
+		// a future pass added here cannot touch the main view's targets.
 		refraction.cloudRaymarchDescriptorSet = {};
+		refraction.cloudReprojectDescriptorSet = {};
 		refraction.cloudCompositeDescriptorSet = {};
+		refraction.apFroxelDescriptorSet = {};
+		refraction.cloudShadowMapDescriptorSet = {};
 		refraction.globalDescriptorSet = ctx.waterRefractionGlobalDescriptorSet;
 		refraction.deferredLightingDescriptorSet = ctx.waterRefractionDeferredDescriptorSet;
 		refraction.opaqueStream = ctx.waterRefractionStream;

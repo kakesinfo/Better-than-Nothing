@@ -191,8 +191,7 @@ namespace BetterThanNothing
 		Handle skyGroundIrradianceDescriptorSet{};
 		Handle skyPrefilterDescriptorSet{};
 		Handle skyRenderDescriptorSet{};
-		// Dedicated volumetric cloud target + passes (issue #52, #63, #73).
-		Handle cloudTarget{};
+		// Dedicated volumetric cloud passes (issue #52, #63, #73).
 		Handle cloudRaymarchDescriptorSet{};
 		Handle cloudCompositeDescriptorSet{};
 

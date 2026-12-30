@@ -1206,6 +1206,11 @@ namespace BetterThanNothing
 			if (handle.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(handle);
 		}
+		for (const Handle& handle : m_cloudReprojectDescriptorSets)
+		{
+			if (handle.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(handle);
+		}
 		for (const Handle& handle : m_cloudCompositeDescriptorSets)
 		{
 			if (handle.IsValid())
@@ -1835,7 +1840,6 @@ namespace BetterThanNothing
 		m_hdrColor = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::ColorAttachment | TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferSrc);
 		// Dedicated cloud raymarch target (issue #52 phase 1 foundations,
 		// issue #63): RGB = pre-exposed in-scatter, A = transmittance.
-		m_cloudTarget = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled);
 		m_cloudHalfWidth = std::max(1u, (width + 1u) / 2u);
 		m_cloudHalfHeight = std::max(1u, (height + 1u) / 2u);
 		{
@@ -2466,7 +2470,6 @@ namespace BetterThanNothing
 		destroyIfValid(m_prevDepthTarget);
 		destroyIfValid(m_prevNormalTarget);
 		destroyIfValid(m_hdrColor);
-		destroyIfValid(m_cloudTarget);
 		destroyIfValid(m_cloudHalfTarget);
 		destroyIfValid(m_cloudHalfDepthTarget);
 		destroyIfValid(m_cloudHistory[0]);
@@ -2934,7 +2937,6 @@ namespace BetterThanNothing
 		ctx.skyGroundIrradianceDescriptorSet = m_skyGroundIrradianceDescriptorSet;
 		ctx.skyPrefilterDescriptorSet = m_skyPrefilterDescriptorSet;
 		ctx.skyRenderDescriptorSet = m_skyRenderDescriptorSets[frameIndex];
-		ctx.cloudTarget = m_cloudTarget;
 		ctx.cloudRaymarchDescriptorSet = m_cloudRaymarchDescriptorSets.size() > frameIndex ? m_cloudRaymarchDescriptorSets[frameIndex] : Handle{};
 		ctx.cloudReprojectDescriptorSet = m_cloudReprojectDescriptorSets.size() > frameIndex ? m_cloudReprojectDescriptorSets[frameIndex] : Handle{};
 		ctx.cloudCompositeDescriptorSet = m_cloudCompositeDescriptorSets.size() > frameIndex ? m_cloudCompositeDescriptorSets[frameIndex] : Handle{};

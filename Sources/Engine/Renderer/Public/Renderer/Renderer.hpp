@@ -140,9 +140,7 @@ namespace BetterThanNothing
 		Handle m_prevDepthTarget{};
 		Handle m_prevNormalTarget{};
 		Handle m_hdrColor{};
-		// Dedicated volumetric cloud target (issue #52 phase 1 foundations,
-		// issue #63): RGBA16F, RGB = pre-exposed in-scatter, A = transmittance.
-		Handle				   m_cloudTarget{};
+		// Dedicated half-res temporal volumetric cloud targets (issue #52, #63, #73).
 		Handle				   m_cloudHalfTarget{};
 		Handle				   m_cloudHalfDepthTarget{};
 		Handle				   m_cloudHistory[2]{};

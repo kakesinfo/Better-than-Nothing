@@ -169,47 +169,24 @@ vec3 EvaluateLocalLights(ivec2 fullPixel, vec3 posWorld, vec3 rayDir) {
     if (globalUniforms.pointLightsCount == 0u)
         return vec3(0.0);
 
+    // Iterate point lights directly rather than reading the deferred pass's
+    // TileLightCountBuffer: light tiling runs AFTER SkyAtmospherePass and is
+    // depth-culled against opaque G-Buffer geometry, not volumetric clouds.
     vec3 total = vec3(0.0);
-    const float localPhase = CloudHenyeyGreenstein(0.0, 0.3);
-
-    if ((globalUniforms.flags & FLAG_LIGHT_TILING_ENABLED) != 0u && globalUniforms.tileCountX > 0u) {
-        uvec2 tile = uvec2(max(fullPixel, ivec2(0))) / max(globalUniforms.tileSizePx, 1u);
-        uint tileIdx = tile.y * globalUniforms.tileCountX + tile.x;
-        uint rawCount = tileLightCounts.counts[tileIdx];
-        uint count = ((rawCount & 0x80000000u) != 0u) ? min(globalUniforms.pointLightsCount, 16u) : min(rawCount, globalUniforms.maxLightsPerTile);
-        bool overflow = (rawCount & 0x80000000u) != 0u;
-
-        for (uint k = 0u; k < count; ++k) {
-            uint lightIdx = overflow ? k : tileLightIndices.indices[tileIdx * globalUniforms.maxLightsPerTile + k];
-            LightData light = pointLights.lights[lightIdx];
-            vec3 toLight = light.position - posWorld;
-            float distSq = dot(toLight, toLight);
-            float maxR = light.radius;
-            if (distSq > maxR * maxR || distSq < 1e-4)
-                continue;
-            float dist = sqrt(distSq);
-            vec3 L = toLight / dist;
-            float att = clamp(1.0 - pow(dist / max(maxR, 1e-4), 4.0), 0.0, 1.0);
-            att = (att * att) / (distSq + 1.0);
-            float phase = CloudHenyeyGreenstein(dot(rayDir, L), 0.3);
-            total += light.color * (light.luminousPowerLm / (4.0 * PI)) * att * mix(localPhase, phase, 0.65);
-        }
-    } else {
-        uint count = min(globalUniforms.pointLightsCount, 16u);
-        for (uint i = 0u; i < count; ++i) {
-            LightData light = pointLights.lights[i];
-            vec3 toLight = light.position - posWorld;
-            float distSq = dot(toLight, toLight);
-            float maxR = light.radius;
-            if (distSq > maxR * maxR || distSq < 1e-4)
-                continue;
-            float dist = sqrt(distSq);
-            vec3 L = toLight / dist;
-            float att = clamp(1.0 - pow(dist / max(maxR, 1e-4), 4.0), 0.0, 1.0);
-            att = (att * att) / (distSq + 1.0);
-            float phase = CloudHenyeyGreenstein(dot(rayDir, L), 0.3);
-            total += light.color * (light.luminousPowerLm / (4.0 * PI)) * att * phase;
-        }
+    uint count = min(globalUniforms.pointLightsCount, 32u);
+    for (uint i = 0u; i < count; ++i) {
+        LightData light = pointLights.lights[i];
+        vec3 toLight = light.position - posWorld;
+        float distSq = dot(toLight, toLight);
+        float maxR = light.radius;
+        if (distSq > maxR * maxR || distSq < 1e-4)
+            continue;
+        float dist = sqrt(distSq);
+        vec3 L = toLight / dist;
+        float att = clamp(1.0 - pow(dist / max(maxR, 1e-4), 4.0), 0.0, 1.0);
+        att = (att * att) / (distSq + 1.0);
+        float phase = CloudHenyeyGreenstein(dot(rayDir, L), 0.3);
+        total += light.color * (light.luminousPowerLm / (4.0 * PI)) * att * phase;
     }
 
     return total;
