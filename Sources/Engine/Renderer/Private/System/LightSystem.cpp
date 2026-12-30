@@ -142,6 +142,7 @@ namespace BetterThanNothing
 		m_entityIdsScratch.clear();
 
 		const Frustum  cullFrustum = Frustum::FromViewProjection(unjitteredViewProj);
+		const float	   alpha = std::clamp(snapshot.interpolationAlpha, 0.0f, 1.0f);
 		const size_t   pointCount = snapshot.pointLights.size();
 		const size_t   spotCount = snapshot.spotLights.size();
 		const size_t   totalCount = pointCount + spotCount;
@@ -150,13 +151,14 @@ namespace BetterThanNothing
 			if (index < pointCount)
 			{
 				const PointLightSnapshot& light = snapshot.pointLights[index];
-				if (!cullFrustum.IntersectsSphere(light.position, light.radius * kCullRadiusMargin))
+				const Vector3			  position = light.GetInterpolatedPosition(alpha);
+				if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
 				{
 					++outCulled;
 					return;
 				}
 				LightData data{};
-				data.position = light.position;
+				data.position = position;
 				data.radius = light.radius;
 				data.color = light.color;
 				data.luminousPowerLm = light.luminousPowerLm;
@@ -167,17 +169,18 @@ namespace BetterThanNothing
 			else
 			{
 				const SpotLightSnapshot& light = snapshot.spotLights[index - pointCount];
-				if (!cullFrustum.IntersectsSphere(light.position, light.radius * kCullRadiusMargin))
+				const Vector3			 position = light.GetInterpolatedPosition(alpha);
+				if (!cullFrustum.IntersectsSphere(position, light.radius * kCullRadiusMargin))
 				{
 					++outCulled;
 					return;
 				}
 				LightData data{};
-				data.position = light.position;
+				data.position = position;
 				data.radius = light.radius;
 				data.color = light.color;
 				data.luminousPowerLm = light.luminousPowerLm;
-				data.direction = light.direction;
+				data.direction = light.GetInterpolatedDirection(alpha);
 				data.cosInnerCone = light.cosInnerCone;
 				data.cosOuterCone = light.cosOuterCone;
 				data.type = ELightType::Spot;

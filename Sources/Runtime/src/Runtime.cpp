@@ -289,12 +289,13 @@ namespace BetterThanNothing
 				renderSettings.enableWaterHeightfieldPrototype ? "enabled" : "disabled",
 				renderSettings.enableWaterHeightfieldPrototype ? " (right mouse: impulse)" : "");
 		}
-		renderSettings.waterHeightfieldRightMousePressed = LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right);
+		const bool rightMousePressedThisStep = LegacyInputManager::WasMouseButtonPressedThisFrame(EMouseButton::Right);
+		renderSettings.waterHeightfieldRightMousePressed = renderSettings.waterHeightfieldRightMousePressed || rightMousePressedThisStep;
 		renderSettings.waterHeightfieldRightMouseActive = LegacyInputManager::IsMouseButtonPressed(EMouseButton::Right);
 		const Vector2 mousePosition = LegacyInputManager::GetMousePosition();
 		renderSettings.waterHeightfieldMouseX = mousePosition.GetX();
 		renderSettings.waterHeightfieldMouseY = mousePosition.GetY();
-		if (renderSettings.waterHeightfieldRightMousePressed)
+		if (rightMousePressedThisStep)
 		{
 			const Vector2 pressPosition = LegacyInputManager::GetMouseButtonPressPosition(EMouseButton::Right);
 			renderSettings.waterHeightfieldRightMousePressX = pressPosition.GetX();

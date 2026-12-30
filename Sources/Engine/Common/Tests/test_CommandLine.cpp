@@ -467,3 +467,20 @@ TEST(CommandLineTest, ScreenshotOptionIsNoLongerRecognized)
 	EXPECT_EQ(unknown[0], "--screenshot");
 	EXPECT_EQ(unknown[1], "repro.png");
 }
+
+TEST(CommandLineTest, ParsesFixedTimestepOptions)
+{
+	FakeArgv args{"--fixed-dt", "0.008333", "--max-frame-time=0.2", "--max-substeps", "6", "--target-fps", "120", "--no-interpolation"};
+	CommandLine cmd(args.argc(), args.data());
+
+	ASSERT_TRUE(cmd.GetFloat("fixed-dt").has_value());
+	EXPECT_NEAR(*cmd.GetFloat("fixed-dt"), 0.008333f, 1e-6f);
+	ASSERT_TRUE(cmd.GetFloat("max-frame-time").has_value());
+	EXPECT_FLOAT_EQ(*cmd.GetFloat("max-frame-time"), 0.2f);
+	ASSERT_TRUE(cmd.GetInt("max-substeps").has_value());
+	EXPECT_EQ(*cmd.GetInt("max-substeps"), 6);
+	ASSERT_TRUE(cmd.GetInt("target-fps").has_value());
+	EXPECT_EQ(*cmd.GetInt("target-fps"), 120);
+	EXPECT_TRUE(cmd.HasFlag("no-interpolation"));
+	EXPECT_TRUE(cmd.GetUnknownArguments().empty());
+}

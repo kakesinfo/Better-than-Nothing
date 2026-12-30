@@ -51,6 +51,15 @@ namespace BetterThanNothing
 		float mouseDeltaY = 0.0f;
 		float mouseScroll = 0.0f;
 		bool  hasMousePosition = false;
+
+		void ClearEdgesAndDeltas() noexcept
+		{
+			keyPressedEdges.fill(false);
+			mousePressedEdges.fill(false);
+			mouseDeltaX = 0.0f;
+			mouseDeltaY = 0.0f;
+			mouseScroll = 0.0f;
+		}
 	};
 
 	struct LegacyInputManager

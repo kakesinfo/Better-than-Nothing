@@ -61,8 +61,16 @@ namespace BetterThanNothing
 		Matrix4 prevWorldMatrix = Matrix4::Identity;
 		Matrix4 inverseWorldMatrix = Matrix4::Identity;
 
-		bool dirty = true;
-		bool hasPrevWorldMatrix = false;
+		bool	 dirty = true;
+		bool	 hasPrevWorldMatrix = false;
+		uint32_t teleportGeneration = 0u;
+
+		void ResetInterpolationHistory()
+		{
+			hasPrevWorldMatrix = false;
+			prevWorldMatrix = worldMatrix;
+			++teleportGeneration;
+		}
 
 		void SetPosition(const Vector3& pos)
 		{
@@ -228,8 +236,21 @@ namespace BetterThanNothing
 		float evCompensation = 0.0f;
 
 		// Cached view state, refreshed by CameraSystem each frame.
-		Matrix4 viewMatrix = Matrix4::Identity;
-		Vector3 worldPosition = Vector3::Zero;
+		Matrix4	   viewMatrix = Matrix4::Identity;
+		Vector3	   worldPosition = Vector3::Zero;
+		Quaternion worldRotation = Quaternion::Identity;
+		Matrix4	   prevViewMatrix = Matrix4::Identity;
+		Vector3	   prevWorldPosition = Vector3::Zero;
+		Quaternion prevWorldRotation = Quaternion::Identity;
+		bool	   hasPrevState = false;
+
+		void ResetInterpolationHistory()
+		{
+			hasPrevState = false;
+			prevViewMatrix = viewMatrix;
+			prevWorldPosition = worldPosition;
+			prevWorldRotation = worldRotation;
+		}
 
 		void SetExposure(const float exposure)
 		{

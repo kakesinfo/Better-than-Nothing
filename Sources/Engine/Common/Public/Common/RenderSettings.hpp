@@ -229,6 +229,14 @@ namespace BetterThanNothing
 		int targetFps = 0;
 		int sssDebugMode = 0;
 
+		// Fixed-timestep simulation clock (issue #42, Gaffer On Games: Fix Your Timestep).
+		// Excess accumulator time after hitting maxSimulationSubsteps is dropped to
+		// prevent a spiral of death after long hitches.
+		float fixedDeltaTime = 1.0f / 60.0f;
+		float maxFrameTime = 0.25f;
+		int	  maxSimulationSubsteps = 8;
+		bool  enableRenderInterpolation = true;
+
 		float sssSurfaceThickness = 0.005f;
 		float sssBilinearThreshold = 0.02f;
 		float sssShadowContrast = 2.0f;

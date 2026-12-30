@@ -34,6 +34,7 @@
 #include "Vector3.hpp"
 #include "Vector4.hpp"
 
+#include <algorithm>
 #include <ostream>
 
 namespace BetterThanNothing
@@ -82,6 +83,28 @@ namespace BetterThanNothing
 			mat *= glm::mat4_cast(rotation.Value());
 			mat = glm::scale(mat, scale.Value());
 			return Matrix4(mat);
+		}
+
+		[[nodiscard]] static Matrix4 InterpolateTRS(const Matrix4& a, const Matrix4& b, const float alpha)
+		{
+			const float t = std::clamp(alpha, 0.0f, 1.0f);
+			if (a == b || t >= 1.0f - 1e-6f)
+				return b;
+			if (t <= 1e-6f)
+				return a;
+
+			Vector3	   posA{}, posB{};
+			Quaternion rotA{}, rotB{};
+			Vector3	   scaleA{}, scaleB{};
+			if (a.Decompose(posA, rotA, scaleA) && b.Decompose(posB, rotB, scaleB))
+			{
+				const Vector3	 pos = posA + (posB - posA) * t;
+				const Quaternion rot = Quaternion::Slerp(rotA, rotB, t);
+				const Vector3	 scale = scaleA + (scaleB - scaleA) * t;
+				return Matrix4::TRS(pos, rot, scale);
+			}
+
+			return a * (1.0f - t) + b * t;
 		}
 
 		bool Decompose(Vector3& outPosition, Quaternion& outRotation, Vector3& outScale) const

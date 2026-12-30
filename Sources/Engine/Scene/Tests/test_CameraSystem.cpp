@@ -183,3 +183,39 @@ TEST(CameraSystemTest, DestroyingCameraParentInvalidatesLookup)
 	EXPECT_FALSE(scene.HasCamera());
 	EXPECT_FALSE(scene.GetCamera().IsValid());
 }
+
+TEST(CameraSystemTest, TracksPreviousStateAndResetsOnTeleport)
+{
+	entt::registry	   registry;
+	const entt::entity entity = registry.create();
+	auto&			   transform = registry.emplace<TransformComponent>(entity);
+	registry.emplace<HierarchyComponent>(entity);
+	auto& camera = registry.emplace<CameraComponent>(entity);
+
+	transform.SetPosition(Vector3(0.0f, 2.0f, 10.0f));
+	transform.SetRotation(Quaternion::AngleAxis(0.0f, Vector3::Up));
+	TransformSystem::UpdateTransforms(registry);
+	CameraSystem::UpdateCamera(registry, entity);
+
+	EXPECT_TRUE(camera.hasPrevState);
+	EXPECT_FLOAT_EQ(camera.prevWorldPosition.GetZ(), 10.0f);
+	EXPECT_FLOAT_EQ(camera.worldPosition.GetZ(), 10.0f);
+
+	transform.SetPosition(Vector3(0.0f, 2.0f, 6.0f));
+	TransformSystem::UpdateTransforms(registry);
+	CameraSystem::UpdateCamera(registry, entity);
+
+	EXPECT_FLOAT_EQ(camera.prevWorldPosition.GetZ(), 10.0f);
+	EXPECT_FLOAT_EQ(camera.worldPosition.GetZ(), 6.0f);
+
+	transform.SetPosition(Vector3(100.0f, 2.0f, 100.0f));
+	transform.ResetInterpolationHistory();
+	camera.ResetInterpolationHistory();
+	TransformSystem::UpdateTransforms(registry);
+	CameraSystem::UpdateCamera(registry, entity);
+
+	EXPECT_FLOAT_EQ(camera.prevWorldPosition.GetX(), 100.0f);
+	EXPECT_FLOAT_EQ(camera.prevWorldPosition.GetZ(), 100.0f);
+	EXPECT_FLOAT_EQ(camera.worldPosition.GetX(), 100.0f);
+	EXPECT_FLOAT_EQ(camera.worldPosition.GetZ(), 100.0f);
+}

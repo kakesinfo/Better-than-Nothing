@@ -30,6 +30,7 @@
 
 #include "Vector3.hpp"
 
+#include <algorithm>
 #include <ostream>
 
 namespace BetterThanNothing
@@ -82,6 +83,16 @@ namespace BetterThanNothing
 		}
 
 		[[nodiscard]] Quaternion Conjugated() const { return Quaternion(glm::conjugate(m_data)); }
+
+		[[nodiscard]] static Quaternion Slerp(const Quaternion& a, const Quaternion& b, const float alpha)
+		{
+			const float t = std::clamp(alpha, 0.0f, 1.0f);
+			glm::quat	qa = a.Normalized().Value();
+			glm::quat	qb = b.Normalized().Value();
+			if (glm::dot(qa, qb) < 0.0f)
+				qb = -qb;
+			return Quaternion(glm::slerp(qa, qb, t)).Normalized();
+		}
 
 		[[nodiscard]] float			   Magnitude() const { return glm::length(m_data); }
 		[[nodiscard]] bool			   Equals(const Quaternion& other) const { return glm::all(glm::equal(m_data, other.m_data)); }
