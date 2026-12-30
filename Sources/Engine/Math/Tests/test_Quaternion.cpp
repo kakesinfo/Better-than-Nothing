@@ -130,3 +130,26 @@ TEST(Quaternion, Equals_Method)
 	EXPECT_TRUE(quat1.Equals(quat2));
 	EXPECT_FALSE(quat1.Equals(quat3));
 }
+
+TEST(Quaternion, Slerp_InterpolatesShortestArc)
+{
+	const Quaternion a = Quaternion::AngleAxis(0.0f, Vector3::Up);
+	const Quaternion b = Quaternion::AngleAxis(90.0f, Vector3::Up);
+
+	const Quaternion at0 = Quaternion::Slerp(a, b, 0.0f);
+	const Quaternion atMid = Quaternion::Slerp(a, b, 0.5f);
+	const Quaternion at1 = Quaternion::Slerp(a, b, 1.0f);
+	const Quaternion expectedMid = Quaternion::AngleAxis(45.0f, Vector3::Up);
+
+	EXPECT_NEAR(at0.GetW(), a.GetW(), 1e-5f);
+	EXPECT_NEAR(at0.GetY(), a.GetY(), 1e-5f);
+	EXPECT_NEAR(atMid.GetW(), expectedMid.GetW(), 1e-5f);
+	EXPECT_NEAR(atMid.GetY(), expectedMid.GetY(), 1e-5f);
+	EXPECT_NEAR(at1.GetW(), b.GetW(), 1e-5f);
+	EXPECT_NEAR(at1.GetY(), b.GetY(), 1e-5f);
+
+	// Negated hemisphere represents the same rotation; Slerp must take shortest arc.
+	const Quaternion negB(-b.GetW(), -b.GetX(), -b.GetY(), -b.GetZ());
+	const Quaternion atMidNeg = Quaternion::Slerp(a, negB, 0.5f);
+	EXPECT_NEAR(std::abs(glm::dot(atMidNeg.Value(), expectedMid.Value())), 1.0f, 1e-5f);
+}

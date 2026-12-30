@@ -119,3 +119,24 @@ TEST(TransformSystemTest, InverseWorldMatrixIsMaintained)
 	EXPECT_FLOAT_EQ(product.Value()[1][1], 1.0f);
 	EXPECT_FLOAT_EQ(product.Value()[2][2], 1.0f);
 }
+
+TEST(TransformSystemTest, ResetInterpolationHistoryIncrementsTeleportGeneration)
+{
+	entt::registry	   registry;
+	const entt::entity root = CreateTransformEntity(registry, Vector3(1.0f, 0.0f, 0.0f));
+
+	TransformSystem::UpdateTransforms(registry);
+	auto& transform = registry.get<TransformComponent>(root);
+	EXPECT_EQ(transform.teleportGeneration, 0u);
+	EXPECT_TRUE(transform.hasPrevWorldMatrix);
+
+	transform.SetPosition(Vector3(50.0f, 0.0f, 0.0f));
+	transform.ResetInterpolationHistory();
+	EXPECT_EQ(transform.teleportGeneration, 1u);
+	EXPECT_FALSE(transform.hasPrevWorldMatrix);
+
+	TransformSystem::UpdateTransforms(registry);
+	EXPECT_TRUE(transform.hasPrevWorldMatrix);
+	ExpectTranslation(transform.prevWorldMatrix, 50.0f, 0.0f, 0.0f);
+	ExpectTranslation(transform.worldMatrix, 50.0f, 0.0f, 0.0f);
+}

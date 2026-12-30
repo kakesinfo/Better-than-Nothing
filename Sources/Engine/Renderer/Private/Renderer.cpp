@@ -2656,18 +2656,6 @@ namespace BetterThanNothing
 		m_editorViewportHeight = 0;
 	}
 
-	void Renderer::RenderFrame(Scene* scene)
-	{
-		if (!scene || !scene->HasCamera())
-			return;
-
-		const float elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
-		const float deltaTime = (m_frameIndex > 0 && elapsedTime > m_lastFrameElapsedSeconds) ? std::clamp(elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f) : (1.0f / 60.0f);
-		m_weatherController.Apply(RenderSettings::Get(), deltaTime);
-		ExtractRenderFrameSnapshot(*scene, RenderSettings::Get(), deltaTime, m_frameIndex, m_legacySnapshot);
-		RenderFrame(m_legacySnapshot);
-	}
-
 	bool Renderer::RenderFrame(const RenderFrameSnapshot& snapshot)
 	{
 		if (!snapshot.camera.valid)
@@ -3232,20 +3220,28 @@ namespace BetterThanNothing
 			(renderHeight > 0) ? static_cast<float>(renderWidth) / static_cast<float>(renderHeight) : m_renderingDevice->GetAspectRatio();
 
 		out.elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
-		out.deltaTime = snapshot.deltaTime > 0.0f
-			? std::clamp(snapshot.deltaTime, 0.001f, 0.1f)
-			: ((m_frameIndex > 0 && out.elapsedTime > m_lastFrameElapsedSeconds) ? std::clamp(out.elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f) : (1.0f / 60.0f));
+		// Render-clock delta drives visual/render-only effects (water heightfield, shaders),
+		// independent of the fixed gameplay simulation timestep.
+		if (m_frameIndex > 0u && out.elapsedTime > m_lastFrameElapsedSeconds)
+			out.deltaTime = std::clamp(out.elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f);
+		else if (snapshot.deltaTime > 0.0f && std::isfinite(snapshot.deltaTime))
+			out.deltaTime = std::clamp(snapshot.deltaTime, 0.001f, 0.1f);
+		else
+			out.deltaTime = 1.0f / 60.0f;
 
 		const auto&			  settings = RenderSettings::Get();
 		const CameraSnapshot& camera = snapshot.camera;
+		const float			  alpha = std::clamp(snapshot.interpolationAlpha, 0.0f, 1.0f);
+		const CameraSnapshot::InterpolatedCamera interpCamera = camera.ComputeInterpolated(alpha);
 
-		out.viewMatrix = camera.viewMatrix;
+		out.viewMatrix = interpCamera.viewMatrix;
+		out.cameraPosition = interpCamera.worldPosition;
 		out.projMatrix = camera.GetProjectionMatrix(aspectRatio);
 		out.unjitteredViewProj = out.projMatrix * out.viewMatrix;
 
 		// Lights are culled against the UNJITTERED frustum (meshes use the TAA-jittered
 		// viewProj instead): jitter would make boundary lights pop frame-to-frame.
-		m_lightSystem->Update(snapshot, out.unjitteredViewProj, camera.worldPosition);
+		m_lightSystem->Update(snapshot, out.unjitteredViewProj, out.cameraPosition);
 
 		out.jitteredProj = out.projMatrix;
 		if (settings.enableTAA && settings.debugView == EDebugViewMode::Final && renderWidth > 0 && renderHeight > 0)
@@ -3259,7 +3255,7 @@ namespace BetterThanNothing
 
 		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
 		const WaterCameraEvaluation waterCamera =
-			EvaluateWaterCameraCoverage(camera.worldPosition, out.elapsedTime, settings.waterLevel, settings.waterWaveScale, settings.waterSubmersionBlendWidth, waterSystem);
+			EvaluateWaterCameraCoverage(out.cameraPosition, out.elapsedTime, settings.waterLevel, settings.waterWaveScale, settings.waterSubmersionBlendWidth, waterSystem);
 		out.waterCameraCoverage = waterCamera.coverage;
 		out.waterCameraBodyIndex = waterCamera.bodyIndex;
 		out.waterCameraStaticDepth = waterCamera.staticDepth;
@@ -3275,12 +3271,12 @@ namespace BetterThanNothing
 			out.reflectedView = WaterReflectionPass::MakeReflectedView(out.viewMatrix, settings.waterLevel);
 			out.waterReflectionProj = WaterReflectionPass::MakeReflectionProjection(out.projMatrix);
 			out.waterReflectionViewProj = out.waterReflectionProj * out.reflectedView;
-			out.waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(camera.worldPosition, settings.waterLevel);
+			out.waterReflectionCameraPosition = WaterReflectionPass::ReflectPosition(out.cameraPosition, settings.waterLevel);
 			out.waterReflectionCullViewProj = out.projMatrix * out.reflectedView;
 		}
 		else
 		{
-			out.waterReflectionCameraPosition = camera.worldPosition;
+			out.waterReflectionCameraPosition = out.cameraPosition;
 		}
 
 		out.waterRefractionEnabled = waterDebugAllowed && settings.enableWaterRefractionTarget && settings.waterRefractionTargetStrength > 0.001f &&
@@ -3300,7 +3296,7 @@ namespace BetterThanNothing
 		viewContext.reflectionViewProj = out.waterReflectionCullViewProj;
 		viewContext.reflectionEnabled = out.waterReflectionEnabled;
 		viewContext.refractionEnabled = out.waterRefractionEnabled;
-		viewContext.cameraPosition = camera.worldPosition;
+		viewContext.cameraPosition = out.cameraPosition;
 		viewContext.reflectionCameraPosition = out.waterReflectionCameraPosition;
 		viewContext.waterCameraCoverage = waterCamera.coverage;
 		viewContext.globalDescriptorSet = m_globalDescriptorSets.size() > frameIndex ? m_globalDescriptorSets[frameIndex] : Handle{};
@@ -3324,7 +3320,8 @@ namespace BetterThanNothing
 		m_lastFrameElapsedSeconds = elapsedTime;
 
 		const CameraSnapshot& camera = snapshot.camera;
-		const Vector3		  dirLightDirection = snapshot.directionalLight.direction;
+		const float			  alpha = std::clamp(snapshot.interpolationAlpha, 0.0f, 1.0f);
+		const Vector3		  dirLightDirection = snapshot.directionalLight.GetInterpolatedDirection(alpha);
 		const Vector3		  dirLightColor = snapshot.directionalLight.color;
 		const float			  dirLightIntensity = snapshot.directionalLight.illuminanceLux;
 
@@ -3347,7 +3344,7 @@ namespace BetterThanNothing
 		m_denoiserProjection = projMatrix;
 		m_denoiserInverseProjection = projMatrix.Inverted();
 		m_denoiserInverseViewProj = unjitteredViewProj.Inverted();
-		m_denoiserCameraPosition = camera.worldPosition;
+		m_denoiserCameraPosition = prepared.cameraPosition;
 		const Matrix4& jitteredProj = prepared.jitteredProj;
 		const Matrix4& viewProj = prepared.viewProj;
 
@@ -3362,7 +3359,7 @@ namespace BetterThanNothing
 		globalUniform->sunAngularRadius = settings.sunAngularRadius;
 		globalUniform->lightColor = dirLightColor;
 		globalUniform->sunIlluminanceLux = dirLightIntensity;
-		globalUniform->cameraPosition = camera.worldPosition;
+		globalUniform->cameraPosition = prepared.cameraPosition;
 		globalUniform->cameraExposure = camera.exposure;
 		globalUniform->pointLightCount = pointLightCount;
 		globalUniform->tileCountX = m_lightTileCountX;
@@ -3384,7 +3381,7 @@ namespace BetterThanNothing
 		const bool sunMoved = (m_frameIndex > 0u) && (Vector3::Distance2(m_lightDirection, dirLightDirection) > 1e-6f);
 		if (sunMoved)
 			m_resetShadowHistory = true;
-		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, camera.worldPosition) > 100.0f)
+		if (m_hasPreviousCameraPosition && Vector3::Distance2(m_previousCameraPosition, prepared.cameraPosition) > 100.0f)
 			m_waterFoamHistoryValid = false; // camera cut/teleport: do not reproject stale foam
 
 		uint32_t flags = 0u;
@@ -3541,7 +3538,7 @@ namespace BetterThanNothing
 		globalUniform->cloudShadowMapWorldSizeM = settings.cloudShadowMapWorldSizeM;
 		globalUniform->apFroxelMaxDistM = settings.apFroxelMaxDistM;
 		UpdateCloudShadowViewProj(
-			camera.worldPosition,
+			prepared.cameraPosition,
 			Vector3(-dirLightDirection.GetX(), -dirLightDirection.GetY(), -dirLightDirection.GetZ()),
 			settings.cloudShadowMapWorldSizeM,
 			m_cloudShadowMapRes,
@@ -3604,7 +3601,7 @@ namespace BetterThanNothing
 			m_waterReflectionProjection = Matrix4::Identity;
 			m_waterReflectionInverseProjection = Matrix4::Identity;
 			m_waterReflectionInverseViewProj = Matrix4::Identity;
-			m_waterReflectionCameraPosition = camera.worldPosition;
+			m_waterReflectionCameraPosition = prepared.cameraPosition;
 		}
 
 		m_waterRefractionEnabled = prepared.waterRefractionEnabled;
@@ -3648,9 +3645,10 @@ namespace BetterThanNothing
 
 		m_lightDirection = dirLightDirection;
 		m_prevUnjitteredViewProj = unjitteredViewProj;
+		m_renderSystem->CommitFrameHistory(snapshot);
 		++m_frameIndex;
 
-		Metrics::SetCameraCoordinates(camera.worldPosition.GetX(), camera.worldPosition.GetY(), camera.worldPosition.GetZ());
+		Metrics::SetCameraCoordinates(prepared.cameraPosition.GetX(), prepared.cameraPosition.GetY(), prepared.cameraPosition.GetZ());
 
 		// Bind the TLAS to the forward PointLights set for opt-in per-light RT
 		// shadow rays. Always written: VK_NULL_HANDLE when the feature is off

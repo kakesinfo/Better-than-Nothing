@@ -196,3 +196,26 @@ TEST(Matrix4, Equals_Method)
 	EXPECT_TRUE(mat1.Equals(mat2));
 	EXPECT_FALSE(mat1.Equals(mat3));
 }
+
+TEST(Matrix4, InterpolateTRS_InterpolatesTranslationRotationAndScale)
+{
+	const Matrix4 a = Matrix4::TRS(Vector3(0.0f, 0.0f, 0.0f), Quaternion::AngleAxis(0.0f, Vector3::Up), Vector3(1.0f, 1.0f, 1.0f));
+	const Matrix4 b = Matrix4::TRS(Vector3(10.0f, 2.0f, -4.0f), Quaternion::AngleAxis(90.0f, Vector3::Up), Vector3(3.0f, 3.0f, 3.0f));
+
+	EXPECT_EQ(Matrix4::InterpolateTRS(a, b, 0.0f), a);
+	EXPECT_EQ(Matrix4::InterpolateTRS(a, b, 1.0f), b);
+	EXPECT_EQ(Matrix4::InterpolateTRS(a, a, 0.5f), a);
+
+	const Matrix4 mid = Matrix4::InterpolateTRS(a, b, 0.5f);
+	Vector3		  pos{}, scale{};
+	Quaternion	  rot{};
+	ASSERT_TRUE(mid.Decompose(pos, rot, scale));
+	EXPECT_NEAR(pos.GetX(), 5.0f, 1e-4f);
+	EXPECT_NEAR(pos.GetY(), 1.0f, 1e-4f);
+	EXPECT_NEAR(pos.GetZ(), -2.0f, 1e-4f);
+	EXPECT_NEAR(scale.GetX(), 2.0f, 1e-4f);
+	EXPECT_NEAR(scale.GetY(), 2.0f, 1e-4f);
+	EXPECT_NEAR(scale.GetZ(), 2.0f, 1e-4f);
+	const Quaternion expectedRot = Quaternion::AngleAxis(45.0f, Vector3::Up);
+	EXPECT_NEAR(std::abs(glm::dot(rot.Value(), expectedRot.Value())), 1.0f, 1e-4f);
+}

@@ -61,8 +61,16 @@ namespace BetterThanNothing
 		Matrix4 prevWorldMatrix = Matrix4::Identity;
 		Matrix4 inverseWorldMatrix = Matrix4::Identity;
 
-		bool dirty = true;
-		bool hasPrevWorldMatrix = false;
+		bool	 dirty = true;
+		bool	 hasPrevWorldMatrix = false;
+		uint32_t teleportGeneration = 0u;
+
+		void ResetInterpolationHistory()
+		{
+			hasPrevWorldMatrix = false;
+			prevWorldMatrix = worldMatrix;
+			++teleportGeneration;
+		}
 
 		void SetPosition(const Vector3& pos)
 		{
@@ -141,8 +149,27 @@ namespace BetterThanNothing
 	struct DirectionalLightComponent : Component
 	{
 		Vector3 direction = Vector3(0.0f, -1.0f, 0.0f);
+		Vector3 prevDirection = Vector3(0.0f, -1.0f, 0.0f);
 		Vector3 color = Vector3::One;
 		float	illuminanceLux = 100000.0f;
+		bool	hasPrevState = false;
+
+		void ResetInterpolationHistory()
+		{
+			hasPrevState = false;
+			prevDirection = direction;
+		}
+
+		static void BeginSimulationStep(entt::registry& registry)
+		{
+			const auto view = registry.view<DirectionalLightComponent>();
+			for (const entt::entity entity : view)
+			{
+				auto& light = view.get<DirectionalLightComponent>(entity);
+				light.prevDirection = light.direction;
+				light.hasPrevState = true;
+			}
+		}
 	};
 
 	struct PointLightComponent : Component
@@ -228,8 +255,21 @@ namespace BetterThanNothing
 		float evCompensation = 0.0f;
 
 		// Cached view state, refreshed by CameraSystem each frame.
-		Matrix4 viewMatrix = Matrix4::Identity;
-		Vector3 worldPosition = Vector3::Zero;
+		Matrix4	   viewMatrix = Matrix4::Identity;
+		Vector3	   worldPosition = Vector3::Zero;
+		Quaternion worldRotation = Quaternion::Identity;
+		Matrix4	   prevViewMatrix = Matrix4::Identity;
+		Vector3	   prevWorldPosition = Vector3::Zero;
+		Quaternion prevWorldRotation = Quaternion::Identity;
+		bool	   hasPrevState = false;
+
+		void ResetInterpolationHistory()
+		{
+			hasPrevState = false;
+			prevViewMatrix = viewMatrix;
+			prevWorldPosition = worldPosition;
+			prevWorldRotation = worldRotation;
+		}
 
 		void SetExposure(const float exposure)
 		{

@@ -66,6 +66,12 @@ namespace BetterThanNothing
 			{"no-light-tiling", false},
 			// Benchmark
 			{"frames", true},
+			{"target-fps", true},
+			// Simulation clock (issue #42)
+			{"fixed-dt", true},
+			{"max-frame-time", true},
+			{"max-substeps", true},
+			{"no-interpolation", false},
 			// Debug
 			{"validation", false},
 			{"no-validation", false},
@@ -314,6 +320,13 @@ namespace BetterThanNothing
 			"\n"
 			"Benchmark:\n"
 			"  --frames <N>                  Render N frames then exit (N > 0)\n"
+			"  --target-fps <N>              Render thread FPS cap (>= 0, 0 = VSync only)\n"
+			"\n"
+			"Simulation:\n"
+			"  --fixed-dt <seconds>          Fixed simulation timestep > 0 (default: 1/60)\n"
+			"  --max-frame-time <seconds>    Max accumulated frame time > 0 (default: 0.25)\n"
+			"  --max-substeps <N>            Max simulation substeps per frame > 0 (default: 8)\n"
+			"  --no-interpolation            Disable render state interpolation (alpha = 1)\n"
 			"\n"
 			"Debug:\n"
 			"  --validation                  Force-enable Vulkan validation layers\n"

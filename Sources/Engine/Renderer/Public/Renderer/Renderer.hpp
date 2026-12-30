@@ -83,7 +83,6 @@ namespace BetterThanNothing
 		[[nodiscard]] static AtmosphereLutSpec GetBrdfLutSpec();
 
 		void AddPass(std::unique_ptr<IRenderPass> pass);
-		void RenderFrame(Scene* scene);
 		bool RenderFrame(const RenderFrameSnapshot& snapshot);
 
 	private:
@@ -146,6 +145,7 @@ namespace BetterThanNothing
 			Matrix4	 waterReflectionProj = Matrix4::Identity;
 			Matrix4	 waterReflectionViewProj = Matrix4::Identity;
 			Matrix4	 waterReflectionCullViewProj = Matrix4::Identity;
+			Vector3	 cameraPosition = Vector3::Zero;
 			Vector3	 waterReflectionCameraPosition = Vector3::Zero;
 		};
 
@@ -377,9 +377,6 @@ namespace BetterThanNothing
 		std::chrono::steady_clock::time_point m_startTime = std::chrono::steady_clock::now();
 		float								  m_lastFrameElapsedSeconds = 0.0f;
 
-		// Weather preset transition state (used only by the legacy RenderFrame(Scene*) wrapper).
-		WeatherPresetController m_weatherController;
-		RenderSettingsData		m_activeRenderSettings{};
-		RenderFrameSnapshot		m_legacySnapshot;
+		RenderSettingsData m_activeRenderSettings{};
 	};
 }

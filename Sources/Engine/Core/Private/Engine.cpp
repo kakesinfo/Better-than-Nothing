@@ -23,6 +23,7 @@
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Core/Engine.hpp>
+#include <Core/FixedTimestepClock.hpp>
 #include <Core/FramePipeline.hpp>
 
 #include "Platform/Platform.hpp"
@@ -51,6 +52,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <exception>
 #include <format>
@@ -114,6 +116,39 @@ namespace BetterThanNothing
 			settings.enableScreenSpaceShadows = false;
 		if (cmdLine.HasFlag("no-light-tiling"))
 			settings.enableLightTiling = false;
+
+		if (const auto targetFps = cmdLine.GetInt("target-fps"))
+		{
+			if (*targetFps >= 0)
+				settings.targetFps = *targetFps;
+			else
+				Logger::Log<WARNING>("Invalid --target-fps value {} (expected >= 0), using default {}", *targetFps, settings.targetFps);
+		}
+		if (const auto fixedDt = cmdLine.GetFloat("fixed-dt"))
+		{
+			if (*fixedDt >= FixedTimestepClock::kMinFixedDeltaTime && *fixedDt <= FixedTimestepClock::kMaxFixedDeltaTime)
+				settings.fixedDeltaTime = *fixedDt;
+			else
+				Logger::Log<WARNING>("Invalid --fixed-dt value {} (expected in [{}, {}]), using default {}",
+					*fixedDt, FixedTimestepClock::kMinFixedDeltaTime, FixedTimestepClock::kMaxFixedDeltaTime, settings.fixedDeltaTime);
+		}
+		if (const auto maxFrameTime = cmdLine.GetFloat("max-frame-time"))
+		{
+			if (*maxFrameTime > 0.0f)
+				settings.maxFrameTime = *maxFrameTime;
+			else
+				Logger::Log<WARNING>("Invalid --max-frame-time value {} (expected > 0), using default {}", *maxFrameTime, settings.maxFrameTime);
+		}
+		if (const auto maxSubsteps = cmdLine.GetInt("max-substeps"))
+		{
+			if (*maxSubsteps >= static_cast<int>(FixedTimestepClock::kMinSubsteps) && *maxSubsteps <= static_cast<int>(FixedTimestepClock::kMaxSubsteps))
+				settings.maxSimulationSubsteps = *maxSubsteps;
+			else
+				Logger::Log<WARNING>("Invalid --max-substeps value {} (expected in [{}, {}]), using default {}",
+					*maxSubsteps, FixedTimestepClock::kMinSubsteps, FixedTimestepClock::kMaxSubsteps, settings.maxSimulationSubsteps);
+		}
+		if (cmdLine.HasFlag("no-interpolation"))
+			settings.enableRenderInterpolation = false;
 
 		// --- VSync ---
 		// Triple buffering (mailbox) when enabled, immediate mode (tearing, minimal
@@ -292,6 +327,8 @@ namespace BetterThanNothing
 		RenderFrameSnapshot		gameplaySnapshot;
 		WeatherPresetController weatherController;
 		RenderSettingsData		gameplaySettings = RenderSettings::Get();
+		FixedTimestepClock		simClock;
+		float					lastFixedDeltaTime = gameplaySettings.fixedDeltaTime;
 		std::jthread			gameplayThread([&](std::stop_token) {
 			   try
 			   {
@@ -307,7 +344,6 @@ namespace BetterThanNothing
 					   const auto  currentTime = std::chrono::steady_clock::now();
 					   const float rawDeltaTime = std::chrono::duration<float>(currentTime - lastTime).count();
 					   lastTime = currentTime;
-					   const float deltaTime = std::clamp(rawDeltaTime, 0.0f, 0.1f);
 
 					   const auto [logicalWidth, logicalHeight] = m_platform->GetWindowLogicalSize();
 					   if (logicalWidth > 0 && logicalHeight > 0)
@@ -328,14 +364,45 @@ namespace BetterThanNothing
 					   }
 #endif
 
-					   const InputSnapshot inputSnapshot = LegacyInputManager::CaptureAndResetFrame();
-					   {
-						   LegacyInputManager::ScopedThreadSnapshot bindInput(inputSnapshot);
-						   RenderSettings::ScopedThreadSnapshot		bindSettings(gameplaySettings);
+					   // Clear per-frame latched press edge once per iteration; Runtime::OnUpdate
+					   // OR-latches new presses across any substeps run this iteration.
+					   gameplaySettings.waterHeightfieldRightMousePressed = false;
 
-						   m_application->OnUpdate(m_defaultScene.get(), deltaTime);
-						   m_systemManager->Update(*m_defaultScene, deltaTime);
-						   weatherController.Apply(gameplaySettings, deltaTime);
+					   if (std::abs(gameplaySettings.fixedDeltaTime - lastFixedDeltaTime) > 1e-7f)
+					   {
+						   simClock.Reset();
+						   lastFixedDeltaTime = gameplaySettings.fixedDeltaTime;
+					   }
+
+					   const FixedTimestepConfig simConfig{
+						   .fixedDeltaTime = gameplaySettings.fixedDeltaTime,
+						   .maxFrameTime = gameplaySettings.maxFrameTime,
+						   .maxSubsteps = static_cast<uint32_t>(std::max(gameplaySettings.maxSimulationSubsteps, 1)),
+						   .enableInterpolation = gameplaySettings.enableRenderInterpolation,
+					   };
+					   const FixedTimestepStepResult step = simClock.Advance(rawDeltaTime, simConfig);
+
+					   // Only capture/consume input when at least one simulation step executes,
+					   // so edge triggers and mouse deltas are never dropped on 0-step frames.
+					   // Clear edges/deltas after substep 0 so they are applied exactly once
+					   // while held keys remain active across all catch-up substeps.
+					   if (step.steps > 0u)
+					   {
+						   InputSnapshot stepInput = LegacyInputManager::CaptureAndResetFrame();
+						   for (uint32_t substep = 0u; substep < step.steps; ++substep)
+						   {
+							   {
+								   LegacyInputManager::ScopedThreadSnapshot bindInput(stepInput);
+								   RenderSettings::ScopedThreadSnapshot		bindSettings(gameplaySettings);
+
+								   DirectionalLightComponent::BeginSimulationStep(m_defaultScene->GetRegistry());
+								   m_application->OnUpdate(m_defaultScene.get(), step.fixedDeltaTime);
+								   m_systemManager->Update(*m_defaultScene, step.fixedDeltaTime);
+								   weatherController.Apply(gameplaySettings, step.fixedDeltaTime);
+							   }
+							   if (substep == 0u)
+								   stepInput.ClearEdgesAndDeltas();
+						   }
 					   }
 
 #ifndef NDEBUG
@@ -352,7 +419,16 @@ namespace BetterThanNothing
 					   }
 #endif
 
-					   ExtractRenderFrameSnapshot(*m_defaultScene, gameplaySettings, deltaTime, frameNumber++, gameplaySnapshot);
+					   ExtractRenderFrameSnapshot(
+						   *m_defaultScene,
+						   gameplaySettings,
+						   step.clampedFrameTime,
+						   frameNumber++,
+						   gameplaySnapshot,
+						   step.alpha,
+						   step.fixedDeltaTime,
+						   step.steps,
+						   simClock.GetTotalSteps());
 					   if (!framePipeline.Publish(gameplaySnapshot))
 						   break;
 

@@ -91,6 +91,10 @@ namespace BetterThanNothing
 		void BuildDrawStreams(Scene& scene, const RenderViewContext& context);
 		void BuildDrawStreams(const RenderFrameSnapshot& snapshot, const RenderViewContext& context);
 
+		void CommitFrameHistory(const RenderFrameSnapshot& snapshot);
+		void ResetFrameHistory() noexcept;
+		[[nodiscard]] Matrix4 ResolvePrevRenderWorldMatrix(const RenderableSnapshot& item, const Matrix4& currentRenderWorld) const noexcept;
+
 		[[nodiscard]] static bool	  ShouldIncludeInAccelerationStructure(const bool isGrassChunk) noexcept { return !isGrassChunk; }
 		[[nodiscard]] static uint32_t CompareCpuVsGpuVisibility(std::span<const uint8_t> cpuVisible, std::span<const uint32_t> gpuVisible, bool hiZEnabled) noexcept;
 		[[nodiscard]] static float	  ComputeTessellationFactor(float distance, float minDistance, float maxDistance, float maxFactor) noexcept;
@@ -173,12 +177,23 @@ namespace BetterThanNothing
 		std::unique_ptr<DrawStream> m_waterRefractionTransparentDrawStream;
 		std::unique_ptr<DrawStream> m_waterFoamDrawStream;
 
+		struct RenderTransformHistoryEntry
+		{
+			Matrix4	 worldMatrix = Matrix4::Identity;
+			uint32_t teleportGeneration = 0u;
+		};
+
 		std::vector<TlasInstanceInput>			  m_tlasInstancesScratch;
 		std::vector<GpuCullObjectData>			  m_gpuObjects;
 		std::vector<GpuCullObjectData>			  m_prevGpuObjects;
 		std::vector<uint8_t>					  m_cpuFrustumVisible;
 		std::vector<ChunkOutput>				  m_chunkScratch;
 		std::unordered_map<ResourceId, ResourceId> m_fallbackMaterialsScratch;
+		std::unordered_map<uint32_t, RenderTransformHistoryEntry> m_prevRenderWorldMatrices;
+		std::unordered_map<uint32_t, RenderTransformHistoryEntry> m_currRenderWorldMatrices;
+		std::vector<Matrix4>									  m_resolvedWorldMatrices;
+		std::vector<uint8_t>									  m_resolvedWorldMatrixValid;
+		bool													  m_hasResolvedWorldMatrices = false;
 		RenderFrameSnapshot						  m_snapshotScratch;
 		bool									  m_gpuObjectsDirty = true;
 		uint32_t								  m_cpuFrustumCulledOpaque = 0u;

@@ -132,8 +132,15 @@ namespace BetterThanNothing
 					const Vector3 newPos(pos[0], pos[1], pos[2]);
 					m_ownerEditor->EnqueueSceneCommand([entity, newPos](Scene& s) {
 						if (s.GetRegistry().valid(entity))
+						{
 							if (auto* t = s.GetRegistry().try_get<TransformComponent>(entity))
+							{
 								t->SetPosition(newPos);
+								t->ResetInterpolationHistory();
+							}
+							if (auto* cam = s.GetRegistry().try_get<CameraComponent>(entity))
+								cam->ResetInterpolationHistory();
+						}
 					});
 				}
 
@@ -143,8 +150,15 @@ namespace BetterThanNothing
 					const Vector3 newScale(scale[0], scale[1], scale[2]);
 					m_ownerEditor->EnqueueSceneCommand([entity, newScale](Scene& s) {
 						if (s.GetRegistry().valid(entity))
+						{
 							if (auto* t = s.GetRegistry().try_get<TransformComponent>(entity))
+							{
 								t->SetScale(newScale);
+								t->ResetInterpolationHistory();
+							}
+							if (auto* cam = s.GetRegistry().try_get<CameraComponent>(entity))
+								cam->ResetInterpolationHistory();
+						}
 					});
 				}
 			}
@@ -202,7 +216,10 @@ namespace BetterThanNothing
 					m_ownerEditor->EnqueueSceneCommand([entity, newDir](Scene& s) {
 						if (s.GetRegistry().valid(entity))
 							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
+							{
 								l->direction = newDir;
+								l->ResetInterpolationHistory();
+							}
 					});
 				}
 
@@ -308,11 +325,21 @@ namespace BetterThanNothing
 		{
 			float pos[3] = {transform->position.GetX(), transform->position.GetY(), transform->position.GetZ()};
 			if (ImGui::DragFloat3("Position", pos, 0.05f))
+			{
 				transform->SetPosition(pos[0], pos[1], pos[2]);
+				transform->ResetInterpolationHistory();
+				if (auto* cam = obj.TryGetComponent<CameraComponent>())
+					cam->ResetInterpolationHistory();
+			}
 
 			float scale[3] = {transform->scale.GetX(), transform->scale.GetY(), transform->scale.GetZ()};
 			if (ImGui::DragFloat3("Scale", scale, 0.01f))
+			{
 				transform->SetScale(Vector3(scale[0], scale[1], scale[2]));
+				transform->ResetInterpolationHistory();
+				if (auto* cam = obj.TryGetComponent<CameraComponent>())
+					cam->ResetInterpolationHistory();
+			}
 		}
 
 		if (auto* cam = obj.TryGetComponent<CameraComponent>())
@@ -349,7 +376,10 @@ namespace BetterThanNothing
 			UiTheme::SectionHeader("Directional Light");
 			float dir[3] = {dirLight->direction.GetX(), dirLight->direction.GetY(), dirLight->direction.GetZ()};
 			if (ImGui::DragFloat3("Direction", dir, 0.02f))
+			{
 				dirLight->direction = Vector3(dir[0], dir[1], dir[2]).Normalized();
+				dirLight->ResetInterpolationHistory();
+			}
 
 			float color[3] = {dirLight->color.GetX(), dirLight->color.GetY(), dirLight->color.GetZ()};
 			if (ImGui::ColorEdit3("Color", color))

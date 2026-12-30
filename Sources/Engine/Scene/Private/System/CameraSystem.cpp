@@ -45,11 +45,19 @@ namespace BetterThanNothing
 		if (!camera || !transform)
 			return;
 
+		if (camera->hasPrevState)
+		{
+			camera->prevViewMatrix = camera->viewMatrix;
+			camera->prevWorldPosition = camera->worldPosition;
+			camera->prevWorldRotation = camera->worldRotation;
+		}
+
 		// View matrix from the camera's world transform. It is built from the
 		// local position/rotation directly (scale is ignored, like the legacy
 		// Camera class did) so a root camera reproduces the exact legacy formula
 		// rotate(orientation.Conjugated()) * translate(-position).
-		Matrix4 view = Matrix4(transform->rotation.Conjugated()) * Matrix4::Identity.Translate(-transform->position);
+		Matrix4	   view = Matrix4(transform->rotation.Conjugated()) * Matrix4::Identity.Translate(-transform->position);
+		Quaternion worldRotation = transform->rotation.Normalized();
 
 		const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
 		if (hierarchy && hierarchy->parent != entt::null && registry.valid(hierarchy->parent))
@@ -57,10 +65,26 @@ namespace BetterThanNothing
 			// world = parentWorld * local  =>  world^-1 = local^-1 * parentWorld^-1
 			// TransformSystem runs first and already maintains the inverse matrix.
 			if (const auto* parentTransform = registry.try_get<TransformComponent>(hierarchy->parent))
+			{
 				view = view * parentTransform->inverseWorldMatrix;
+				Vector3	   unusedPos{};
+				Quaternion decomposedRot{};
+				Vector3	   unusedScale{};
+				if (view.Inverted().Decompose(unusedPos, decomposedRot, unusedScale))
+					worldRotation = decomposedRot.Normalized();
+			}
 		}
 
 		camera->viewMatrix = view;
 		camera->worldPosition = transform->worldMatrix.GetTranslation();
+		camera->worldRotation = worldRotation;
+
+		if (!camera->hasPrevState)
+		{
+			camera->prevViewMatrix = camera->viewMatrix;
+			camera->prevWorldPosition = camera->worldPosition;
+			camera->prevWorldRotation = camera->worldRotation;
+			camera->hasPrevState = true;
+		}
 	}
 }

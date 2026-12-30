@@ -26,9 +26,19 @@
 
 namespace BetterThanNothing
 {
-	// Single-slot double-buffered mailbox connecting the gameplay producer thread
-	// and the render consumer thread. Swaps buffers to preserve vector capacities
-	// in steady state and supports deadlock-free shutdown from either side.
+	// Single-slot blocking mailbox connecting the gameplay producer thread and the
+	// render consumer thread. Policy:
+	// - In-order delivery, zero dropped snapshots, natural backpressure: Publish()
+	//   blocks until the render thread consumes the pending snapshot.
+	// - When the render thread stalls, the gameplay thread blocks inside Publish();
+	//   on resume, FixedTimestepClock clamps incoming frame time and caps catch-up
+	//   substeps (dropping excess accumulator time) so a stall cannot trigger a
+	//   spiral of death.
+	// - Interpolation alpha is sampled at snapshot extraction time immediately
+	//   before Publish(), so each snapshot is immutable and self-contained for
+	//   deterministic replay and race-free rendering.
+	// - Swaps buffers to preserve vector capacities in steady state and supports
+	//   deadlock-free shutdown from either side.
 	class FramePipeline
 	{
 	public:

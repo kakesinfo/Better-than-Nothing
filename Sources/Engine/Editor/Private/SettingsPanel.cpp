@@ -24,6 +24,7 @@
 #include <Editor/UiTheme.hpp>
 #include <Scene/Scene.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <imgui.h>
 
@@ -100,6 +101,27 @@ namespace BetterThanNothing
 		}
 		if (UiTheme::LabelCombo("FPS Limit", &fpsIdx, kFpsLabels, IM_ARRAYSIZE(kFpsLabels)))
 			settings.targetFps = kFpsValues[fpsIdx];
+
+		// --- Simulation ---
+		UiTheme::SectionHeader("SIMULATION");
+		static constexpr const char* kSimRateLabels[] = {"30 Hz", "60 Hz", "120 Hz", "Custom"};
+		static constexpr float		 kSimDtValues[] = {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 120.0f};
+		int							 simRateIdx = 3;
+		for (int i = 0; i < IM_ARRAYSIZE(kSimDtValues); ++i)
+		{
+			if (std::abs(settings.fixedDeltaTime - kSimDtValues[i]) < 1e-4f)
+			{
+				simRateIdx = i;
+				break;
+			}
+		}
+		if (UiTheme::LabelCombo("Fixed Timestep", &simRateIdx, kSimRateLabels, IM_ARRAYSIZE(kSimRateLabels)))
+		{
+			if (simRateIdx < IM_ARRAYSIZE(kSimDtValues))
+				settings.fixedDeltaTime = kSimDtValues[simRateIdx];
+		}
+		UiTheme::LabelSliderInt("Max Substeps", &settings.maxSimulationSubsteps, 1, 64, "%d");
+		UiTheme::LabelToggle("Render Interpolation", &settings.enableRenderInterpolation);
 
 		// --- Post-Processing ---
 		UiTheme::SectionHeader("POST-PROCESSING");
