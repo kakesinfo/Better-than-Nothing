@@ -1,0 +1,238 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Froxel volume aerial perspective (issue #62, #73 Phase 1, Hillaire 2020 §5.5).
+// Builds a 160x90x32 view-space 3D LUT storing:
+//   RGB = inscattered radiance [nits] from camera to froxel slice center
+//   A   = scalar average transmittance along the segment
+// Modulates direct single-scattering by the raymarched cloud shadow map
+// (Hillaire §5.9.2) and temporally reprojects against the previous frame.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+const int FROXEL_W = 160;
+const int FROXEL_H = 90;
+const int FROXEL_D = 32;
+
+layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
+    mat4 proj;
+    mat4 view;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+
+    vec3 lightDirection;
+    float sunAngularRadius;
+
+    vec3 lightColor;
+    float sunIlluminanceLux;
+
+    vec3 cameraPosition;
+    float cameraExposure;
+
+    uint pointLightsCount;
+    uint frameIndex;
+    uint screenWidth;
+    uint screenHeight;
+
+    uint debugView;
+    uint toneMapMode;
+    uint flags;
+    float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+
+    float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
+} globalUniforms;
+
+layout(set = 1, binding = 0) uniform sampler2D transmittanceLUT;
+layout(set = 1, binding = 1) uniform sampler2D multiScatteringLUT;
+layout(set = 1, binding = 2) uniform sampler3D prevFroxelAP;
+layout(set = 1, binding = 3, rgba16f) uniform writeonly image3D outFroxelAP;
+layout(set = 1, binding = 4) uniform sampler2D cloudShadowMap;
+
+#include "Shaders/sky/atmosphere_common.glsl"
+#include "Shaders/sky/cloud_common.glsl"
+
+const uint FLAG_HISTORY_VALID = 1u << 3;
+const uint FLAG_SUN_MOVED = 1u << 7;
+
+vec3 GetMultiScattering(float altitudeKm, float muS) {
+    vec2 uv = vec2(muS * 0.5 + 0.5, altitudeKm / (ATMOSPHERE_RADIUS_KM - GROUND_RADIUS_KM));
+    return textureLod(multiScatteringLUT, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
+}
+
+float SliceToDistanceM(float sliceCoord, float maxDistM) {
+    float n = clamp(sliceCoord / float(FROXEL_D), 0.0, 1.0);
+    return maxDistM * (n * n);
+}
+
+void main() {
+    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+    if (xy.x >= FROXEL_W || xy.y >= FROXEL_H)
+        return;
+
+    vec2 uv = (vec2(xy) + 0.5) / vec2(FROXEL_W, FROXEL_H);
+    vec3 viewDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
+    vec3 sunDir = normalize(-globalUniforms.lightDirection);
+
+    float densityScale = max(globalUniforms.atmosphereDensityScale, 0.0);
+    float msFactor = max(globalUniforms.atmosphereMultiScatteringFactor, 0.0);
+    float mieAniso = clamp(globalUniforms.atmosphereMieAnisotropy, 0.0, 0.96);
+    float maxDistM = max(globalUniforms.apFroxelMaxDistM, 100.0);
+
+    float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(globalUniforms.cameraPosition.y * 0.001, 0.0), 0.005);
+    float camR = min(GROUND_RADIUS_KM + camAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
+    vec3 camPosPlanet = vec3(0.0, camR, 0.0);
+
+    float cosViewSun = dot(viewDir, sunDir);
+    float rayleighPh = RayleighPhase(cosViewSun);
+    float miePh = MiePhase(cosViewSun, mieAniso);
+    vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux;
+
+    bool canReproject = ((globalUniforms.flags & FLAG_HISTORY_VALID) != 0u)
+                     && ((globalUniforms.flags & FLAG_SUN_MOVED) == 0u);
+
+    vec3 transmittance = vec3(1.0);
+    vec3 inscatter = vec3(0.0);
+    float prevDistM = 0.0;
+
+    for (int z = 0; z < FROXEL_D; ++z) {
+        float sliceEndM = SliceToDistanceM(float(z) + 1.0, maxDistM);
+        float segLenM = max(sliceEndM - prevDistM, 0.01);
+        float dtKm = (segLenM * 0.001) * 0.5;
+
+        // 2 integration sub-steps per slice.
+        for (int s = 0; s < 2; ++s) {
+            float tM = prevDistM + (float(s) + 0.5) * (segLenM * 0.5);
+            float tKm = tM * 0.001;
+            vec3 samplePos = camPosPlanet + viewDir * tKm;
+            float sampleR = length(samplePos);
+            float altKm = max(sampleR - GROUND_RADIUS_KM, 0.0);
+
+            vec3 rayleighScat, mieScat, extinction;
+            SampleMedium(altKm, densityScale, rayleighScat, mieScat, extinction);
+
+            vec3 up = samplePos / max(sampleR, 1e-6);
+            float muS = dot(up, sunDir);
+            float planetShadow = (RayIntersectSphere(samplePos, sunDir, GROUND_RADIUS_KM) >= 0.0) ? 0.0 : 1.0;
+            vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(sampleR, muS), 0.0).rgb * planetShadow;
+
+            // Phase 5: modulate direct sun single scattering by cloud shadow map (Hillaire §5.9.2).
+            vec3 worldPos = globalUniforms.cameraPosition + viewDir * tM;
+            float cloudShadow = SampleCloudShadowMap(
+                cloudShadowMap, globalUniforms.cloudShadowViewProj,
+                worldPos, globalUniforms.cloudShadowStrength, globalUniforms.flags);
+
+            float viewZenith = abs(dot(up, viewDir));
+            float dirMod = DirectionalMSModulation(cosViewSun, sunTrans, viewZenith);
+            vec3 psiMS = GetMultiScattering(altKm, muS) * msFactor * dirMod;
+
+            vec3 singleScat = (rayleighScat * rayleighPh + mieScat * miePh) * sunTrans * cloudShadow;
+            vec3 multiScat = (rayleighScat + mieScat) * psiMS;
+            vec3 S = (singleScat + multiScat) * sunIrradiance;
+
+            vec3 stepTrans = exp(-extinction * dtKm);
+            vec3 Sint = (S - S * stepTrans) / max(extinction, vec3(1e-7));
+            inscatter += transmittance * Sint;
+            transmittance *= stepTrans;
+        }
+
+        float avgTrans = clamp((transmittance.r + transmittance.g + transmittance.b) * (1.0 / 3.0), 0.0, 1.0);
+        vec4 currVal = vec4(inscatter, avgTrans);
+
+        if (canReproject) {
+            float midDistM = 0.5 * (prevDistM + sliceEndM);
+            vec3 worldCenter = globalUniforms.cameraPosition + viewDir * midDistM;
+            vec4 prevClip = globalUniforms.prevUnjitteredViewProj * vec4(worldCenter, 1.0);
+            if (prevClip.w > 1e-4) {
+                vec2 prevUV = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+                float prevW = sqrt(clamp(midDistM / maxDistM, 0.0, 1.0));
+                if (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0) {
+                    vec4 histVal = textureLod(prevFroxelAP, vec3(prevUV, prevW), 0.0);
+                    currVal = mix(currVal, histVal, 0.85);
+                }
+            }
+        }
+
+        imageStore(outFroxelAP, ivec3(xy, z), currVal);
+        prevDistM = sliceEndM;
+    }
+}

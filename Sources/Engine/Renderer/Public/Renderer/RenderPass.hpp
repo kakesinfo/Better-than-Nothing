@@ -191,13 +191,39 @@ namespace BetterThanNothing
 		Handle skyGroundIrradianceDescriptorSet{};
 		Handle skyPrefilterDescriptorSet{};
 		Handle skyRenderDescriptorSet{};
-		// Dedicated volumetric cloud target + passes (issue #52 phase 1
-		// foundations, issue #63). RGBA16F: RGB = pre-exposed in-scattered
-		// radiance, A = transmittance. Main view only — offscreen water
-		// contexts carry invalid handles and skip the cloud dispatches.
+		// Dedicated volumetric cloud target + passes (issue #52, #63, #73).
 		Handle cloudTarget{};
 		Handle cloudRaymarchDescriptorSet{};
 		Handle cloudCompositeDescriptorSet{};
+
+		// Froxel volume aerial perspective (issue #62, #73 Phase 1).
+		Handle apFroxelRead{};
+		Handle apFroxelWrite{};
+		Handle apFroxelDescriptorSet{};
+
+		// Raymarched cloud shadow map (issue #65, #73 Phase 3).
+		Handle				  cloudShadowMap{};
+		uint32_t			  cloudShadowMapRes = 0;
+		uint32_t			  cloudShadowMapMipLevels = 1;
+		Handle				  cloudShadowMapDescriptorSet{};
+		std::array<Handle, 6> cloudShadowBlurDescriptorSets{};
+		bool				  cloudShadowFullUpdate = true;
+
+		// Half-res temporal volumetric clouds (issue #65, #73 Phase 2).
+		Handle	 cloudHalfTarget{};
+		Handle	 cloudHalfDepthTarget{};
+		Handle	 cloudHistoryRead{};
+		Handle	 cloudHistoryWrite{};
+		Handle	 cloudHistoryDepthRead{};
+		Handle	 cloudHistoryDepthWrite{};
+		uint32_t cloudHalfWidth = 0;
+		uint32_t cloudHalfHeight = 0;
+		Handle	 cloudReprojectDescriptorSet{};
+
+		// Water reflection clouds (issue #65, #73 Phase 5).
+		Handle waterReflectionCloudRead{};
+		Handle waterReflectionCloudWrite{};
+		Handle waterReflectionCloudDescriptorSet{};
 
 		// Editor viewport offscreen target (issue #60 C, debug builds only).
 		// When editorViewportActive is true, PostProcessPass writes the final

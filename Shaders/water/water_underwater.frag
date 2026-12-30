@@ -84,6 +84,43 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterWindSpeed;
     float _pad2;
     float _pad3;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
@@ -92,6 +129,7 @@ layout(set = 1, binding = 2) uniform sampler2D transmittanceLUT;
 layout(set = 1, binding = 3) uniform sampler2D irradianceLUT;
 layout(set = 1, binding = 4) uniform sampler2D prefilteredEnvLUT;
 layout(set = 1, binding = 5) uniform sampler2D brdfLUT;
+layout(set = 1, binding = 13) uniform sampler2D cloudShadowMap;
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 1) in vec3 inWaveNormal;
@@ -106,6 +144,7 @@ layout(location = 0) out vec4 outColor;
 const float WATER_F0 = 0.02;
 
 #include "Shaders/sky/atmosphere_common.glsl"
+#include "Shaders/sky/cloud_common.glsl"
 #include "wave_common.glsl"
 #include "water_body_common.glsl"
 #include "water_optics_common.glsl"
@@ -303,7 +342,8 @@ void main() {
     vec3 sunDir = normalize(-globalUniforms.lightDirection);
     float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
     vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(camR, sunDir.y), 0.0).rgb * sunHorizonFade;
-    vec3 sunIlluminanceLux = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
+    float cloudShadow = SampleCloudShadowMap(cloudShadowMap, globalUniforms.cloudShadowViewProj, inWorldPos, globalUniforms.cloudShadowStrength, globalUniforms.flags);
+    vec3 sunIlluminanceLux = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * cloudShadow;
     vec3 skyIrradianceLux = textureLod(irradianceLUT, DirectionToEquirectUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb * globalUniforms.irradianceIntensity;
 
     vec3 murkColor = WaterUnderwaterScatterColor(

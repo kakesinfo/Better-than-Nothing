@@ -44,6 +44,11 @@ namespace BetterThanNothing
 		uint32_t gpuCullValidationMismatches = 0;
 		float	 gpuCullTimeMs = 0.0f;
 
+		uint32_t cloudQualityPreset = 2u;
+		uint32_t cloudShadowMapRes = 768u;
+		uint32_t cloudMaxSteps = 64u;
+		bool	 froxelAPActive = false;
+
 		float cameraX = 0.0f;
 		float cameraY = 0.0f;
 		float cameraZ = 0.0f;
@@ -87,6 +92,14 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.gpuCullVisible = visible;
 			s_currentFrameMetrics.gpuCullTimeMs = timeMs;
 			s_currentFrameMetrics.gpuCullValidationMismatches = validationMismatches;
+		}
+
+		static void SetCloudStats(const uint32_t qualityPreset, const uint32_t shadowMapRes, const uint32_t maxSteps, const bool froxelAPActive)
+		{
+			s_currentFrameMetrics.cloudQualityPreset = qualityPreset;
+			s_currentFrameMetrics.cloudShadowMapRes = shadowMapRes;
+			s_currentFrameMetrics.cloudMaxSteps = maxSteps;
+			s_currentFrameMetrics.froxelAPActive = froxelAPActive;
 		}
 
 		static void SetFrameTime(const float frameTime) { s_currentFrameMetrics.frameTime = frameTime; }

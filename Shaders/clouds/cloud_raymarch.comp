@@ -1,43 +1,29 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Dedicated volumetric cloud raymarch (issue #52 phase 1 foundations, issue #63).
-//
-// Runs for EVERY pixel (sky and geometry): the march is bounded by the scene
-// depth so clouds correctly occlude terrain when the camera is above or inside
-// the layer, and the result is composited into hdrColor after deferred lighting
-// by cloud_composite.comp (CloudCompositePass).
-//
-// Output (RGBA16F): RGB = pre-exposed in-scattered radiance [nits * exposure],
-// A = transmittance.
-//
-// WRITE CONTRACT (review fix): every in-bounds pixel that passes the global
-// early-out below writes EXACTLY ONCE — either the march result or the identity
-// composite (0, 0, 0, 1). The composite pass only skips reading on the same
-// global conditions, so geometric early-outs must still write the identity or
-// the composite would read stale/uninitialized texels (black geometry, ghost
-// clouds on camera movement).
-//
-// Issue #63 — aerial view support:
-//  - A: robust slab ray/layer intersection for all ray directions (up, down,
-//    horizontal, camera inside the layer).
-//  - B: depth-bounded march (tExit clamped to the linear scene distance) so
-//    clouds composite over scene geometry instead of sky pixels only.
-//  - C: horizon fade uses abs(rayDir.y) so down-rays are not masked out, and
-//    the angular term is relaxed when the camera is inside/at the layer edge
-//    (small tEnter) so close clouds are not faded out.
-//  - D: when the camera is above the layer, the sun transmittance for cloud
-//    lighting is evaluated at the cloud-top altitude (the altitude actually
-//    being lit) instead of the higher camera altitude.
-//
-// Issue #52 phase 3 — lighting model:
-//  - Wrenninge multi-scattering octaves (a, b, c) with per-octave powder; the
-//    per-octave phase functions (anisotropy g scaled by c^i, widening the lobe
-//    toward isotropy) are precomputed once per ray.
-//  - Progressive 4-tap sun self-shadowing between cloudShadowTapNearM/FarM.
-//  - Artist-editable dual-lobe HG phase (g0, g1, blend).
+// Half-res adaptive volumetric cloud raymarch (issue #73 Phases 0, 2, 4).
+// - Phase 0: adaptive step size + low-LOD coarse marching (revert after 10
+//   consecutive zero-density fine steps), hard cull below horizon when above
+//   the cloud layer, conservative Hi-Z max-depth culling, 5-tap light cone.
+// - Phase 2: half-res target + checkerboard ray placement + early-out on high
+//   transmittance from history with forced alternate-frame march.
+// - Phase 4: Nubis max() dual-lobe HG, in-scatter probability, no output
+//   clamp, local point/spot lights from clustered tile list.
+// - Phase 5: tracks transmittance-weighted mean depth (Hillaire Eq. 21) and
+//   normalized step count for debug views.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct LightData {
+    vec3 position;
+    float radius;
+    vec3 color;
+    float luminousPowerLm;
+    vec3 direction;
+    float cosInnerCone;
+    float cosOuterCone;
+    uint type;
+};
 
 layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     mat4 proj;
@@ -126,6 +112,25 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudMultiScatterC;
     float cloudShadowTapNearM;
     float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
@@ -133,210 +138,322 @@ layout(set = 1, binding = 1) uniform sampler2D skyViewLUT;
 layout(set = 1, binding = 2) uniform sampler2D transmittanceLUT;
 layout(set = 1, binding = 3) uniform sampler2D cloudCoverageTex;
 layout(set = 1, binding = 4) uniform sampler3D cloudNoise3DTex;
-layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D outCloud;
+layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D outCloudHalf;
+layout(set = 1, binding = 6, rg16f) uniform writeonly image2D outCloudHalfDepth;
+layout(set = 1, binding = 7) uniform sampler2D hiZTex;
+layout(set = 1, binding = 8) uniform sampler2D cloudHistoryRead;
+layout(std430, set = 1, binding = 9) readonly buffer PointLightBuffer {
+    LightData lights[];
+} pointLights;
+layout(std430, set = 1, binding = 10) readonly buffer TileLightCountBuffer {
+    uint counts[];
+} tileLightCounts;
+layout(std430, set = 1, binding = 11) readonly buffer TileLightIndexBuffer {
+    uint indices[];
+} tileLightIndices;
 
 #include "Shaders/sky/atmosphere_common.glsl"
 #include "Shaders/sky/cloud_common.glsl"
 
 const uint FLAG_VOLUMETRIC_CLOUDS_ENABLED = 1u << 6;
+const uint FLAG_LIGHT_TILING_ENABLED = 1u << 8;
+const uint FLAG_CLOUD_HISTORY_VALID = 1u << 17;
 
-// Same reconstruction as deferred_lighting.comp ReconstructWorldPos.
-vec3 ReconstructWorldPos(vec2 uv, float depth, mat4 invViewProj)
-{
+vec3 ReconstructWorldPos(vec2 uv, float depth, mat4 invViewProj) {
     vec4 clipPos = vec4(uv * 2.0 - 1.0, depth, 1.0);
     vec4 worldPos = invViewProj * clipPos;
     return worldPos.xyz / max(abs(worldPos.w), 1e-6);
 }
 
+vec3 EvaluateLocalLights(ivec2 fullPixel, vec3 posWorld, vec3 rayDir) {
+    if (globalUniforms.pointLightsCount == 0u)
+        return vec3(0.0);
+
+    vec3 total = vec3(0.0);
+    const float localPhase = CloudHenyeyGreenstein(0.0, 0.3);
+
+    if ((globalUniforms.flags & FLAG_LIGHT_TILING_ENABLED) != 0u && globalUniforms.tileCountX > 0u) {
+        uvec2 tile = uvec2(max(fullPixel, ivec2(0))) / max(globalUniforms.tileSizePx, 1u);
+        uint tileIdx = tile.y * globalUniforms.tileCountX + tile.x;
+        uint rawCount = tileLightCounts.counts[tileIdx];
+        uint count = ((rawCount & 0x80000000u) != 0u) ? min(globalUniforms.pointLightsCount, 16u) : min(rawCount, globalUniforms.maxLightsPerTile);
+        bool overflow = (rawCount & 0x80000000u) != 0u;
+
+        for (uint k = 0u; k < count; ++k) {
+            uint lightIdx = overflow ? k : tileLightIndices.indices[tileIdx * globalUniforms.maxLightsPerTile + k];
+            LightData light = pointLights.lights[lightIdx];
+            vec3 toLight = light.position - posWorld;
+            float distSq = dot(toLight, toLight);
+            float maxR = light.radius;
+            if (distSq > maxR * maxR || distSq < 1e-4)
+                continue;
+            float dist = sqrt(distSq);
+            vec3 L = toLight / dist;
+            float att = clamp(1.0 - pow(dist / max(maxR, 1e-4), 4.0), 0.0, 1.0);
+            att = (att * att) / (distSq + 1.0);
+            float phase = CloudHenyeyGreenstein(dot(rayDir, L), 0.3);
+            total += light.color * (light.luminousPowerLm / (4.0 * PI)) * att * mix(localPhase, phase, 0.65);
+        }
+    } else {
+        uint count = min(globalUniforms.pointLightsCount, 16u);
+        for (uint i = 0u; i < count; ++i) {
+            LightData light = pointLights.lights[i];
+            vec3 toLight = light.position - posWorld;
+            float distSq = dot(toLight, toLight);
+            float maxR = light.radius;
+            if (distSq > maxR * maxR || distSq < 1e-4)
+                continue;
+            float dist = sqrt(distSq);
+            vec3 L = toLight / dist;
+            float att = clamp(1.0 - pow(dist / max(maxR, 1e-4), 4.0), 0.0, 1.0);
+            att = (att * att) / (distSq + 1.0);
+            float phase = CloudHenyeyGreenstein(dot(rayDir, L), 0.3);
+            total += light.color * (light.luminousPowerLm / (4.0 * PI)) * att * phase;
+        }
+    }
+
+    return total;
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    if (pixel.x >= int(globalUniforms.screenWidth) || pixel.y >= int(globalUniforms.screenHeight))
+    ivec2 halfSize = imageSize(outCloudHalf);
+    if (pixel.x >= halfSize.x || pixel.y >= halfSize.y)
         return;
 
-    // Global early-out: the composite pass early-outs on the EXACT same
-    // conditions, so leaving the target untouched here is never observed as
-    // stale data. (This write-less path is also what protects the main cloud
-    // target if this shader is ever dispatched from an offscreen context whose
-    // uniforms strip the VolumetricCloudsEnabled flag.)
-    if (globalUniforms.debugView != 0u
+    bool debugCloud = (globalUniforms.debugView >= 15u && globalUniforms.debugView <= 19u);
+    if ((globalUniforms.debugView != 0u && !debugCloud)
         || (globalUniforms.flags & FLAG_VOLUMETRIC_CLOUDS_ENABLED) == 0u
-        || globalUniforms.cloudCoverage <= 0.01)
+        || globalUniforms.cloudCoverage <= 0.01) {
+        imageStore(outCloudHalf, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        imageStore(outCloudHalfDepth, pixel, vec4(0.0, 0.0, 0.0, 0.0));
         return;
+    }
 
-    vec2 uv = (vec2(pixel) + 0.5) / vec2(globalUniforms.screenWidth, globalUniforms.screenHeight);
+    // Phase 2: Checkerboard ray placement. Non-active pixels rely on temporal reprojection.
+    bool historyValid = (globalUniforms.flags & FLAG_CLOUD_HISTORY_VALID) != 0u;
+    if (historyValid && ((pixel.x + pixel.y) & 1) != int(globalUniforms.frameIndex & 1u)) {
+        return;
+    }
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(halfSize);
+
+    // Phase 2: Early-out on high transmittance from history with forced alternate-frame march (Högfeldt §6.2.2).
+    if (historyValid && (globalUniforms.frameIndex & 2u) == 0u) {
+        float histTrans = textureLod(cloudHistoryRead, uv, 0.0).a;
+        if (histTrans > 0.995) {
+            imageStore(outCloudHalf, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+            imageStore(outCloudHalfDepth, pixel, vec4(0.0, 0.0, 0.0, 0.0));
+            return;
+        }
+    }
+
     vec3 rayDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
-
     const float layerBottom = globalUniforms.cloudLayerBottomM;
     const float layerTop = globalUniforms.cloudLayerTopM;
     const float camY = globalUniforms.cameraPosition.y;
 
-    // Identity composite: written for every pixel where the march is skipped.
-    vec4 cloudOutput = vec4(0.0, 0.0, 0.0, 1.0);
+    // Phase 0: Hard cull below horizon when camera is above the cloud layer (Nubis: 3.34->1.81 ms).
+    if (camY > layerTop && rayDir.y > 0.001) {
+        imageStore(outCloudHalf, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        imageStore(outCloudHalfDepth, pixel, vec4(0.0, 0.0, 0.0, 0.0));
+        return;
+    }
+    if (camY < layerBottom && rayDir.y < -0.005) {
+        imageStore(outCloudHalf, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        imageStore(outCloudHalfDepth, pixel, vec4(0.0, 0.0, 0.0, 0.0));
+        return;
+    }
 
-    // --- Issue #63-A: slab ray/layer intersection for all ray directions ---
+    // Phase 0: Conservative depth culling using Hi-Z mip 2 max() depth.
+    float hiZMaxDepth = textureLod(hiZTex, uv, 2.0).r;
+    float fullDepth = textureLod(depthTex, uv, 0.0).r;
+    if (hiZMaxDepth < 1.0 && fullDepth < 1.0) {
+        vec3 maxPos = ReconstructWorldPos(uv, hiZMaxDepth, globalUniforms.invViewProj);
+        float maxDist = dot(maxPos - globalUniforms.cameraPosition, rayDir);
+        if (camY < layerBottom && rayDir.y > 1e-4) {
+            float tBottom = (layerBottom - camY) / rayDir.y;
+            if (maxDist < tBottom - 50.0) {
+                imageStore(outCloudHalf, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+                imageStore(outCloudHalfDepth, pixel, vec4(0.0, 0.0, 0.0, 0.0));
+                return;
+            }
+        }
+    }
+
+    vec4 cloudOutput = vec4(0.0, 0.0, 0.0, 1.0);
+    float outMeanDepth = 0.0;
+    float outStepNorm = 0.0;
+
+    // Slab ray/layer intersection.
     float tEnter = 0.0;
     float tExit = -1.0;
     if (abs(rayDir.y) > 1e-4) {
-        const float t0 = (layerBottom - camY) / rayDir.y;
-        const float t1 = (layerTop - camY) / rayDir.y;
+        float t0 = (layerBottom - camY) / rayDir.y;
+        float t1 = (layerTop - camY) / rayDir.y;
         tEnter = max(min(t0, t1), 0.0);
         tExit = max(t0, t1);
     } else if (camY > layerBottom && camY < layerTop) {
-        // Horizontal ray while inside the layer: march until the distance cap.
         tEnter = 0.0;
         tExit = 38000.0;
     }
 
-    if (tExit > 0.0 && tEnter < 38000.0)
-    {
-        // --- Issue #63-B: depth-bounded march ---
-        // Clamp tExit to the first opaque surface so clouds composite over scene
-        // geometry (aerial views) instead of being restricted to sky pixels.
-        const float depth = textureLod(depthTex, uv, 0.0).r;
-        if (depth < 1.0) {
-            const vec3 scenePos = ReconstructWorldPos(uv, depth, globalUniforms.invViewProj);
-            const float sceneDist = dot(scenePos - globalUniforms.cameraPosition, rayDir);
+    if (tExit > 0.0 && tEnter < 38000.0) {
+        if (fullDepth < 1.0) {
+            vec3 scenePos = ReconstructWorldPos(uv, fullDepth, globalUniforms.invViewProj);
+            float sceneDist = dot(scenePos - globalUniforms.cameraPosition, rayDir);
             tExit = min(tExit, sceneDist);
         }
 
-        const float marchLen = min(tExit - tEnter, 16000.0);
+        float marchLen = min(tExit - tEnter, 16000.0);
+        float angularFade = mix(1.0, smoothstep(0.015, 0.16, abs(rayDir.y)), smoothstep(0.0, 2000.0, tEnter));
+        float horizonFade = angularFade * exp(-tEnter * 0.000032);
 
-        // --- Issue #63-C: horizon fade valid for up-rays AND down-rays ---
-        // The angular term fades DISTANT clouds into the atmosphere near the
-        // horizon. When the camera is inside or at the edge of the layer (small
-        // tEnter), clouds are close and must not be angularly faded — otherwise
-        // flying inside the layer carved an empty +/-9 degree band (review fix).
-        const float angularFade = mix(1.0, smoothstep(0.015, 0.16, abs(rayDir.y)), smoothstep(0.0, 2000.0, tEnter));
-        const float horizonFade = angularFade * exp(-tEnter * 0.000032);
-
-        if (marchLen > 10.0 && horizonFade > 0.001)
-        {
+        if (marchLen > 10.0 && horizonFade > 0.001) {
             vec3 sunDir = normalize(-globalUniforms.lightDirection);
             float sunHorizonFade = smoothstep(-0.04, 0.02, sunDir.y);
 
-            // --- Issue #63-D: above-cloud lighting ---
-            // When the camera is above the layer, evaluate the atmospheric
-            // transmittance at the cloud-top altitude (the altitude actually
-            // being lit) instead of the higher camera altitude. Ground-level
-            // and inside-layer behavior is unchanged.
             float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(camY * 0.001, 0.0), 0.005);
-            float lightAltKm = camAltKm;
-            if (camY > layerTop)
-                lightAltKm = max(globalUniforms.atmosphereAltitudeKm + layerTop * 0.001, 0.005);
-            const float lightR = min(GROUND_RADIUS_KM + lightAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
+            float lightAltKm = (camY > layerTop)
+                ? max(globalUniforms.atmosphereAltitudeKm + layerTop * 0.001, 0.005)
+                : camAltKm;
+            float lightR = min(GROUND_RADIUS_KM + lightAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
             vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(lightR, sunDir.y), 0.0).rgb * sunHorizonFade;
 
-            const int CLOUD_STEPS = 14;
-            const float stepSize = marchLen / float(CLOUD_STEPS);
-            const float jitter = CloudInterleavedGradientNoise(pixel, globalUniforms.frameIndex);
+            const int maxSteps = int(clamp(globalUniforms.cloudMaxSteps, 16u, 96u));
+            const float fineStep = max(marchLen / float(maxSteps), 25.0);
+            const float coarseStep = fineStep * 2.5;
+            const float jitter = CloudTemporalJitter(pixel, globalUniforms.frameIndex);
 
             const float cosTheta = dot(rayDir, sunDir);
 
-            // Per-octave phase functions, precomputed ONCE per ray (review fix):
-            // Wrenninge octaves widen the lobe by scaling the anisotropy g by
-            // c^i (g -> 0 = isotropic), not by attenuating the phase amplitude.
+            // Phase 4: Nubis max() dual-lobe HG precomputed per MS octave.
             float octavePhases[CLOUD_MS_OCTAVES];
             {
                 float g0i = globalUniforms.cloudPhaseG0;
-                float g1i = globalUniforms.cloudPhaseG1;
-                for (int i = 0; i < CLOUD_MS_OCTAVES; ++i)
-                {
-                    octavePhases[i] = CloudDualLobePhase(cosTheta, g0i, g1i, globalUniforms.cloudPhaseBlend);
+                float sInt = globalUniforms.cloudSilverIntensity;
+                float sSpread = globalUniforms.cloudSilverSpread;
+                for (int i = 0; i < CLOUD_MS_OCTAVES; ++i) {
+                    octavePhases[i] = CloudNubisDualLobePhase(cosTheta, g0i, sInt, sSpread);
                     g0i *= globalUniforms.cloudMultiScatterC;
-                    g1i *= globalUniforms.cloudMultiScatterC;
+                    sInt *= globalUniforms.cloudMultiScatterC;
                 }
             }
 
-            const vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
-
-            // Sky-lit ambient: sample zenith sky irradiance ONCE per ray (issue #51, item 3).
-            const vec3 zenithSkyNits = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
-
-            // Shared wind advection offset (matches ground shadow pass exactly)
-            const vec3 windOffset = CloudWindOffset(globalUniforms.time, globalUniforms.cloudSpeed);
+            vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
+            vec3 zenithSkyNits = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
+            vec3 windOffset = CloudWindOffset(globalUniforms.time, globalUniforms.cloudSpeed);
+            ivec2 fullPixel = ivec2(uv * vec2(globalUniforms.screenWidth, globalUniforms.screenHeight));
 
             vec3 cloudInScatterNits = vec3(0.0);
             float cloudTransmittance = 1.0;
-            float t = tEnter + jitter * stepSize;
+            float weightedDepthSum = 0.0;
+            float weightSum = 0.0;
+            float t = tEnter + jitter * fineStep;
+            float tLimit = tEnter + marchLen;
 
-            for (int i = 0; i < CLOUD_STEPS; ++i) {
-                const vec3 posWorld = globalUniforms.cameraPosition + rayDir * t;
+            // Phase 0: Adaptive step size + LOD state machine.
+            bool inCloud = false;
+            int zeroCount = 0;
+            int stepsTaken = 0;
 
+            for (int i = 0; i < maxSteps && t < tLimit; ++i) {
+                ++stepsTaken;
+                vec3 posWorld = globalUniforms.cameraPosition + rayDir * t;
                 float hFrac;
                 vec4 coverageMap;
-                const float sigmaT = SampleCloudDensity(
-                    cloudNoise3DTex,
-                    cloudCoverageTex,
-                    posWorld,
-                    windOffset,
-                    globalUniforms.time,
-                    globalUniforms.cloudSpeed,
-                    globalUniforms.cloudCoverage,
-                    globalUniforms.cloudDensity,
-                    layerBottom,
-                    layerTop,
-                    globalUniforms.cloudCoverageMapScale,
-                    globalUniforms.cloudCoverageContrast,
-                    globalUniforms.cloudNoiseScale,
-                    globalUniforms.cloudDetailStrength,
-                    hFrac,
-                    coverageMap
+
+                if (!inCloud) {
+                    float coarseSigma = SampleCloudDensityCheap(
+                        cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset,
+                        globalUniforms.time, globalUniforms.cloudSpeed,
+                        globalUniforms.cloudCoverage, globalUniforms.cloudDensity,
+                        layerBottom, layerTop, globalUniforms.cloudCoverageMapScale,
+                        globalUniforms.cloudCoverageContrast, globalUniforms.cloudNoiseScale,
+                        globalUniforms.cloudWindSkew, globalUniforms.cloudAnvilBias,
+                        1.0, hFrac, coverageMap
+                    );
+                    if (coarseSigma > 1e-6) {
+                        inCloud = true;
+                        zeroCount = 0;
+                        // Step back half a coarse interval so cloud edges are captured accurately.
+                        t = max(tEnter, t - coarseStep * 0.5);
+                        continue;
+                    }
+                    t += coarseStep;
+                    continue;
+                }
+
+                float sigmaT = SampleCloudDensity(
+                    cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset,
+                    globalUniforms.time, globalUniforms.cloudSpeed,
+                    globalUniforms.cloudCoverage, globalUniforms.cloudDensity,
+                    layerBottom, layerTop, globalUniforms.cloudCoverageMapScale,
+                    globalUniforms.cloudCoverageContrast, globalUniforms.cloudNoiseScale,
+                    globalUniforms.cloudDetailStrength, globalUniforms.cloudWindSkew,
+                    globalUniforms.cloudAnvilBias, hFrac, coverageMap
                 );
 
                 if (sigmaT > 1e-6) {
-                    // Reuse the coverage map sample from SampleCloudDensity's out param
-                    // (avoids a redundant texture fetch).
-                    const float localCoverage = clamp(globalUniforms.cloudCoverage
+                    zeroCount = 0;
+                    float localCoverage = clamp(globalUniforms.cloudCoverage
                         + (coverageMap.r - 0.5) * CLOUD_COVERAGE_MAP_BIAS
                         * globalUniforms.cloudCoverageContrast, 0.0, 0.98);
-                    const float coverageThreshold = 1.0 - localCoverage;
-                    const float heightProfile = CloudHeightProfile(hFrac, coverageMap.g);
+                    localCoverage = CloudApplyAnvil(localCoverage, hFrac, globalUniforms.cloudAnvilBias);
+                    float coverageThreshold = 1.0 - localCoverage;
+                    float heightProfile = CloudHeightProfile(hFrac, coverageMap.g);
 
-                    // Progressive sun self-shadowing (issue #52, phase 3)
-                    const float shadowOpticalDepth = SampleCloudSunShadowOpticalDepth(
+                    float shadowOpticalDepth = SampleCloudSunShadowOpticalDepth(
                         cloudNoise3DTex, posWorld, sunDir, windOffset,
                         globalUniforms.cloudNoiseScale, coverageThreshold,
                         globalUniforms.cloudDensity, layerBottom, layerTop, heightProfile,
                         globalUniforms.cloudShadowTapNearM, globalUniforms.cloudShadowTapFarM);
 
-                    // Wrenninge multi-scattering octaves + Beer-Powder per octave,
-                    // per-octave phase functions passed in (issue #52, phase 3).
-                    const float lightEnergy = CloudSunLightEnergy(
-                        shadowOpticalDepth, sigmaT, cosTheta, octavePhases,
-                        globalUniforms.cloudMultiScatterA,
-                        globalUniforms.cloudMultiScatterB);
+                    float lightEnergy = CloudSunLightEnergy(
+                        shadowOpticalDepth, sigmaT, hFrac, cosTheta, octavePhases,
+                        globalUniforms.cloudMultiScatterA, globalUniforms.cloudMultiScatterB);
 
-                    // Sky-lit ambient with height gradient + density occlusion (issue #51, item 3)
-                    const float depthFromTop = max(layerTop - posWorld.y, 0.0);
-                    const vec3 ambientCloudNits = CloudAmbientLighting(
+                    float depthFromTop = max(layerTop - posWorld.y, 0.0);
+                    vec3 ambientCloudNits = CloudAmbientLighting(
                         zenithSkyNits, hFrac, sigmaT, depthFromTop,
-                        globalUniforms.cloudAmbientIntensity,
-                        globalUniforms.cloudAmbientOcclusion
-                    );
+                        globalUniforms.cloudAmbientIntensity, globalUniforms.cloudAmbientOcclusion);
 
-                    const vec3 directCloudNits = sunIrradiance * lightEnergy;
-                    const vec3 S = (directCloudNits + ambientCloudNits) * sigmaT;
+                    vec3 localLightNits = EvaluateLocalLights(fullPixel, posWorld, rayDir);
+                    vec3 directCloudNits = sunIrradiance * lightEnergy + localLightNits;
+                    vec3 S = (directCloudNits + ambientCloudNits) * sigmaT;
 
-                    const float stepTrans = exp(-sigmaT * stepSize);
+                    float stepTrans = exp(-sigmaT * fineStep);
+                    float absorbed = cloudTransmittance * (1.0 - stepTrans);
+                    weightedDepthSum += absorbed * t;
+                    weightSum += absorbed;
+
                     cloudInScatterNits += cloudTransmittance * (S - S * stepTrans) / max(sigmaT, 1e-6);
                     cloudTransmittance *= stepTrans;
 
                     if (cloudTransmittance < 0.02)
                         break;
+                } else {
+                    ++zeroCount;
+                    if (zeroCount >= 10) {
+                        inCloud = false;
+                        zeroCount = 0;
+                    }
                 }
 
-                t += stepSize;
+                t += fineStep;
             }
 
             cloudTransmittance = mix(1.0, cloudTransmittance, horizonFade);
             cloudInScatterNits *= horizonFade;
 
-            const vec3 preExposedInScatter = clamp(cloudInScatterNits * globalUniforms.cameraExposure, vec3(0.0), vec3(65000.0));
+            // Phase 4: Nubis HDR policy — do not clamp upper radiance values.
+            vec3 preExposedInScatter = max(cloudInScatterNits * globalUniforms.cameraExposure, vec3(0.0));
             cloudOutput = vec4(preExposedInScatter, cloudTransmittance);
+            outMeanDepth = (weightSum > 1e-5) ? (weightedDepthSum / weightSum) : (tEnter + marchLen * 0.5);
+            outStepNorm = clamp(float(stepsTaken) / float(max(maxSteps, 1)), 0.0, 1.0);
         }
     }
 
-    // Single write point: identity when the march was skipped, march result
-    // otherwise — the composite never reads stale texels (review fix).
-    imageStore(outCloud, pixel, cloudOutput);
+    imageStore(outCloudHalf, pixel, cloudOutput);
+    imageStore(outCloudHalfDepth, pixel, vec4(outMeanDepth, outStepNorm, 0.0, 0.0));
 }

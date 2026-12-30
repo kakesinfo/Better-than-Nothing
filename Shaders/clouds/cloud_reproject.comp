@@ -1,0 +1,213 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Half-res temporal reprojection for volumetric clouds (issue #65 phase 1, #73 Phase 2).
+// - Reprojects using absorption-position world coords minus wind advection.
+// - 3x3 neighborhood AABB clamp over the current half-res buffer (RDR2 slide 52).
+// - Off-screen rejection + CloudHistoryValid reset handling.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
+    mat4 proj;
+    mat4 view;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+
+    vec3 lightDirection;
+    float sunAngularRadius;
+
+    vec3 lightColor;
+    float sunIlluminanceLux;
+
+    vec3 cameraPosition;
+    float cameraExposure;
+
+    uint pointLightsCount;
+    uint frameIndex;
+    uint screenWidth;
+    uint screenHeight;
+
+    uint debugView;
+    uint toneMapMode;
+    uint flags;
+    float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+
+    float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
+} globalUniforms;
+
+layout(set = 1, binding = 0) uniform sampler2D cloudHalfTex;
+layout(set = 1, binding = 1) uniform sampler2D cloudHalfDepthTex;
+layout(set = 1, binding = 2) uniform sampler2D cloudHistoryRead;
+layout(set = 1, binding = 3) uniform sampler2D cloudHistoryDepthRead;
+layout(set = 1, binding = 4, rgba16f) uniform writeonly image2D outCloudHistoryWrite;
+layout(set = 1, binding = 5, rg16f) uniform writeonly image2D outCloudHistoryDepthWrite;
+
+#include "Shaders/sky/atmosphere_common.glsl"
+#include "Shaders/sky/cloud_common.glsl"
+
+const uint FLAG_CLOUD_HISTORY_VALID = 1u << 17;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 halfSize = imageSize(outCloudHistoryWrite);
+    if (pixel.x >= halfSize.x || pixel.y >= halfSize.y)
+        return;
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(halfSize);
+    vec4 currColor = texelFetch(cloudHalfTex, pixel, 0);
+    vec2 currDepthSteps = texelFetch(cloudHalfDepthTex, pixel, 0).rg;
+
+    bool historyValid = (globalUniforms.flags & FLAG_CLOUD_HISTORY_VALID) != 0u;
+    if (!historyValid) {
+        imageStore(outCloudHistoryWrite, pixel, currColor);
+        imageStore(outCloudHistoryDepthWrite, pixel, vec4(currDepthSteps, 0.0, 0.0));
+        return;
+    }
+
+    // 3x3 neighborhood AABB over freshly-marched pixels (RDR2 slide 52).
+    vec4 minC = vec4(1e20);
+    vec4 maxC = vec4(-1e20);
+    vec4 neighborAvg = vec4(0.0);
+    vec2 neighborDepthAvg = vec2(0.0);
+    float neighborW = 0.0;
+
+    bool isActiveChecker = ((pixel.x + pixel.y) & 1) == int(globalUniforms.frameIndex & 1u);
+
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 np = clamp(pixel + ivec2(dx, dy), ivec2(0), halfSize - ivec2(1));
+            vec4 nc = texelFetch(cloudHalfTex, np, 0);
+            vec2 nd = texelFetch(cloudHalfDepthTex, np, 0).rg;
+            bool npActive = ((np.x + np.y) & 1) == int(globalUniforms.frameIndex & 1u);
+            if (npActive) {
+                minC = min(minC, nc);
+                maxC = max(maxC, nc);
+                neighborAvg += nc;
+                neighborDepthAvg += nd;
+                neighborW += 1.0;
+            }
+        }
+    }
+
+    if (neighborW > 0.0) {
+        neighborAvg /= neighborW;
+        neighborDepthAvg /= neighborW;
+    } else {
+        neighborAvg = currColor;
+        neighborDepthAvg = currDepthSteps;
+        minC = currColor;
+        maxC = currColor;
+    }
+
+    vec4 baseColor = isActiveChecker ? currColor : neighborAvg;
+    vec2 baseDepthSteps = isActiveChecker ? currDepthSteps : neighborDepthAvg;
+
+    // Reproject using absorption-position world coords minus wind advection.
+    float meanDepthM = max(baseDepthSteps.r, 100.0);
+    vec3 rayDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
+    vec3 worldPos = globalUniforms.cameraPosition + rayDir * meanDepthM;
+    vec3 prevWorldPos = worldPos - CloudWindOffset(globalUniforms.deltaTime, globalUniforms.cloudSpeed);
+    vec4 prevClip = globalUniforms.prevUnjitteredViewProj * vec4(prevWorldPos, 1.0);
+
+    vec4 resolvedColor = baseColor;
+    vec2 resolvedDepthSteps = baseDepthSteps;
+
+    if (prevClip.w > 1e-4) {
+        vec2 prevUV = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+        if (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0) {
+            vec4 histColor = textureLod(cloudHistoryRead, prevUV, 0.0);
+            vec2 histDepthSteps = textureLod(cloudHistoryDepthRead, prevUV, 0.0).rg;
+
+            // Clamp history to the 3x3 current neighborhood AABB to kill ghosting.
+            histColor = clamp(histColor, minC, maxC);
+
+            float blend = isActiveChecker ? clamp(globalUniforms.cloudTemporalBlend, 0.0, 0.96) : 0.92;
+            resolvedColor = mix(baseColor, histColor, blend);
+            resolvedDepthSteps = mix(baseDepthSteps, histDepthSteps, blend);
+        }
+    }
+
+    imageStore(outCloudHistoryWrite, pixel, resolvedColor);
+    imageStore(outCloudHistoryDepthWrite, pixel, vec4(resolvedDepthSteps, 0.0, 0.0));
+}

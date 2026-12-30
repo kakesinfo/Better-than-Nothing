@@ -1,0 +1,41 @@
+#version 450
+
+// 3x3 tent blur + 2x downsample for the raymarched cloud shadow map mip chain
+// (RDR2 slide 35: 6 mips against aliasing/crawling).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, r16f) readonly uniform image2D srcMip;
+layout(set = 0, binding = 1, r16f) writeonly uniform image2D dstMip;
+
+layout(push_constant) uniform PushConstants {
+    uvec2 srcSize;
+    uvec2 dstSize;
+} push;
+
+float LoadTap(ivec2 coord, ivec2 maxCoord) {
+    return imageLoad(srcMip, clamp(coord, ivec2(0), maxCoord)).r;
+}
+
+void main() {
+    uvec2 coord = gl_GlobalInvocationID.xy;
+    if (coord.x >= push.dstSize.x || coord.y >= push.dstSize.y)
+        return;
+
+    ivec2 maxCoord = ivec2(push.srcSize) - ivec2(1);
+    ivec2 base = ivec2(coord * 2u);
+
+    // 3x3 tent kernel centered at the downsampled texel footprint.
+    float sum = 0.0;
+    sum += LoadTap(base + ivec2(-1, -1), maxCoord) * 1.0;
+    sum += LoadTap(base + ivec2( 0, -1), maxCoord) * 2.0;
+    sum += LoadTap(base + ivec2( 1, -1), maxCoord) * 1.0;
+    sum += LoadTap(base + ivec2(-1,  0), maxCoord) * 2.0;
+    sum += LoadTap(base + ivec2( 0,  0), maxCoord) * 4.0;
+    sum += LoadTap(base + ivec2( 1,  0), maxCoord) * 2.0;
+    sum += LoadTap(base + ivec2(-1,  1), maxCoord) * 1.0;
+    sum += LoadTap(base + ivec2( 0,  1), maxCoord) * 2.0;
+    sum += LoadTap(base + ivec2( 1,  1), maxCoord) * 1.0;
+
+    imageStore(dstMip, ivec2(coord), vec4(sum * (1.0 / 16.0), 0.0, 0.0, 0.0));
+}

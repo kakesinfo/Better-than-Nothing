@@ -33,3 +33,36 @@ TEST(RenderSettingsTest, ReturnsSameSingletonInstanceWithExpectedDefaults)
 	EXPECT_FLOAT_EQ(a.cloudDensity, 1.0f);
 	EXPECT_EQ(a.targetFps, 0);
 }
+
+TEST(RenderSettingsTest, ApplyCloudQualityPresetsSetsExpectedValues)
+{
+	RenderSettingsData s{};
+
+	RenderSettings::ApplyCloudQualityPreset(s, ECloudQualityPreset::Low);
+	EXPECT_EQ(s.cloudQualityPreset, ECloudQualityPreset::Low);
+	EXPECT_EQ(s.cloudMaxSteps, 32u);
+	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.85f);
+	EXPECT_EQ(s.cloudShadowMapResolution, 256u);
+
+	RenderSettings::ApplyCloudQualityPreset(s, ECloudQualityPreset::Medium);
+	EXPECT_EQ(s.cloudQualityPreset, ECloudQualityPreset::Medium);
+	EXPECT_EQ(s.cloudMaxSteps, 48u);
+	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.90f);
+	EXPECT_EQ(s.cloudShadowMapResolution, 512u);
+
+	RenderSettings::ApplyCloudQualityPreset(s, ECloudQualityPreset::High);
+	EXPECT_EQ(s.cloudQualityPreset, ECloudQualityPreset::High);
+	EXPECT_EQ(s.cloudMaxSteps, 64u);
+	EXPECT_FLOAT_EQ(s.cloudTemporalBlend, 0.93f);
+	EXPECT_EQ(s.cloudShadowMapResolution, 768u);
+}
+
+TEST(RenderSettingsTest, NewCloudAndAtmosphereDebugViewsHaveExpectedIndices)
+{
+	EXPECT_EQ(static_cast<uint32_t>(EDebugViewMode::AerialPerspectiveFroxels), 14u);
+	EXPECT_EQ(static_cast<uint32_t>(EDebugViewMode::CloudDensity), 15u);
+	EXPECT_EQ(static_cast<uint32_t>(EDebugViewMode::CloudStepCount), 16u);
+	EXPECT_EQ(static_cast<uint32_t>(EDebugViewMode::CloudShadowMap), 17u);
+	EXPECT_EQ(static_cast<uint32_t>(EDebugViewMode::CloudWeatherMap), 18u);
+	EXPECT_EQ(static_cast<uint32_t>(EDebugViewMode::CloudTileCostHeatmap), 19u);
+}

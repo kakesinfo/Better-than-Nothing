@@ -1,0 +1,218 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Raymarched orthographic cloud shadow map (issue #65 phase 2, #73 Phase 3).
+// Top-down march along the sun direction into an R16F transmittance texture
+// centered on the camera (time-sliced across frames when possible).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
+    mat4 proj;
+    mat4 view;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+
+    vec3 lightDirection;
+    float sunAngularRadius;
+
+    vec3 lightColor;
+    float sunIlluminanceLux;
+
+    vec3 cameraPosition;
+    float cameraExposure;
+
+    uint pointLightsCount;
+    uint frameIndex;
+    uint screenWidth;
+    uint screenHeight;
+
+    uint debugView;
+    uint toneMapMode;
+    uint flags;
+    float taaBlendFactor;
+
+    float skyLuminanceNits;
+    float atmosphereAltitudeKm;
+    float atmosphereMieAnisotropy;
+    float atmosphereMultiScatteringFactor;
+
+    float atmosphereDensityScale;
+    float aoRadius;
+    float aoPower;
+    float irradianceIntensity;
+
+    float time;
+    float waterLevel;
+    float waterWaveScale;
+    float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
+} globalUniforms;
+
+layout(set = 1, binding = 0) uniform sampler2D cloudCoverageTex;
+layout(set = 1, binding = 1) uniform sampler3D cloudNoise3DTex;
+layout(set = 1, binding = 2, r16f) uniform writeonly image2D outShadowMap;
+
+layout(push_constant) uniform PushConstants {
+    uvec2 mapSize;
+    uint sliceOffset;
+    uint sliceStride;
+} push;
+
+#include "Shaders/sky/atmosphere_common.glsl"
+#include "Shaders/sky/cloud_common.glsl"
+
+const uint FLAG_VOLUMETRIC_CLOUDS_ENABLED = 1u << 6;
+
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy;
+    if (px.x >= push.mapSize.x || px.y >= push.mapSize.y)
+        return;
+
+    // Time-slicing: only update rows belonging to this frame's slice.
+    if (push.sliceStride > 1u && (px.y % push.sliceStride) != push.sliceOffset)
+        return;
+
+    vec3 sunDir = normalize(-globalUniforms.lightDirection);
+    if ((globalUniforms.flags & FLAG_VOLUMETRIC_CLOUDS_ENABLED) == 0u
+        || globalUniforms.cloudCoverage <= 0.01
+        || sunDir.y <= 0.02) {
+        imageStore(outShadowMap, ivec2(px), vec4(1.0, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(push.mapSize);
+    vec2 ndc = uv * 2.0 - 1.0;
+
+    mat4 invShadowVP = inverse(globalUniforms.cloudShadowViewProj);
+    vec4 nearH = invShadowVP * vec4(ndc, 0.0, 1.0);
+    vec4 farH = invShadowVP * vec4(ndc, 1.0, 1.0);
+    vec3 rayStart = nearH.xyz / max(abs(nearH.w), 1e-6);
+    vec3 rayEnd = farH.xyz / max(abs(farH.w), 1e-6);
+    vec3 rayDir = normalize(rayEnd - rayStart);
+
+    // Intersect the cloud layer slab along rayDir (sun -> ground).
+    float layerBottom = globalUniforms.cloudLayerBottomM;
+    float layerTop = globalUniforms.cloudLayerTopM;
+    float tEnter = 0.0;
+    float tExit = -1.0;
+    if (abs(rayDir.y) > 1e-4) {
+        float t0 = (layerBottom - rayStart.y) / rayDir.y;
+        float t1 = (layerTop - rayStart.y) / rayDir.y;
+        tEnter = max(min(t0, t1), 0.0);
+        tExit = max(t0, t1);
+    }
+
+    if (tExit <= tEnter) {
+        imageStore(outShadowMap, ivec2(px), vec4(1.0, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    const int SHADOW_STEPS = 8;
+    float marchLen = min(tExit - tEnter, 12000.0);
+    float stepSize = marchLen / float(SHADOW_STEPS);
+    vec3 windOffset = CloudWindOffset(globalUniforms.time, globalUniforms.cloudSpeed);
+
+    float opticalDepth = 0.0;
+    for (int i = 0; i < SHADOW_STEPS; ++i) {
+        float t = tEnter + (float(i) + 0.5) * stepSize;
+        vec3 posWorld = rayStart + rayDir * t;
+
+        // Basic terrain/water plane occlusion guard (RDR2 slide 34 hook).
+        if (posWorld.y < globalUniforms.waterLevel)
+            break;
+
+        float hFrac;
+        vec4 covMap;
+        float sigmaT = SampleCloudDensityCheap(
+            cloudNoise3DTex,
+            cloudCoverageTex,
+            posWorld,
+            windOffset,
+            globalUniforms.time,
+            globalUniforms.cloudSpeed,
+            globalUniforms.cloudCoverage,
+            globalUniforms.cloudDensity,
+            layerBottom,
+            layerTop,
+            globalUniforms.cloudCoverageMapScale,
+            globalUniforms.cloudCoverageContrast,
+            globalUniforms.cloudNoiseScale,
+            globalUniforms.cloudWindSkew,
+            globalUniforms.cloudAnvilBias,
+            0.5,
+            hFrac,
+            covMap
+        );
+        opticalDepth += sigmaT * stepSize;
+    }
+
+    float transmittance = clamp(exp(-opticalDepth), 0.0, 1.0);
+    imageStore(outShadowMap, ivec2(px), vec4(transmittance, 0.0, 0.0, 0.0));
+}

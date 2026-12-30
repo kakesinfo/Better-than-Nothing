@@ -1,15 +1,13 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Cloud composite (issue #52 phase 1 foundations, issue #63-B).
-//
-// Blends the dedicated cloud target (RGBA16F: RGB = pre-exposed in-scattered
-// radiance, A = transmittance) over hdrColor AFTER deferred lighting:
-//   hdr = hdr * cloudTransmittance + cloudInScatter
-//
-// Runs for every pixel so clouds composite over scene geometry (aerial views,
-// issue #63) as well as sky pixels. Dispatched by CloudCompositePass, inserted
-// right after DeferredLightingPass in the pass order.
+// Full-res cloud composite + upsample + scene integration (issue #73 Phases 2, 5, 6).
+// - Dithered blue-noise 4-tap closest-depth upsample (RDR2 slide 56).
+// - Aerial perspective on clouds via froxel volume at mean absorption depth.
+// - Optional cirrus layer at ~8 km (single 2D lookup).
+// - Optional radial sun light shafts (Mitchell 2007).
+// - Absorption-position motion vectors written to gbufferMotion for sky pixels.
+// - Debug views 15 (Density), 16 (StepCount), 18 (WeatherMap), 19 (TileCostHeatmap).
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -61,29 +59,251 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float deltaTime;
 
     float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
 } globalUniforms;
 
-layout(set = 1, binding = 0) uniform sampler2D cloudTex;
+layout(set = 1, binding = 0) uniform sampler2D cloudResolvedTex;
 layout(set = 1, binding = 1, rgba16f) uniform image2D hdrColorImage;
+layout(set = 1, binding = 2) uniform sampler2D cloudResolvedDepthTex;
+layout(set = 1, binding = 3) uniform sampler2D depthTex;
+layout(set = 1, binding = 4, rg16f) uniform writeonly image2D gbufferMotionImage;
+layout(set = 1, binding = 5) uniform sampler3D apFroxelTex;
+layout(set = 1, binding = 6) uniform sampler2D cloudCoverageTex;
+layout(set = 1, binding = 7) uniform sampler2D skyViewLUT;
+layout(set = 1, binding = 8) uniform sampler2D transmittanceLUT;
+layout(set = 1, binding = 9) uniform sampler2D cloudShadowMap;
+
+#include "Shaders/sky/atmosphere_common.glsl"
+#include "Shaders/sky/cloud_common.glsl"
 
 const uint FLAG_VOLUMETRIC_CLOUDS_ENABLED = 1u << 6;
+const uint FLAG_FROXEL_AP_ENABLED = 1u << 13;
+const uint FLAG_CLOUD_CIRRUS_ENABLED = 1u << 15;
+const uint FLAG_CLOUD_LIGHT_SHAFTS_ENABLED = 1u << 16;
+
+vec3 StepHeatmapColor(float t) {
+    float v = clamp(t, 0.0, 1.0);
+    return vec3(v, 1.0 - abs(v - 0.5) * 2.0, 1.0 - v);
+}
 
 void main() {
-    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    const ivec2 dims = imageSize(hdrColorImage);
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = imageSize(hdrColorImage);
     if (pixel.x >= dims.x || pixel.y >= dims.y)
         return;
 
-    // Same early-out conditions as cloud_raymarch.comp: when the raymarch left
-    // the cloud target untouched, the composite must not read it.
-    if (globalUniforms.debugView != 0u
+    bool debugCloud = (globalUniforms.debugView >= 15u && globalUniforms.debugView <= 19u);
+    if ((globalUniforms.debugView != 0u && !debugCloud)
         || (globalUniforms.flags & FLAG_VOLUMETRIC_CLOUDS_ENABLED) == 0u
         || globalUniforms.cloudCoverage <= 0.01)
         return;
 
-    const vec2 uv = (vec2(pixel) + 0.5) / vec2(dims);
-    const vec4 cloud = textureLod(cloudTex, uv, 0.0);
-    const vec3 hdr = imageLoad(hdrColorImage, pixel).rgb;
-    const vec3 composited = hdr * cloud.a + cloud.rgb;
-    imageStore(hdrColorImage, pixel, vec4(clamp(composited, vec3(0.0), vec3(65000.0)), 1.0));
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(dims);
+    vec3 rayDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
+    vec2 halfSize = vec2(textureSize(cloudResolvedTex, 0));
+    vec2 halfTexel = 1.0 / max(halfSize, vec2(1.0));
+
+    // Debug views 15, 16, 18, 19.
+    if (globalUniforms.debugView == 15u) {
+        vec4 c = textureLod(cloudResolvedTex, uv, 0.0);
+        imageStore(hdrColorImage, pixel, vec4(vec3(1.0 - c.a), 1.0));
+        return;
+    }
+    if (globalUniforms.debugView == 16u) {
+        float steps = textureLod(cloudResolvedDepthTex, uv, 0.0).g;
+        imageStore(hdrColorImage, pixel, vec4(StepHeatmapColor(steps), 1.0));
+        return;
+    }
+    if (globalUniforms.debugView == 18u) {
+        vec3 col = vec3(0.05, 0.08, 0.14);
+        if (abs(rayDir.y) > 1e-4) {
+            float t = (globalUniforms.cloudLayerBottomM - globalUniforms.cameraPosition.y) / rayDir.y;
+            if (t > 0.0) {
+                vec3 p = globalUniforms.cameraPosition + rayDir * t;
+                col = SampleCloudCoverageMap(cloudCoverageTex, p.xz, globalUniforms.time, globalUniforms.cloudSpeed, globalUniforms.cloudCoverageMapScale).rgb;
+            }
+        }
+        imageStore(hdrColorImage, pixel, vec4(col, 1.0));
+        return;
+    }
+    if (globalUniforms.debugView == 19u) {
+        // Per-tile (8x8) cost heatmap reusing the light tile heatmap ramp.
+        ivec2 tileBase = (pixel / 8) * 8 + ivec2(4);
+        vec2 tileUV = (vec2(tileBase) + 0.5) / vec2(dims);
+        float steps = textureLod(cloudResolvedDepthTex, clamp(tileUV, vec2(0.0), vec2(1.0)), 0.0).g;
+        imageStore(hdrColorImage, pixel, vec4(StepHeatmapColor(steps), 1.0));
+        return;
+    }
+
+    float fullDepth = textureLod(depthTex, uv, 0.0).r;
+
+    // Phase 2: Dithered blue-noise 4-tap closest-depth upsample (RDR2 slide 56).
+    float dither = CloudInterleavedGradientNoise(pixel, globalUniforms.frameIndex) * 0.5 + 0.25;
+    float centerDepthM = textureLod(cloudResolvedDepthTex, uv, 0.0).r;
+    float kernelScale = mix(0.65, 1.35, clamp(centerDepthM / 12000.0, 0.0, 1.0));
+    vec2 offsets[4] = vec2[4](
+        vec2(-dither, -dither),
+        vec2( dither, -dither),
+        vec2(-dither,  dither),
+        vec2( dither,  dither)
+    );
+
+    vec4 cloud = vec4(0.0);
+    float totalW = 0.0;
+    float meanDepthM = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 suv = clamp(uv + offsets[i] * halfTexel * kernelScale, vec2(0.0), vec2(1.0));
+        vec4 sc = textureLod(cloudResolvedTex, suv, 0.0);
+        float sd = textureLod(cloudResolvedDepthTex, suv, 0.0).r;
+        float w = 1.0 / (1.0 + abs(sd - centerDepthM) * 0.002);
+        cloud += sc * w;
+        meanDepthM += sd * w;
+        totalW += w;
+    }
+    if (totalW > 1e-5) {
+        cloud /= totalW;
+        meanDepthM /= totalW;
+    } else {
+        cloud = textureLod(cloudResolvedTex, uv, 0.0);
+        meanDepthM = centerDepthM;
+    }
+
+    // Phase 5: Aerial perspective on clouds via froxel volume at mean absorption depth.
+    if ((globalUniforms.flags & FLAG_FROXEL_AP_ENABLED) != 0u && meanDepthM > 50.0 && cloud.a < 0.999) {
+        float wCoord = sqrt(clamp(meanDepthM / max(globalUniforms.apFroxelMaxDistM, 100.0), 0.0, 1.0));
+        vec4 ap = textureLod(apFroxelTex, vec3(uv, wCoord), 0.0);
+        vec3 preExposedAP = ap.rgb * globalUniforms.cameraExposure;
+        float opacity = 1.0 - cloud.a;
+        cloud.rgb = cloud.rgb * ap.a + preExposedAP * opacity;
+    }
+
+    // Phase 5: Optional cirrus layer at ~8 km (single 2D texture lookup).
+    if ((globalUniforms.flags & FLAG_CLOUD_CIRRUS_ENABLED) != 0u && fullDepth >= 1.0 && rayDir.y > 0.02 && globalUniforms.cloudCirrusCoverage > 0.005) {
+        float tCirrus = (CLOUD_CIRRUS_ALTITUDE_M - globalUniforms.cameraPosition.y) / rayDir.y;
+        if (tCirrus > 0.0 && tCirrus < 80000.0) {
+            vec3 cirrusPos = globalUniforms.cameraPosition + rayDir * tCirrus;
+            vec2 cWind = CLOUD_WIND_DIR * (globalUniforms.time * globalUniforms.cloudSpeed * 42.0);
+            vec2 cUV = (cirrusPos.xz + cWind) * globalUniforms.cloudCirrusScale;
+            float n0 = textureLod(cloudCoverageTex, cUV, 0.0).r;
+            float n1 = textureLod(cloudCoverageTex, cUV * 2.7 + vec2(0.31, 0.17), 0.0).g;
+            float wispy = smoothstep(1.0 - globalUniforms.cloudCirrusCoverage, 1.0, n0 * 0.65 + n1 * 0.35);
+            float horizonFade = smoothstep(0.02, 0.14, rayDir.y);
+            float cirrusAlpha = wispy * 0.35 * horizonFade;
+            if (cirrusAlpha > 0.002) {
+                vec3 sunDir = normalize(-globalUniforms.lightDirection);
+                float lightAltKm = max(globalUniforms.atmosphereAltitudeKm + CLOUD_CIRRUS_ALTITUDE_M * 0.001, 0.005);
+                float lightR = min(GROUND_RADIUS_KM + lightAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
+                vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(lightR, sunDir.y), 0.0).rgb * smoothstep(-0.04, 0.02, sunDir.y);
+                vec3 zenith = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
+                float phase = CloudHenyeyGreenstein(dot(rayDir, sunDir), 0.6);
+                vec3 cirrusRad = (globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans * phase * 0.4 + zenith * 0.6) * globalUniforms.cameraExposure;
+                // Composite cirrus behind main volumetric clouds.
+                cloud.rgb += cirrusRad * cirrusAlpha * cloud.a;
+                cloud.a *= (1.0 - cirrusAlpha);
+            }
+        }
+    }
+
+    vec3 hdr = imageLoad(hdrColorImage, pixel).rgb;
+    vec3 composited = hdr * cloud.a + cloud.rgb;
+
+    // Phase 5: Optional radial sun light shafts (Mitchell 2007).
+    if ((globalUniforms.flags & FLAG_CLOUD_LIGHT_SHAFTS_ENABLED) != 0u && globalUniforms.cloudLightShaftIntensity > 0.001) {
+        vec3 sunDir = normalize(-globalUniforms.lightDirection);
+        float cosSun = dot(rayDir, sunDir);
+        if (sunDir.y > 0.01 && cosSun > 0.25) {
+            vec4 sunClip = globalUniforms.unjitteredViewProj * vec4(globalUniforms.cameraPosition + sunDir * 10000.0, 1.0);
+            if (sunClip.w > 1e-4) {
+                vec2 sunUV = (sunClip.xy / sunClip.w) * 0.5 + 0.5;
+                vec2 stepUV = (sunUV - uv) * (1.0 / 12.0);
+                vec2 sampleUV = uv;
+                float shaftSum = 0.0;
+                float decay = 1.0;
+                for (int i = 0; i < 12; ++i) {
+                    sampleUV += stepUV;
+                    float vis = (sampleUV.x >= 0.0 && sampleUV.x <= 1.0 && sampleUV.y >= 0.0 && sampleUV.y <= 1.0)
+                        ? textureLod(cloudResolvedTex, sampleUV, 0.0).a
+                        : 0.0;
+                    shaftSum += vis * decay;
+                    decay *= 0.90;
+                }
+                shaftSum /= 12.0;
+                float mieBoost = pow(clamp(cosSun, 0.0, 1.0), 6.0);
+                vec3 shaftColor = globalUniforms.lightColor * (shaftSum * mieBoost * globalUniforms.cloudLightShaftIntensity * 0.25 * globalUniforms.sunIlluminanceLux * globalUniforms.cameraExposure);
+                composited += shaftColor;
+            }
+        }
+    }
+
+    // Phase 2: Absorption-position motion vectors for wind-animated clouds over sky pixels.
+    if (fullDepth >= 1.0 && cloud.a < 0.98 && meanDepthM > 10.0) {
+        vec3 currWorld = globalUniforms.cameraPosition + rayDir * meanDepthM;
+        vec3 prevWorld = currWorld - CloudWindOffset(globalUniforms.deltaTime, globalUniforms.cloudSpeed);
+        vec4 currClip = globalUniforms.unjitteredViewProj * vec4(currWorld, 1.0);
+        vec4 prevClip = globalUniforms.prevUnjitteredViewProj * vec4(prevWorld, 1.0);
+        if (currClip.w > 1e-4 && prevClip.w > 1e-4) {
+            vec2 cUV = (currClip.xy / currClip.w) * 0.5 + 0.5;
+            vec2 pUV = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+            imageStore(gbufferMotionImage, pixel, vec4(cUV - pUV, 0.0, 0.0));
+        }
+    }
+
+    imageStore(hdrColorImage, pixel, vec4(max(composited, vec3(0.0)), 1.0));
 }
