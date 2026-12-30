@@ -291,31 +291,34 @@ void main() {
     if ((globalUniforms.flags & FLAG_CLOUD_LIGHT_SHAFTS_ENABLED) != 0u && globalUniforms.cloudLightShaftIntensity > 0.001) {
         vec3 sunDir = normalize(-globalUniforms.lightDirection);
         float cosSun = dot(rayDir, sunDir);
-        if (sunDir.y > 0.01 && cosSun > 0.35) {
+        if (sunDir.y > 0.01 && cosSun > 0.15) {
             vec4 sunClip = globalUniforms.unjitteredViewProj * vec4(globalUniforms.cameraPosition + sunDir * 10000.0, 1.0);
             if (sunClip.w > 1e-4) {
+                const int SHAFT_SAMPLES = 24;
                 vec2 sunUV = (sunClip.xy / sunClip.w) * 0.5 + 0.5;
-                vec2 stepUV = (sunUV - uv) * (1.0 / 12.0);
+                vec2 stepUV = (sunUV - uv) * (0.92 / float(SHAFT_SAMPLES));
                 float radialDither = CloudInterleavedGradientNoise(pixel, globalUniforms.frameIndex);
                 vec2 sampleUV = uv + stepUV * radialDither;
                 float shaftSum = 0.0;
                 float decay = 1.0;
-                for (int i = 0; i < 12; ++i) {
+                for (int i = 0; i < SHAFT_SAMPLES; ++i) {
                     if (sampleUV.x >= 0.0 && sampleUV.x <= 1.0 && sampleUV.y >= 0.0 && sampleUV.y <= 1.0) {
                         float sampleDepth = textureLod(depthTex, sampleUV, 0.0).r;
                         float skyOpen = (sampleDepth >= 0.9999) ? 1.0 : 0.0;
                         float cloudVis = textureLod(cloudResolvedTex, sampleUV, 0.0).a;
-                        shaftSum += skyOpen * cloudVis * decay;
+                        float sunDist = length(sampleUV - sunUV);
+                        float sunWeight = exp(-sunDist * 2.8);
+                        shaftSum += skyOpen * pow(clamp(cloudVis, 0.0, 1.0), 1.5) * sunWeight * decay;
                     }
                     sampleUV += stepUV;
-                    decay *= 0.88;
+                    decay *= 0.94;
                 }
-                shaftSum /= 12.0;
+                shaftSum /= float(SHAFT_SAMPLES);
                 float camAltKm = max(globalUniforms.atmosphereAltitudeKm + max(globalUniforms.cameraPosition.y * 0.001, 0.0), 0.005);
                 float camR = min(GROUND_RADIUS_KM + camAltKm, ATMOSPHERE_RADIUS_KM - 0.05);
                 vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(camR, sunDir.y), 0.0).rgb * smoothstep(-0.04, 0.02, sunDir.y);
-                float mieBoost = pow(clamp(cosSun, 0.0, 1.0), 8.0);
-                float shaftEnergy = min(shaftSum * mieBoost * globalUniforms.cloudLightShaftIntensity * 0.006 * globalUniforms.sunIlluminanceLux * globalUniforms.cameraExposure, 1.5);
+                float mieBoost = pow(clamp(cosSun, 0.0, 1.0), 5.0);
+                float shaftEnergy = min(shaftSum * mieBoost * globalUniforms.cloudLightShaftIntensity * 0.095 * globalUniforms.sunIlluminanceLux * globalUniforms.cameraExposure, 0.75);
                 composited += globalUniforms.lightColor * sunTrans * shaftEnergy;
             }
         }
