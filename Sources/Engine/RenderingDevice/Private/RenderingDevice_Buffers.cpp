@@ -180,13 +180,33 @@ namespace BetterThanNothing
 		if (data == nullptr || size == 0 || !m_self->buffers.Has(dstBufferHandle))
 			return false;
 
-		Internal_EnsureUploadBuffer(size, 4);
-
-		const uint64_t offset = m_self->stagingBuffer->Stage(data, size, 4);
-		const VkBuffer srcBuffer = m_self->stagingBuffer->GetBuffer();
 		const VkBuffer dstBuffer = m_self->buffers.Get(dstBufferHandle)->value;
+		const auto*	   srcBytes = static_cast<const uint8_t*>(data);
 
-		m_self->uploadCommandBuffer->CopyBuffer(srcBuffer, dstBuffer, size, offset);
+		constexpr uint64_t kAlignment = 4;
+		uint64_t		   dstOffset = 0;
+		uint64_t		   remaining = size;
+
+		while (remaining > 0)
+		{
+			UploadSlice& activeSlice = m_self->uploadSlices[m_self->activeUploadSlice];
+			if (activeSlice.recording && activeSlice.stagingBuffer->GetAvailableSpace(kAlignment) == 0)
+				Internal_SubmitActiveUploadSlice();
+
+			Internal_BeginActiveUploadSlice();
+
+			UploadSlice&   slice = m_self->uploadSlices[m_self->activeUploadSlice];
+			const uint64_t chunkSize = std::min(remaining, slice.stagingBuffer->GetAvailableSpace(kAlignment));
+			const uint64_t srcOffset = slice.stagingBuffer->Stage(srcBytes + dstOffset, chunkSize, kAlignment);
+
+			slice.commandBuffer->CopyBuffer(slice.stagingBuffer->GetBuffer(), dstBuffer, chunkSize, srcOffset, dstOffset);
+
+			dstOffset += chunkSize;
+			remaining -= chunkSize;
+
+			if (remaining > 0)
+				Internal_SubmitActiveUploadSlice();
+		}
 
 		if (m_self->uploadBatchDepth == 0)
 			Internal_FlushUploadBuffer();

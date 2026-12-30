@@ -168,6 +168,10 @@ namespace BetterThanNothing
 		bool Internal_CreateTextureImage(const TextureImageDescription& desc);
 		bool Internal_CreateTextureImageView(const TextureImageViewDescription& desc);
 		void Internal_UploadTextureAndGenerateMipmaps(const CopyDataToTextureImageDescription& desc, bool generateMipmaps);
+		void Internal_BeginActiveUploadSlice();
+		void Internal_SubmitActiveUploadSlice();
+		void Internal_WaitAllUploadSlices();
+		[[nodiscard]] bool Internal_HasPendingUploads() const;
 		void Internal_EnsureUploadBuffer(uint64_t requiredStagingBytes, uint64_t alignment = 4);
 		void Internal_FlushUploadBuffer();
 		void Internal_EnqueueDeletion(std::function<void()>&& deletor);

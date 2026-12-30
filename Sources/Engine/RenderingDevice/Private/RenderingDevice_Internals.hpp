@@ -48,8 +48,20 @@
 
 namespace BetterThanNothing
 {
+	struct UploadSlice
+	{
+		std::unique_ptr<StagingBuffer>				 stagingBuffer;
+		std::unique_ptr<RenderingApi::CommandBuffer> commandBuffer;
+		std::unique_ptr<RenderingApi::Fence>		 fence;
+		bool										 inFlight = false;
+		bool										 recording = false;
+	};
+
 	struct RenderingDeviceInternals
 	{
+		static constexpr uint32_t kUploadRingSliceCount = 2;
+		static constexpr uint64_t kUploadRingSliceSizeBytes = 32ull * 1024ull * 1024ull; // 32 MiB/slice = 64 MiB total
+
 		std::unique_ptr<RenderingApi::Instance>		   instance;
 		std::unique_ptr<RenderingApi::Surface>		   surface;
 		std::unique_ptr<RenderingApi::Device>		   device;
@@ -69,11 +81,10 @@ namespace BetterThanNothing
 		std::unordered_map<std::string, std::unique_ptr<RenderingApi::DescriptorSetLayout>> descriptorLayouts;
 		std::unordered_map<std::string, std::unique_ptr<RenderingApi::PipelineLayout>>		pipelineLayouts;
 
-		std::unique_ptr<StagingBuffer>				 stagingBuffer;
-		std::unique_ptr<RenderingApi::CommandBuffer> uploadCommandBuffer;
-		uint32_t									 uploadBatchDepth = 0;
-		bool										 uploadRecording = false;
-		bool										 shuttingDown = false;
+		std::vector<UploadSlice> uploadSlices;
+		uint32_t				 activeUploadSlice = 0;
+		uint32_t				 uploadBatchDepth = 0;
+		bool					 shuttingDown = false;
 
 		HandleRegistry<RenderingApi::Buffer, HandleType::Buffer>			   buffers;
 		HandleRegistry<RenderingApi::Texture, HandleType::Texture>			   textures;
