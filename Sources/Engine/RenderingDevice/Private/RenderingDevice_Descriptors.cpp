@@ -160,6 +160,34 @@ namespace BetterThanNothing
 		return handle;
 	}
 
+	Handle RenderingDevice::CreateDynamicUniformBufferDescriptorSet(const Handle& uniformBufferHandle, const size_t range, const std::string_view layoutType)
+	{
+		const Handle handle = CreateDescriptorSet(layoutType);
+
+		const RenderingApi::DescriptorSet* descriptor = GetDescriptorSet(handle);
+		const RenderingApi::Buffer*		   buffer = GetBuffer(uniformBufferHandle);
+
+		DescriptorSetUpdateRequest request{};
+
+		request.bufferInfo = {};
+		request.bufferInfo.buffer = buffer->value;
+		request.bufferInfo.offset = 0;
+		request.bufferInfo.range = range;
+
+		request.write = {};
+		request.write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		request.write.dstSet = descriptor->value;
+		request.write.dstBinding = 0;
+		request.write.dstArrayElement = 0;
+		request.write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+		request.write.descriptorCount = 1;
+		request.write.pBufferInfo = &request.bufferInfo;
+
+		RequestDescriptorSetUpdate(request);
+
+		return handle;
+	}
+
 	Handle RenderingDevice::CreateStorageBufferDescriptorSet(const Handle& storageBufferHandle, const size_t size, const std::string_view layoutType)
 	{
 		const Handle handle = CreateDescriptorSet(layoutType);
@@ -304,6 +332,28 @@ namespace BetterThanNothing
 		write.dstArrayElement = 0;
 		write.descriptorCount = 1;
 		write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		write.pBufferInfo = &bufferInfo;
+
+		vkUpdateDescriptorSets(m_self->device->Handle(), 1, &write, 0, nullptr);
+	}
+
+	void RenderingDevice::UpdateDescriptorDynamicUniformBuffer(const Handle& setHandle, const uint32_t binding, const Handle& bufferHandle, const size_t range)
+	{
+		const RenderingApi::DescriptorSet* descSet = GetDescriptorSet(setHandle);
+		const RenderingApi::Buffer*		   buffer = GetBuffer(bufferHandle);
+
+		VkDescriptorBufferInfo bufferInfo{};
+		bufferInfo.buffer = buffer->value;
+		bufferInfo.offset = 0;
+		bufferInfo.range = range;
+
+		VkWriteDescriptorSet write{};
+		write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		write.dstSet = descSet->value;
+		write.dstBinding = binding;
+		write.dstArrayElement = 0;
+		write.descriptorCount = 1;
+		write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
 		write.pBufferInfo = &bufferInfo;
 
 		vkUpdateDescriptorSets(m_self->device->Handle(), 1, &write, 0, nullptr);

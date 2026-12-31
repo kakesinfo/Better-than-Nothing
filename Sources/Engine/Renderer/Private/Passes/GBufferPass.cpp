@@ -98,7 +98,8 @@ namespace BetterThanNothing
 					ctx.grassIndirectBuffer,
 					0u,
 					1u,
-					sizeof(DrawIndexedIndirectCommand));
+					sizeof(DrawIndexedIndirectCommand),
+					ctx.GetGlobalDynamicOffsets());
 			}
 		}
 

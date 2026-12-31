@@ -88,7 +88,7 @@ namespace BetterThanNothing
 				renderingDevice->CopyDataToBuffer(ctx.tileLightCountBuffer, m_zeroedTileCounts.data(), tileCount * sizeof(uint32_t));
 
 				renderingDevice->BindComputePipeline(cullPipeline->pipeline);
-				renderingDevice->BindComputeDescriptorSets("DeferredLighting", 0, sets);
+				renderingDevice->BindComputeDescriptorSets("DeferredLighting", 0, sets, ctx.GetGlobalDynamicOffsets());
 				renderingDevice->Dispatch(ctx.lightTileCountX, ctx.lightTileCountY, 1);
 				renderingDevice->ComputeBarrier();
 			}
@@ -97,7 +97,7 @@ namespace BetterThanNothing
 		const PipelineResourceCache* pipeline = ctx.resourceManager->GetPipelineData("Deferred::Lighting");
 		renderingDevice->BindComputePipeline(pipeline->pipeline);
 
-		renderingDevice->BindComputeDescriptorSets("DeferredLighting", 0, sets);
+		renderingDevice->BindComputeDescriptorSets("DeferredLighting", 0, sets, ctx.GetGlobalDynamicOffsets());
 
 		const uint32_t groupX = (ctx.viewportWidth + 7) / 8;
 		const uint32_t groupY = (ctx.viewportHeight + 7) / 8;

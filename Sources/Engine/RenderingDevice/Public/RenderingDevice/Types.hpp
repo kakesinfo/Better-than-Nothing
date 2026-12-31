@@ -25,6 +25,7 @@ namespace BetterThanNothing
 	enum class DescriptorType : uint8_t
 	{
 		UniformBuffer,
+		UniformBufferDynamic,
 		StorageBuffer,
 		CombinedImageSampler,
 		StorageImage,

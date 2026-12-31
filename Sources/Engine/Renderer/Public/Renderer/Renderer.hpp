@@ -77,6 +77,7 @@ namespace BetterThanNothing
 		[[nodiscard]] static float				Halton(uint32_t index, uint32_t base);
 		[[nodiscard]] static Vector2			ComputeTaaJitterNdc(uint32_t frameIndex, uint32_t width, uint32_t height);
 		[[nodiscard]] static uint32_t			ComputeRTShadowTileCount(uint32_t width, uint32_t height);
+		[[nodiscard]] static size_t				AlignUniformBufferStride(size_t elementSize, size_t minAlignment) noexcept;
 		[[nodiscard]] static SamplerDescription MakePointBorderWhiteSamplerDesc();
 		[[nodiscard]] static SamplerDescription MakeSkyViewSamplerDesc();
 		[[nodiscard]] static SamplerDescription MakeCloudCoverageSamplerDesc();
@@ -261,14 +262,16 @@ namespace BetterThanNothing
 		uint32_t				  m_frameIndex = 0;
 		bool					  m_waterFoamTargetsNeedClear = true;
 
-		std::vector<Handle>				   m_globalUniformBuffer;
-		std::vector<Handle>				   m_globalDescriptorSets;
-		std::vector<Handle>				   m_waterReflectionUniformBuffers;
-		std::vector<Handle>				   m_waterRefractionUniformBuffers;
-		std::vector<Handle>				   m_waterReflectionGlobalDescriptorSets;
-		std::vector<Handle>				   m_waterRefractionGlobalDescriptorSets;
-		std::array<std::vector<Handle>, 3> m_waterClipBuffers; // main, reflection, refraction
-		std::vector<Handle>				   m_waterViewBuffers;
+		Handle				  m_globalUniformBuffer{};
+		Handle				  m_globalDescriptorSet{};
+		Handle				  m_waterReflectionUniformBuffer{};
+		Handle				  m_waterRefractionUniformBuffer{};
+		Handle				  m_waterReflectionGlobalDescriptorSet{};
+		Handle				  m_waterRefractionGlobalDescriptorSet{};
+		std::array<Handle, 3> m_waterClipBuffers{}; // main, reflection, refraction
+		size_t				  m_globalUniformAlignedStride = 0;
+		size_t				  m_waterClipAlignedStride = 0;
+		std::vector<Handle>	  m_waterViewBuffers;
 		std::vector<Handle>				   m_pointLightBuffer;
 		std::vector<Handle>				   m_pointLightDescriptorSets;
 		std::vector<Handle>				   m_deferredDescriptorSets;

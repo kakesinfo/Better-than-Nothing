@@ -34,6 +34,7 @@
 #include <Common/Logger.hpp>
 #include <RenderingApi.hpp>
 #include <array>
+#include <cassert>
 #include <cmath>
 
 namespace BetterThanNothing
@@ -44,6 +45,8 @@ namespace BetterThanNothing
 		{
 			case DescriptorType::UniformBuffer:
 				return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+			case DescriptorType::UniformBufferDynamic:
+				return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
 			case DescriptorType::StorageBuffer:
 				return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 			case DescriptorType::CombinedImageSampler:
@@ -795,12 +798,11 @@ namespace BetterThanNothing
 		const auto cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		const RenderingApi::Buffer* indirectBuf = drawStream.GetIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetIndirectBuffer()) : nullptr;
 
-		Handle												  lastPipeline{};
-		Handle												  lastPipelineLayout{};
-		VkPipelineLayout									  currentVkLayout = VK_NULL_HANDLE;
-		std::array<Handle, DrawPacket::MaxDescriptorSets>	  lastDescriptorSets{};
-		Handle												  lastVertexBuffer{};
-		Handle												  lastIndexBuffer{};
+		Handle					   lastPipeline{};
+		VkPipelineLayout		   currentVkLayout = VK_NULL_HANDLE;
+		DrawStreamDescriptorBindCache bindCache{};
+		Handle					   lastVertexBuffer{};
+		Handle					   lastIndexBuffer{};
 
 		for (const DrawPacket& packet : drawStream)
 		{
@@ -811,22 +813,22 @@ namespace BetterThanNothing
 				lastPipeline = packet.pipeline;
 			}
 
-			if (lastPipelineLayout != packet.pipelineLayout)
+			if (bindCache.OnPipelineLayout(packet.pipelineLayout))
 			{
 				currentVkLayout = GetPipelineLayout(packet.pipelineLayout)->Handle();
-				lastPipelineLayout = packet.pipelineLayout;
-				lastDescriptorSets.fill({});
 			}
 
+			assert(packet.dynamicOffsetCount <= DrawPacket::MaxDynamicOffsets);
 			for (uint32_t setIdx = 0; setIdx < packet.descriptorSetCount; ++setIdx)
 			{
 				const Handle setHandle = packet.descriptorSets[setIdx];
-				if (!setHandle.IsValid() || lastDescriptorSets[setIdx] == setHandle)
+				if (!bindCache.ShouldBindDescriptorSet(setIdx, setHandle, packet.dynamicOffsets, packet.dynamicOffsetCount))
 					continue;
 
-				const auto* descSet = GetDescriptorSet(setHandle);
-				cmd->BindDescriptorSets(currentVkLayout, setIdx, 1, &descSet->value, 0, nullptr);
-				lastDescriptorSets[setIdx] = setHandle;
+				const auto*		descSet = GetDescriptorSet(setHandle);
+				const uint32_t	dynCount = (setIdx == 0u) ? packet.dynamicOffsetCount : 0u;
+				const uint32_t* dynPtr = (dynCount > 0u) ? packet.dynamicOffsets.data() : nullptr;
+				cmd->BindDescriptorSets(currentVkLayout, setIdx, 1, &descSet->value, dynCount, dynPtr);
 			}
 
 			if (packet.pushConstantSize > 0)
@@ -862,8 +864,9 @@ namespace BetterThanNothing
 		}
 	}
 
-	void RenderingDevice::DrawFullscreenTriangle(const Handle& pipeline, const std::string_view layoutName, const std::span<const Handle> descriptorSets)
+	void RenderingDevice::DrawFullscreenTriangle(const Handle& pipeline, const std::string_view layoutName, const std::span<const Handle> descriptorSets, const std::span<const uint32_t> set0DynamicOffsets)
 	{
+		assert(set0DynamicOffsets.empty() || !descriptorSets.empty());
 		const auto			   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		const auto*			   p = GetPipeline(pipeline);
 		const VkPipelineLayout vkLayout = GetPipelineLayout(layoutName)->Handle();
@@ -873,8 +876,10 @@ namespace BetterThanNothing
 		{
 			if (!descriptorSets[i].IsValid())
 				continue;
-			const auto* descSet = GetDescriptorSet(descriptorSets[i]);
-			cmd->BindDescriptorSets(vkLayout, i, 1, &descSet->value, 0, nullptr);
+			const auto*		descSet = GetDescriptorSet(descriptorSets[i]);
+			const uint32_t	dynCount = (i == 0u) ? static_cast<uint32_t>(set0DynamicOffsets.size()) : 0u;
+			const uint32_t* dynPtr = (dynCount > 0u) ? set0DynamicOffsets.data() : nullptr;
+			cmd->BindDescriptorSets(vkLayout, i, 1, &descSet->value, dynCount, dynPtr);
 		}
 		cmd->Draw(3, 1, 0, 0);
 	}
@@ -885,16 +890,19 @@ namespace BetterThanNothing
 		m_self->commandBuffers[m_currentFrameIndex]->BindPipeline(p->pipeline, VK_PIPELINE_BIND_POINT_COMPUTE);
 	}
 
-	void RenderingDevice::BindComputeDescriptorSets(const std::string_view layoutName, const uint32_t firstSet, const std::span<const Handle> sets)
+	void RenderingDevice::BindComputeDescriptorSets(const std::string_view layoutName, const uint32_t firstSet, const std::span<const Handle> sets, const std::span<const uint32_t> firstSetDynamicOffsets)
 	{
+		assert(firstSetDynamicOffsets.empty() || !sets.empty());
 		const VkPipelineLayout layout = GetPipelineLayout(layoutName)->Handle();
 		auto*				   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		for (uint32_t i = 0; i < static_cast<uint32_t>(sets.size()); ++i)
 		{
 			if (!sets[i].IsValid())
 				continue;
-			const auto* descSet = GetDescriptorSet(sets[i]);
-			cmd->BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, layout, firstSet + i, 1, &descSet->value, 0, nullptr);
+			const auto*		descSet = GetDescriptorSet(sets[i]);
+			const uint32_t	dynCount = (i == 0u) ? static_cast<uint32_t>(firstSetDynamicOffsets.size()) : 0u;
+			const uint32_t* dynPtr = (dynCount > 0u) ? firstSetDynamicOffsets.data() : nullptr;
+			cmd->BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, layout, firstSet + i, 1, &descSet->value, dynCount, dynPtr);
 		}
 	}
 
@@ -909,16 +917,18 @@ namespace BetterThanNothing
 	}
 
 	void RenderingDevice::DrawMeshIndexedIndirect(
-		const Handle&			  pipeline,
-		const std::string_view	  layoutName,
+		const Handle&				  pipeline,
+		const std::string_view		  layoutName,
 		const std::span<const Handle> descriptorSets,
-		const Handle&			  vertexBuffer,
-		const Handle&			  indexBuffer,
-		const Handle&			  indirectBuffer,
-		const uint64_t			  offset,
-		const uint32_t			  drawCount,
-		const uint32_t			  stride)
+		const Handle&				  vertexBuffer,
+		const Handle&				  indexBuffer,
+		const Handle&				  indirectBuffer,
+		const uint64_t				  offset,
+		const uint32_t				  drawCount,
+		const uint32_t				  stride,
+		const std::span<const uint32_t> set0DynamicOffsets)
 	{
+		assert(set0DynamicOffsets.empty() || !descriptorSets.empty());
 		const auto			   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		const auto*			   p = GetPipeline(pipeline);
 		const VkPipelineLayout vkLayout = GetPipelineLayout(layoutName)->Handle();
@@ -933,8 +943,10 @@ namespace BetterThanNothing
 		{
 			if (!descriptorSets[i].IsValid())
 				continue;
-			const auto* descSet = GetDescriptorSet(descriptorSets[i]);
-			cmd->BindDescriptorSets(vkLayout, i, 1, &descSet->value, 0, nullptr);
+			const auto*		descSet = GetDescriptorSet(descriptorSets[i]);
+			const uint32_t	dynCount = (i == 0u) ? static_cast<uint32_t>(set0DynamicOffsets.size()) : 0u;
+			const uint32_t* dynPtr = (dynCount > 0u) ? set0DynamicOffsets.data() : nullptr;
+			cmd->BindDescriptorSets(vkLayout, i, 1, &descSet->value, dynCount, dynPtr);
 		}
 		const VkBuffer		   vbufs[] = {vb->value};
 		constexpr VkDeviceSize offsets[] = {0};
@@ -1040,6 +1052,11 @@ namespace BetterThanNothing
 	uint32_t RenderingDevice::GetMaxTessellationGenerationLevel() const
 	{
 		return m_self->device->GetMaxTessellationGenerationLevel();
+	}
+
+	uint32_t RenderingDevice::GetMinUniformBufferOffsetAlignment() const
+	{
+		return m_self->device->GetMinUniformBufferOffsetAlignment();
 	}
 
 	bool RenderingDevice::IsFormatLinearFilterSupported(const TextureFormat format) const

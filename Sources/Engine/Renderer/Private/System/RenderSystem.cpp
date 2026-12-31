@@ -338,6 +338,8 @@ namespace BetterThanNothing
 				packet.descriptorSets[0] = context.globalDescriptorSet;
 				packet.descriptorSets[1] = context.waterDescriptorSet;
 				packet.descriptorSetCount = 2;
+				packet.dynamicOffsets = context.globalDynamicOffsets;
+				packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
 				packet.SetPushConstant(DynamicUniformData{worldMatrix, prevRenderWorld}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
 				emitWater(packet);
@@ -370,6 +372,8 @@ namespace BetterThanNothing
 				packet.indexCount = meshData->indexCount;
 				packet.descriptorSets[0] = context.globalDescriptorSet;
 				packet.descriptorSetCount = 1;
+				packet.dynamicOffsets = context.globalDynamicOffsets;
+				packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
 				packet.SetPushConstant(DynamicUniformData{worldMatrix, prevRenderWorld}, ShaderStageFlags::Vertex);
 				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
 				if (inMainView)
@@ -456,6 +460,8 @@ namespace BetterThanNothing
 			packet.indexCount = meshData->indexCount;
 			packet.descriptorSets[0] = context.globalDescriptorSet;
 			packet.descriptorSets[1] = material->descriptorSetHandle;
+			packet.dynamicOffsets = context.globalDynamicOffsets;
+			packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
 			switch (pipeline->bindingKind)
 			{
 				case EPipelineLayoutBindingKind::Terrain2Set:

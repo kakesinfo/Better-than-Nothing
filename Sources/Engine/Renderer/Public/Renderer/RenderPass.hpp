@@ -22,8 +22,10 @@
 #include <Math/Vector3.hpp>
 #include <RenderingDevice/DrawStream.hpp>
 #include <RenderingDevice/Handle.hpp>
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace BetterThanNothing
@@ -157,7 +159,14 @@ namespace BetterThanNothing
 		Handle					   groundIrradianceLUT{};
 		Handle					   prefilteredEnvLUT{};
 		Handle					   brdfLUT{};
-		Handle					   globalDescriptorSet{};
+		Handle											 globalDescriptorSet{};
+		std::array<uint32_t, DrawPacket::MaxDynamicOffsets> globalDynamicOffsets{};
+		uint32_t										 globalDynamicOffsetCount = 0;
+
+		[[nodiscard]] std::span<const uint32_t> GetGlobalDynamicOffsets() const noexcept
+		{
+			return {globalDynamicOffsets.data(), std::min<size_t>(globalDynamicOffsetCount, globalDynamicOffsets.size())};
+		}
 		Handle					   deferredLightingDescriptorSet{};
 		Handle					   waterDescriptorSet{};
 		Handle					   waterUnderwaterCompositeDescriptorSet{};

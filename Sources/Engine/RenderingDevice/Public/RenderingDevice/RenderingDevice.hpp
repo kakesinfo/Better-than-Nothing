@@ -216,6 +216,7 @@ namespace BetterThanNothing
 		// Descriptor Sets
 		[[nodiscard]] Handle		 CreateDescriptorSet(std::string_view layoutType);
 		[[nodiscard]] Handle		 CreateUniformBufferDescriptorSet(const Handle& uniformBufferHandle, size_t size, std::string_view layoutType);
+		[[nodiscard]] Handle		 CreateDynamicUniformBufferDescriptorSet(const Handle& uniformBufferHandle, size_t range, std::string_view layoutType);
 		[[nodiscard]] Handle		 CreateStorageBufferDescriptorSet(const Handle& storageBufferHandle, size_t size, std::string_view layoutType);
 		[[nodiscard]] Handle		 CreateTextureDescriptorSet(const Handle& textureHandle, const Handle& samplerHandle, std::string_view layoutType);
 		[[nodiscard]] Handle		 CreateCombinedImageDescriptorSet(std::span<const TextureBindingUpdate> bindings, std::string_view layoutType);
@@ -226,6 +227,7 @@ namespace BetterThanNothing
 		void						 UpdateDescriptorStorageImage(const Handle& setHandle, uint32_t binding, const Handle& textureHandle);
 		void						 UpdateDescriptorStorageImageMip(const Handle& setHandle, uint32_t binding, const Handle& textureHandle, uint32_t mipLevel);
 		void						 UpdateDescriptorUniformBuffer(const Handle& setHandle, uint32_t binding, const Handle& bufferHandle, size_t size);
+		void						 UpdateDescriptorDynamicUniformBuffer(const Handle& setHandle, uint32_t binding, const Handle& bufferHandle, size_t range);
 		void						 UpdateDescriptorStorageBuffer(const Handle& setHandle, uint32_t binding, const Handle& bufferHandle, size_t size);
 		void						 UpdateDescriptorAccelerationStructure(const Handle& setHandle, uint32_t binding, const Handle& tlasHandle);
 		void						 FlushDescriptorSetUpdateRequests();
@@ -260,13 +262,15 @@ namespace BetterThanNothing
 		void BeginRenderPass(const RenderPassDescriptor& desc);
 		void EndRenderPass();
 		void ExecuteDrawStream(const DrawStreamView& drawStream);
-		void DrawFullscreenTriangle(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets);
-		void DrawMeshIndexedIndirect(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets, const Handle& vertexBuffer, const Handle& indexBuffer, const Handle& indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride);
+		// Dynamic offsets, when provided, apply only to the first set in the span (set 0 for graphics helpers, firstSet for compute).
+		void DrawFullscreenTriangle(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets, std::span<const uint32_t> set0DynamicOffsets = {});
+		void DrawMeshIndexedIndirect(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets, const Handle& vertexBuffer, const Handle& indexBuffer, const Handle& indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride, std::span<const uint32_t> set0DynamicOffsets = {});
 		void DrawIndexedIndirect(const Handle& indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride);
 		void DrawIndexedIndirectCount(const Handle& indirectBuffer, uint64_t offset, const Handle& countBuffer, uint64_t countOffset, uint32_t maxDrawCount, uint32_t stride);
 		void FillBuffer(const Handle& dstBuffer, uint64_t offset, uint64_t size, uint32_t value);
 		void BindComputePipeline(const Handle& pipeline);
-		void BindComputeDescriptorSets(std::string_view layoutName, uint32_t firstSet, std::span<const Handle> sets);
+		// Dynamic offsets, when provided, apply only to sets[0] (bound at firstSet).
+		void BindComputeDescriptorSets(std::string_view layoutName, uint32_t firstSet, std::span<const Handle> sets, std::span<const uint32_t> firstSetDynamicOffsets = {});
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ);
 		void ComputeBarrier();
 		void ComputeToFragmentBarrier();
@@ -287,6 +291,7 @@ namespace BetterThanNothing
 		[[nodiscard]] bool						  IsDrawIndirectCountSupported() const;
 		[[nodiscard]] bool						  IsTessellationSupported() const;
 		[[nodiscard]] uint32_t					  GetMaxTessellationGenerationLevel() const;
+		[[nodiscard]] uint32_t					  GetMinUniformBufferOffsetAlignment() const;
 		[[nodiscard]] bool						  IsFormatLinearFilterSupported(TextureFormat format) const;
 
 		// Acceleration Structures (Hardware Ray Query)

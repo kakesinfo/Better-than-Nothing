@@ -18,12 +18,13 @@ TEST(RenderingDeviceTypes, AccelerationStructureDescriptorTypeIsDistinct)
 {
 	const std::set<uint8_t> values = {
 		static_cast<uint8_t>(DescriptorType::UniformBuffer),
+		static_cast<uint8_t>(DescriptorType::UniformBufferDynamic),
 		static_cast<uint8_t>(DescriptorType::StorageBuffer),
 		static_cast<uint8_t>(DescriptorType::CombinedImageSampler),
 		static_cast<uint8_t>(DescriptorType::StorageImage),
 		static_cast<uint8_t>(DescriptorType::AccelerationStructure),
 	};
-	EXPECT_EQ(values.size(), 5u);
+	EXPECT_EQ(values.size(), 6u);
 }
 
 TEST(RenderingDeviceTypes, TessellationStageFlagsAndTopologyAreDistinct)
