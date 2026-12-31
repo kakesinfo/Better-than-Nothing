@@ -53,21 +53,6 @@ FetchContent_MakeAvailable(ktx-software)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
 
 # ==================================================================================================
-# SPIRV-Cross
-# ==================================================================================================
-set(SPIRV_CROSS_CLI OFF CACHE BOOL "Disable SPIRV-Cross CLI binary" FORCE)
-set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "Disable SPIRV-Cross tests" FORCE)
-set(SPIRV_CROSS_SKIP_INSTALL ON CACHE BOOL "Skip SPIRV-Cross install rules" FORCE)
-
-FetchContent_Declare(
-    spirv_cross
-    GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
-    GIT_TAG vulkan-sdk-1.4.309.0
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(spirv_cross)
-
-# ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
 add_subdirectory("ThirdParty/sdl")
@@ -75,6 +60,7 @@ add_subdirectory("ThirdParty/vulkan")
 add_subdirectory("ThirdParty/vma")
 add_subdirectory("ThirdParty/glm")
 add_subdirectory("ThirdParty/glslang")
+include(ThirdParty/spirv_cross.cmake)
 add_subdirectory("ThirdParty/stb")
 add_subdirectory("ThirdParty/imgui")
 add_subdirectory("ThirdParty/entt")
