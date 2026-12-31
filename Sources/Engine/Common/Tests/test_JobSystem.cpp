@@ -1,4 +1,5 @@
 #include <Common/JobSystem.hpp>
+#include <Common/Random.hpp>
 #include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
@@ -117,6 +118,31 @@ TEST(JobSystemTest, ShutdownIsIdempotentAndDrainsQueuedJobs)
 	jobSystem.Shutdown(); // must be a safe no-op
 
 	EXPECT_EQ(executed.load(std::memory_order_relaxed), kJobs);
+}
+
+TEST(JobSystemDeterminism, ParallelForProducesSameResultRegardlessOfWorkerCount)
+{
+	constexpr uint32_t kCount = 4096u;
+	constexpr uint64_t kMasterSeed = 0x123456789ABCDEF0ull;
+
+	std::vector<float> reference(kCount, 0.0f);
+	JobSystem		   singleWorker(1u);
+	EXPECT_EQ(singleWorker.GetWorkerCount(), 1u);
+	singleWorker.ParallelFor(kCount, [&](const uint32_t i) {
+		RandomStream rng(kMasterSeed, RandomDomain::ProceduralGeneration, i);
+		reference[i] = rng.NextFloat() + rng.NextRange(-1.0f, 1.0f);
+	});
+
+	for (const uint32_t workers : {2u, 4u, 8u})
+	{
+		JobSystem		   multiWorker(workers);
+		std::vector<float> result(kCount, 0.0f);
+		multiWorker.ParallelFor(kCount, [&](const uint32_t i) {
+			RandomStream rng(kMasterSeed, RandomDomain::ProceduralGeneration, i);
+			result[i] = rng.NextFloat() + rng.NextRange(-1.0f, 1.0f);
+		});
+		EXPECT_EQ(reference, result) << "Mismatch with " << workers << " workers";
+	}
 }
 
 TEST(JobSystemTest, DefaultWorkerCountIsAtLeastTwo)

@@ -72,6 +72,9 @@ namespace BetterThanNothing
 			{"max-frame-time", true},
 			{"max-substeps", true},
 			{"no-interpolation", false},
+			// Determinism / RNG (issue #31)
+			{"seed", true},
+			{"deterministic", false},
 			// Debug
 			{"validation", false},
 			{"no-validation", false},
@@ -214,6 +217,24 @@ namespace BetterThanNothing
 		return result;
 	}
 
+	std::optional<uint64_t> CommandLine::GetUInt64(std::string_view name) const
+	{
+		const auto opt = GetOption(name);
+		if (!opt)
+			return std::nullopt;
+
+		uint64_t	result = 0;
+		const char* begin = opt->data();
+		const char* end = begin + opt->size();
+		const auto [ptr, ec] = std::from_chars(begin, end, result);
+		if (ec != std::errc{} || ptr != end)
+		{
+			Logger::Log<WARNING>("Invalid unsigned 64-bit integer value for --{}: '{}'", name, *opt);
+			return std::nullopt;
+		}
+		return result;
+	}
+
 	std::optional<float> CommandLine::GetFloat(std::string_view name) const
 	{
 		const auto opt = GetOption(name);
@@ -327,6 +348,10 @@ namespace BetterThanNothing
 			"  --max-frame-time <seconds>    Max accumulated frame time > 0 (default: 0.25)\n"
 			"  --max-substeps <N>            Max simulation substeps per frame > 0 (default: 8)\n"
 			"  --no-interpolation            Disable render state interpolation (alpha = 1)\n"
+			"\n"
+			"Determinism:\n"
+			"  --seed <uint64>               Override master RNG seed for reproducible runs\n"
+			"  --deterministic               Force single-threaded JobSystem execution\n"
 			"\n"
 			"Debug:\n"
 			"  --validation                  Force-enable Vulkan validation layers\n"

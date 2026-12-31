@@ -166,6 +166,26 @@ namespace BetterThanNothing
 			return;
 		}
 
+		// In single-worker / deterministic mode, run strictly sequentially on
+		// the calling thread with zero concurrency.
+		if (m_workerCount <= 1u)
+		{
+			try
+			{
+				for (uint32_t i = 0u; i < count; ++i)
+					task(i);
+			}
+			catch (const std::exception& e)
+			{
+				Logger::Log<ERROR>("Unhandled exception in JobSystem ParallelFor caller: {}", e.what());
+			}
+			catch (...)
+			{
+				Logger::Log<ERROR>("Unhandled unknown exception in JobSystem ParallelFor caller");
+			}
+			return;
+		}
+
 		const uint32_t workerSlots = std::max(1u, m_workerCount);
 		const uint32_t chunkSize = (grainSize > 0u) ? grainSize : std::max(1u, count / (workerSlots * 8u));
 		const uint32_t numChunks = (count + chunkSize - 1u) / chunkSize;

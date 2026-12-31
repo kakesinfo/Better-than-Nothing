@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <Common/Random.hpp>
 #include <memory>
 
 namespace BetterThanNothing
@@ -38,8 +39,18 @@ namespace BetterThanNothing
 		// Called by the Engine before OnEnable, gives the application access to command-line arguments.
 		virtual void SetCommandLine(const CommandLine* cmdLine) { m_cmdLine = cmdLine; }
 
+		// Default master RNG seed for this application (overridable via --seed).
+		[[nodiscard]] virtual uint64_t GetDefaultMasterSeed() const { return kDefaultMasterSeed; }
+
+		// Called by the Engine before OnEnable with the resolved master seed context.
+		virtual void SetRandomContext(const RandomContext& randomContext) { m_randomContext = randomContext; }
+
+		[[nodiscard]] const RandomContext& GetRandomContext() const noexcept { return m_randomContext; }
+		[[nodiscard]] uint64_t			   GetMasterSeed() const noexcept { return m_randomContext.GetMasterSeed(); }
+
 	protected:
 		const CommandLine* m_cmdLine = nullptr;
+		RandomContext	   m_randomContext{};
 	};
 
 	extern std::unique_ptr<IEngineApplication> CreateEngineApplication();

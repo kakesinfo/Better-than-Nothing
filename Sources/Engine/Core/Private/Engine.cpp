@@ -161,6 +161,21 @@ namespace BetterThanNothing
 		if (cmdLine.HasFlag("no-interpolation"))
 			settings.enableRenderInterpolation = false;
 
+		// --- Deterministic RNG master seed (issue #31) ---
+		uint64_t masterSeed = application ? application->GetDefaultMasterSeed() : kDefaultMasterSeed;
+		bool	 seedOverridden = false;
+		if (const auto cliSeed = cmdLine.GetUInt64("seed"))
+		{
+			masterSeed = *cliSeed;
+			seedOverridden = true;
+		}
+		m_randomContext = RandomContext(masterSeed, seedOverridden);
+		settings.masterSeed = masterSeed;
+		settings.masterSeedOverridden = seedOverridden;
+		Logger::Log<INFO>("Active master seed: {} (source: {})", masterSeed, seedOverridden ? "CLI --seed" : "default");
+
+		settings.deterministicMode = cmdLine.HasFlag("deterministic");
+
 		// --- VSync ---
 		// Triple buffering (mailbox) when enabled, immediate mode (tearing, minimal
 		// latency) when disabled.
@@ -181,7 +196,15 @@ namespace BetterThanNothing
 		if (cmdLine.HasFlag("no-validation"))
 			enableValidation = false;
 
-		m_jobSystem = std::make_unique<JobSystem>();
+		if (settings.deterministicMode)
+		{
+			m_jobSystem = std::make_unique<JobSystem>(1u);
+			Logger::Log<INFO>("Deterministic mode enabled (--deterministic): job system forced to 1 worker");
+		}
+		else
+		{
+			m_jobSystem = std::make_unique<JobSystem>();
+		}
 		m_renderingDevice = RenderingDevice::Create({m_platform.get(), bufferingMode, enableValidation});
 		m_resourceManager = ResourceManager::Create(m_renderingDevice.get(), m_jobSystem.get());
 
@@ -253,6 +276,7 @@ namespace BetterThanNothing
 #else
 		// Release builds keep synchronous startup before showing the window.
 		m_application->SetCommandLine(&m_cmdLine);
+		m_application->SetRandomContext(m_randomContext);
 		onEnableCalled.store(true, std::memory_order_release);
 		m_application->OnEnable(m_defaultScene.get());
 		WindSystem::UpdateWind(m_defaultScene->GetRegistry(), 0.0f);
@@ -405,6 +429,7 @@ namespace BetterThanNothing
 						   {
 							   StartupProgressTracker::StageScope sceneStage(&startupProgress, "Loading scene assets...", 0.70f, 0.30f);
 							   m_application->SetCommandLine(&m_cmdLine);
+							   m_application->SetRandomContext(m_randomContext);
 							   onEnableCalled.store(true, std::memory_order_release);
 							   m_application->OnEnable(m_defaultScene.get());
 

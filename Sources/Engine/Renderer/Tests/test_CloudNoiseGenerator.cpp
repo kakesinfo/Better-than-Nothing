@@ -141,3 +141,27 @@ TEST(CloudNoiseGeneratorTest, ParallelNoiseMatchesSequentialByteForByte)
 	const auto covPar = CloudNoiseGenerator::GenerateCoverageMap(64, &jobSystem);
 	EXPECT_EQ(covPar, covSeq);
 }
+
+TEST(CloudNoiseGeneratorTest, CustomSeedProducesReproducibleAndDistinctOutputs)
+{
+	constexpr uint32_t kSeedA = 1001u;
+	constexpr uint32_t kSeedB = 2002u;
+
+	const auto noiseA1 = CloudNoiseGenerator::Generate3DNoise(16, nullptr, kSeedA);
+	const auto noiseA2 = CloudNoiseGenerator::Generate3DNoise(16, nullptr, kSeedA);
+	const auto noiseB = CloudNoiseGenerator::Generate3DNoise(16, nullptr, kSeedB);
+	EXPECT_EQ(noiseA1, noiseA2);
+	EXPECT_NE(noiseA1, noiseB);
+
+	const auto covA1 = CloudNoiseGenerator::GenerateCoverageMap(32, nullptr, kSeedA);
+	const auto covA2 = CloudNoiseGenerator::GenerateCoverageMap(32, nullptr, kSeedA);
+	const auto covB = CloudNoiseGenerator::GenerateCoverageMap(32, nullptr, kSeedB);
+	EXPECT_EQ(covA1, covA2);
+	EXPECT_NE(covA1, covB);
+
+	JobSystem  jobSystem(4);
+	const auto noiseAPar = CloudNoiseGenerator::Generate3DNoise(16, &jobSystem, kSeedA);
+	const auto covAPar = CloudNoiseGenerator::GenerateCoverageMap(32, &jobSystem, kSeedA);
+	EXPECT_EQ(noiseAPar, noiseA1);
+	EXPECT_EQ(covAPar, covA1);
+}

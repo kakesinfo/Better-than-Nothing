@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <Common/Random.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -99,36 +100,4 @@ namespace BetterThanNothing
 		}
 		return (norm > 0.0f) ? (sum / norm) : 0.0f;
 	}
-
-	class SeededRng
-	{
-	public:
-		explicit SeededRng(const uint32_t seed = 0x12345678u) noexcept
-			: m_state(seed == 0u ? 0x6D2B79F5u : seed)
-		{
-		}
-
-		[[nodiscard]] uint32_t NextU32() noexcept
-		{
-			uint32_t x = m_state;
-			x ^= x << 13;
-			x ^= x >> 17;
-			x ^= x << 5;
-			m_state = x;
-			return x;
-		}
-
-		[[nodiscard]] float NextFloat() noexcept
-		{
-			return static_cast<float>(NextU32() >> 8) * (1.0f / 16777216.0f);
-		}
-
-		[[nodiscard]] float NextRange(const float minVal, const float maxVal) noexcept
-		{
-			return minVal + NextFloat() * (maxVal - minVal);
-		}
-
-	private:
-		uint32_t m_state;
-	};
 }

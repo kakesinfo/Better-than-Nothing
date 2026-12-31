@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <Common/Random.hpp>
 #include <Common/ResourceId.hpp>
 #include <chrono>
 #include <cstdint>
@@ -291,6 +292,11 @@ namespace BetterThanNothing
 		bool editorViewportHovered = false;
 		bool editorViewportFocused = false;
 		bool editorViewportActive = false; // true when the offscreen viewport path is in use
+
+		// Determinism / RNG (issue #31).
+		uint64_t masterSeed = kDefaultMasterSeed;
+		bool	 masterSeedOverridden = false;
+		bool	 deterministicMode = false;
 
 		// Wind debug visualization controls (issue #92).
 		bool  debugShowWindVectors = false;

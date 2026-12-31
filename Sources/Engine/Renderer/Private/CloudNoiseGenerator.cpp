@@ -11,9 +11,9 @@
 #include <Renderer/CloudNoiseGenerator.hpp>
 
 #include <Common/JobSystem.hpp>
+#include <Common/Random.hpp>
 #include <algorithm>
 #include <cmath>
-#include <random>
 
 namespace BetterThanNothing
 {
@@ -39,9 +39,8 @@ namespace BetterThanNothing
 			std::vector<float> gradients; // period³ * 3
 			int				  period = 0;
 
-			explicit PerlinLattice(const int p, std::mt19937& rng) : period(p)
+			explicit PerlinLattice(const int p, SeededRng& rng) : period(p)
 			{
-				std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
 				gradients.resize(static_cast<size_t>(p) * p * p * 3);
 				for (size_t i = 0; i < gradients.size(); i += 3)
 				{
@@ -49,9 +48,9 @@ namespace BetterThanNothing
 					float x, y, z, len;
 					do
 					{
-						x = dist(rng);
-						y = dist(rng);
-						z = dist(rng);
+						x = rng.NextRange(-1.0f, 1.0f);
+						y = rng.NextRange(-1.0f, 1.0f);
+						z = rng.NextRange(-1.0f, 1.0f);
 						len = x * x + y * y + z * z;
 					} while (len > 1.0f || len < 1e-8f);
 					const float invLen = 1.0f / std::sqrt(len);
@@ -121,15 +120,14 @@ namespace BetterThanNothing
 			std::vector<float> points; // cells³ * 3, each in [0,1) within its cell
 			int				  cells = 0;
 
-			explicit WorleyLattice(const int c, std::mt19937& rng) : cells(c)
+			explicit WorleyLattice(const int c, SeededRng& rng) : cells(c)
 			{
-				std::uniform_real_distribution<float> dist(0.0f, 1.0f);
 				points.resize(static_cast<size_t>(c) * c * c * 3);
 				for (size_t i = 0; i < points.size(); i += 3)
 				{
-					points[i + 0] = dist(rng);
-					points[i + 1] = dist(rng);
-					points[i + 2] = dist(rng);
+					points[i + 0] = rng.NextFloat();
+					points[i + 1] = rng.NextFloat();
+					points[i + 2] = rng.NextFloat();
 				}
 			}
 
@@ -225,12 +223,12 @@ namespace BetterThanNothing
 		}
 	} // namespace
 
-	std::vector<uint8_t> CloudNoiseGenerator::Generate3DNoise(const uint32_t size, JobSystem* jobSystem)
+	std::vector<uint8_t> CloudNoiseGenerator::Generate3DNoise(const uint32_t size, JobSystem* jobSystem, const uint32_t seed)
 	{
 		if (size == 0)
 			return {};
 
-		std::mt19937 rng(0xC10D5EEDu);
+		SeededRng rng(seed);
 
 		// Build Perlin octaves for channel R.
 		// NYQUIST CONSTRAINT: max lattice period must stay <= size/2 to avoid
@@ -335,12 +333,18 @@ namespace BetterThanNothing
 		return data;
 	}
 
-	std::vector<uint8_t> CloudNoiseGenerator::GenerateCoverageMap(const uint32_t size, JobSystem* jobSystem)
+	std::vector<uint8_t> CloudNoiseGenerator::GenerateCoverageMap(const uint32_t size, JobSystem* jobSystem, const uint32_t seed)
 	{
 		if (size == 0)
 			return {};
 
 		std::vector<uint8_t> data(static_cast<size_t>(size) * size * 4);
+
+		const uint32_t warpXSeed = HashCombine(seed, 0x1234u);
+		const uint32_t warpYSeed = HashCombine(seed, 0x5678u);
+		const uint32_t coverageSeed = HashCombine(seed, 0xABCDEFu);
+		const uint32_t cloudTypeSeed = HashCombine(seed, 0xF00Du);
+		const uint32_t erosionSeed = HashCombine(seed, 0xBEEFu);
 
 		const float invSize = 1.0f / static_cast<float>(size);
 
@@ -352,17 +356,17 @@ namespace BetterThanNothing
 
 				// R: coverage FBM — base period 4, 5 octaves (large weather systems
 				// down to medium detail). Domain-warped for more natural patterns.
-				const float warpX = ValueFbm2DTileable(u * 4.0f + 11.3f, v * 4.0f + 7.7f, 4, 3, 0x1234u) - 0.5f;
-				const float warpY = ValueFbm2DTileable(u * 4.0f + 3.1f, v * 4.0f + 19.2f, 4, 3, 0x5678u) - 0.5f;
-				const float coverage = ValueFbm2DTileable(u * 4.0f + warpX * 1.5f, v * 4.0f + warpY * 1.5f, 4, 5, 0xABCDefu);
+				const float warpX = ValueFbm2DTileable(u * 4.0f + 11.3f, v * 4.0f + 7.7f, 4, 3, warpXSeed) - 0.5f;
+				const float warpY = ValueFbm2DTileable(u * 4.0f + 3.1f, v * 4.0f + 19.2f, 4, 3, warpYSeed) - 0.5f;
+				const float coverage = ValueFbm2DTileable(u * 4.0f + warpX * 1.5f, v * 4.0f + warpY * 1.5f, 4, 5, coverageSeed);
 
 				// G: cloud type / height-gradient bias — low-frequency gradient that
 				// biases cumulus (high G) vs stratus (low G) regions.
-				const float cloudType = ValueFbm2DTileable(u * 2.0f + 31.4f, v * 2.0f + 17.9f, 2, 3, 0xF00Du);
+				const float cloudType = ValueFbm2DTileable(u * 2.0f + 31.4f, v * 2.0f + 17.9f, 2, 3, cloudTypeSeed);
 
 				// B: detail erosion bias — medium-frequency noise that modulates
 				// how aggressively edges erode in each region.
-				const float erosionBias = ValueFbm2DTileable(u * 8.0f + 5.5f, v * 8.0f + 43.1f, 8, 3, 0xBEEFu);
+				const float erosionBias = ValueFbm2DTileable(u * 8.0f + 5.5f, v * 8.0f + 43.1f, 8, 3, erosionSeed);
 
 				const size_t idx = (static_cast<size_t>(y) * size + static_cast<size_t>(x)) * 4;
 				data[idx + 0] = ToByte(std::clamp(coverage, 0.0f, 1.0f));

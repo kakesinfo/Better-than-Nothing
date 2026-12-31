@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -51,9 +52,10 @@ namespace BetterThanNothing
 		[[nodiscard]] std::optional<std::string> GetOption(std::string_view name) const;
 
 		// Typed helpers
-		[[nodiscard]] std::optional<int>	   GetInt(std::string_view name) const;
-		[[nodiscard]] std::optional<float>	   GetFloat(std::string_view name) const; // rejects non-finite values
-		[[nodiscard]] std::optional<bool>	   GetBool(std::string_view name) const; // accepts on/off, true/false, 1/0
+		[[nodiscard]] std::optional<int>		 GetInt(std::string_view name) const;
+		[[nodiscard]] std::optional<uint64_t>	 GetUInt64(std::string_view name) const;
+		[[nodiscard]] std::optional<float>		 GetFloat(std::string_view name) const; // rejects non-finite values
+		[[nodiscard]] std::optional<bool>		 GetBool(std::string_view name) const; // accepts on/off, true/false, 1/0
 		[[nodiscard]] std::optional<std::string> GetString(std::string_view name) const;
 
 		// Parse "x,y,z" into three floats. Returns false on malformed input.

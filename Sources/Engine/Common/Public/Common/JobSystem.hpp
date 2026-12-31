@@ -71,6 +71,15 @@ namespace BetterThanNothing
 
 		void Submit(std::function<void()> task, JobCounter* counter = nullptr);
 		void Dispatch(uint32_t count, const std::function<void(uint32_t)>& task, JobCounter* counter = nullptr);
+		// DETERMINISM CONTRACT:
+		// ParallelFor is deterministic IF AND ONLY IF:
+		//   1. Each task writes only to memory locations indexed by its own index
+		//      (e.g., output[i], scratch[chunkIdx]).
+		//   2. No task reads mutable state written by another task in the same batch.
+		//   3. Results are merged sequentially in index order after the barrier.
+		// Violating these rules introduces non-determinism regardless of seed.
+		// For RNG inside ParallelFor, create a per-index RandomStream(masterSeed, domain, i)
+		// rather than sharing a mutable RNG across tasks.
 		void ParallelFor(uint32_t count, const std::function<void(uint32_t)>& task, uint32_t grainSize = 0);
 		void Wait(JobCounter& counter);
 		void Shutdown();
