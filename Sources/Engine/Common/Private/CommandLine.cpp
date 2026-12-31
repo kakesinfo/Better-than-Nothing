@@ -67,6 +67,7 @@ namespace BetterThanNothing
 			{"no-uber-buffers", false},
 			{"no-mdi", false},
 			{"no-instancing", false},
+			{"no-gpu-culling", false},
 			// Benchmark
 			{"frames", true},
 			{"target-fps", true},
@@ -81,6 +82,7 @@ namespace BetterThanNothing
 			// Debug
 			{"validation", false},
 			{"no-validation", false},
+			{"validate-gpu-culling", false},
 			{"stress-lights", true},
 			{"stress-light-cd", true},
 			{"water-heightfield", false},
@@ -344,6 +346,7 @@ namespace BetterThanNothing
 			"  --no-uber-buffers             Disable uber vertex/index buffers (use per-mesh buffers)\n"
 			"  --no-mdi                      Disable multi-draw indirect (use per-packet indirect draws)\n"
 			"  --no-instancing               Disable instanced rendering for repeated scene objects\n"
+			"  --no-gpu-culling              Disable GPU-driven culling (fall back to CPU frustum culling)\n"
 			"\n"
 			"Benchmark:\n"
 			"  --frames <N>                  Render N frames then exit (N > 0)\n"
@@ -362,6 +365,7 @@ namespace BetterThanNothing
 			"Debug:\n"
 			"  --validation                  Force-enable Vulkan validation layers\n"
 			"  --no-validation               Force-disable Vulkan validation layers\n"
+			"  --validate-gpu-culling        Compare GPU culling visibility against CPU frustum culling\n"
 			"  --stress-lights <N>           Spawn N point lights for stress testing\n"
 			"  --stress-light-cd <cd>        Per-light candela for stress test\n"
 			"  --water-heightfield           Enable water heightfield prototype\n"

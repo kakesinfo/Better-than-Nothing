@@ -367,19 +367,22 @@ namespace BetterThanNothing
 			std::vector<Handle> compactedIndirectBuffers;
 			std::vector<Handle> countBuffers;
 			std::vector<Handle> instancedIndirectBuffers;
+			std::vector<Handle> gpuVisibleInstanceBuffers;
+			std::vector<Handle> gpuInstanceDescriptorSets;
 			std::vector<Handle> statsBuffers;
 			std::vector<Handle> visibilityBuffers;
 			std::vector<Handle> descriptorSets;
 		};
 		std::vector<Handle>				  m_instanceDataBuffers;
 		std::vector<bool>				  m_instanceDataBufferDirty;
-		std::vector<Handle>				  m_gpuVisibleInstanceBuffers;
 		std::vector<Handle>				  m_cpuInstanceDescriptorSets;
-		std::vector<Handle>				  m_gpuInstanceDescriptorSets;
 		uint32_t						  m_instanceBufferCapacity = 0u;
 		std::vector<Handle>				  m_gpuCullObjectBuffers;
 		std::vector<bool>				  m_gpuCullObjectBufferDirty;
 		std::array<GpuCullViewBuffers, 3> m_gpuCullViews; // 0 = main, 1 = water reflection, 2 = water refraction
+		std::vector<std::vector<uint8_t>> m_gpuCullValidationCpuVisible;
+		std::vector<bool>				  m_gpuCullValidationHiZUsed;
+		std::vector<uint32_t>			  m_gpuCullValidationObjectCount;
 		bool							  m_gpuCullFrozen = false;
 		Matrix4							  m_frozenViewProj = Matrix4::Identity;
 		Matrix4							  m_frozenPrevViewProj = Matrix4::Identity;

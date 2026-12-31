@@ -76,6 +76,8 @@ namespace BetterThanNothing
 		Handle												bindlessSceneDescriptorSet{};
 		Handle												cpuInstanceDescriptorSet{};
 		Handle												gpuInstanceDescriptorSet{};
+		Handle												reflectionGpuInstanceDescriptorSet{};
+		Handle												refractionGpuInstanceDescriptorSet{};
 	};
 
 	// Mesh/draw-stream collection system: iterates the TransformComponent +
@@ -116,6 +118,7 @@ namespace BetterThanNothing
 				return false;
 			return distanceSq <= rtShadowRadius * rtShadowRadius;
 		}
+		[[nodiscard]] static bool	  IntersectsClipFrustum(const Vector3& localMin, const Vector3& localMax, const Matrix4& worldMatrix, const Matrix4& viewProj) noexcept;
 		[[nodiscard]] static uint32_t CompareCpuVsGpuVisibility(std::span<const uint8_t> cpuVisible, std::span<const uint32_t> gpuVisible, bool hiZEnabled) noexcept;
 		[[nodiscard]] static float	  ComputeTessellationFactor(float distance, float minDistance, float maxDistance, float maxFactor) noexcept;
 		[[nodiscard]] static uint32_t EstimateTessellatedTriangles(uint32_t baseTriangles, float tessFactor) noexcept;
@@ -131,6 +134,7 @@ namespace BetterThanNothing
 		[[nodiscard]] uint32_t								GetInstancedObjectCount() const { return m_instancedObjectCount; }
 		[[nodiscard]] const std::vector<uint8_t>&			GetCpuFrustumVisible() const { return m_cpuFrustumVisible; }
 		[[nodiscard]] uint32_t								GetCpuFrustumCulledOpaque() const { return m_cpuFrustumCulledOpaque; }
+		[[nodiscard]] uint64_t								GetOpaqueSceneRebuildCount() const noexcept { return m_opaqueSceneRebuildCount; }
 
 		[[nodiscard]] DrawStream* GetOpaqueStream() const { return m_opaqueDrawStream.get(); }
 		[[nodiscard]] DrawStream* GetTransparentStream() const { return m_transparentDrawStream.get(); }
@@ -152,7 +156,10 @@ namespace BetterThanNothing
 			Handle	   set1DescriptorSet{};
 			Handle	   vertexBuffer{};
 			Handle	   indexBuffer{};
+			bool	   usesBindlessSet1 = false;
 			DrawPacket fallbackPacket{};
+			bool	   fallbackUsesPointLightSet2 = false;
+			bool	   fallbackUsesForwardIblSet3 = false;
 		};
 
 		struct PendingInstanceEntry
@@ -174,38 +181,87 @@ namespace BetterThanNothing
 			Matrix4	   prevWorldMatrix = Matrix4::Identity;
 			float	   distanceToCamera = 0.0f;
 			DrawPacket fallbackPacket{};
+			bool	   fallbackUsesPointLightSet2 = false;
+			bool	   fallbackUsesForwardIblSet3 = false;
 			bool	   canUseMdiFallback = false;
 			Handle	   mdiPipeline{};
 			Handle	   mdiPipelineLayout{};
 			uint32_t   mdiMaterialIndex = 0u;
 		};
 
+		struct CachedRenderableMeta
+		{
+			uint32_t		entityId = RenderableSnapshot::InvalidEntityId;
+			uint32_t		teleportGeneration = 0u;
+			ResourceId		meshId = InvalidResourceId;
+			ResourceId		materialId = InvalidResourceId;
+			ResourceId		textureId = InvalidResourceId;
+			RenderableFlags flags = RenderableFlags::None;
+			Matrix4			worldMatrix = Matrix4::Identity;
+			Matrix4			prevRenderWorld = Matrix4::Identity;
+			uint32_t		gpuObjectId = UINT32_MAX;
+			uint32_t		instanceSourceIndex = UINT32_MAX;
+			uint32_t		directOpaquePacketIndex = UINT32_MAX;
+			bool			isMdiObject = false;
+			bool			isTerrainMdi = false;
+			bool			isTerrainChunk = false;
+		};
+
+		struct CachedMdiBucketTemplate
+		{
+			MultiDrawIndirectBucket bucket{};
+			bool					usesBindlessSet1 = false;
+		};
+
+		struct CachedInstancedPacketTemplate
+		{
+			DrawPacket packet{};
+		};
+
+		struct CachedDirectOpaquePacketTemplate
+		{
+			DrawPacket packet{};
+			bool	   usesPointLightSet2 = false;
+			bool	   usesForwardIblSet3 = false;
+		};
+
+		struct CachedTerrainChunk
+		{
+			size_t	 itemIndex = 0u;
+			uint32_t baseTriangles = 0u;
+			Vector3	 localCenter = Vector3::Zero;
+		};
+
 		struct ChunkOutput
 		{
-			std::vector<DrawPacket>			  opaque;
-			std::vector<DrawPacket>			  transparent;
-			std::vector<DrawPacket>			  transparentBeforeWater;
-			std::vector<DrawPacket>			  water;
-			std::vector<DrawPacket>			  underwater;
-			std::vector<DrawPacket>			  waterReflection;
-			std::vector<DrawPacket>			  waterReflectionTransparent;
-			std::vector<DrawPacket>			  waterRefraction;
-			std::vector<DrawPacket>			  waterRefractionTransparent;
-			std::vector<DrawPacket>			  waterFoam;
-			std::vector<GpuCullObjectData>	  gpuObjects;
-			std::vector<MdiObjectData>		  mdiObjects;
-			std::vector<PendingMdiEntry>	  pendingMdi;
-			std::vector<PendingInstanceEntry> pendingMainInstances;
-			std::vector<PendingInstanceEntry> pendingReflectionInstances;
-			std::vector<PendingInstanceEntry> pendingRefractionInstances;
-			uint32_t						  cpuFrustumCulledOpaque = 0u;
-			uint32_t						  culledDrawCalls = 0u;
-			uint32_t						  drawCalls = 0u;
-			uint32_t						  verticesRendered = 0u;
-			uint32_t						  tessBaseTriangles = 0u;
-			uint32_t						  tessSubdividedTriangles = 0u;
-			uint32_t						  tessTerrainChunks = 0u;
-			uint32_t						  tessWaterChunks = 0u;
+			std::vector<DrawPacket>						  opaque;
+			std::vector<DrawPacket>						  transparent;
+			std::vector<DrawPacket>						  transparentBeforeWater;
+			std::vector<DrawPacket>						  water;
+			std::vector<DrawPacket>						  underwater;
+			std::vector<DrawPacket>						  waterReflection;
+			std::vector<DrawPacket>						  waterReflectionTransparent;
+			std::vector<DrawPacket>						  waterRefraction;
+			std::vector<DrawPacket>						  waterRefractionTransparent;
+			std::vector<DrawPacket>						  waterFoam;
+			std::vector<GpuCullObjectData>				  gpuObjects;
+			std::vector<MdiObjectData>					  mdiObjects;
+			std::vector<PendingMdiEntry>				  pendingMdi;
+			std::vector<PendingInstanceEntry>			  pendingMainInstances;
+			std::vector<PendingInstanceEntry>			  pendingReflectionInstances;
+			std::vector<PendingInstanceEntry>			  pendingRefractionInstances;
+			std::vector<CachedDirectOpaquePacketTemplate> directOpaquePackets;
+			std::vector<uint32_t>						  directOpaqueGpuObjIndices;
+			std::vector<size_t>							  nonOpaqueIndices;
+			std::vector<CachedTerrainChunk>				  terrainChunks;
+			uint32_t									  cpuFrustumCulledOpaque = 0u;
+			uint32_t									  culledDrawCalls = 0u;
+			uint32_t									  drawCalls = 0u;
+			uint32_t									  verticesRendered = 0u;
+			uint32_t									  tessBaseTriangles = 0u;
+			uint32_t									  tessSubdividedTriangles = 0u;
+			uint32_t									  tessTerrainChunks = 0u;
+			uint32_t									  tessWaterChunks = 0u;
 
 			void Clear() noexcept
 			{
@@ -225,6 +281,10 @@ namespace BetterThanNothing
 				pendingMainInstances.clear();
 				pendingReflectionInstances.clear();
 				pendingRefractionInstances.clear();
+				directOpaquePackets.clear();
+				directOpaqueGpuObjIndices.clear();
+				nonOpaqueIndices.clear();
+				terrainChunks.clear();
 				cpuFrustumCulledOpaque = 0u;
 				culledDrawCalls = 0u;
 				drawCalls = 0u;
@@ -276,6 +336,15 @@ namespace BetterThanNothing
 		std::vector<uint8_t>									  m_resolvedWorldMatrixValid;
 		bool													  m_hasResolvedWorldMatrices = false;
 		RenderFrameSnapshot						  m_snapshotScratch;
+		bool													  m_opaqueSceneCacheValid = false;
+		uint64_t												  m_opaqueSceneConfigSig = 0u;
+		std::vector<CachedRenderableMeta>						  m_cachedRenderableMeta;
+		std::vector<size_t>										  m_cachedNonOpaqueIndices;
+		std::vector<CachedTerrainChunk>							  m_cachedTerrainChunks;
+		std::vector<CachedMdiBucketTemplate>					  m_cachedMdiBuckets;
+		std::vector<CachedInstancedPacketTemplate>				  m_cachedInstancedPackets;
+		std::vector<CachedDirectOpaquePacketTemplate>			  m_cachedDirectOpaquePackets;
+		uint64_t												  m_opaqueSceneRebuildCount = 0u;
 		bool									  m_gpuObjectsDirty = true;
 		bool									  m_mdiObjectsDirty = true;
 		bool									  m_instanceDataDirty = true;

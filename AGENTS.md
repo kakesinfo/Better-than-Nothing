@@ -56,6 +56,7 @@ All options support `--option <value>` and `--option=<value>` (except boolean fl
 - `--no-light-tiling` — Disable light tiling
 - `--no-mdi` — Disable multi-draw indirect (use per-packet indirect draws)
 - `--no-instancing` — Disable instanced rendering for repeated scene objects
+- `--no-gpu-culling` — Disable GPU-driven culling (fall back to CPU frustum culling)
 
 **Benchmark**
 - `--frames <N>` — Render `N` frames then exit (`N > 0`)
@@ -74,6 +75,7 @@ All options support `--option <value>` and `--option=<value>` (except boolean fl
 **Debug**
 - `--validation` — Force-enable Vulkan validation layers
 - `--no-validation` — Force-disable Vulkan validation layers
+- `--validate-gpu-culling` — Compare GPU culling visibility against CPU frustum culling
 - `--stress-lights <N>` — Spawn `N` point lights for stress testing
 - `--stress-light-cd <cd>` — Per-light candela for stress test
 - `--water-heightfield` — Enable water heightfield prototype

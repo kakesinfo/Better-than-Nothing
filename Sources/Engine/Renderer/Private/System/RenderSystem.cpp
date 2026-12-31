@@ -82,6 +82,38 @@ namespace BetterThanNothing
 		return static_cast<uint32_t>(std::lround(static_cast<double>(baseTriangles) * static_cast<double>(f) * static_cast<double>(f)));
 	}
 
+	bool RenderSystem::IntersectsClipFrustum(const Vector3& localMin, const Vector3& localMax, const Matrix4& worldMatrix, const Matrix4& viewProj) noexcept
+	{
+		const Vector4 corners[8] = {
+			worldMatrix * Vector4(localMin.GetX(), localMin.GetY(), localMin.GetZ(), 1.0f),
+			worldMatrix * Vector4(localMax.GetX(), localMin.GetY(), localMin.GetZ(), 1.0f),
+			worldMatrix * Vector4(localMin.GetX(), localMax.GetY(), localMin.GetZ(), 1.0f),
+			worldMatrix * Vector4(localMax.GetX(), localMax.GetY(), localMin.GetZ(), 1.0f),
+			worldMatrix * Vector4(localMin.GetX(), localMin.GetY(), localMax.GetZ(), 1.0f),
+			worldMatrix * Vector4(localMax.GetX(), localMin.GetY(), localMax.GetZ(), 1.0f),
+			worldMatrix * Vector4(localMin.GetX(), localMax.GetY(), localMax.GetZ(), 1.0f),
+			worldMatrix * Vector4(localMax.GetX(), localMax.GetY(), localMax.GetZ(), 1.0f),
+		};
+
+		uint32_t outLeft = 0u;
+		uint32_t outRight = 0u;
+		uint32_t outBottom = 0u;
+		uint32_t outTop = 0u;
+		uint32_t outNear = 0u;
+		uint32_t outFar = 0u;
+		for (int i = 0; i < 8; ++i)
+		{
+			const Vector4 clip = viewProj * corners[i];
+			if (clip.GetX() < -clip.GetW()) ++outLeft;
+			if (clip.GetX() >  clip.GetW()) ++outRight;
+			if (clip.GetY() < -clip.GetW()) ++outBottom;
+			if (clip.GetY() >  clip.GetW()) ++outTop;
+			if (clip.GetZ() <  0.0f)        ++outNear;
+			if (clip.GetZ() >  clip.GetW()) ++outFar;
+		}
+		return !(outLeft == 8u || outRight == 8u || outBottom == 8u || outTop == 8u || outNear == 8u || outFar == 8u);
+	}
+
 	uint32_t RenderSystem::CompareCpuVsGpuVisibility(const std::span<const uint8_t> cpuVisible, const std::span<const uint32_t> gpuVisible, const bool hiZEnabled) noexcept
 	{
 		const size_t count = std::min(cpuVisible.size(), gpuVisible.size());
@@ -248,6 +280,14 @@ namespace BetterThanNothing
 		m_resolvedWorldMatrices.clear();
 		m_resolvedWorldMatrixValid.clear();
 		m_hasResolvedWorldMatrices = false;
+		m_opaqueSceneCacheValid = false;
+		m_opaqueSceneConfigSig = 0u;
+		m_cachedRenderableMeta.clear();
+		m_cachedNonOpaqueIndices.clear();
+		m_cachedTerrainChunks.clear();
+		m_cachedMdiBuckets.clear();
+		m_cachedInstancedPackets.clear();
+		m_cachedDirectOpaquePackets.clear();
 	}
 
 	Matrix4 RenderSystem::ResolvePrevRenderWorldMatrix(const RenderableSnapshot& item, const Matrix4& currentRenderWorld) const noexcept
@@ -294,70 +334,157 @@ namespace BetterThanNothing
 		const bool useBindlessMdi = useMdi && context.bindlessSceneDescriptorSet.IsValid();
 		const bool useInstancing = context.enableInstancing && context.cpuInstanceDescriptorSet.IsValid();
 		const bool useGpuInstancing = useInstancing && useGpuCull && context.gpuInstanceDescriptorSet.IsValid();
-		m_gpuObjects.clear();
-		m_mdiObjects.clear();
-		m_pendingMdi.clear();
-		m_instanceData.clear();
-		m_pendingMainInstances.clear();
-		m_pendingReflectionInstances.clear();
-		m_pendingRefractionInstances.clear();
+		const bool useTess = settings.tessellationSupported && settings.enableTessellation;
+		const size_t itemCount = snapshot.renderables.size();
+
+		const auto computeConfigSignature = [&]() noexcept -> uint64_t {
+			uint64_t sig = 14695981039346656037ull;
+			auto mix = [&](const uint64_t v) noexcept {
+				sig ^= v;
+				sig *= 1099511628211ull;
+			};
+			mix(useGpuCull ? 1ull : 0ull);
+			mix(useMdi ? 1ull : 0ull);
+			mix(useBindlessMdi ? 1ull : 0ull);
+			mix(useInstancing ? 1ull : 0ull);
+			mix(useGpuInstancing ? 1ull : 0ull);
+			mix(useTess ? 1ull : 0ull);
+			mix(context.grassEnabled ? 1ull : 0ull);
+			mix(context.gpuGrassActive ? 1ull : 0ull);
+			mix(m_resourceManager ? m_resourceManager->GetBindlessEpoch() : 0ull);
+			mix(m_resourceManager ? m_resourceManager->GetBindlessMaterialVersion() : 0ull);
+			return sig;
+		};
+
+		const auto replayCachedOpaque = [&]() {
+			for (const CachedDirectOpaquePacketTemplate& tpl : m_cachedDirectOpaquePackets)
+			{
+				DrawPacket mainPacket = tpl.packet;
+				mainPacket.descriptorSets[0] = context.globalDescriptorSet;
+				mainPacket.dynamicOffsets = context.globalDynamicOffsets;
+				mainPacket.dynamicOffsetCount = context.globalDynamicOffsetCount;
+				if (tpl.usesPointLightSet2)
+					mainPacket.descriptorSets[2] = context.pointLightDescriptorSet;
+				if (tpl.usesForwardIblSet3)
+					mainPacket.descriptorSets[3] = context.forwardIblDescriptorSet;
+				m_opaqueDrawStream->Draw(mainPacket);
+
+				if (context.reflectionEnabled)
+				{
+					DrawPacket reflPacket = mainPacket;
+					reflPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
+					m_waterReflectionDrawStream->Draw(reflPacket);
+				}
+				if (context.refractionEnabled)
+				{
+					DrawPacket refrPacket = mainPacket;
+					refrPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
+					m_waterRefractionDrawStream->Draw(refrPacket);
+				}
+			}
+
+			for (const CachedInstancedPacketTemplate& tpl : m_cachedInstancedPackets)
+			{
+				DrawPacket mainPacket = tpl.packet;
+				mainPacket.descriptorSets[0] = context.globalDescriptorSet;
+				mainPacket.descriptorSets[2] = context.gpuInstanceDescriptorSet;
+				mainPacket.dynamicOffsets = context.globalDynamicOffsets;
+				mainPacket.dynamicOffsetCount = context.globalDynamicOffsetCount;
+				m_opaqueDrawStream->Draw(mainPacket);
+
+				if (context.reflectionEnabled)
+				{
+					DrawPacket reflPacket = mainPacket;
+					reflPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
+					reflPacket.descriptorSets[2] = context.reflectionGpuInstanceDescriptorSet.IsValid()
+														? context.reflectionGpuInstanceDescriptorSet
+														: context.gpuInstanceDescriptorSet;
+					m_waterReflectionDrawStream->Draw(reflPacket);
+				}
+				if (context.refractionEnabled)
+				{
+					DrawPacket refrPacket = mainPacket;
+					refrPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
+					refrPacket.descriptorSets[2] = context.refractionGpuInstanceDescriptorSet.IsValid()
+														? context.refractionGpuInstanceDescriptorSet
+														: context.gpuInstanceDescriptorSet;
+					m_waterRefractionDrawStream->Draw(refrPacket);
+				}
+			}
+
+			if (!m_cachedMdiBuckets.empty())
+			{
+				std::vector<MultiDrawIndirectBucket> mainBuckets;
+				mainBuckets.reserve(m_cachedMdiBuckets.size());
+				for (const CachedMdiBucketTemplate& tpl : m_cachedMdiBuckets)
+				{
+					MultiDrawIndirectBucket b = tpl.bucket;
+					b.globalDescriptorSet = context.globalDescriptorSet;
+					if (tpl.usesBindlessSet1)
+						b.set1DescriptorSet = context.bindlessSceneDescriptorSet;
+					b.dynamicOffsets = context.globalDynamicOffsets;
+					b.dynamicOffsetCount = context.globalDynamicOffsetCount;
+					mainBuckets.push_back(b);
+				}
+
+				if (context.reflectionEnabled)
+				{
+					std::vector<MultiDrawIndirectBucket> reflBuckets = mainBuckets;
+					for (MultiDrawIndirectBucket& b : reflBuckets)
+						b.globalDescriptorSet = context.reflectionGlobalDescriptorSet;
+					m_waterReflectionDrawStream->SetMdiBuckets(std::move(reflBuckets));
+				}
+				if (context.refractionEnabled)
+				{
+					std::vector<MultiDrawIndirectBucket> refrBuckets = mainBuckets;
+					for (MultiDrawIndirectBucket& b : refrBuckets)
+						b.globalDescriptorSet = context.refractionGlobalDescriptorSet;
+					m_waterRefractionDrawStream->SetMdiBuckets(std::move(refrBuckets));
+				}
+				m_opaqueDrawStream->SetMdiBuckets(std::move(mainBuckets));
+			}
+		};
+
+		const auto populateCpuFrustumVisible = [&]() {
+			m_cpuFrustumVisible.resize(m_gpuObjects.size());
+			for (size_t i = 0; i < m_gpuObjects.size(); ++i)
+			{
+				const GpuCullObjectData& obj = m_gpuObjects[i];
+				const Vector3			 bMin(obj.boundsMin.GetX(), obj.boundsMin.GetY(), obj.boundsMin.GetZ());
+				const Vector3			 bMax(obj.boundsMax.GetX(), obj.boundsMax.GetY(), obj.boundsMax.GetZ());
+				m_cpuFrustumVisible[i] = IntersectsClipFrustum(bMin, bMax, obj.worldMatrix, context.mainViewProj) ? 1u : 0u;
+			}
+		};
+
 		m_cpuFrustumVisible.clear();
 		m_cpuFrustumCulledOpaque = 0u;
-		m_mdiBucketCount = 0u;
-		m_instancedBatchCount = 0u;
-		m_instancedObjectCount = 0u;
 
-		if (useGpuCull)
-		{
-			m_gpuObjects.reserve(estimatedCount);
-			if (useBindlessMdi)
-				m_mdiObjects.reserve(estimatedCount);
-			if (useMdi)
-				m_pendingMdi.reserve(estimatedCount);
-			if (settings.validateGPUCulling)
-				m_cpuFrustumVisible.reserve(estimatedCount);
-		}
-		if (useInstancing)
-		{
-			m_instanceData.reserve(estimatedCount);
-			m_pendingMainInstances.reserve(estimatedCount);
-			if (context.reflectionEnabled)
-				m_pendingReflectionInstances.reserve(estimatedCount);
-			if (context.refractionEnabled)
-				m_pendingRefractionInstances.reserve(estimatedCount);
-		}
+		m_resolvedWorldMatrices.resize(itemCount);
+		m_resolvedWorldMatrixValid.assign(itemCount, 0u);
+		m_hasResolvedWorldMatrices = false;
 
-		const bool useTess = settings.tessellationSupported && settings.enableTessellation;
+		const uint64_t configSig = computeConfigSignature();
 
 		// Pre-pass: resolve any lazy fallback materials BEFORE acquiring the
 		// ResourceManager ReadView (shared_lock), avoiding a shared_lock ->
 		// unique_lock deadlock inside CreateMaterial().
-		m_fallbackMaterialsScratch.clear();
-		for (const RenderableSnapshot& item : snapshot.renderables)
-		{
-			if (item.meshId == InvalidResourceId || item.materialId != InvalidResourceId)
-				continue;
-			if (HasRenderableFlag(item.flags, RenderableFlags::WaterChunk) || HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
-				continue;
-			if (m_fallbackMaterialsScratch.contains(item.textureId))
-				continue;
-			MaterialCreateInfo fallbackMat{};
-			fallbackMat.diffuseTextureId = item.textureId;
-			m_fallbackMaterialsScratch[item.textureId] = m_resourceManager->CreateMaterial(fallbackMat);
-		}
+		auto resolveFallbackMaterials = [&]() {
+			m_fallbackMaterialsScratch.clear();
+			for (const RenderableSnapshot& item : snapshot.renderables)
+			{
+				if (item.meshId == InvalidResourceId || item.materialId != InvalidResourceId)
+					continue;
+				if (HasRenderableFlag(item.flags, RenderableFlags::WaterChunk) || HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
+					continue;
+				if (m_fallbackMaterialsScratch.contains(item.textureId))
+					continue;
+				MaterialCreateInfo fallbackMat{};
+				fallbackMat.diffuseTextureId = item.textureId;
+				m_fallbackMaterialsScratch[item.textureId] = m_resourceManager->CreateMaterial(fallbackMat);
+			}
+		};
 
-		// Acquire ONE shared lock for the entire culling pass.
-		const auto readView = m_resourceManager->AcquireReadView();
-
-		const PipelineResourceCache* waterPipe = readView.FindPipeline(useTess ? "Water::SurfaceTess" : "Water::Surface");
-		const PipelineResourceCache* underwaterPipe = readView.FindPipeline(useTess ? "Water::UnderwaterTess" : "Water::Underwater");
-		const PipelineResourceCache* foamPipe = readView.FindPipeline(useTess ? "Water::FoamTess" : "Water::Foam");
-		const PipelineResourceCache* grassPipe = readView.FindPipeline("GBuffer::Grass");
-		const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
-		const PipelineResourceCache* terrainMdiPipe = useMdi ? readView.FindPipeline("GBuffer::TerrainMDI") : nullptr;
-		const PipelineResourceCache* terrainTessMdiPipe = (useMdi && useTess) ? readView.FindPipeline("GBuffer::TerrainTessMDI") : nullptr;
-
-		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, std::vector<MdiObjectData>& mdiObjects, std::vector<PendingMdiEntry>& pendingMdi, std::vector<PendingInstanceEntry>& pendingMainInstances, std::vector<PendingInstanceEntry>& pendingReflectionInstances, std::vector<PendingInstanceEntry>& pendingRefractionInstances, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
+		auto processNonOpaqueItem = [&](const size_t itemIndex, const RenderableSnapshot& item, const auto& readView, const PipelineResourceCache* waterPipe, const PipelineResourceCache* underwaterPipe, const PipelineResourceCache* foamPipe, const PipelineResourceCache* terrainTessPipe, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
 			if (item.meshId == InvalidResourceId)
 				return;
 
@@ -365,24 +492,17 @@ namespace BetterThanNothing
 			if (!meshData)
 				return;
 
-			// Interpolate between previous and current fixed simulation states for rendering,
-			// while keeping previous-render world matrices separate for TAA/motion vectors.
 			const Matrix4 worldMatrix = Matrix4::InterpolateTRS(item.prevWorldMatrix, item.worldMatrix, alpha);
 			m_resolvedWorldMatrices[itemIndex] = worldMatrix;
 			m_resolvedWorldMatrixValid[itemIndex] = 1u;
 			const Matrix4 prevRenderWorld = ResolvePrevRenderWorldMatrix(item, worldMatrix);
 
-			// Hybrid culling mode (CPU frustum + GPU Hi-Z occlusion):
 			const bool inMainView = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
 			const bool inReflectionView = context.reflectionEnabled &&
 										  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
-
 			if (!inMainView && !inReflectionView)
 			{
-				if (useGpuCull)
-					++cpuFrustumCulledOpaque;
-				else
-					++culledDrawCalls;
+				++culledDrawCalls;
 				return;
 			}
 
@@ -431,73 +551,6 @@ namespace BetterThanNothing
 				return;
 			}
 
-			if (HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
-			{
-				if (!context.grassEnabled || context.gpuGrassActive || !grassPipe)
-					return;
-				DrawPacket packet{};
-				packet.pipeline = grassPipe->pipeline;
-				packet.pipelineLayout = grassPipe->pipelineLayout;
-				packet.vertexBuffer = meshData->vertexBuffer;
-				packet.indexBuffer = meshData->indexBuffer;
-				packet.indexCount = meshData->indexCount;
-				packet.firstIndex = meshData->firstIndex;
-				packet.vertexOffset = meshData->vertexOffset;
-				packet.descriptorSets[0] = context.globalDescriptorSet;
-				packet.descriptorSetCount = 1;
-				packet.dynamicOffsets = context.globalDynamicOffsets;
-				packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
-				packet.SetPushConstant(DynamicUniformData{worldMatrix, prevRenderWorld}, ShaderStageFlags::Vertex);
-				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
-				if (inMainView)
-				{
-					if (useGpuCull && gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
-					{
-						const uint32_t objId = static_cast<uint32_t>(gpuObjects.size());
-						uint32_t	   viewMask = GpuCullViewBits::Main;
-						if (context.reflectionEnabled)
-							viewMask |= GpuCullViewBits::WaterReflection;
-						if (context.refractionEnabled)
-							viewMask |= GpuCullViewBits::WaterRefraction;
-						GpuCullObjectData gpuObj{};
-						gpuObj.worldMatrix = worldMatrix;
-						gpuObj.boundsMin = Vector4(meshData->boundsMin.GetX(), meshData->boundsMin.GetY(), meshData->boundsMin.GetZ(), 0.0f);
-						gpuObj.boundsMax = Vector4(meshData->boundsMax.GetX(), meshData->boundsMax.GetY(), meshData->boundsMax.GetZ(), 0.0f);
-						gpuObj.objectId = objId;
-						gpuObj.indexCount = meshData->indexCount;
-						gpuObj.viewMask = viewMask;
-						gpuObj.firstIndex = meshData->firstIndex;
-						gpuObj.vertexOffset = meshData->vertexOffset;
-						gpuObjects.push_back(gpuObj);
-						if (useBindlessMdi)
-							mdiObjects.push_back(MdiObjectData{});
-						packet.indirectCommandIndex = objId;
-					}
-					emitOpaque(packet);
-				}
-				else if (useGpuCull)
-				{
-					++cpuFrustumCulledOpaque;
-				}
-				if (inReflectionView)
-				{
-					DrawPacket reflectionPacket = packet;
-					reflectionPacket.indirectCommandIndex = UINT32_MAX;
-					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
-					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
-					emitReflection(reflectionPacket);
-				}
-				if (inMainView && context.refractionEnabled)
-				{
-					DrawPacket refractionPacket = packet;
-					refractionPacket.indirectCommandIndex = UINT32_MAX;
-					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
-					emitRefraction(refractionPacket);
-				}
-				return;
-			}
-
-			// Resolve Material (pre-pass already ensured fallback materials exist).
 			ResourceId materialId = item.materialId;
 			if (materialId == InvalidResourceId)
 			{
@@ -506,7 +559,6 @@ namespace BetterThanNothing
 					return;
 				materialId = it->second;
 			}
-
 			const MaterialResourceCache* material = readView.FindMaterial(materialId);
 			if (!material)
 				return;
@@ -514,17 +566,6 @@ namespace BetterThanNothing
 			const PipelineResourceCache* pipeline = (isTerrainChunk && useTess) ? terrainTessPipe : readView.FindPipeline(material->pipelineName);
 			if (!pipeline)
 				return;
-
-			if (isTerrainChunk && inMainView)
-			{
-				const Vector3  worldCenter = (meshData->boundsMin + meshData->boundsMax) * 0.5f;
-				const float	   distToCam = Vector3::Distance(context.cameraPosition, worldMatrix.TransformPoint(worldCenter));
-				const uint32_t baseTris = meshData->indexCount / 3u;
-				const float	   tessFactor = useTess ? ComputeTessellationFactor(distToCam, settings.tessMinDistance, settings.tessMaxDistance, settings.tessMaxFactor) : 1.0f;
-				tessBaseTriangles += baseTris;
-				tessSubdividedTriangles += EstimateTessellatedTriangles(baseTris, tessFactor);
-				++tessTerrainChunks;
-			}
 
 			const float distance = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
 			const bool	isTransparent = (material->alphaMode == EAlphaMode::Blend);
@@ -571,6 +612,8 @@ namespace BetterThanNothing
 						emitTransparentBeforeWater(packet);
 					else
 						emitTransparent(packet);
+					++drawCalls;
+					verticesRendered += meshData->vertexCount;
 				}
 				if (inReflectionView)
 				{
@@ -590,127 +633,12 @@ namespace BetterThanNothing
 			}
 			else
 			{
-				const std::string_view		 instPipeName = (!isTerrainChunk && useInstancing) ? ResolveInstancedPipelineName(material->pipelineName) : std::string_view{};
-				const PipelineResourceCache* instPipe = !instPipeName.empty() ? readView.FindPipeline(instPipeName) : nullptr;
-				bool						 deferredMainInstance = false;
-
+				// Overflow opaque objects beyond MAX_GPU_CULL_OBJECTS.
 				if (inMainView)
 				{
-					bool	 emittedAsMdi = false;
-					uint32_t objId = UINT32_MAX;
-					if (useGpuCull && gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
-					{
-						objId = static_cast<uint32_t>(gpuObjects.size());
-						uint32_t viewMask = GpuCullViewBits::Main;
-						if (context.reflectionEnabled)
-							viewMask |= GpuCullViewBits::WaterReflection;
-						if (context.refractionEnabled)
-							viewMask |= GpuCullViewBits::WaterRefraction;
-						GpuCullObjectData gpuObj{};
-						gpuObj.worldMatrix = worldMatrix;
-						gpuObj.boundsMin = Vector4(meshData->boundsMin.GetX(), meshData->boundsMin.GetY(), meshData->boundsMin.GetZ(), 0.0f);
-						gpuObj.boundsMax = Vector4(meshData->boundsMax.GetX(), meshData->boundsMax.GetY(), meshData->boundsMax.GetZ(), 0.0f);
-						gpuObj.objectId = objId;
-						gpuObj.indexCount = meshData->indexCount;
-						gpuObj.viewMask = viewMask;
-						gpuObj.firstIndex = meshData->firstIndex;
-						gpuObj.vertexOffset = meshData->vertexOffset;
-						gpuObjects.push_back(gpuObj);
-						packet.indirectCommandIndex = objId;
-					}
-
-					const std::string_view mdiPipeName =
-						(!isTerrainChunk && useBindlessMdi && objId != UINT32_MAX) ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
-					const PipelineResourceCache* mdiPipe =
-						(!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
-					const bool canTerrainMdi = isTerrainChunk && useMdi && objId != UINT32_MAX &&
-											   material->pipelineName == "GBuffer::Terrain" &&
-											   material->descriptorSetHandle.IsValid() &&
-											   worldMatrix == Matrix4::Identity &&
-											   prevRenderWorld == Matrix4::Identity;
-					const PipelineResourceCache* terrainMdiTargetPipe = canTerrainMdi ? (useTess ? terrainTessMdiPipe : terrainMdiPipe) : nullptr;
-
-					const bool canInstanceMain = (instPipe != nullptr) && (!useGpuCull || (useGpuInstancing && objId != UINT32_MAX));
-					if (canInstanceMain)
-					{
-						if (useBindlessMdi && objId != UINT32_MAX)
-							mdiObjects.push_back(MdiObjectData{});
-
-						PendingInstanceEntry entry{};
-						entry.itemOrder = static_cast<uint32_t>(itemIndex);
-						entry.gpuObjectId = objId;
-						entry.meshId = item.meshId;
-						entry.materialId = materialId;
-						entry.instancedPipeline = instPipe->pipeline;
-						entry.instancedPipelineLayout = instPipe->pipelineLayout;
-						entry.materialDescriptorSet = material->descriptorSetHandle;
-						entry.vertexBuffer = meshData->vertexBuffer;
-						entry.indexBuffer = meshData->indexBuffer;
-						entry.indexCount = meshData->indexCount;
-						entry.firstIndex = meshData->firstIndex;
-						entry.vertexOffset = meshData->vertexOffset;
-						entry.vertexCount = meshData->vertexCount;
-						entry.worldMatrix = worldMatrix;
-						entry.prevWorldMatrix = prevRenderWorld;
-						entry.distanceToCamera = distance;
-						entry.fallbackPacket = packet;
-						if (mdiPipe != nullptr)
-						{
-							entry.canUseMdiFallback = true;
-							entry.mdiPipeline = mdiPipe->pipeline;
-							entry.mdiPipelineLayout = mdiPipe->pipelineLayout;
-							entry.mdiMaterialIndex = material->bindlessIndex;
-						}
-						pendingMainInstances.push_back(entry);
-						deferredMainInstance = true;
-					}
-					else if (useMdi && objId != UINT32_MAX)
-					{
-						if (terrainMdiTargetPipe)
-						{
-							if (useBindlessMdi)
-								mdiObjects.push_back(MdiObjectData{});
-							pendingMdi.push_back(PendingMdiEntry{
-								.objectId = objId,
-								.pipeline = terrainMdiTargetPipe->pipeline,
-								.pipelineLayout = terrainMdiTargetPipe->pipelineLayout,
-								.set1DescriptorSet = material->descriptorSetHandle,
-								.vertexBuffer = meshData->vertexBuffer,
-								.indexBuffer = meshData->indexBuffer,
-								.fallbackPacket = packet,
-							});
-							emittedAsMdi = true;
-						}
-						else if (mdiPipe)
-						{
-							MdiObjectData mdiObj{};
-							mdiObj.model = worldMatrix;
-							mdiObj.prevModel = prevRenderWorld;
-							mdiObj.materialIndex = material->bindlessIndex;
-							mdiObjects.push_back(mdiObj);
-							pendingMdi.push_back(PendingMdiEntry{
-								.objectId = objId,
-								.pipeline = mdiPipe->pipeline,
-								.pipelineLayout = mdiPipe->pipelineLayout,
-								.set1DescriptorSet = context.bindlessSceneDescriptorSet,
-								.vertexBuffer = meshData->vertexBuffer,
-								.indexBuffer = meshData->indexBuffer,
-								.fallbackPacket = packet,
-							});
-							emittedAsMdi = true;
-						}
-						else if (useBindlessMdi)
-						{
-							mdiObjects.push_back(MdiObjectData{});
-						}
-					}
-
-					if (!deferredMainInstance && !emittedAsMdi)
-						emitOpaque(packet);
-				}
-				else if (useGpuCull)
-				{
-					++cpuFrustumCulledOpaque;
+					emitOpaque(packet);
+					++drawCalls;
+					verticesRendered += meshData->vertexCount;
 				}
 				if (inReflectionView)
 				{
@@ -719,31 +647,7 @@ namespace BetterThanNothing
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
 					reflectionPacket.sortBackToFront = false;
-					if (instPipe != nullptr)
-					{
-						PendingInstanceEntry entry{};
-						entry.itemOrder = static_cast<uint32_t>(itemIndex);
-						entry.meshId = item.meshId;
-						entry.materialId = materialId;
-						entry.instancedPipeline = instPipe->pipeline;
-						entry.instancedPipelineLayout = instPipe->pipelineLayout;
-						entry.materialDescriptorSet = material->descriptorSetHandle;
-						entry.vertexBuffer = meshData->vertexBuffer;
-						entry.indexBuffer = meshData->indexBuffer;
-						entry.indexCount = meshData->indexCount;
-						entry.firstIndex = meshData->firstIndex;
-						entry.vertexOffset = meshData->vertexOffset;
-						entry.vertexCount = meshData->vertexCount;
-						entry.worldMatrix = worldMatrix;
-						entry.prevWorldMatrix = prevRenderWorld;
-						entry.distanceToCamera = reflectionPacket.distanceToCamera;
-						entry.fallbackPacket = reflectionPacket;
-						pendingReflectionInstances.push_back(entry);
-					}
-					else
-					{
-						emitReflection(reflectionPacket);
-					}
+					emitReflection(reflectionPacket);
 				}
 				if (inMainView && context.refractionEnabled)
 				{
@@ -751,46 +655,860 @@ namespace BetterThanNothing
 					refractionPacket.indirectCommandIndex = UINT32_MAX;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
 					refractionPacket.sortBackToFront = false;
-					if (instPipe != nullptr)
+					emitRefraction(refractionPacket);
+				}
+			}
+		};
+
+		// Fast path: persistent GPU scene cache hit when GPU culling is active.
+		if (useGpuCull && m_opaqueSceneCacheValid && m_opaqueSceneConfigSig == configSig && m_cachedRenderableMeta.size() == itemCount)
+		{
+			bool topologyDirty = false;
+			bool gpuObjDirty = false;
+			bool mdiDirty = false;
+			bool instDirty = false;
+
+			auto checkAndUpdateRange = [&](const size_t begin, const size_t end, bool& outTopoDirty, bool& outGpuDirty, bool& outMdiDirty, bool& outInstDirty) {
+				for (size_t i = begin; i < end; ++i)
+				{
+					const RenderableSnapshot& item = snapshot.renderables[i];
+					CachedRenderableMeta&	  meta = m_cachedRenderableMeta[i];
+					if (item.entityId != meta.entityId || item.meshId != meta.meshId || item.materialId != meta.materialId ||
+						item.textureId != meta.textureId || item.flags != meta.flags)
 					{
-						PendingInstanceEntry entry{};
-						entry.itemOrder = static_cast<uint32_t>(itemIndex);
-						entry.meshId = item.meshId;
-						entry.materialId = materialId;
-						entry.instancedPipeline = instPipe->pipeline;
-						entry.instancedPipelineLayout = instPipe->pipelineLayout;
-						entry.materialDescriptorSet = material->descriptorSetHandle;
-						entry.vertexBuffer = meshData->vertexBuffer;
-						entry.indexBuffer = meshData->indexBuffer;
-						entry.indexCount = meshData->indexCount;
-						entry.firstIndex = meshData->firstIndex;
-						entry.vertexOffset = meshData->vertexOffset;
-						entry.vertexCount = meshData->vertexCount;
-						entry.worldMatrix = worldMatrix;
-						entry.prevWorldMatrix = prevRenderWorld;
-						entry.distanceToCamera = refractionPacket.distanceToCamera;
-						entry.fallbackPacket = refractionPacket;
-						pendingRefractionInstances.push_back(entry);
+						outTopoDirty = true;
+						return;
 					}
-					else
+
+					if (meta.gpuObjectId == UINT32_MAX)
+						continue;
+
+					const Matrix4 prevResolvedForStatic = ResolvePrevRenderWorldMatrix(item, meta.worldMatrix);
+					if (item.teleportGeneration == meta.teleportGeneration &&
+						item.worldMatrix == meta.worldMatrix &&
+						item.prevWorldMatrix == item.worldMatrix &&
+						prevResolvedForStatic == meta.prevRenderWorld)
 					{
-						emitRefraction(refractionPacket);
+						m_resolvedWorldMatrices[i] = meta.worldMatrix;
+						m_resolvedWorldMatrixValid[i] = 1u;
+						continue;
+					}
+
+					const Matrix4 worldMatrix = Matrix4::InterpolateTRS(item.prevWorldMatrix, item.worldMatrix, alpha);
+					const Matrix4 prevRenderWorld = ResolvePrevRenderWorldMatrix(item, worldMatrix);
+
+					if (meta.isTerrainChunk)
+					{
+						const bool canTerrainMdiNow = (worldMatrix == Matrix4::Identity && prevRenderWorld == Matrix4::Identity);
+						if (canTerrainMdiNow != meta.isTerrainMdi)
+						{
+							outTopoDirty = true;
+							return;
+						}
+					}
+
+					const Matrix4 oldWorldMatrix = meta.worldMatrix;
+					const bool	  worldChanged = (worldMatrix != oldWorldMatrix);
+					const bool	  prevChanged = (prevRenderWorld != meta.prevRenderWorld);
+
+					meta.worldMatrix = worldMatrix;
+					meta.prevRenderWorld = prevRenderWorld;
+					meta.teleportGeneration = item.teleportGeneration;
+					m_resolvedWorldMatrices[i] = worldMatrix;
+					m_resolvedWorldMatrixValid[i] = 1u;
+
+					if (worldChanged || prevChanged)
+					{
+						if (worldChanged)
+						{
+							m_gpuObjects[meta.gpuObjectId].worldMatrix = worldMatrix;
+							outGpuDirty = true;
+						}
+						if (meta.isMdiObject)
+						{
+							m_mdiObjects[meta.gpuObjectId].model = worldMatrix;
+							m_mdiObjects[meta.gpuObjectId].prevModel = prevRenderWorld;
+							outMdiDirty = true;
+						}
+						if (meta.instanceSourceIndex != UINT32_MAX)
+						{
+							m_instanceData[meta.instanceSourceIndex] = InstanceData{worldMatrix, prevRenderWorld};
+							outInstDirty = true;
+						}
+						if (meta.directOpaquePacketIndex != UINT32_MAX)
+						{
+							m_cachedDirectOpaquePackets[meta.directOpaquePacketIndex].packet.SetPushConstant(
+								DynamicUniformData{worldMatrix, prevRenderWorld},
+								ShaderStageFlags::Vertex);
+						}
+					}
+				}
+			};
+
+			if (m_jobSystem && m_jobSystem->GetWorkerCount() > 0 && itemCount >= kParallelThreshold)
+			{
+				constexpr size_t minChunkSize = 256u;
+				const size_t	 maxChunks = static_cast<size_t>(m_jobSystem->GetWorkerCount()) + 1u;
+				const size_t	 numChunks = std::max<size_t>(1u, std::min(maxChunks, (itemCount + minChunkSize - 1u) / minChunkSize));
+				const size_t	 chunkSize = (itemCount + numChunks - 1u) / numChunks;
+
+				struct DirtyFlags
+				{
+					bool topo = false;
+					bool gpu = false;
+					bool mdi = false;
+					bool inst = false;
+				};
+				std::vector<DirtyFlags> chunkFlags(numChunks);
+				m_jobSystem->ParallelFor(
+					static_cast<uint32_t>(numChunks),
+					[&](const uint32_t chunkIdx) {
+						const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
+						if (begin >= itemCount)
+							return;
+						const size_t end = std::min(begin + chunkSize, itemCount);
+						DirtyFlags&	 f = chunkFlags[chunkIdx];
+						checkAndUpdateRange(begin, end, f.topo, f.gpu, f.mdi, f.inst);
+					},
+					1u);
+				for (const DirtyFlags& f : chunkFlags)
+				{
+					topologyDirty |= f.topo;
+					gpuObjDirty |= f.gpu;
+					mdiDirty |= f.mdi;
+					instDirty |= f.inst;
+				}
+			}
+			else
+			{
+				checkAndUpdateRange(0u, itemCount, topologyDirty, gpuObjDirty, mdiDirty, instDirty);
+			}
+
+			if (!topologyDirty)
+			{
+				m_gpuObjectsDirty |= gpuObjDirty;
+				m_mdiObjectsDirty |= mdiDirty;
+				m_instanceDataDirty |= instDirty;
+
+				replayCachedOpaque();
+
+				uint32_t culledDrawCalls = 0u;
+				uint32_t drawCalls = 0u;
+				uint32_t verticesRendered = 0u;
+				uint32_t tessBaseTriangles = 0u;
+				uint32_t tessSubdividedTriangles = 0u;
+				uint32_t tessTerrainChunks = 0u;
+				uint32_t tessWaterChunks = 0u;
+
+				for (const CachedTerrainChunk& tc : m_cachedTerrainChunks)
+				{
+					const Matrix4& worldMatrix = m_cachedRenderableMeta[tc.itemIndex].worldMatrix;
+					const float	   distToCam = Vector3::Distance(context.cameraPosition, worldMatrix.TransformPoint(tc.localCenter));
+					const float	   tessFactor = useTess ? ComputeTessellationFactor(distToCam, settings.tessMinDistance, settings.tessMaxDistance, settings.tessMaxFactor) : 1.0f;
+					tessBaseTriangles += tc.baseTriangles;
+					tessSubdividedTriangles += EstimateTessellatedTriangles(tc.baseTriangles, tessFactor);
+					++tessTerrainChunks;
+				}
+
+				if (!m_cachedNonOpaqueIndices.empty())
+				{
+					resolveFallbackMaterials();
+					const auto readView = m_resourceManager->AcquireReadView();
+					const PipelineResourceCache* waterPipe = readView.FindPipeline(useTess ? "Water::SurfaceTess" : "Water::Surface");
+					const PipelineResourceCache* underwaterPipe = readView.FindPipeline(useTess ? "Water::UnderwaterTess" : "Water::Underwater");
+					const PipelineResourceCache* foamPipe = readView.FindPipeline(useTess ? "Water::FoamTess" : "Water::Foam");
+					const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
+					for (const size_t idx : m_cachedNonOpaqueIndices)
+					{
+						processNonOpaqueItem(
+							idx,
+							snapshot.renderables[idx],
+							readView,
+							waterPipe,
+							underwaterPipe,
+							foamPipe,
+							terrainTessPipe,
+							[&](const DrawPacket& p) { m_opaqueDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_transparentDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_transparentBeforeWaterDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_waterDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_underwaterDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_waterFoamDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_waterReflectionDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_waterReflectionTransparentDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_waterRefractionDrawStream->Draw(p); },
+							[&](const DrawPacket& p) { m_waterRefractionTransparentDrawStream->Draw(p); },
+							culledDrawCalls,
+							drawCalls,
+							verticesRendered,
+							tessBaseTriangles,
+							tessSubdividedTriangles,
+							tessTerrainChunks,
+							tessWaterChunks);
 					}
 				}
 
-				if (inMainView && !useGpuCull && !deferredMainInstance)
+				if (settings.validateGPUCulling)
+					populateCpuFrustumVisible();
+
+				m_hasResolvedWorldMatrices = true;
+				Metrics::AddCulledDrawCalls(culledDrawCalls);
+				Metrics::AddDrawCalls(drawCalls, verticesRendered);
+				Metrics::SetTessellationStats(tessBaseTriangles, tessSubdividedTriangles, tessTerrainChunks, tessWaterChunks);
+				return;
+			}
+		}
+
+		// Cold rebuild path (either CPU culling fallback or GPU scene cache miss / topology change).
+		m_gpuObjects.clear();
+		m_mdiObjects.clear();
+		m_pendingMdi.clear();
+		m_instanceData.clear();
+		m_pendingMainInstances.clear();
+		m_pendingReflectionInstances.clear();
+		m_pendingRefractionInstances.clear();
+		m_mdiBucketCount = 0u;
+		m_instancedBatchCount = 0u;
+		m_instancedObjectCount = 0u;
+		m_opaqueSceneCacheValid = false;
+		m_cachedNonOpaqueIndices.clear();
+		m_cachedTerrainChunks.clear();
+		m_cachedMdiBuckets.clear();
+		m_cachedInstancedPackets.clear();
+		m_cachedDirectOpaquePackets.clear();
+
+		if (useGpuCull)
+		{
+			++m_opaqueSceneRebuildCount;
+			m_cachedRenderableMeta.assign(itemCount, CachedRenderableMeta{});
+			m_gpuObjects.reserve(estimatedCount);
+			if (useBindlessMdi)
+				m_mdiObjects.reserve(estimatedCount);
+			if (useMdi)
+				m_pendingMdi.reserve(estimatedCount);
+			if (settings.validateGPUCulling)
+				m_cpuFrustumVisible.reserve(estimatedCount);
+		}
+		else
+		{
+			m_cachedRenderableMeta.clear();
+		}
+		if (useInstancing)
+		{
+			m_instanceData.reserve(estimatedCount);
+			m_pendingMainInstances.reserve(estimatedCount);
+			if (!useGpuInstancing)
+			{
+				if (context.reflectionEnabled)
+					m_pendingReflectionInstances.reserve(estimatedCount);
+				if (context.refractionEnabled)
+					m_pendingRefractionInstances.reserve(estimatedCount);
+			}
+		}
+
+		resolveFallbackMaterials();
+
+		// Acquire ONE shared lock for the entire culling/collection pass.
+		const auto readView = m_resourceManager->AcquireReadView();
+
+		const PipelineResourceCache* waterPipe = readView.FindPipeline(useTess ? "Water::SurfaceTess" : "Water::Surface");
+		const PipelineResourceCache* underwaterPipe = readView.FindPipeline(useTess ? "Water::UnderwaterTess" : "Water::Underwater");
+		const PipelineResourceCache* foamPipe = readView.FindPipeline(useTess ? "Water::FoamTess" : "Water::Foam");
+		const PipelineResourceCache* grassPipe = readView.FindPipeline("GBuffer::Grass");
+		const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
+		const PipelineResourceCache* terrainMdiPipe = useMdi ? readView.FindPipeline("GBuffer::TerrainMDI") : nullptr;
+		const PipelineResourceCache* terrainTessMdiPipe = (useMdi && useTess) ? readView.FindPipeline("GBuffer::TerrainTessMDI") : nullptr;
+
+		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, std::vector<MdiObjectData>& mdiObjects, std::vector<PendingMdiEntry>& pendingMdi, std::vector<PendingInstanceEntry>& pendingMainInstances, std::vector<PendingInstanceEntry>& pendingReflectionInstances, std::vector<PendingInstanceEntry>& pendingRefractionInstances, std::vector<CachedDirectOpaquePacketTemplate>& directOpaquePackets, std::vector<uint32_t>& directOpaqueGpuObjIndices, std::vector<size_t>& nonOpaqueIndices, std::vector<CachedTerrainChunk>& terrainChunks, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
+			if (useGpuCull)
+			{
+				CachedRenderableMeta& meta = m_cachedRenderableMeta[itemIndex];
+				meta.entityId = item.entityId;
+				meta.teleportGeneration = item.teleportGeneration;
+				meta.meshId = item.meshId;
+				meta.materialId = item.materialId;
+				meta.textureId = item.textureId;
+				meta.flags = item.flags;
+			}
+
+			if (item.meshId == InvalidResourceId)
+				return;
+
+			const MeshResourceCache* meshData = readView.FindMesh(item.meshId);
+			if (!meshData)
+				return;
+
+			// Interpolate between previous and current fixed simulation states for rendering,
+			// while keeping previous-render world matrices separate for TAA/motion vectors.
+			const Matrix4 worldMatrix = Matrix4::InterpolateTRS(item.prevWorldMatrix, item.worldMatrix, alpha);
+			m_resolvedWorldMatrices[itemIndex] = worldMatrix;
+			m_resolvedWorldMatrixValid[itemIndex] = 1u;
+			const Matrix4 prevRenderWorld = ResolvePrevRenderWorldMatrix(item, worldMatrix);
+
+			if (useGpuCull)
+			{
+				m_cachedRenderableMeta[itemIndex].worldMatrix = worldMatrix;
+				m_cachedRenderableMeta[itemIndex].prevRenderWorld = prevRenderWorld;
+			}
+
+			// In full GPU-cull mode, WaterChunk and Transparent still use CPU frustum culling.
+			// Opaque objects (meshes, terrain, legacy grass) skip CPU frustum tests completely.
+			const bool isWaterChunk = HasRenderableFlag(item.flags, RenderableFlags::WaterChunk);
+			const bool isGrassChunk = HasRenderableFlag(item.flags, RenderableFlags::GrassChunk);
+			const bool isTerrainChunk = HasRenderableFlag(item.flags, RenderableFlags::TerrainChunk);
+
+			if (isWaterChunk)
+			{
+				if (useGpuCull)
+					nonOpaqueIndices.push_back(itemIndex);
+				const bool inMainView = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+				if (!inMainView || !waterPipe)
 				{
-					++drawCalls;
-					verticesRendered += meshData->vertexCount;
+					if (!inMainView)
+						++culledDrawCalls;
+					return;
+				}
+				const Vector3  worldCenter = (meshData->boundsMin + meshData->boundsMax) * 0.5f;
+				const float	   distToCam = Vector3::Distance(context.cameraPosition, worldMatrix.TransformPoint(worldCenter));
+				const uint32_t baseTris = meshData->indexCount / 3u;
+				const float	   tessFactor = useTess ? ComputeTessellationFactor(distToCam, settings.tessMinDistance, settings.tessMaxDistance, settings.waterTessMaxFactor) : 1.0f;
+				tessBaseTriangles += baseTris;
+				tessSubdividedTriangles += EstimateTessellatedTriangles(baseTris, tessFactor);
+				++tessWaterChunks;
+
+				DrawPacket packet{};
+				packet.pipeline = waterPipe->pipeline;
+				packet.pipelineLayout = waterPipe->pipelineLayout;
+				packet.vertexBuffer = meshData->vertexBuffer;
+				packet.indexBuffer = meshData->indexBuffer;
+				packet.indexCount = meshData->indexCount;
+				packet.firstIndex = meshData->firstIndex;
+				packet.vertexOffset = meshData->vertexOffset;
+				packet.descriptorSets[0] = context.globalDescriptorSet;
+				packet.descriptorSets[1] = context.waterDescriptorSet;
+				packet.descriptorSetCount = 2;
+				packet.dynamicOffsets = context.globalDynamicOffsets;
+				packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
+				packet.SetPushConstant(DynamicUniformData{worldMatrix, prevRenderWorld}, ShaderStageFlags::Vertex);
+				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
+				emitWater(packet);
+				if (underwaterPipe)
+				{
+					DrawPacket underwaterPacket = packet;
+					underwaterPacket.pipeline = underwaterPipe->pipeline;
+					underwaterPacket.pipelineLayout = underwaterPipe->pipelineLayout;
+					emitUnderwater(underwaterPacket);
+				}
+				if (foamPipe)
+				{
+					DrawPacket foamPacket = packet;
+					foamPacket.pipeline = foamPipe->pipeline;
+					foamPacket.pipelineLayout = foamPipe->pipelineLayout;
+					emitFoam(foamPacket);
 				}
 				return;
 			}
 
-			if (inMainView && (!useGpuCull || isTransparent))
+			if (isGrassChunk)
 			{
-				++drawCalls;
-				verticesRendered += meshData->vertexCount;
+				if (!context.grassEnabled || context.gpuGrassActive || !grassPipe)
+					return;
+
+				const bool inMainView = useGpuCull ? true : mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+				const bool inReflectionView = !useGpuCull && context.reflectionEnabled &&
+											  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+				if (!useGpuCull && !inMainView && !inReflectionView)
+				{
+					++culledDrawCalls;
+					return;
+				}
+
+				DrawPacket packet{};
+				packet.pipeline = grassPipe->pipeline;
+				packet.pipelineLayout = grassPipe->pipelineLayout;
+				packet.vertexBuffer = meshData->vertexBuffer;
+				packet.indexBuffer = meshData->indexBuffer;
+				packet.indexCount = meshData->indexCount;
+				packet.firstIndex = meshData->firstIndex;
+				packet.vertexOffset = meshData->vertexOffset;
+				packet.descriptorSets[0] = context.globalDescriptorSet;
+				packet.descriptorSetCount = 1;
+				packet.dynamicOffsets = context.globalDynamicOffsets;
+				packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
+				packet.SetPushConstant(DynamicUniformData{worldMatrix, prevRenderWorld}, ShaderStageFlags::Vertex);
+				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
+
+				if (useGpuCull && gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
+				{
+					const uint32_t objId = static_cast<uint32_t>(gpuObjects.size());
+					GpuCullObjectData gpuObj{};
+					gpuObj.worldMatrix = worldMatrix;
+					gpuObj.boundsMin = Vector4(meshData->boundsMin.GetX(), meshData->boundsMin.GetY(), meshData->boundsMin.GetZ(), 0.0f);
+					gpuObj.boundsMax = Vector4(meshData->boundsMax.GetX(), meshData->boundsMax.GetY(), meshData->boundsMax.GetZ(), 0.0f);
+					gpuObj.objectId = objId;
+					gpuObj.indexCount = meshData->indexCount;
+					gpuObj.viewMask = GpuCullViewBits::Main | GpuCullViewBits::WaterReflection | GpuCullViewBits::WaterRefraction;
+					gpuObj.firstIndex = meshData->firstIndex;
+					gpuObj.vertexOffset = meshData->vertexOffset;
+					gpuObjects.push_back(gpuObj);
+					if (useBindlessMdi)
+						mdiObjects.push_back(MdiObjectData{});
+					packet.indirectCommandIndex = objId;
+					m_cachedRenderableMeta[itemIndex].gpuObjectId = objId;
+					directOpaquePackets.push_back(CachedDirectOpaquePacketTemplate{packet, false, false});
+					directOpaqueGpuObjIndices.push_back(objId);
+					return;
+				}
+				else if (useGpuCull)
+				{
+					// Overflow beyond MAX_GPU_CULL_OBJECTS: fall back to CPU frustum culling.
+					nonOpaqueIndices.push_back(itemIndex);
+					const bool ovInMain = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+					const bool ovInRefl = context.reflectionEnabled &&
+										  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+					if (ovInMain)
+						emitOpaque(packet);
+					if (ovInRefl)
+					{
+						DrawPacket reflectionPacket = packet;
+						reflectionPacket.indirectCommandIndex = UINT32_MAX;
+						reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
+						reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
+						emitReflection(reflectionPacket);
+					}
+					if (ovInMain && context.refractionEnabled)
+					{
+						DrawPacket refractionPacket = packet;
+						refractionPacket.indirectCommandIndex = UINT32_MAX;
+						refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
+						emitRefraction(refractionPacket);
+					}
+					return;
+				}
+
+				if (inMainView)
+					emitOpaque(packet);
+				if (inReflectionView)
+				{
+					DrawPacket reflectionPacket = packet;
+					reflectionPacket.indirectCommandIndex = UINT32_MAX;
+					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
+					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
+					emitReflection(reflectionPacket);
+				}
+				if (inMainView && context.refractionEnabled)
+				{
+					DrawPacket refractionPacket = packet;
+					refractionPacket.indirectCommandIndex = UINT32_MAX;
+					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
+					emitRefraction(refractionPacket);
+				}
+				return;
 			}
+
+			// Resolve Material (pre-pass already ensured fallback materials exist).
+			ResourceId materialId = item.materialId;
+			if (materialId == InvalidResourceId)
+			{
+				const auto it = m_fallbackMaterialsScratch.find(item.textureId);
+				if (it == m_fallbackMaterialsScratch.end())
+					return;
+				materialId = it->second;
+			}
+
+			const MaterialResourceCache* material = readView.FindMaterial(materialId);
+			if (!material)
+				return;
+			const PipelineResourceCache* pipeline = (isTerrainChunk && useTess) ? terrainTessPipe : readView.FindPipeline(material->pipelineName);
+			if (!pipeline)
+				return;
+
+			const bool isTransparent = (material->alphaMode == EAlphaMode::Blend);
+
+			if (isTransparent)
+			{
+				if (useGpuCull)
+					nonOpaqueIndices.push_back(itemIndex);
+				const bool inMainView = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+				const bool inReflectionView = context.reflectionEnabled &&
+											  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+				if (!inMainView && !inReflectionView)
+				{
+					++culledDrawCalls;
+					return;
+				}
+
+				DrawPacket packet{};
+				packet.pipeline = pipeline->pipeline;
+				packet.pipelineLayout = pipeline->pipelineLayout;
+				packet.vertexBuffer = meshData->vertexBuffer;
+				packet.indexBuffer = meshData->indexBuffer;
+				packet.indexCount = meshData->indexCount;
+				packet.firstIndex = meshData->firstIndex;
+				packet.vertexOffset = meshData->vertexOffset;
+				packet.descriptorSets[0] = context.globalDescriptorSet;
+				packet.descriptorSets[1] = material->descriptorSetHandle;
+				packet.dynamicOffsets = context.globalDynamicOffsets;
+				packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
+				switch (pipeline->bindingKind)
+				{
+					case EPipelineLayoutBindingKind::Terrain2Set:
+						packet.descriptorSetCount = 2;
+						break;
+					case EPipelineLayoutBindingKind::ForwardPBR4Set:
+						packet.descriptorSets[2] = context.pointLightDescriptorSet;
+						packet.descriptorSets[3] = context.forwardIblDescriptorSet;
+						packet.descriptorSetCount = 4;
+						break;
+					case EPipelineLayoutBindingKind::Standard3Set:
+					default:
+						packet.descriptorSets[2] = context.pointLightDescriptorSet;
+						packet.descriptorSetCount = 3;
+						break;
+				}
+				packet.SetPushConstant(DynamicUniformData{worldMatrix, prevRenderWorld}, ShaderStageFlags::Vertex);
+				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
+				packet.sortBackToFront = true;
+
+				if (inMainView)
+				{
+					const WaterBoundsY bounds = ComputeWorldBoundsY(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+					const bool		   cameraAboveWater = context.waterCameraCoverage < 0.5f;
+					if (ShouldRenderTransparentBeforeWater(bounds, cameraAboveWater, settings.waterLevel))
+						emitTransparentBeforeWater(packet);
+					else
+						emitTransparent(packet);
+					++drawCalls;
+					verticesRendered += meshData->vertexCount;
+				}
+				if (inReflectionView)
+				{
+					DrawPacket reflectionPacket = packet;
+					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
+					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
+					reflectionPacket.sortBackToFront = true;
+					emitReflectionTransparent(reflectionPacket);
+				}
+				if (inMainView && context.refractionEnabled)
+				{
+					DrawPacket refractionPacket = packet;
+					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
+					refractionPacket.sortBackToFront = true;
+					emitRefractionTransparent(refractionPacket);
+				}
+				return;
+			}
+
+			// Opaque object path.
+			const bool inMainView = useGpuCull ? true : mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+			const bool inReflectionView = !useGpuCull && context.reflectionEnabled &&
+										  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+			if (!useGpuCull && !inMainView && !inReflectionView)
+			{
+				++culledDrawCalls;
+				return;
+			}
+
+			if (isTerrainChunk && inMainView)
+			{
+				const Vector3  worldCenter = (meshData->boundsMin + meshData->boundsMax) * 0.5f;
+				const float	   distToCam = Vector3::Distance(context.cameraPosition, worldMatrix.TransformPoint(worldCenter));
+				const uint32_t baseTris = meshData->indexCount / 3u;
+				const float	   tessFactor = useTess ? ComputeTessellationFactor(distToCam, settings.tessMinDistance, settings.tessMaxDistance, settings.tessMaxFactor) : 1.0f;
+				tessBaseTriangles += baseTris;
+				tessSubdividedTriangles += EstimateTessellatedTriangles(baseTris, tessFactor);
+				++tessTerrainChunks;
+				if (useGpuCull)
+					terrainChunks.push_back(CachedTerrainChunk{itemIndex, baseTris, worldCenter});
+			}
+
+			const float distance = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
+
+			DrawPacket packet{};
+			packet.pipeline = pipeline->pipeline;
+			packet.pipelineLayout = pipeline->pipelineLayout;
+			packet.vertexBuffer = meshData->vertexBuffer;
+			packet.indexBuffer = meshData->indexBuffer;
+			packet.indexCount = meshData->indexCount;
+			packet.firstIndex = meshData->firstIndex;
+			packet.vertexOffset = meshData->vertexOffset;
+			packet.descriptorSets[0] = context.globalDescriptorSet;
+			packet.descriptorSets[1] = material->descriptorSetHandle;
+			packet.dynamicOffsets = context.globalDynamicOffsets;
+			packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
+			bool usesPointLightSet2 = false;
+			bool usesForwardIblSet3 = false;
+			switch (pipeline->bindingKind)
+			{
+				case EPipelineLayoutBindingKind::Terrain2Set:
+					packet.descriptorSetCount = 2;
+					break;
+				case EPipelineLayoutBindingKind::ForwardPBR4Set:
+					packet.descriptorSets[2] = context.pointLightDescriptorSet;
+					packet.descriptorSets[3] = context.forwardIblDescriptorSet;
+					packet.descriptorSetCount = 4;
+					usesPointLightSet2 = true;
+					usesForwardIblSet3 = true;
+					break;
+				case EPipelineLayoutBindingKind::Standard3Set:
+				default:
+					packet.descriptorSets[2] = context.pointLightDescriptorSet;
+					packet.descriptorSetCount = 3;
+					usesPointLightSet2 = true;
+					break;
+			}
+			packet.SetPushConstant(DynamicUniformData{worldMatrix, prevRenderWorld}, ShaderStageFlags::Vertex);
+			packet.distanceToCamera = distance;
+			packet.sortBackToFront = false;
+
+			const std::string_view		 instPipeName = (!isTerrainChunk && useInstancing) ? ResolveInstancedPipelineName(material->pipelineName) : std::string_view{};
+			const PipelineResourceCache* instPipe = !instPipeName.empty() ? readView.FindPipeline(instPipeName) : nullptr;
+
+			if (useGpuCull)
+			{
+				uint32_t objId = UINT32_MAX;
+				if (gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
+				{
+					objId = static_cast<uint32_t>(gpuObjects.size());
+					GpuCullObjectData gpuObj{};
+					gpuObj.worldMatrix = worldMatrix;
+					gpuObj.boundsMin = Vector4(meshData->boundsMin.GetX(), meshData->boundsMin.GetY(), meshData->boundsMin.GetZ(), 0.0f);
+					gpuObj.boundsMax = Vector4(meshData->boundsMax.GetX(), meshData->boundsMax.GetY(), meshData->boundsMax.GetZ(), 0.0f);
+					gpuObj.objectId = objId;
+					gpuObj.indexCount = meshData->indexCount;
+					gpuObj.viewMask = GpuCullViewBits::Main | GpuCullViewBits::WaterReflection | GpuCullViewBits::WaterRefraction;
+					gpuObj.firstIndex = meshData->firstIndex;
+					gpuObj.vertexOffset = meshData->vertexOffset;
+					gpuObjects.push_back(gpuObj);
+					packet.indirectCommandIndex = objId;
+					m_cachedRenderableMeta[itemIndex].gpuObjectId = objId;
+					m_cachedRenderableMeta[itemIndex].isTerrainChunk = isTerrainChunk;
+				}
+				else
+				{
+					// Overflow beyond MAX_GPU_CULL_OBJECTS: fall back to CPU frustum culling.
+					nonOpaqueIndices.push_back(itemIndex);
+					const bool ovInMain = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+					const bool ovInRefl = context.reflectionEnabled &&
+										  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
+					if (ovInMain)
+					{
+						emitOpaque(packet);
+						++drawCalls;
+						verticesRendered += meshData->vertexCount;
+					}
+					if (ovInRefl)
+					{
+						DrawPacket reflectionPacket = packet;
+						reflectionPacket.indirectCommandIndex = UINT32_MAX;
+						reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
+						reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
+						emitReflection(reflectionPacket);
+					}
+					if (ovInMain && context.refractionEnabled)
+					{
+						DrawPacket refractionPacket = packet;
+						refractionPacket.indirectCommandIndex = UINT32_MAX;
+						refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
+						emitRefraction(refractionPacket);
+					}
+					return;
+				}
+
+				const std::string_view mdiPipeName =
+					(!isTerrainChunk && useBindlessMdi) ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
+				const PipelineResourceCache* mdiPipe =
+					(!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
+				const bool canTerrainMdi = isTerrainChunk && useMdi &&
+										   material->pipelineName == "GBuffer::Terrain" &&
+										   material->descriptorSetHandle.IsValid() &&
+										   worldMatrix == Matrix4::Identity &&
+										   prevRenderWorld == Matrix4::Identity;
+				const PipelineResourceCache* terrainMdiTargetPipe = canTerrainMdi ? (useTess ? terrainTessMdiPipe : terrainMdiPipe) : nullptr;
+				m_cachedRenderableMeta[itemIndex].isTerrainMdi = (terrainMdiTargetPipe != nullptr);
+
+				const bool canInstanceMain = (instPipe != nullptr) && useGpuInstancing;
+				if (canInstanceMain)
+				{
+					if (useBindlessMdi)
+						mdiObjects.push_back(MdiObjectData{});
+
+					PendingInstanceEntry entry{};
+					entry.itemOrder = static_cast<uint32_t>(itemIndex);
+					entry.gpuObjectId = objId;
+					entry.meshId = item.meshId;
+					entry.materialId = materialId;
+					entry.instancedPipeline = instPipe->pipeline;
+					entry.instancedPipelineLayout = instPipe->pipelineLayout;
+					entry.materialDescriptorSet = material->descriptorSetHandle;
+					entry.vertexBuffer = meshData->vertexBuffer;
+					entry.indexBuffer = meshData->indexBuffer;
+					entry.indexCount = meshData->indexCount;
+					entry.firstIndex = meshData->firstIndex;
+					entry.vertexOffset = meshData->vertexOffset;
+					entry.vertexCount = meshData->vertexCount;
+					entry.worldMatrix = worldMatrix;
+					entry.prevWorldMatrix = prevRenderWorld;
+					entry.distanceToCamera = distance;
+					entry.fallbackPacket = packet;
+					entry.fallbackUsesPointLightSet2 = usesPointLightSet2;
+					entry.fallbackUsesForwardIblSet3 = usesForwardIblSet3;
+					if (mdiPipe != nullptr)
+					{
+						entry.canUseMdiFallback = true;
+						entry.mdiPipeline = mdiPipe->pipeline;
+						entry.mdiPipelineLayout = mdiPipe->pipelineLayout;
+						entry.mdiMaterialIndex = material->bindlessIndex;
+					}
+					pendingMainInstances.push_back(entry);
+				}
+				else if (useMdi && terrainMdiTargetPipe)
+				{
+					if (useBindlessMdi)
+						mdiObjects.push_back(MdiObjectData{});
+					pendingMdi.push_back(PendingMdiEntry{
+						.objectId = objId,
+						.pipeline = terrainMdiTargetPipe->pipeline,
+						.pipelineLayout = terrainMdiTargetPipe->pipelineLayout,
+						.set1DescriptorSet = material->descriptorSetHandle,
+						.vertexBuffer = meshData->vertexBuffer,
+						.indexBuffer = meshData->indexBuffer,
+						.usesBindlessSet1 = false,
+						.fallbackPacket = packet,
+						.fallbackUsesPointLightSet2 = usesPointLightSet2,
+						.fallbackUsesForwardIblSet3 = usesForwardIblSet3,
+					});
+				}
+				else if (useMdi && mdiPipe)
+				{
+					MdiObjectData mdiObj{};
+					mdiObj.model = worldMatrix;
+					mdiObj.prevModel = prevRenderWorld;
+					mdiObj.materialIndex = material->bindlessIndex;
+					mdiObjects.push_back(mdiObj);
+					m_cachedRenderableMeta[itemIndex].isMdiObject = true;
+					pendingMdi.push_back(PendingMdiEntry{
+						.objectId = objId,
+						.pipeline = mdiPipe->pipeline,
+						.pipelineLayout = mdiPipe->pipelineLayout,
+						.set1DescriptorSet = context.bindlessSceneDescriptorSet,
+						.vertexBuffer = meshData->vertexBuffer,
+						.indexBuffer = meshData->indexBuffer,
+						.usesBindlessSet1 = true,
+						.fallbackPacket = packet,
+						.fallbackUsesPointLightSet2 = usesPointLightSet2,
+						.fallbackUsesForwardIblSet3 = usesForwardIblSet3,
+					});
+				}
+				else
+				{
+					if (useBindlessMdi)
+						mdiObjects.push_back(MdiObjectData{});
+					directOpaquePackets.push_back(CachedDirectOpaquePacketTemplate{packet, usesPointLightSet2, usesForwardIblSet3});
+					directOpaqueGpuObjIndices.push_back(objId);
+				}
+				return;
+			}
+
+			// Pure CPU culling path (!useGpuCull).
+			bool deferredMainInstance = false;
+			if (inMainView)
+			{
+				if (instPipe != nullptr)
+				{
+					PendingInstanceEntry entry{};
+					entry.itemOrder = static_cast<uint32_t>(itemIndex);
+					entry.meshId = item.meshId;
+					entry.materialId = materialId;
+					entry.instancedPipeline = instPipe->pipeline;
+					entry.instancedPipelineLayout = instPipe->pipelineLayout;
+					entry.materialDescriptorSet = material->descriptorSetHandle;
+					entry.vertexBuffer = meshData->vertexBuffer;
+					entry.indexBuffer = meshData->indexBuffer;
+					entry.indexCount = meshData->indexCount;
+					entry.firstIndex = meshData->firstIndex;
+					entry.vertexOffset = meshData->vertexOffset;
+					entry.vertexCount = meshData->vertexCount;
+					entry.worldMatrix = worldMatrix;
+					entry.prevWorldMatrix = prevRenderWorld;
+					entry.distanceToCamera = distance;
+					entry.fallbackPacket = packet;
+					pendingMainInstances.push_back(entry);
+					deferredMainInstance = true;
+				}
+				else
+				{
+					emitOpaque(packet);
+					++drawCalls;
+					verticesRendered += meshData->vertexCount;
+				}
+			}
+			if (inReflectionView)
+			{
+				DrawPacket reflectionPacket = packet;
+				reflectionPacket.indirectCommandIndex = UINT32_MAX;
+				reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
+				reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
+				reflectionPacket.sortBackToFront = false;
+				if (instPipe != nullptr)
+				{
+					PendingInstanceEntry entry{};
+					entry.itemOrder = static_cast<uint32_t>(itemIndex);
+					entry.meshId = item.meshId;
+					entry.materialId = materialId;
+					entry.instancedPipeline = instPipe->pipeline;
+					entry.instancedPipelineLayout = instPipe->pipelineLayout;
+					entry.materialDescriptorSet = material->descriptorSetHandle;
+					entry.vertexBuffer = meshData->vertexBuffer;
+					entry.indexBuffer = meshData->indexBuffer;
+					entry.indexCount = meshData->indexCount;
+					entry.firstIndex = meshData->firstIndex;
+					entry.vertexOffset = meshData->vertexOffset;
+					entry.vertexCount = meshData->vertexCount;
+					entry.worldMatrix = worldMatrix;
+					entry.prevWorldMatrix = prevRenderWorld;
+					entry.distanceToCamera = reflectionPacket.distanceToCamera;
+					entry.fallbackPacket = reflectionPacket;
+					pendingReflectionInstances.push_back(entry);
+				}
+				else
+				{
+					emitReflection(reflectionPacket);
+				}
+			}
+			if (inMainView && context.refractionEnabled)
+			{
+				DrawPacket refractionPacket = packet;
+				refractionPacket.indirectCommandIndex = UINT32_MAX;
+				refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
+				refractionPacket.sortBackToFront = false;
+				if (instPipe != nullptr)
+				{
+					PendingInstanceEntry entry{};
+					entry.itemOrder = static_cast<uint32_t>(itemIndex);
+					entry.meshId = item.meshId;
+					entry.materialId = materialId;
+					entry.instancedPipeline = instPipe->pipeline;
+					entry.instancedPipelineLayout = instPipe->pipelineLayout;
+					entry.materialDescriptorSet = material->descriptorSetHandle;
+					entry.vertexBuffer = meshData->vertexBuffer;
+					entry.indexBuffer = meshData->indexBuffer;
+					entry.indexCount = meshData->indexCount;
+					entry.firstIndex = meshData->firstIndex;
+					entry.vertexOffset = meshData->vertexOffset;
+					entry.vertexCount = meshData->vertexCount;
+					entry.worldMatrix = worldMatrix;
+					entry.prevWorldMatrix = prevRenderWorld;
+					entry.distanceToCamera = refractionPacket.distanceToCamera;
+					entry.fallbackPacket = refractionPacket;
+					pendingRefractionInstances.push_back(entry);
+				}
+				else
+				{
+					emitRefraction(refractionPacket);
+				}
+			}
+			(void)deferredMainInstance;
 		};
 
 		uint32_t culledDrawCalls = 0u;
@@ -801,10 +1519,8 @@ namespace BetterThanNothing
 		uint32_t tessTerrainChunks = 0u;
 		uint32_t tessWaterChunks = 0u;
 
-		const size_t itemCount = snapshot.renderables.size();
-		m_resolvedWorldMatrices.resize(itemCount);
-		m_resolvedWorldMatrixValid.assign(itemCount, 0u);
-		m_hasResolvedWorldMatrices = false;
+		std::vector<uint32_t> mergedDirectOpaqueGpuObjIndices;
+
 		if (m_jobSystem && m_jobSystem->GetWorkerCount() > 0 && itemCount >= kParallelThreshold)
 		{
 			constexpr size_t minChunkSize = 256u;
@@ -845,6 +1561,10 @@ namespace BetterThanNothing
 							chunk.pendingMainInstances,
 							chunk.pendingReflectionInstances,
 							chunk.pendingRefractionInstances,
+							chunk.directOpaquePackets,
+							chunk.directOpaqueGpuObjIndices,
+							chunk.nonOpaqueIndices,
+							chunk.terrainChunks,
 							chunk.cpuFrustumCulledOpaque,
 							chunk.culledDrawCalls,
 							chunk.drawCalls,
@@ -859,11 +1579,14 @@ namespace BetterThanNothing
 				1u
 			);
 
-			for (const ChunkOutput& chunk : m_chunkScratch)
+			for (size_t chunkIdx = 0u; chunkIdx < m_chunkScratch.size(); ++chunkIdx)
 			{
-				const uint32_t baseObjId = static_cast<uint32_t>(m_gpuObjects.size());
+				const ChunkOutput& chunk = m_chunkScratch[chunkIdx];
+				const uint32_t	   baseObjId = static_cast<uint32_t>(m_gpuObjects.size());
 				if (useGpuCull)
 				{
+					const size_t chunkBegin = chunkIdx * chunkSize;
+					const size_t chunkEnd = std::min(chunkBegin + chunkSize, itemCount);
 					const size_t remaining = m_gpuObjects.size() < MAX_GPU_CULL_OBJECTS ? (MAX_GPU_CULL_OBJECTS - m_gpuObjects.size()) : 0u;
 					const size_t copyCount = std::min(chunk.gpuObjects.size(), remaining);
 					for (size_t i = 0; i < copyCount; ++i)
@@ -877,6 +1600,28 @@ namespace BetterThanNothing
 							m_mdiObjects.push_back(chunk.mdiObjects[i]);
 						}
 					}
+
+					// Remap per-item gpuObjectId (and record overflow items for CPU fallback).
+					for (size_t i = chunkBegin; i < chunkEnd; ++i)
+					{
+						CachedRenderableMeta& meta = m_cachedRenderableMeta[i];
+						if (meta.gpuObjectId != UINT32_MAX)
+						{
+							const uint64_t remapped = static_cast<uint64_t>(baseObjId) + static_cast<uint64_t>(meta.gpuObjectId);
+							if (remapped < MAX_GPU_CULL_OBJECTS)
+							{
+								meta.gpuObjectId = static_cast<uint32_t>(remapped);
+							}
+							else
+							{
+								meta.gpuObjectId = UINT32_MAX;
+								meta.isMdiObject = false;
+								meta.isTerrainMdi = false;
+								m_cachedNonOpaqueIndices.push_back(i);
+							}
+						}
+					}
+
 					if (useMdi)
 					{
 						for (const PendingMdiEntry& entry : chunk.pendingMdi)
@@ -898,8 +1643,27 @@ namespace BetterThanNothing
 							}
 						}
 					}
-					if (settings.validateGPUCulling && copyCount > 0u)
-						m_cpuFrustumVisible.insert(m_cpuFrustumVisible.end(), copyCount, 1u);
+
+					for (size_t d = 0; d < chunk.directOpaquePackets.size(); ++d)
+					{
+						const uint64_t remapped = static_cast<uint64_t>(baseObjId) + static_cast<uint64_t>(chunk.directOpaqueGpuObjIndices[d]);
+						if (remapped < MAX_GPU_CULL_OBJECTS)
+						{
+							CachedDirectOpaquePacketTemplate tpl = chunk.directOpaquePackets[d];
+							tpl.packet.indirectCommandIndex = static_cast<uint32_t>(remapped);
+							m_cachedDirectOpaquePackets.push_back(tpl);
+							mergedDirectOpaqueGpuObjIndices.push_back(static_cast<uint32_t>(remapped));
+						}
+						else
+						{
+							DrawPacket fallbackPacket = chunk.directOpaquePackets[d].packet;
+							fallbackPacket.indirectCommandIndex = UINT32_MAX;
+							m_opaqueDrawStream->Draw(fallbackPacket);
+						}
+					}
+
+					m_cachedNonOpaqueIndices.insert(m_cachedNonOpaqueIndices.end(), chunk.nonOpaqueIndices.begin(), chunk.nonOpaqueIndices.end());
+					m_cachedTerrainChunks.insert(m_cachedTerrainChunks.end(), chunk.terrainChunks.begin(), chunk.terrainChunks.end());
 				}
 
 				if (useInstancing)
@@ -927,14 +1691,17 @@ namespace BetterThanNothing
 							m_pendingMainInstances.push_back(remappedEntry);
 						}
 					}
-					m_pendingReflectionInstances.insert(
-						m_pendingReflectionInstances.end(),
-						chunk.pendingReflectionInstances.begin(),
-						chunk.pendingReflectionInstances.end());
-					m_pendingRefractionInstances.insert(
-						m_pendingRefractionInstances.end(),
-						chunk.pendingRefractionInstances.begin(),
-						chunk.pendingRefractionInstances.end());
+					if (!useGpuInstancing)
+					{
+						m_pendingReflectionInstances.insert(
+							m_pendingReflectionInstances.end(),
+							chunk.pendingReflectionInstances.begin(),
+							chunk.pendingReflectionInstances.end());
+						m_pendingRefractionInstances.insert(
+							m_pendingRefractionInstances.end(),
+							chunk.pendingRefractionInstances.begin(),
+							chunk.pendingRefractionInstances.end());
+					}
 				}
 
 				for (DrawPacket p : chunk.opaque)
@@ -998,6 +1765,10 @@ namespace BetterThanNothing
 					m_pendingMainInstances,
 					m_pendingReflectionInstances,
 					m_pendingRefractionInstances,
+					m_cachedDirectOpaquePackets,
+					mergedDirectOpaqueGpuObjIndices,
+					m_cachedNonOpaqueIndices,
+					m_cachedTerrainChunks,
 					m_cpuFrustumCulledOpaque,
 					culledDrawCalls,
 					drawCalls,
@@ -1008,11 +1779,28 @@ namespace BetterThanNothing
 					tessWaterChunks
 				);
 			}
-			if (useGpuCull && settings.validateGPUCulling)
-				m_cpuFrustumVisible.assign(m_gpuObjects.size(), 1u);
 		}
 
 		m_hasResolvedWorldMatrices = true;
+
+		// Build objectId -> itemIndex map for direct opaque / MDI overflow metadata wiring.
+		std::vector<size_t> objectIdToItemIndex;
+		if (useGpuCull && !m_gpuObjects.empty())
+		{
+			objectIdToItemIndex.assign(m_gpuObjects.size(), SIZE_MAX);
+			for (size_t i = 0; i < itemCount; ++i)
+			{
+				const uint32_t objId = m_cachedRenderableMeta[i].gpuObjectId;
+				if (objId < objectIdToItemIndex.size())
+					objectIdToItemIndex[objId] = i;
+			}
+			for (size_t d = 0; d < mergedDirectOpaqueGpuObjIndices.size(); ++d)
+			{
+				const uint32_t objId = mergedDirectOpaqueGpuObjIndices[d];
+				if (objId < objectIdToItemIndex.size() && objectIdToItemIndex[objId] != SIZE_MAX)
+					m_cachedRenderableMeta[objectIdToItemIndex[objId]].directOpaquePacketIndex = static_cast<uint32_t>(d);
+			}
+		}
 
 		if (useInstancing)
 		{
@@ -1093,6 +1881,7 @@ namespace BetterThanNothing
 								m_gpuObjects[entry.gpuObjectId].instanceBatchIndex = batchIdx;
 								m_gpuObjects[entry.gpuObjectId].instanceBatchFirstInstance = firstInstance;
 								m_gpuObjects[entry.gpuObjectId].instanceSourceIndex = srcIdx;
+								m_cachedRenderableMeta[entry.itemOrder].instanceSourceIndex = srcIdx;
 							}
 						}
 
@@ -1116,7 +1905,15 @@ namespace BetterThanNothing
 						instPacket.dynamicOffsetCount = context.globalDynamicOffsetCount;
 						instPacket.pushConstantSize = 0u;
 						instPacket.distanceToCamera = first.distanceToCamera;
-						targetStream->Draw(instPacket);
+
+						if (isMainView && isGpuCulledView)
+						{
+							m_cachedInstancedPackets.push_back(CachedInstancedPacketTemplate{instPacket});
+						}
+						else
+						{
+							targetStream->Draw(instPacket);
+						}
 
 						if (isMainView)
 						{
@@ -1140,6 +1937,7 @@ namespace BetterThanNothing
 								mdiObj.prevModel = entry.prevWorldMatrix;
 								mdiObj.materialIndex = entry.mdiMaterialIndex;
 								m_mdiObjects[entry.gpuObjectId] = mdiObj;
+								m_cachedRenderableMeta[entry.itemOrder].isMdiObject = true;
 								m_pendingMdi.push_back(PendingMdiEntry{
 									.objectId = entry.gpuObjectId,
 									.pipeline = entry.mdiPipeline,
@@ -1147,8 +1945,19 @@ namespace BetterThanNothing
 									.set1DescriptorSet = context.bindlessSceneDescriptorSet,
 									.vertexBuffer = entry.vertexBuffer,
 									.indexBuffer = entry.indexBuffer,
+									.usesBindlessSet1 = true,
 									.fallbackPacket = entry.fallbackPacket,
+									.fallbackUsesPointLightSet2 = entry.fallbackUsesPointLightSet2,
+									.fallbackUsesForwardIblSet3 = entry.fallbackUsesForwardIblSet3,
 								});
+							}
+							else if (isMainView && useGpuCull)
+							{
+								m_cachedRenderableMeta[entry.itemOrder].directOpaquePacketIndex = static_cast<uint32_t>(m_cachedDirectOpaquePackets.size());
+								m_cachedDirectOpaquePackets.push_back(CachedDirectOpaquePacketTemplate{
+									entry.fallbackPacket,
+									entry.fallbackUsesPointLightSet2,
+									entry.fallbackUsesForwardIblSet3});
 							}
 							else
 							{
@@ -1167,8 +1976,11 @@ namespace BetterThanNothing
 			};
 
 			resolveInstances(m_pendingMainInstances, m_opaqueDrawStream.get(), context.globalDescriptorSet, true, useGpuInstancing);
-			resolveInstances(m_pendingReflectionInstances, m_waterReflectionDrawStream.get(), context.reflectionGlobalDescriptorSet, false, false);
-			resolveInstances(m_pendingRefractionInstances, m_waterRefractionDrawStream.get(), context.refractionGlobalDescriptorSet, false, false);
+			if (!useGpuInstancing)
+			{
+				resolveInstances(m_pendingReflectionInstances, m_waterReflectionDrawStream.get(), context.reflectionGlobalDescriptorSet, false, false);
+				resolveInstances(m_pendingRefractionInstances, m_waterRefractionDrawStream.get(), context.refractionGlobalDescriptorSet, false, false);
+			}
 		}
 
 		if (useMdi && !m_pendingMdi.empty())
@@ -1206,10 +2018,9 @@ namespace BetterThanNothing
 				return a.objectId < b.objectId;
 			});
 
-			std::vector<MultiDrawIndirectBucket> buckets;
-			uint32_t							 runningFirstCommand = 0u;
-			size_t								 idx = 0u;
-			while (idx < m_pendingMdi.size() && buckets.size() < MAX_MDI_BUCKETS)
+			uint32_t runningFirstCommand = 0u;
+			size_t	 idx = 0u;
+			while (idx < m_pendingMdi.size() && m_cachedMdiBuckets.size() < MAX_MDI_BUCKETS)
 			{
 				const BucketKey key{
 					m_pendingMdi[idx].pipeline,
@@ -1231,7 +2042,7 @@ namespace BetterThanNothing
 					++endIdx;
 				}
 
-				const uint32_t bucketIndex = static_cast<uint32_t>(buckets.size());
+				const uint32_t bucketIndex = static_cast<uint32_t>(m_cachedMdiBuckets.size());
 				const uint32_t count = static_cast<uint32_t>(endIdx - idx);
 
 				MultiDrawIndirectBucket bucket{};
@@ -1257,7 +2068,7 @@ namespace BetterThanNothing
 					}
 				}
 
-				buckets.push_back(bucket);
+				m_cachedMdiBuckets.push_back(CachedMdiBucketTemplate{bucket, m_pendingMdi[idx].usesBindlessSet1});
 				runningFirstCommand += count;
 				idx = endIdx;
 			}
@@ -1270,11 +2081,25 @@ namespace BetterThanNothing
 					MAX_MDI_BUCKETS,
 					fallbackCount);
 				for (size_t e = idx; e < m_pendingMdi.size(); ++e)
-					m_opaqueDrawStream->Draw(m_pendingMdi[e].fallbackPacket);
+				{
+					const uint32_t objId = m_pendingMdi[e].objectId;
+					if (objId < objectIdToItemIndex.size() && objectIdToItemIndex[objId] != SIZE_MAX)
+						m_cachedRenderableMeta[objectIdToItemIndex[objId]].directOpaquePacketIndex = static_cast<uint32_t>(m_cachedDirectOpaquePackets.size());
+					m_cachedDirectOpaquePackets.push_back(CachedDirectOpaquePacketTemplate{
+						m_pendingMdi[e].fallbackPacket,
+						m_pendingMdi[e].fallbackUsesPointLightSet2,
+						m_pendingMdi[e].fallbackUsesForwardIblSet3});
+				}
 			}
 
-			m_mdiBucketCount = static_cast<uint32_t>(buckets.size());
-			m_opaqueDrawStream->SetMdiBuckets(std::move(buckets));
+			m_mdiBucketCount = static_cast<uint32_t>(m_cachedMdiBuckets.size());
+		}
+
+		if (useGpuCull)
+		{
+			replayCachedOpaque();
+			if (settings.validateGPUCulling)
+				populateCpuFrustumVisible();
 		}
 
 		Metrics::AddCulledDrawCalls(culledDrawCalls);
@@ -1301,6 +2126,9 @@ namespace BetterThanNothing
 					m_mdiObjectsDirty = true;
 				}
 			}
+
+			m_opaqueSceneConfigSig = configSig;
+			m_opaqueSceneCacheValid = true;
 		}
 
 		if (useInstancing)
