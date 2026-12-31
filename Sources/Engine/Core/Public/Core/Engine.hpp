@@ -19,6 +19,7 @@
 #pragma once
 
 #include "IEngineApplication.hpp"
+#include <Common/Random.hpp>
 
 namespace BetterThanNothing
 {
@@ -45,6 +46,9 @@ namespace BetterThanNothing
 
 		void Run() const;
 
+		[[nodiscard]] const RandomContext& GetRandomContext() const noexcept { return m_randomContext; }
+		[[nodiscard]] uint64_t			   GetMasterSeed() const noexcept { return m_randomContext.GetMasterSeed(); }
+
 	private:
 		std::unique_ptr<JobSystem>		 m_jobSystem;
 		std::unique_ptr<Platform>		 m_platform;
@@ -57,5 +61,6 @@ namespace BetterThanNothing
 
 		IEngineApplication*				 m_application;
 		const CommandLine&				 m_cmdLine;
+		RandomContext					 m_randomContext{};
 	};
 };

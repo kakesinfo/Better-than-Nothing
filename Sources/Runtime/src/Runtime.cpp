@@ -186,13 +186,21 @@ namespace BetterThanNothing
 			modelPreload = rm->StartPreloadModelsAsync(startupModels);
 		}
 
-		TerrainBuilder terrainBuilder;
+		TerrainConfig	  terrainConfig = TerrainConfig::CreateSponzaLandscapeDefaults();
+		TreeScatterConfig treeConfig{};
+		if (m_randomContext.IsOverridden())
+		{
+			terrainConfig.seed = m_randomContext.DeriveDomainSeed(RandomDomain::ProceduralGeneration, 1u);
+			treeConfig.seed = m_randomContext.DeriveDomainSeed(RandomDomain::ProceduralGeneration, 2u);
+		}
+
+		TerrainBuilder terrainBuilder(terrainConfig);
 		terrainBuilder.BuildTerrainAndWater(scene);
 
 		if (rm && modelPreload)
 			rm->FinishPreloadModelsAsync(std::move(modelPreload));
 
-		terrainBuilder.ScatterTrees(scene);
+		terrainBuilder.ScatterTrees(scene, treeConfig);
 
 		scene->LoadModel(".assets/main_sponza/NewSponza_Main_glTF_003.gltf", true);
 		scene->LoadModel(".assets/main_sponza/NewSponza_Curtains_glTF.gltf", true);

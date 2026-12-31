@@ -45,6 +45,7 @@
 #include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
+#include <Common/Random.hpp>
 #include <Common/StartupProgress.hpp>
 #include <RenderingDevice/RenderPassDescription.hpp>
 #include <Data/Graphics/DynamicUniformData.hpp>
@@ -1757,20 +1758,27 @@ namespace BetterThanNothing
 		m_cloudNoise3DSampler = m_renderingDevice->GetOrCreateTextureSampler(MakeCloudNoise3DSamplerDesc());
 
 		// Generate 2D coverage map and 3D Perlin-Worley noise volume in parallel on CPU.
+		const uint64_t		 masterSeed = RenderSettings::Get().masterSeed;
+		const uint32_t		 cloud3DSeed = DeriveSeed(masterSeed, RandomDomain::Rendering, 1u);
+		const uint32_t		 cloudCoverageSeed = DeriveSeed(masterSeed, RandomDomain::Rendering, 2u);
 		std::vector<uint8_t> coverageData;
 		std::vector<uint8_t> noise3DData;
 		JobSystem*			 jobSystem = m_resourceManager ? m_resourceManager->GetJobSystem() : nullptr;
 		if (jobSystem)
 		{
 			JobCounter counter;
-			jobSystem->Submit([&]() { coverageData = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize, jobSystem); }, &counter);
-			jobSystem->Submit([&]() { noise3DData = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize, jobSystem); }, &counter);
+			jobSystem->Submit(
+				[&]() { coverageData = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize, jobSystem, cloudCoverageSeed); },
+				&counter);
+			jobSystem->Submit(
+				[&]() { noise3DData = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize, jobSystem, cloud3DSeed); },
+				&counter);
 			jobSystem->Wait(counter);
 		}
 		else
 		{
-			coverageData = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize);
-			noise3DData = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize);
+			coverageData = CloudNoiseGenerator::GenerateCoverageMap(CloudNoiseGenerator::kCoverageSize, nullptr, cloudCoverageSeed);
+			noise3DData = CloudNoiseGenerator::Generate3DNoise(CloudNoiseGenerator::kNoise3DSize, nullptr, cloud3DSeed);
 		}
 
 		RenderingDevice::UploadBatchScope uploadBatch(m_renderingDevice);
@@ -4220,7 +4228,8 @@ namespace BetterThanNothing
 		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
 
 		// 1. Pregenerated reusable patch (Fan et al. §3.1, Morton-sorted, device-local).
-		const std::vector<GrassPatchBlade> patch = GrassSystem::GeneratePregeneratedPatch(GRASS_PATCH_BLADE_COUNT, 1337u);
+		const uint32_t					   grassPatchSeed = DeriveSeed(RenderSettings::Get().masterSeed, RandomDomain::ProceduralGeneration, 3u);
+		const std::vector<GrassPatchBlade> patch = GrassSystem::GeneratePregeneratedPatch(GRASS_PATCH_BLADE_COUNT, grassPatchSeed);
 		const size_t					   patchBytes = patch.size() * sizeof(GrassPatchBlade);
 		m_grassPatchBuffer = m_renderingDevice->CreateDeviceStorageBuffer(patchBytes);
 		m_renderingDevice->StageDataToBuffer(m_grassPatchBuffer, patch.data(), patchBytes);

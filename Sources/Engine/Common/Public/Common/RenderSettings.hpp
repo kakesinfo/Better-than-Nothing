@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <Common/Random.hpp>
 #include <Common/ResourceId.hpp>
 #include <chrono>
 #include <cstdint>
@@ -296,6 +297,11 @@ namespace BetterThanNothing
 		bool  debugShowWindVectors = false;
 		int	  debugWindVectorColorMode = 0; // 0 = Magnitude, 1 = Direction RGB (GoW)
 		float debugWindGridExtentM = 24.0f;
+
+		// Determinism / RNG (issue #31).
+		uint64_t masterSeed = kDefaultMasterSeed;
+		bool	 masterSeedOverridden = false;
+		bool	 deterministicMode = false;
 	};
 
 	static_assert(std::is_trivially_copyable_v<RenderSettingsData>, "RenderSettingsData must remain trivially copyable for per-frame snapshotting");

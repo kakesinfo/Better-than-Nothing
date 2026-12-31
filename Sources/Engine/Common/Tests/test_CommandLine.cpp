@@ -484,3 +484,54 @@ TEST(CommandLineTest, ParsesFixedTimestepOptions)
 	EXPECT_TRUE(cmd.HasFlag("no-interpolation"));
 	EXPECT_TRUE(cmd.GetUnknownArguments().empty());
 }
+
+TEST(CommandLineTest, ParsesSeedAndDeterministicOptions)
+{
+	{
+		FakeArgv	args{"--seed", "18446744073709551615", "--deterministic"};
+		CommandLine cmd(args.argc(), args.data());
+
+		const auto seed = cmd.GetUInt64("seed");
+		ASSERT_TRUE(seed.has_value());
+		EXPECT_EQ(*seed, 18446744073709551615ull);
+		EXPECT_TRUE(cmd.HasFlag("deterministic"));
+		EXPECT_TRUE(cmd.GetUnknownArguments().empty());
+	}
+	{
+		FakeArgv	args{"--seed=0"};
+		CommandLine cmd(args.argc(), args.data());
+
+		const auto seed = cmd.GetUInt64("seed");
+		ASSERT_TRUE(seed.has_value());
+		EXPECT_EQ(*seed, 0ull);
+		EXPECT_FALSE(cmd.HasFlag("deterministic"));
+		EXPECT_TRUE(cmd.GetUnknownArguments().empty());
+	}
+}
+
+TEST(CommandLineTest, RejectsInvalidSeedValues)
+{
+	for (const char* bad : {"-1", "+42", " 42", "abc", "12abc", "18446744073709551616"})
+	{
+		FakeArgv	args{"--seed", bad};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetUInt64("seed").has_value()) << "Expected rejection for --seed " << bad;
+	}
+
+	{
+		FakeArgv	args{"--seed"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetUInt64("seed").has_value());
+	}
+	{
+		FakeArgv	args{"--seed="};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetUInt64("seed").has_value());
+	}
+	{
+		FakeArgv	args{"--seed", "1", "--seed", "2"};
+		CommandLine cmd(args.argc(), args.data());
+		ASSERT_TRUE(cmd.GetUInt64("seed").has_value());
+		EXPECT_EQ(*cmd.GetUInt64("seed"), 2ull);
+	}
+}

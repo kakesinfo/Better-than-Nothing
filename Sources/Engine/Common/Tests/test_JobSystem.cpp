@@ -1,4 +1,5 @@
 #include <Common/JobSystem.hpp>
+#include <Common/Random.hpp>
 #include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
@@ -117,6 +118,85 @@ TEST(JobSystemTest, ShutdownIsIdempotentAndDrainsQueuedJobs)
 	jobSystem.Shutdown(); // must be a safe no-op
 
 	EXPECT_EQ(executed.load(std::memory_order_relaxed), kJobs);
+}
+
+TEST(JobSystemDeterminism, ParallelForProducesSameResultRegardlessOfWorkerCount)
+{
+	constexpr uint32_t kCount = 4096u;
+	constexpr uint64_t kMasterSeed = 0x123456789ABCDEF0ull;
+
+	std::vector<float> reference(kCount, 0.0f);
+	JobSystem		   singleWorker(1u);
+	EXPECT_EQ(singleWorker.GetWorkerCount(), 1u);
+	singleWorker.ParallelFor(kCount, [&](const uint32_t i) {
+		RandomStream rng(kMasterSeed, RandomDomain::ProceduralGeneration, i);
+		reference[i] = rng.NextFloat() + rng.NextRange(-1.0f, 1.0f);
+	});
+
+	for (const uint32_t workers : {2u, 4u, 8u})
+	{
+		JobSystem		   multiWorker(workers);
+		std::vector<float> result(kCount, 0.0f);
+		multiWorker.ParallelFor(kCount, [&](const uint32_t i) {
+			RandomStream rng(kMasterSeed, RandomDomain::ProceduralGeneration, i);
+			result[i] = rng.NextFloat() + rng.NextRange(-1.0f, 1.0f);
+		});
+		EXPECT_EQ(reference, result) << "Mismatch with " << workers << " workers";
+	}
+}
+
+TEST(JobSystemDeterminism, SingleWorkerSubmitDispatchWaitWorksLikeTerrainBuilder)
+{
+	JobSystem		   singleWorker(1u);
+	JobCounter		   counter;
+	std::vector<int>   order;
+	constexpr uint32_t kItems = 16u;
+	std::vector<int>   results(kItems, -1);
+
+	singleWorker.Submit([&]() { order.push_back(100); }, &counter);
+	singleWorker.Submit([&]() { order.push_back(200); }, &counter);
+	singleWorker.Dispatch(kItems, [&](const uint32_t i) { results[i] = static_cast<int>(i * 2u + 1u); }, &counter);
+	singleWorker.Wait(counter);
+
+	EXPECT_TRUE(counter.IsComplete());
+	ASSERT_EQ(order.size(), 2u);
+	EXPECT_EQ(order[0], 100);
+	EXPECT_EQ(order[1], 200);
+	for (uint32_t i = 0u; i < kItems; ++i)
+		EXPECT_EQ(results[i], static_cast<int>(i * 2u + 1u));
+}
+
+TEST(JobSystemDeterminism, ParallelForEdgeCasesAndExceptionConsistency)
+{
+	JobSystem singleWorker(1u);
+	int		  zeroHits = 0;
+	singleWorker.ParallelFor(0u, [&](uint32_t) { ++zeroHits; });
+	EXPECT_EQ(zeroHits, 0);
+
+	int oneHit = 0;
+	singleWorker.ParallelFor(1u, [&](const uint32_t i) { oneHit = static_cast<int>(i + 42u); });
+	EXPECT_EQ(oneHit, 42);
+
+	constexpr uint32_t kCount = 64u;
+	constexpr uint32_t kThrowIdx = 17u;
+
+	std::vector<int> seqResults(kCount, -1);
+	singleWorker.ParallelFor(kCount, [&](const uint32_t i) {
+		if (i == kThrowIdx)
+			throw std::runtime_error("intentional task failure");
+		seqResults[i] = static_cast<int>(i + 1u);
+	});
+
+	JobSystem		 multiWorker(4u);
+	std::vector<int> parResults(kCount, -1);
+	multiWorker.ParallelFor(kCount, [&](const uint32_t i) {
+		if (i == kThrowIdx)
+			throw std::runtime_error("intentional task failure");
+		parResults[i] = static_cast<int>(i + 1u);
+	});
+
+	EXPECT_EQ(seqResults[kThrowIdx], -1);
+	EXPECT_EQ(seqResults, parResults);
 }
 
 TEST(JobSystemTest, DefaultWorkerCountIsAtLeastTwo)

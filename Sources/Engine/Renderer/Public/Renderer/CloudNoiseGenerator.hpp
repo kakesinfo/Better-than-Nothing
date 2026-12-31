@@ -37,13 +37,21 @@ namespace BetterThanNothing
 	public:
 		static constexpr uint32_t kNoise3DSize = 32;
 		static constexpr uint32_t kCoverageSize = 256;
+		static constexpr uint32_t kDefaultNoise3DSeed = 0xC10D5EEDu;
+		static constexpr uint32_t kDefaultCoverageSeed = 0xABCDEFu;
 
 		// Generates a tileable 32³ RGBA8 Perlin-Worley noise volume.
 		// Returns size³ * 4 bytes, row-major, slice-by-slice (Z outer, then Y, then X).
-		[[nodiscard]] static std::vector<uint8_t> Generate3DNoise(uint32_t size = kNoise3DSize, JobSystem* jobSystem = nullptr);
+		[[nodiscard]] static std::vector<uint8_t> Generate3DNoise(
+			uint32_t   size = kNoise3DSize,
+			JobSystem* jobSystem = nullptr,
+			uint32_t   seed = kDefaultNoise3DSeed);
 
 		// Generates a tileable 256×256 RGBA8 cloud coverage / weather map.
 		// Returns size * size * 4 bytes, row-major.
-		[[nodiscard]] static std::vector<uint8_t> GenerateCoverageMap(uint32_t size = kCoverageSize, JobSystem* jobSystem = nullptr);
+		[[nodiscard]] static std::vector<uint8_t> GenerateCoverageMap(
+			uint32_t   size = kCoverageSize,
+			JobSystem* jobSystem = nullptr,
+			uint32_t   seed = kDefaultCoverageSeed);
 	};
 }

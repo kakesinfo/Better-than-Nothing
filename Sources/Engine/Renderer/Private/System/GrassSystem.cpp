@@ -18,6 +18,7 @@
 
 #include "Renderer/System/GrassSystem.hpp"
 
+#include <Common/Random.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Renderer/RenderFrameSnapshot.hpp>
 #include <algorithm>
@@ -36,29 +37,6 @@ namespace BetterThanNothing
 			n = (n ^ (n << 1u)) & 0x55555555u;
 			return n;
 		}
-
-		// Simple deterministic PCG-style hash RNG (no external header dependency).
-		struct LocalRng
-		{
-			uint32_t state = 1337u;
-
-			uint32_t NextU32() noexcept
-			{
-				state = state * 747796405u + 2891336453u;
-				const uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-				return (word >> 22u) ^ word;
-			}
-
-			float NextFloat() noexcept
-			{
-				return static_cast<float>(NextU32() & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
-			}
-
-			float NextRange(const float minV, const float maxV) noexcept
-			{
-				return minV + (maxV - minV) * NextFloat();
-			}
-		};
 	}
 
 	uint32_t GrassSystem::EncodeMorton2D(const uint16_t x, const uint16_t y) noexcept
@@ -80,7 +58,7 @@ namespace BetterThanNothing
 
 		std::vector<IndexedBlade> temp;
 		temp.reserve(bladeCount);
-		LocalRng rng{seed};
+		SeededRng rng(seed);
 
 		constexpr float kTwoPi = 6.28318530718f;
 		// Seed a mix of tufts (natural clumping) and single blades (uniform fill)
