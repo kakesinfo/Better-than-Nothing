@@ -10,7 +10,7 @@
 //   - Sphere collision response at tip v2 and midpoint m (eq. 14-16)
 //   - State validation & Gravesen Bézier length preservation (eq. 9-13)
 
-layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
 
 const uint MAX_GRASS_COLLIDERS = 64u;
 const uint GRASS_PATCH_COUNT   = 32768u;

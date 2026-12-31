@@ -18,7 +18,9 @@ vec2 WindSafeDirXZ(vec3 dir) {
     return vec2(1.0, 0.0);
 }
 
-// 2D hash returning a unit gradient vector (matches CPU WindSystem.cpp).
+// 2D hash returning a unit gradient vector.
+// Matches CPU WindSystem.cpp algorithmically (note: sin-based hash provides
+// statistical parity rather than bit-exact CPU/GPU identity).
 vec2 WindHash22(vec2 p) {
     vec2 g = fract(sin(vec2(
         dot(p, vec2(127.1, 311.7)),
@@ -88,13 +90,14 @@ float EvaluateWindGust(vec2 worldXZ, vec2 windDirXZ, float windTime, float gustS
     float primary = sin(along * 0.055 - phase * 0.85) * 0.5 + 0.5;
     float secondary = sin((along * 0.029 + across * 0.041) - phase * 0.53 + 1.3) * 0.5 + 0.5;
     float envelope = smoothstep(0.15, 0.95, primary * 0.65 + secondary * 0.35);
-    return 1.0 + gustStrength * (envelope - 0.35);
+    return max(0.0, 1.0 + clamp(gustStrength, 0.0, 2.0) * (envelope - 0.35));
 }
 
 // Unified world-space wind evaluation (m/s).
 //   windDirSpeed: xyz = normalized direction, w = effective speed (m/s)
 //   gustParams:   x = gustStrength, y = gustFrequency, z = currentGustFactor, w = windTime
-//   turbParams:   x = turbAmplitude, y = turbScale, z = turbTimeScale, w = prevWindTime (or unused)
+//   turbParams:   x = turbAmplitude, y = turbScale, z = turbTimeScale,
+//                 w = prevWindTime (GlobalUniforms) or overrideActive (GrassUniforms)
 vec3 EvaluateWind(
     vec2 worldXZ,
     float windTime,

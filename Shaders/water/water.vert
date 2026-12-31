@@ -1,6 +1,5 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-#extension GL_GOOGLE_include_directive : require
 
 // Animated Gerstner-Wave Water Surface Vertex Shader
 // Features:

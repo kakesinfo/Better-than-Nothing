@@ -396,6 +396,8 @@ namespace BetterThanNothing
 		Vector3 prevEffectiveAltitudeDirection = Vector3(0.5030f, 0.0f, 0.8643f);
 		float	effectiveAltitudeSpeed = 27.0f;
 		float	prevEffectiveAltitudeSpeed = 27.0f;
+		Vector3 cloudWindOffset = Vector3::Zero;
+		Vector3 prevCloudWindOffset = Vector3::Zero;
 		float	currentGustFactor = 0.0f;
 		Vector3 cpuTurbulenceSample = Vector3::Zero;
 		bool	hasPrevState = false;
@@ -408,6 +410,7 @@ namespace BetterThanNothing
 			prevEffectiveSpeed = effectiveSpeed;
 			prevEffectiveAltitudeDirection = effectiveAltitudeDirection;
 			prevEffectiveAltitudeSpeed = effectiveAltitudeSpeed;
+			prevCloudWindOffset = cloudWindOffset;
 		}
 	};
 }

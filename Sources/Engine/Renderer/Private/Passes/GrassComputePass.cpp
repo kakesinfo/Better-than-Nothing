@@ -57,7 +57,7 @@ namespace BetterThanNothing
 		// H1: Ensure previous frame's compute writes to the ping-pong sim buffer are visible before simulating.
 		device->ComputeBarrier();
 
-		const uint32_t groupCount = (ctx.grassTotalCandidateBlades + 63u) / 64u;
+		const uint32_t groupCount = (ctx.grassTotalCandidateBlades + 127u) / 128u;
 		const std::array<Handle, 1> sets = {ctx.grassComputeDescriptorSet};
 
 		// 1. Physics simulation (persistent Bézier state, wind alignment, sphere collisions).

@@ -19,8 +19,8 @@
 #include <Scene/Scene.hpp>
 #include <Scene/System/WindSystem.hpp>
 #include <algorithm>
-#include <atomic>
 #include <cmath>
+#include <mutex>
 
 namespace BetterThanNothing
 {
@@ -30,9 +30,9 @@ namespace BetterThanNothing
 		constexpr float kTwoPi = 6.28318530718f;
 		constexpr float kDegToRad = kPi / 180.0f;
 
-		// Double-buffered CPU-readable export (lock-free single-writer / multi-reader).
-		WindStateSnapshot	 s_publishedBuffers[2]{};
-		std::atomic<uint8_t> s_activeBufferIndex{0u};
+		// Thread-safe mutex-protected CPU-readable export (F1: replaces torn 2-buffer atomic index).
+		std::mutex		  s_publishedMutex;
+		WindStateSnapshot s_publishedState{};
 
 		[[nodiscard]] inline float Fract(const float x) noexcept
 		{
@@ -164,7 +164,7 @@ namespace BetterThanNothing
 			const float primary = std::sin(along * 0.055f - phase * 0.85f) * 0.5f + 0.5f;
 			const float secondary = std::sin((along * 0.029f + across * 0.041f) - phase * 0.53f + 1.3f) * 0.5f + 0.5f;
 			const float envelope = Smoothstep(0.15f, 0.95f, primary * 0.65f + secondary * 0.35f);
-			return 1.0f + gustStrength * (envelope - 0.35f);
+			return std::max(0.0f, 1.0f + std::clamp(gustStrength, 0.0f, 2.0f) * (envelope - 0.35f));
 		}
 	}
 
@@ -207,6 +207,7 @@ namespace BetterThanNothing
 			wind.prevEffectiveSpeed = wind.effectiveSpeed;
 			wind.prevEffectiveAltitudeDirection = wind.effectiveAltitudeDirection;
 			wind.prevEffectiveAltitudeSpeed = wind.effectiveAltitudeSpeed;
+			wind.prevCloudWindOffset = wind.cloudWindOffset;
 		}
 
 		if (!wind.paused && deltaTime > 0.0f)
@@ -236,10 +237,11 @@ namespace BetterThanNothing
 			wind.currentGustFactor = Smoothstep(0.15f, 0.95f, rawGust);
 
 			const float base = std::max(0.0f, wind.baseSpeed);
-			const float gustStr = std::max(0.0f, wind.gustStrength);
+			const float gustStr = std::clamp(wind.gustStrength, 0.0f, 2.0f);
 			wind.effectiveSpeed = base * (1.0f + gustStr * 0.5f * wind.currentGustFactor);
 
-			const float turbAmp = std::max(0.0f, wind.turbulenceAmplitude) * base * 0.35f;
+			// F8: match SampleWind() by scaling curl-noise turbulence with effectiveSpeed.
+			const float turbAmp = std::max(0.0f, wind.turbulenceAmplitude) * wind.effectiveSpeed * 0.35f;
 			const Vec2f curl = EvaluateWindCurl2D(0.0f, 0.0f, wind.windTime, wind.turbulenceScale, wind.turbulenceTimeScale, turbAmp);
 			wind.cpuTurbulenceSample = Vector3(curl.x, 0.0f, curl.y);
 
@@ -258,6 +260,13 @@ namespace BetterThanNothing
 			}
 		}
 
+		// F3: integrate cloud advection offset incrementally so speed/direction changes never teleport clouds.
+		if (!wind.paused && deltaTime > 0.0f)
+		{
+			const float altCloudSpeed = std::max(0.0f, wind.effectiveAltitudeSpeed) * std::max(0.0f, wind.cloudMultiplier);
+			wind.cloudWindOffset = wind.cloudWindOffset + Vector3(wind.effectiveAltitudeDirection.GetX(), 0.0f, wind.effectiveAltitudeDirection.GetZ()) * (altCloudSpeed * deltaTime);
+		}
+
 		if (!wind.hasPrevState)
 		{
 			wind.prevWindTime = wind.windTime;
@@ -265,6 +274,7 @@ namespace BetterThanNothing
 			wind.prevEffectiveSpeed = wind.effectiveSpeed;
 			wind.prevEffectiveAltitudeDirection = wind.effectiveAltitudeDirection;
 			wind.prevEffectiveAltitudeSpeed = wind.effectiveAltitudeSpeed;
+			wind.prevCloudWindOffset = wind.cloudWindOffset;
 			wind.hasPrevState = true;
 		}
 	}
@@ -277,7 +287,7 @@ namespace BetterThanNothing
 		snap.prevDirection = wind.hasPrevState ? wind.prevEffectiveDirection : wind.effectiveDirection;
 		snap.speed = wind.effectiveSpeed;
 		snap.prevSpeed = wind.hasPrevState ? wind.prevEffectiveSpeed : wind.effectiveSpeed;
-		snap.gustStrength = wind.gustStrength;
+		snap.gustStrength = std::clamp(wind.gustStrength, 0.0f, 2.0f);
 		snap.gustFrequency = wind.gustFrequency;
 		snap.currentGustFactor = wind.currentGustFactor;
 		snap.windTime = wind.windTime;
@@ -292,6 +302,8 @@ namespace BetterThanNothing
 		snap.prevAltitudeDirection = wind.hasPrevState ? wind.prevEffectiveAltitudeDirection : wind.effectiveAltitudeDirection;
 		snap.altitudeSpeed = wind.effectiveAltitudeSpeed;
 		snap.prevAltitudeSpeed = wind.hasPrevState ? wind.prevEffectiveAltitudeSpeed : wind.effectiveAltitudeSpeed;
+		snap.cloudWindOffset = wind.cloudWindOffset;
+		snap.prevCloudWindOffset = wind.hasPrevState ? wind.prevCloudWindOffset : wind.cloudWindOffset;
 		snap.altitudeIndependent = wind.altitudeIndependent;
 		snap.overrideEnabled = wind.overrideEnabled;
 		snap.cpuTurbulenceSample = wind.cpuTurbulenceSample;
@@ -300,15 +312,14 @@ namespace BetterThanNothing
 
 	void WindSystem::PublishState(const WindStateSnapshot& state) noexcept
 	{
-		const uint8_t nextIdx = static_cast<uint8_t>(1u - s_activeBufferIndex.load(std::memory_order_relaxed));
-		s_publishedBuffers[nextIdx] = state;
-		s_activeBufferIndex.store(nextIdx, std::memory_order_release);
+		std::lock_guard<std::mutex> lock(s_publishedMutex);
+		s_publishedState = state;
 	}
 
 	WindStateSnapshot WindSystem::GetPublishedState() noexcept
 	{
-		const uint8_t idx = s_activeBufferIndex.load(std::memory_order_acquire);
-		return s_publishedBuffers[idx];
+		std::lock_guard<std::mutex> lock(s_publishedMutex);
+		return s_publishedState;
 	}
 
 	Vector3 WindSystem::SampleWind(const WindStateSnapshot& state, const Vector3& worldPos, const Vector3& objectVelocity) noexcept

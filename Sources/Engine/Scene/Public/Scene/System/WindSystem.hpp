@@ -60,7 +60,7 @@ namespace BetterThanNothing
 	[[nodiscard]] const char* GetBeaufortEffect(int beaufort) noexcept;
 
 	// Trivially copyable CPU-readable export of the scene wind state, suitable for
-	// double-buffered publishing to audio, gameplay, cloth, and editor tooling.
+	// thread-safe mutex-protected publishing to audio, gameplay, cloth, and editor tooling.
 	struct WindStateSnapshot
 	{
 		bool	valid = false;
@@ -83,6 +83,8 @@ namespace BetterThanNothing
 		Vector3 prevAltitudeDirection = Vector3(0.5030f, 0.0f, 0.8643f);
 		float	altitudeSpeed = 27.0f;
 		float	prevAltitudeSpeed = 27.0f;
+		Vector3 cloudWindOffset = Vector3::Zero;
+		Vector3 prevCloudWindOffset = Vector3::Zero;
 		bool	altitudeIndependent = false;
 		bool	overrideEnabled = false;
 		Vector3 cpuTurbulenceSample = Vector3::Zero;
@@ -121,6 +123,12 @@ namespace BetterThanNothing
 			return prevAltitudeSpeed + (altitudeSpeed - prevAltitudeSpeed) * t;
 		}
 
+		[[nodiscard]] Vector3 GetInterpolatedCloudWindOffset(const float alpha) const noexcept
+		{
+			const float t = std::clamp(alpha, 0.0f, 1.0f);
+			return prevCloudWindOffset + (cloudWindOffset - prevCloudWindOffset) * t;
+		}
+
 		[[nodiscard]] float GetInterpolatedWindTime(const float alpha) const noexcept
 		{
 			const float t = std::clamp(alpha, 0.0f, 1.0f);
@@ -132,7 +140,7 @@ namespace BetterThanNothing
 
 	// Per-frame ECS system that evaluates the scene's WindComponent (time,
 	// direction drift, gust envelope, CPU curl-noise turbulence) and publishes
-	// a lock-free double-buffered WindStateSnapshot for CPU consumers.
+	// a thread-safe mutex-protected WindStateSnapshot for CPU consumers.
 	class WindSystem final : public ISystem
 	{
 	public:
@@ -143,7 +151,7 @@ namespace BetterThanNothing
 		static void				 UpdateWind(entt::registry& registry, float deltaTime);
 		static WindStateSnapshot ExtractSnapshot(const WindComponent& wind) noexcept;
 
-		// Double-buffered CPU-readable export (safe to read from audio/gameplay/editor).
+		// Thread-safe mutex-protected CPU-readable export (safe to read from audio/gameplay/editor).
 		static void							   PublishState(const WindStateSnapshot& state) noexcept;
 		[[nodiscard]] static WindStateSnapshot GetPublishedState() noexcept;
 

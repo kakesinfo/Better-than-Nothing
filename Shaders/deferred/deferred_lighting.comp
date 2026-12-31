@@ -141,6 +141,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     vec4 windTurbulenceParams;
     vec4 windMultipliersAndFlags;
     vec4 altitudeWindDirectionAndSpeed;
+    vec4 cloudWindOffset;
 } globalUniforms;
 
 #include "Shaders/common/wind_common.glsl"
@@ -559,19 +560,13 @@ float SampleCloudShadowTransmittance(vec3 worldPos, vec3 sunDir, float time)
         return 1.0;
 
     vec3 cloudPos = worldPos + sunDir * min(tCloud, 25000.0);
-    vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.altitudeWindDirectionAndSpeed.xyz);
-    float cloudWindSpeedMs = max(globalUniforms.altitudeWindDirectionAndSpeed.w, 0.0) * max(globalUniforms.windMultipliersAndFlags.y, 0.0);
-    float cloudWindTime = globalUniforms.windGustParams.w;
-    vec3 windOffset = CloudWindOffset(cloudWindTime, cloudWindDir, cloudWindSpeedMs);
+    vec3 windOffset = vec3(globalUniforms.cloudWindOffset.x, 0.0, globalUniforms.cloudWindOffset.y);
 
     float cloudMask = SampleCloudShadowDensity(
         cloudNoise3DTex,
         cloudCoverageTex,
         cloudPos,
         windOffset,
-        cloudWindTime,
-        cloudWindDir,
-        cloudWindSpeedMs,
         globalUniforms.cloudCoverage,
         globalUniforms.cloudCoverageMapScale,
         globalUniforms.cloudCoverageContrast,

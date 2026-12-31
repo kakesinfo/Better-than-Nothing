@@ -231,6 +231,7 @@ namespace BetterThanNothing
 						w.turbulenceScale = updated.turbulenceScale;
 						w.turbulenceTimeScale = updated.turbulenceTimeScale;
 						w.directionDriftAmplitudeDeg = updated.directionDriftAmplitudeDeg;
+						w.directionDriftFrequency = updated.directionDriftFrequency;
 						w.paused = updated.paused;
 						w.grassMultiplier = updated.grassMultiplier;
 						w.cloudMultiplier = updated.cloudMultiplier;

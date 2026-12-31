@@ -195,8 +195,9 @@ namespace BetterThanNothing
 		out.enableGpuGrass = s.enableGpuGrass;
 		if (snapshot.wind.valid)
 		{
+			const float windAlpha = s.enableRenderInterpolation ? snapshot.interpolationAlpha : 1.0f;
 			out.windStrength = snapshot.wind.grassMultiplier;
-			out.windSpeed = snapshot.wind.speed;
+			out.windSpeed = snapshot.wind.GetInterpolatedSpeed(windAlpha);
 		}
 		else
 		{

@@ -198,6 +198,7 @@ namespace BetterThanNothing
 		alignas(16) Vector4 windTurbulenceParams = Vector4(0.35f, 0.08f, 0.45f, 0.0f);			  // x = amp, y = scale, z = timeScale, w = prevWindTime
 		alignas(16) Vector4 windMultipliersAndFlags = Vector4(1.0f, 1.0f, 1.0f, 0.0f);			  // x = grass, y = cloud, z = water, w = overrideActive
 		alignas(16) Vector4 altitudeWindDirectionAndSpeed = Vector4(0.5030f, 0.0f, 0.8643f, 27.0f); // xyz = dir, w = speed (m/s)
+		alignas(16) Vector4 cloudWindOffset = Vector4(0.0f, 0.0f, 0.0f, 0.0f);					  // xy = currOffsetXZ (m), zw = prevOffsetXZ (m)
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -306,5 +307,6 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, windTurbulenceParams) == 880);
 	static_assert(offsetof(GlobalUniformData, windMultipliersAndFlags) == 896);
 	static_assert(offsetof(GlobalUniformData, altitudeWindDirectionAndSpeed) == 912);
-	static_assert(sizeof(GlobalUniformData) == 928);
+	static_assert(offsetof(GlobalUniformData, cloudWindOffset) == 928);
+	static_assert(sizeof(GlobalUniformData) == 944);
 }

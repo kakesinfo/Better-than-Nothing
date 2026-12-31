@@ -3,7 +3,9 @@
 #include <Scene/System/WindSystem.hpp>
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cmath>
+#include <thread>
 
 using namespace BetterThanNothing;
 
@@ -218,4 +220,100 @@ TEST(WindSystemTest, GlobalOverrideOverridesAltitudeWindAndSnapshotInterpolates)
 	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetX(), 0.0f, 1e-4f);
 	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetY(), 0.6f, 1e-4f);
 	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetZ(), 0.8f, 1e-4f);
+}
+
+TEST(WindSystemTest, OverrideZeroVectorIsSafe)
+{
+	WindComponent wind{};
+	wind.overrideEnabled = true;
+	wind.overrideVector = Vector3::Zero;
+	WindSystem::EvaluateComponent(wind, 0.1f);
+	EXPECT_FLOAT_EQ(wind.effectiveSpeed, 0.0f);
+	EXPECT_FLOAT_EQ(wind.effectiveAltitudeSpeed, 0.0f);
+	EXPECT_TRUE(std::isfinite(wind.effectiveDirection.GetX()));
+	EXPECT_TRUE(std::isfinite(wind.effectiveDirection.GetY()));
+	EXPECT_TRUE(std::isfinite(wind.effectiveDirection.GetZ()));
+	EXPECT_NEAR(wind.effectiveDirection.Magnitude(), 1.0f, 1e-4f);
+}
+
+TEST(WindSystemTest, BeaufortZeroAndElevationAndGustClamp)
+{
+	WindComponent wind{};
+	wind.baseSpeed = 0.0f;
+	wind.turbulenceAmplitude = 1.5f;
+	wind.elevationDegrees = 90.0f; // must clamp to 45 deg
+	wind.gustStrength = 10.0f;	   // must clamp to [0, 2]
+	WindSystem::EvaluateComponent(wind, 0.5f);
+
+	EXPECT_FLOAT_EQ(wind.effectiveSpeed, 0.0f);
+	EXPECT_NEAR(wind.effectiveDirection.GetY(), std::sin(45.0f * 3.14159265359f / 180.0f), 1e-4f);
+
+	const WindStateSnapshot snap = WindSystem::ExtractSnapshot(wind);
+	EXPECT_LE(snap.gustStrength, 2.0f);
+	const Vector3 sampled = WindSystem::SampleWind(snap, Vector3(3.0f, 0.0f, 4.0f), Vector3::Zero);
+	EXPECT_FLOAT_EQ(sampled.Magnitude(), 0.0f);
+
+	// Even with extreme gustStrength, evaluated speed must remain non-negative.
+	wind.baseSpeed = 10.0f;
+	WindSystem::EvaluateComponent(wind, 0.25f);
+	EXPECT_GE(wind.effectiveSpeed, 0.0f);
+	EXPECT_GE(Vector3::Dot(WindSystem::SampleWind(WindSystem::ExtractSnapshot(wind), Vector3(1.0f, 0.0f, 2.0f), Vector3::Zero), wind.effectiveDirection), -1e-4f);
+}
+
+TEST(WindSystemTest, CloudWindOffsetAccumulatesWithoutTeleport)
+{
+	WindComponent wind{};
+	wind.altitudeIndependent = true;
+	wind.altitudeAzimuthDegrees = 0.0f; // (+1, 0, 0)
+	wind.altitudeSpeed = 20.0f;
+	wind.cloudMultiplier = 1.0f;
+	for (int i = 0; i < 100; ++i)
+		WindSystem::EvaluateComponent(wind, 1.0f);
+	const Vector3 offsetBefore = wind.cloudWindOffset;
+	EXPECT_NEAR(offsetBefore.GetX(), 2000.0f, 1e-2f);
+
+	// Abruptly change altitude speed and direction: next frame must move only by newDir * newSpeed * dt.
+	wind.altitudeAzimuthDegrees = 90.0f; // (0, 0, +1)
+	wind.altitudeSpeed = 50.0f;
+	WindSystem::EvaluateComponent(wind, 0.016f);
+	const Vector3 delta = wind.cloudWindOffset - offsetBefore;
+	EXPECT_NEAR(delta.GetX(), 0.0f, 1e-3f);
+	EXPECT_NEAR(delta.GetZ(), 50.0f * 0.016f, 1e-3f);
+}
+
+TEST(WindSystemTest, PublishAndGetPublishedStateThreadSafe)
+{
+	std::atomic<bool> done{false};
+	std::atomic<int>  tornCount{0};
+
+	std::thread writer([&]() {
+		for (int i = 1; i <= 5000; ++i)
+		{
+			WindStateSnapshot s{};
+			s.valid = true;
+			s.speed = static_cast<float>(i);
+			s.prevSpeed = static_cast<float>(i);
+			s.windTime = static_cast<float>(i);
+			s.prevWindTime = static_cast<float>(i);
+			WindSystem::PublishState(s);
+		}
+		done.store(true, std::memory_order_release);
+	});
+
+	auto readerFn = [&]() {
+		while (!done.load(std::memory_order_acquire))
+		{
+			const WindStateSnapshot s = WindSystem::GetPublishedState();
+			if (s.valid && (s.speed != s.prevSpeed || s.speed != s.windTime || s.windTime != s.prevWindTime))
+				tornCount.fetch_add(1, std::memory_order_relaxed);
+		}
+	};
+
+	std::thread r1(readerFn);
+	std::thread r2(readerFn);
+	writer.join();
+	r1.join();
+	r2.join();
+
+	EXPECT_EQ(tornCount.load(), 0);
 }

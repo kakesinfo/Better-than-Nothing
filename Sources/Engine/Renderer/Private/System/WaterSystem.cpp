@@ -71,9 +71,11 @@ namespace BetterThanNothing
 	const WaterFrameData& WaterSystem::Update(const RenderFrameSnapshot& snapshot, const WaterViewContext& context)
 	{
 		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
-		const float windSpeedOverride = snapshot.wind.valid ? (snapshot.wind.speed * snapshot.wind.waterMultiplier) : -1.0f;
-		const float windDirX = snapshot.wind.valid ? snapshot.wind.direction.GetX() : WaterWaves::kDefaultDominantDirectionX;
-		const float windDirZ = snapshot.wind.valid ? snapshot.wind.direction.GetZ() : WaterWaves::kDefaultDominantDirectionZ;
+		const float					windAlpha = snapshot.settings.enableRenderInterpolation ? snapshot.interpolationAlpha : 1.0f;
+		const Vector3				windDir = snapshot.wind.GetInterpolatedDirection(windAlpha);
+		const float					windSpeedOverride = snapshot.wind.valid ? (snapshot.wind.GetInterpolatedSpeed(windAlpha) * snapshot.wind.waterMultiplier) : -1.0f;
+		const float					windDirX = snapshot.wind.valid ? windDir.GetX() : WaterWaves::kDefaultDominantDirectionX;
+		const float					windDirZ = snapshot.wind.valid ? windDir.GetZ() : WaterWaves::kDefaultDominantDirectionZ;
 		return UpdateInternal(waterSystem, snapshot.settings, context, windSpeedOverride, windDirX, windDirZ);
 	}
 

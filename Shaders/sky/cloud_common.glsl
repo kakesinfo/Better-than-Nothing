@@ -44,20 +44,14 @@ float CloudTemporalJitter(ivec2 pixel, uint frameIdx) {
     return fract(ign + halton);
 }
 
-// Wind advection offset (meters) using unified global wind direction & speed (m/s).
-vec3 CloudWindOffset(float windTime, vec2 windDirXZ, float effectiveSpeedMs) {
-    return vec3(windDirXZ.x, 0.0, windDirXZ.y) * (windTime * effectiveSpeedMs);
-}
-
 // Wind skew offset over altitude (Nubis Density Model).
 vec3 CloudWindSkewOffset(float hFrac, float windSkew, vec2 windDirXZ) {
     return vec3(windDirXZ.x, 0.0, windDirXZ.y) * (hFrac * windSkew * 500.0);
 }
 
-// 2D coverage / weather map sampling.
-vec4 SampleCloudCoverageMap(sampler2D coverageTex, vec2 worldXZ, float windTime, vec2 windDirXZ, float effectiveSpeedMs, float mapScale) {
-    vec2 windXZ = windDirXZ * (windTime * effectiveSpeedMs);
-    vec2 uv = (worldXZ + windXZ) * mapScale;
+// 2D coverage / weather map sampling using incrementally integrated cloud offset (meters).
+vec4 SampleCloudCoverageMap(sampler2D coverageTex, vec2 worldXZ, vec2 windOffsetXZ, float mapScale) {
+    vec2 uv = (worldXZ + windOffsetXZ) * mapScale;
     return textureLod(coverageTex, uv, 0.0);
 }
 
@@ -133,9 +127,7 @@ float SampleCloudDensityCheap(
     sampler2D coverageTex,
     vec3 worldPosM,
     vec3 windOffset,
-    float windTime,
     vec2 windDirXZ,
-    float effectiveSpeedMs,
     float globalCoverage,
     float cloudDensity,
     float layerBottomM,
@@ -156,7 +148,7 @@ float SampleCloudDensityCheap(
         return 0.0;
 
     vec3 skewedPos = worldPosM + CloudWindSkewOffset(hFrac, windSkew, windDirXZ);
-    vec4 coverageMap = SampleCloudCoverageMap(coverageTex, skewedPos.xz, windTime, windDirXZ, effectiveSpeedMs, mapScale);
+    vec4 coverageMap = SampleCloudCoverageMap(coverageTex, skewedPos.xz, windOffset.xz, mapScale);
     outCoverageMap = coverageMap;
 
     float heightProfile = CloudHeightProfile(hFrac, coverageMap.g);
@@ -182,9 +174,7 @@ float SampleCloudDensity(
     sampler2D coverageTex,
     vec3 worldPosM,
     vec3 windOffset,
-    float windTime,
     vec2 windDirXZ,
-    float effectiveSpeedMs,
     float globalCoverage,
     float cloudDensity,
     float layerBottomM,
@@ -205,7 +195,7 @@ float SampleCloudDensity(
         return 0.0;
 
     vec3 skewedPos = worldPosM + CloudWindSkewOffset(hFrac, windSkew, windDirXZ);
-    vec4 coverageMap = SampleCloudCoverageMap(coverageTex, skewedPos.xz, windTime, windDirXZ, effectiveSpeedMs, mapScale);
+    vec4 coverageMap = SampleCloudCoverageMap(coverageTex, skewedPos.xz, windOffset.xz, mapScale);
     outCoverageMap = coverageMap;
     float heightProfile = CloudHeightProfile(hFrac, coverageMap.g);
     if (heightProfile <= 0.001)
@@ -264,15 +254,12 @@ float SampleCloudShadowDensity(
     sampler2D coverageTex,
     vec3 worldPosM,
     vec3 windOffset,
-    float windTime,
-    vec2 windDirXZ,
-    float effectiveSpeedMs,
     float globalCoverage,
     float mapScale,
     float coverageContrast,
     float noiseScale
 ) {
-    vec4 coverageMap = SampleCloudCoverageMap(coverageTex, worldPosM.xz, windTime, windDirXZ, effectiveSpeedMs, mapScale);
+    vec4 coverageMap = SampleCloudCoverageMap(coverageTex, worldPosM.xz, windOffset.xz, mapScale);
     float localCoverage = clamp(globalCoverage + (coverageMap.r - 0.5) * CLOUD_COVERAGE_MAP_BIAS * coverageContrast, 0.0, 0.98);
     if (localCoverage <= 0.01)
         return 0.0;

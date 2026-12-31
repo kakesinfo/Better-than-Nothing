@@ -151,6 +151,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     vec4 windTurbulenceParams;
     vec4 windMultipliersAndFlags;
     vec4 altitudeWindDirectionAndSpeed;
+    vec4 cloudWindOffset;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
@@ -332,9 +333,7 @@ void main() {
             vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
             vec3 zenithSkyNits = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
             vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.altitudeWindDirectionAndSpeed.xyz);
-            float cloudWindSpeedMs = max(globalUniforms.altitudeWindDirectionAndSpeed.w, 0.0) * max(globalUniforms.windMultipliersAndFlags.y, 0.0);
-            float cloudWindTime = globalUniforms.windGustParams.w;
-            vec3 windOffset = CloudWindOffset(cloudWindTime, cloudWindDir, cloudWindSpeedMs);
+            vec3 windOffset = vec3(globalUniforms.cloudWindOffset.x, 0.0, globalUniforms.cloudWindOffset.y);
             ivec2 fullPixel = ivec2(uv * vec2(globalUniforms.screenWidth, globalUniforms.screenHeight));
 
             vec3 cloudInScatterNits = vec3(0.0);
@@ -357,8 +356,7 @@ void main() {
 
                 if (!inCloud) {
                     float coarseSigma = SampleCloudDensityCheap(
-                        cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset,
-                        cloudWindTime, cloudWindDir, cloudWindSpeedMs,
+                        cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset, cloudWindDir,
                         globalUniforms.cloudCoverage, globalUniforms.cloudDensity,
                         layerBottom, layerTop, globalUniforms.cloudCoverageMapScale,
                         globalUniforms.cloudCoverageContrast, globalUniforms.cloudNoiseScale,
@@ -377,8 +375,7 @@ void main() {
                 }
 
                 float sigmaT = SampleCloudDensity(
-                    cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset,
-                    cloudWindTime, cloudWindDir, cloudWindSpeedMs,
+                    cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset, cloudWindDir,
                     globalUniforms.cloudCoverage, globalUniforms.cloudDensity,
                     layerBottom, layerTop, globalUniforms.cloudCoverageMapScale,
                     globalUniforms.cloudCoverageContrast, globalUniforms.cloudNoiseScale,
