@@ -173,6 +173,7 @@ namespace BetterThanNothing
 		Handle				  CreateBuffer(const BufferDescription& desc);
 		Handle				  CreateUniformBuffer(size_t size);
 		Handle				  CreateStorageBuffer(size_t size);
+		Handle				  CreateDeviceStorageBuffer(size_t size);
 		Handle				  CreateIndirectBuffer(size_t size);
 		Handle				  CreateReadbackBuffer(size_t size);
 		Handle				  CreateVertexBuffer(const void* data, size_t size);

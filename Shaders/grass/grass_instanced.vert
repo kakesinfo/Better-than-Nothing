@@ -153,10 +153,11 @@ void main()
     vec3 currPos, currNorm;
     EvalBladeVertex(v0, v1, v2, width, angle, u, v, currPos, currNorm);
 
-    // Approximate previous v1 from prevV2 for exact TAA motion vectors.
+    // L9: Reconstruct previous v1 along the actual blade/terrain up axis so TAA motion vectors stay accurate on slopes.
+    vec3 bladeUp = normalize(v1 - v0 + vec3(0.0, 1e-4, 0.0));
     vec3 prevDelta = prevV2 - v0;
-    float prevProj = length(prevDelta.xz);
-    vec3 prevV1 = v0 + vec3(0.0, height * max(1.0 - prevProj / max(height, 1e-3), 0.05 * max(prevProj / max(height, 1e-3), 1.0)), 0.0);
+    float prevProj = length(prevDelta - bladeUp * dot(prevDelta, bladeUp));
+    vec3 prevV1 = v0 + bladeUp * height * max(1.0 - prevProj / max(height, 1e-3), 0.05 * max(prevProj / max(height, 1e-3), 1.0));
     vec3 prevPos, prevNorm;
     EvalBladeVertex(v0, prevV1, prevV2, width, angle, u, v, prevPos, prevNorm);
 

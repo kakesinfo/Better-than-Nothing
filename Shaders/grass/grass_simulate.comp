@@ -46,7 +46,7 @@ layout(std140, set = 0, binding = 0) uniform GrassUniforms {
     uint colliderCount;
     uint bladeIndexCount;
     uint distanceLevels;
-    uint _pad0;
+    float cameraNearPlane;
     vec4 colliders[MAX_GRASS_COLLIDERS];
 } ubo;
 
@@ -54,9 +54,13 @@ layout(std430, set = 0, binding = 1) readonly buffer PatchBuffer {
     GrassPatchBlade blades[];
 } patchBuf;
 
-layout(std430, set = 0, binding = 2) buffer SimStateBuffer {
+layout(std430, set = 0, binding = 2) readonly buffer SimStateReadBuffer {
     GrassBladeSimState states[];
-} simBuf;
+} simReadBuf;
+
+layout(std430, set = 0, binding = 9) writeonly buffer SimStateWriteBuffer {
+    GrassBladeSimState states[];
+} simWriteBuf;
 
 layout(set = 0, binding = 5) uniform sampler2D heightfieldTex;
 
@@ -136,6 +140,20 @@ void main()
 
     float tileSize = ubo.screenAndTileParams.z;
     vec2 worldXZ = (vec2(tileCoord) + localXZ) * tileSize;
+
+    // L22: Skip force/collision math for blades outside the active fade radius + one tile margin.
+    float maxSimDist = max(ubo.cameraPosAndFadeDist.w, 15.0) + tileSize;
+    float distToCam = length(ubo.cameraPosAndFadeDist.xz - worldXZ);
+    if (distToCam > maxSimDist)
+    {
+        float hFar = blade.shapeColor.x;
+        GrassBladeSimState stFar;
+        stFar.prevTipOffsetAndTileHash = vec4(0.0, hFar, 0.0, tileHashF);
+        stFar.tipOffsetAndEta = vec4(0.0, hFar, 0.0, 0.0);
+        simWriteBuf.states[globalIdx] = stFar;
+        return;
+    }
+
     float groundY = SampleTerrainHeight(worldXZ);
     vec3 up = SampleTerrainNormal(worldXZ);
     vec3 v0 = vec3(worldXZ.x, groundY, worldXZ.y);
@@ -147,7 +165,7 @@ void main()
     vec3 frontDir = normalize(cross(up, widthDir) + vec3(1e-5, 0.0, 0.0));
     vec3 iv2 = v0 + up * h;
 
-    GrassBladeSimState st = simBuf.states[globalIdx];
+    GrassBladeSimState st = simReadBuf.states[globalIdx];
     bool needsReset = ((ubo.flags & FLAG_RESET_ALL_TILES) != 0u) || (abs(st.prevTipOffsetAndTileHash.w - tileHashF) > 0.5);
 
     vec3 prevTipOffset = needsReset ? (up * h) : st.tipOffsetAndEta.xyz;
@@ -156,7 +174,10 @@ void main()
     vec3 v2 = v0 + prevTipOffset;
     float dt = clamp(ubo.windParams.y, 0.0, 0.05);
 
-    if ((ubo.flags & FLAG_ENABLE_SIMULATION) != 0u && dt > 0.0)
+    // L18: Allow collisions to operate even when wind/gravity simulation is toggled off.
+    bool doSim = (ubo.flags & FLAG_ENABLE_SIMULATION) != 0u;
+    bool doCol = (ubo.flags & FLAG_ENABLE_COLLISIONS) != 0u && ubo.colliderCount > 0u;
+    if ((doSim || doCol) && dt > 0.0)
     {
         // Eq. 2: decay collision crippling over time.
         eta = max(eta - max(ubo.cullParams.w, 0.0) * dt, 0.0);
@@ -164,26 +185,30 @@ void main()
         // Eq. 3: Hooke recovery toward rest pose iv2, suppressed by crippling eta.
         vec3 r = (iv2 - v2) * (stiffness * 6.5) * max(1.0 - eta, 0.1);
 
-        // Eq. 4-6: environmental gravity + frontal elasticity gravity.
-        vec3 gE = vec3(0.0, -0.55, 0.0);
-        vec3 gF = 0.25 * length(gE) * frontDir;
-        vec3 g = gE + gF;
-
-        // Eq. 7-8: wind force modulated by blade directional alignment & straightness.
-        vec3 wi = EvaluateWindForce(worldXZ, ubo.windParams.x, ubo.windParams.w, ubo.windParams.z);
-        float wiLen = length(wi);
+        // Eq. 4-6: environmental gravity + frontal elasticity gravity (simulation only).
+        vec3 g = vec3(0.0);
         vec3 w = vec3(0.0);
-        if (wiLen > 1e-4)
+        if (doSim)
         {
-            vec3 bladeDir = normalize(v2 - v0 + vec3(0.0, 1e-4, 0.0));
-            float fd = 1.0 - abs(dot(wi / wiLen, bladeDir));
-            float fr = clamp(dot(v2 - v0, up) / max(h, 1e-3), 0.0, 1.0);
-            w = wi * (fd * fr) * mix(0.65, 1.35, 1.0 - stiffness);
+            vec3 gE = vec3(0.0, -0.55, 0.0);
+            vec3 gF = 0.25 * length(gE) * frontDir;
+            g = gE + gF;
+
+            // Eq. 7-8: wind force modulated by blade directional alignment & straightness.
+            vec3 wi = EvaluateWindForce(worldXZ, ubo.windParams.x, ubo.windParams.w, ubo.windParams.z);
+            float wiLen = length(wi);
+            if (wiLen > 1e-4)
+            {
+                vec3 bladeDir = normalize(v2 - v0 + vec3(0.0, 1e-4, 0.0));
+                float fd = 1.0 - abs(dot(wi / wiLen, bladeDir));
+                float fr = clamp(dot(v2 - v0, up) / max(h, 1e-3), 0.0, 1.0);
+                w = wi * (fd * fr) * mix(0.65, 1.35, 1.0 - stiffness);
+            }
         }
 
         // Eq. 14-16: sphere collision displacement at v2 and curve midpoint m.
         vec3 d = vec3(0.0);
-        if ((ubo.flags & FLAG_ENABLE_COLLISIONS) != 0u && ubo.colliderCount > 0u)
+        if (doCol)
         {
             float lprojPre = length((v2 - v0) - up * dot(v2 - v0, up));
             vec3 v1Pre = v0 + up * h * max(1.0 - lprojPre / max(h, 1e-3), 0.05 * max(lprojPre / max(h, 1e-3), 1.0));
@@ -237,5 +262,5 @@ void main()
 
     st.prevTipOffsetAndTileHash = vec4(prevTipOffset, tileHashF);
     st.tipOffsetAndEta = vec4(v2 - v0, eta);
-    simBuf.states[globalIdx] = st;
+    simWriteBuf.states[globalIdx] = st;
 }

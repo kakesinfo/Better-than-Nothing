@@ -146,7 +146,8 @@ namespace BetterThanNothing
 			if (isGrass)
 			{
 				const float distSq = Vector3::Distance2(snapshot.camera.worldPosition, item.worldMatrix.GetTranslation());
-				if (!ShouldIncludeInAccelerationStructure(isGrass, distSq, settings.grassCastRTShadows, settings.grassRTShadowRadius))
+				const bool	allowLegacyGrassRT = settings.grassCastRTShadows && !settings.enableGpuGrass;
+				if (!ShouldIncludeInAccelerationStructure(isGrass, distSq, allowLegacyGrassRT, settings.grassRTShadowRadius))
 					continue;
 			}
 

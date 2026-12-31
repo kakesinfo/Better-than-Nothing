@@ -47,7 +47,6 @@ namespace BetterThanNothing
 		inline constexpr uint32_t EnableSimulation = 1u << 4;
 		inline constexpr uint32_t EnableCollisions = 1u << 5;
 		inline constexpr uint32_t ResetAllTiles = 1u << 6;
-		inline constexpr uint32_t EnableWidthCorrection = 1u << 7;
 	}
 
 	// Pregenerated patch blade template (Fan et al. §3.1, Morton-sorted for B1 dithering).
@@ -108,7 +107,7 @@ namespace BetterThanNothing
 		uint32_t colliderCount = 0u;
 		uint32_t bladeIndexCount = GRASS_BLADE_INDEX_COUNT;
 		uint32_t distanceLevels = 8u;
-		uint32_t _pad0 = 0u;
+		float	 cameraNearPlane = 0.1f;
 		alignas(16) Vector4 colliders[MAX_GRASS_COLLIDERS]{}; // xyz = world center, w = radius
 	};
 	static_assert(offsetof(GrassUniformData, viewProj) == 0);
@@ -129,7 +128,7 @@ namespace BetterThanNothing
 	static_assert(offsetof(GrassUniformData, colliderCount) == 240);
 	static_assert(offsetof(GrassUniformData, bladeIndexCount) == 244);
 	static_assert(offsetof(GrassUniformData, distanceLevels) == 248);
-	static_assert(offsetof(GrassUniformData, _pad0) == 252);
+	static_assert(offsetof(GrassUniformData, cameraNearPlane) == 252);
 	static_assert(offsetof(GrassUniformData, colliders) == 256);
 	static_assert(sizeof(GrassUniformData) == 256 + MAX_GRASS_COLLIDERS * 16);
 

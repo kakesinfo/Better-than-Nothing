@@ -54,6 +54,8 @@ namespace BetterThanNothing
 			device->TransitionTexture(ctx.hiZPyramid, ImageLayout::ShaderReadOnly);
 
 		device->TransferToComputeBarrier();
+		// H1: Ensure previous frame's compute writes to the ping-pong sim buffer are visible before simulating.
+		device->ComputeBarrier();
 
 		const uint32_t groupCount = (ctx.grassTotalCandidateBlades + 63u) / 64u;
 		const std::array<Handle, 1> sets = {ctx.grassComputeDescriptorSet};

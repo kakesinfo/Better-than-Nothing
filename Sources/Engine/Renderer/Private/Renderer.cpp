@@ -419,7 +419,7 @@ namespace BetterThanNothing
 		});
 
 		// GPU-driven instanced & responsive grass pipelines (issue #57).
-		const std::array<DescriptorBindingDesc, 9> grassComputeBindings = {{
+		const std::array<DescriptorBindingDesc, 10> grassComputeBindings = {{
 			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -429,6 +429,7 @@ namespace BetterThanNothing
 			{.binding = 6, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 7, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 8, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 9, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("Grass::Compute", grassComputeBindings);
 		m_renderingDevice->CreatePipelineLayout("Grass::Compute", [&](PipelineLayoutBlueprint* blueprint) {
@@ -2187,10 +2188,13 @@ namespace BetterThanNothing
 			}
 		}
 
-		for (uint32_t i = 0; i < frameCount && i < m_grassComputeDescriptorSets.size(); ++i)
+		for (uint32_t p = 0u; p < 2u; ++p)
 		{
-			if (m_grassComputeDescriptorSets[i].IsValid() && m_hiZPyramid.IsValid())
-				m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 7, m_hiZPyramid, m_computeNearestSampler);
+			for (uint32_t i = 0; i < frameCount && i < m_grassComputeDescriptorSets[p].size(); ++i)
+			{
+				if (m_grassComputeDescriptorSets[p][i].IsValid() && m_hiZPyramid.IsValid())
+					m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[p][i], 7, m_hiZPyramid, m_computeNearestSampler);
+			}
 		}
 
 		// Light tiling: per-tile light lists, rebuilt every frame by the cull pass.
@@ -3249,34 +3253,56 @@ namespace BetterThanNothing
 		if (gpuGrassActive)
 		{
 			const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
-			if (m_grassBoundHeightfieldTexId != settings.terrainHeightfieldTextureId)
+			const bool	   needRebindHf = (m_grassBoundHeightfieldTexId != settings.terrainHeightfieldTextureId);
+			const bool	   needRebindDm = (m_grassBoundDensityMapTexId != settings.grassDensityMapTextureId);
+			if (needRebindHf || needRebindDm)
 			{
-				if (const TextureResourceCache* hfTex = m_resourceManager->GetTextureData(settings.terrainHeightfieldTextureId))
+				// M6: Wait for GPU idle before mutating descriptor sets that may be referenced in flight.
+				m_renderingDevice->WaitIdle();
+				if (needRebindHf)
 				{
-					for (uint32_t i = 0u; i < frameCount && i < m_grassComputeDescriptorSets.size(); ++i)
-						m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 5, hfTex->textureHandle, hfTex->samplerHandle);
-					m_grassBoundHeightfieldTexId = settings.terrainHeightfieldTextureId;
+					if (const TextureResourceCache* hfTex = m_resourceManager->GetTextureData(settings.terrainHeightfieldTextureId))
+					{
+						for (uint32_t p = 0u; p < 2u; ++p)
+							for (uint32_t i = 0u; i < frameCount && i < m_grassComputeDescriptorSets[p].size(); ++i)
+								m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[p][i], 5, hfTex->textureHandle, hfTex->samplerHandle);
+						m_grassBoundHeightfieldTexId = settings.terrainHeightfieldTextureId;
+					}
 				}
-			}
-			if (m_grassBoundDensityMapTexId != settings.grassDensityMapTextureId)
-			{
-				if (const TextureResourceCache* dmTex = m_resourceManager->GetTextureData(settings.grassDensityMapTextureId))
+				if (needRebindDm)
 				{
-					for (uint32_t i = 0u; i < frameCount && i < m_grassComputeDescriptorSets.size(); ++i)
-						m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 6, dmTex->textureHandle, dmTex->samplerHandle);
-					m_grassBoundDensityMapTexId = settings.grassDensityMapTextureId;
+					if (const TextureResourceCache* dmTex = m_resourceManager->GetTextureData(settings.grassDensityMapTextureId))
+					{
+						for (uint32_t p = 0u; p < 2u; ++p)
+							for (uint32_t i = 0u; i < frameCount && i < m_grassComputeDescriptorSets[p].size(); ++i)
+								m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[p][i], 6, dmTex->textureHandle, dmTex->samplerHandle);
+						m_grassBoundDensityMapTexId = settings.grassDensityMapTextureId;
+					}
 				}
 			}
 
+			// L13: Read back previous frame's visible blade count for Metrics telemetry (fence already waited).
+			if (m_grassStatsBuffers.size() > frameIndex && m_grassStatsBuffers[frameIndex].IsValid())
+			{
+				m_renderingDevice->InvalidateBuffer(m_grassStatsBuffers[frameIndex], 0, sizeof(GrassCullStats));
+				if (const auto* stats = static_cast<const GrassCullStats*>(m_renderingDevice->GetBufferData(m_grassStatsBuffers[frameIndex])))
+					Metrics::SetGrassStats(stats->visibleBlades, GRASS_TOTAL_SIM_BLADES);
+			}
+
+			const GlobalUniformData* gUbo = GetGlobalUniformBuffer(frameIndex);
+			// L16: Detect camera cuts so Hi-Z occlusion does not cull against stale depth after a teleport.
+			const bool grassCameraCut = m_grassHasPrevCamera &&
+										HiZPass::IsCameraCut(m_grassPrevMainPos, m_denoiserCameraPosition, m_grassPrevMainView, gUbo->view);
+
 			if (auto* grassUbo = static_cast<GrassUniformData*>(m_renderingDevice->GetBufferData(m_grassUniformBuffers[frameIndex])))
 			{
-				const GlobalUniformData* gUbo = GetGlobalUniformBuffer(frameIndex);
 				grassUbo->viewProj = gUbo->viewProj;
-				grassUbo->prevViewProj = gUbo->prevUnjitteredViewProj;
+				// L10: Use jittered previous-frame viewProj to match the jittered Hi-Z depth buffer.
+				grassUbo->prevViewProj = m_grassHasPrevCamera ? m_grassPrevJitteredViewProj : gUbo->viewProj;
 				grassUbo->cameraPosAndFadeDist = Vector4(m_denoiserCameraPosition.GetX(), m_denoiserCameraPosition.GetY(), m_denoiserCameraPosition.GetZ(), grassFrameData.fadeDistance);
 				grassUbo->heightfieldBounds = Vector4(settings.terrainHeightfieldOriginX, settings.terrainHeightfieldOriginZ, settings.terrainHeightfieldExtentX, settings.terrainHeightfieldExtentZ);
 				grassUbo->windParams = Vector4(gUbo->time, gUbo->deltaTime, grassFrameData.windStrength, grassFrameData.windSpeed);
-				grassUbo->cullParams = Vector4(grassFrameData.orientationCullThreshold, std::max(settings.hiZDepthBias, 0.0005f), grassFrameData.densityScale, grassFrameData.collisionDecayRate);
+				grassUbo->cullParams = Vector4(grassFrameData.orientationCullThreshold, std::max(settings.hiZDepthBias, 0.002f), grassFrameData.densityScale, grassFrameData.collisionDecayRate);
 				grassUbo->screenAndTileParams = Vector4(static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), GRASS_TILE_SIZE_M, settings.waterLevel);
 				grassUbo->tileOriginX = grassFrameData.tileOriginX;
 				grassUbo->tileOriginZ = grassFrameData.tileOriginZ;
@@ -3286,12 +3312,12 @@ namespace BetterThanNothing
 				grassUbo->hiZHeight = m_hiZHeight;
 				grassUbo->hiZMipLevels = m_hiZMipLevels;
 
-				uint32_t gFlags = GrassGpuFlags::EnableFrustumCull | GrassGpuFlags::EnableWidthCorrection;
+				uint32_t gFlags = GrassGpuFlags::EnableFrustumCull;
 				if (grassFrameData.enableOrientationCull)
 					gFlags |= GrassGpuFlags::EnableOrientationCull;
 				if (grassFrameData.enableDistanceCull)
 					gFlags |= GrassGpuFlags::EnableDistanceCull;
-				if (grassFrameData.enableOcclusionCull && m_hiZValid && settings.enableHiZOcclusion && !ctx.freezeCulling)
+				if (grassFrameData.enableOcclusionCull && m_hiZValid && !grassCameraCut && settings.enableHiZOcclusion && !ctx.freezeCulling)
 					gFlags |= GrassGpuFlags::EnableOcclusionCull;
 				if (grassFrameData.enableSimulation)
 					gFlags |= GrassGpuFlags::EnableSimulation;
@@ -3303,15 +3329,24 @@ namespace BetterThanNothing
 				grassUbo->colliderCount = std::min(grassFrameData.activeColliderCount, MAX_GRASS_COLLIDERS);
 				grassUbo->bladeIndexCount = m_grassBladeIndexCount;
 				grassUbo->distanceLevels = 8u;
-				grassUbo->_pad0 = 0u;
+				grassUbo->cameraNearPlane = 0.1f;
 				for (uint32_t c = 0u; c < grassUbo->colliderCount; ++c)
 					grassUbo->colliders[c] = grassFrameData.colliders[c];
 				m_renderingDevice->FlushBuffer(m_grassUniformBuffers[frameIndex], 0, sizeof(GrassUniformData));
 				m_grassSimNeedsReset = false;
 			}
 
+			m_grassPrevJitteredViewProj = gUbo->viewProj;
+			m_grassPrevMainView = gUbo->view;
+			m_grassPrevMainPos = m_denoiserCameraPosition;
+			m_grassHasPrevCamera = true;
+
+			// H1: Select ping-pong compute descriptor set (read simParity, write 1 - simParity).
+			const uint32_t simParity = m_grassSimPingPong;
+			m_grassSimPingPong = 1u - m_grassSimPingPong;
+
 			ctx.grassIndirectEnabled = true;
-			ctx.grassComputeDescriptorSet = m_grassComputeDescriptorSets[frameIndex];
+			ctx.grassComputeDescriptorSet = m_grassComputeDescriptorSets[simParity][frameIndex];
 			ctx.grassRenderDescriptorSet = m_grassRenderDescriptorSets[frameIndex];
 			ctx.grassIndirectBuffer = m_grassIndirectBuffers[frameIndex];
 			ctx.grassStatsBuffer = m_grassStatsBuffers[frameIndex];
@@ -4125,16 +4160,17 @@ namespace BetterThanNothing
 
 		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
 
-		// 1. Pregenerated reusable patch (Fan et al. §3.1, Morton-sorted).
+		// 1. Pregenerated reusable patch (Fan et al. §3.1, Morton-sorted, device-local).
 		const std::vector<GrassPatchBlade> patch = GrassSystem::GeneratePregeneratedPatch(GRASS_PATCH_BLADE_COUNT, 1337u);
 		const size_t					   patchBytes = patch.size() * sizeof(GrassPatchBlade);
-		m_grassPatchBuffer = m_renderingDevice->CreateStorageBuffer(patchBytes);
-		m_renderingDevice->CopyDataToBuffer(m_grassPatchBuffer, patch.data(), patchBytes);
-		m_renderingDevice->FlushBuffer(m_grassPatchBuffer, 0, patchBytes);
+		m_grassPatchBuffer = m_renderingDevice->CreateDeviceStorageBuffer(patchBytes);
+		m_renderingDevice->StageDataToBuffer(m_grassPatchBuffer, patch.data(), patchBytes);
 
-		// 2. Persistent per-blade simulation state buffer (Jahrmann & Wimmer §5).
+		// 2. Ping-pong persistent per-blade simulation state buffers (H1, device-local).
 		const size_t simBytes = static_cast<size_t>(GRASS_TOTAL_SIM_BLADES) * sizeof(GrassBladeSimState);
-		m_grassSimStateBuffer = m_renderingDevice->CreateStorageBuffer(simBytes);
+		m_grassSimStateBuffers[0] = m_renderingDevice->CreateDeviceStorageBuffer(simBytes);
+		m_grassSimStateBuffers[1] = m_renderingDevice->CreateDeviceStorageBuffer(simBytes);
+		m_grassSimPingPong = 0u;
 
 		// 3. Blade template vertex/index buffers (7 verts / 15 indices with central spine).
 		const MeshData bladeMesh = GrassSystem::GenerateBladeTemplateMesh();
@@ -4153,13 +4189,14 @@ namespace BetterThanNothing
 		m_grassVisibleBladeBuffers.resize(frameCount);
 		m_grassIndirectBuffers.resize(frameCount);
 		m_grassStatsBuffers.resize(frameCount);
-		m_grassComputeDescriptorSets.resize(frameCount);
+		m_grassComputeDescriptorSets[0].resize(frameCount);
+		m_grassComputeDescriptorSets[1].resize(frameCount);
 		m_grassRenderDescriptorSets.resize(frameCount);
 
 		for (uint32_t i = 0u; i < frameCount; ++i)
 		{
 			m_grassUniformBuffers[i] = m_renderingDevice->CreateUniformBuffer(sizeof(GrassUniformData));
-			m_grassVisibleBladeBuffers[i] = m_renderingDevice->CreateStorageBuffer(visibleBytes);
+			m_grassVisibleBladeBuffers[i] = m_renderingDevice->CreateDeviceStorageBuffer(visibleBytes);
 			m_grassIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(sizeof(DrawIndexedIndirectCommand));
 			m_grassStatsBuffers[i] = m_renderingDevice->CreateReadbackBuffer(sizeof(GrassCullStats));
 
@@ -4175,19 +4212,26 @@ namespace BetterThanNothing
 			if (void* ptr = m_renderingDevice->GetBufferData(m_grassStatsBuffers[i]))
 				std::memset(ptr, 0, sizeof(GrassCullStats));
 
-			m_grassComputeDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Grass::Compute");
-			m_renderingDevice->UpdateDescriptorUniformBuffer(m_grassComputeDescriptorSets[i], 0, m_grassUniformBuffers[i], sizeof(GrassUniformData));
-			m_renderingDevice->UpdateDescriptorStorageBuffer(m_grassComputeDescriptorSets[i], 1, m_grassPatchBuffer, patchBytes);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(m_grassComputeDescriptorSets[i], 2, m_grassSimStateBuffer, simBytes);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(m_grassComputeDescriptorSets[i], 3, m_grassVisibleBladeBuffers[i], visibleBytes);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(m_grassComputeDescriptorSets[i], 4, m_grassIndirectBuffers[i], sizeof(DrawIndexedIndirectCommand));
-			if (fallbackTex.IsValid())
+			for (uint32_t p = 0u; p < 2u; ++p)
 			{
-				m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 5, fallbackTex, m_linearClampSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 6, fallbackTex, m_linearClampSampler);
-				m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 7, fallbackTex, m_computeNearestSampler);
+				const Handle readSimBuf = m_grassSimStateBuffers[p];
+				const Handle writeSimBuf = m_grassSimStateBuffers[1u - p];
+				const Handle ds = m_renderingDevice->CreateDescriptorSet("Grass::Compute");
+				m_renderingDevice->UpdateDescriptorUniformBuffer(ds, 0, m_grassUniformBuffers[i], sizeof(GrassUniformData));
+				m_renderingDevice->UpdateDescriptorStorageBuffer(ds, 1, m_grassPatchBuffer, patchBytes);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(ds, 2, readSimBuf, simBytes);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(ds, 3, m_grassVisibleBladeBuffers[i], visibleBytes);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(ds, 4, m_grassIndirectBuffers[i], sizeof(DrawIndexedIndirectCommand));
+				if (fallbackTex.IsValid())
+				{
+					m_renderingDevice->UpdateDescriptorCombinedImage(ds, 5, fallbackTex, m_linearClampSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(ds, 6, fallbackTex, m_linearClampSampler);
+					m_renderingDevice->UpdateDescriptorCombinedImage(ds, 7, fallbackTex, m_computeNearestSampler);
+				}
+				m_renderingDevice->UpdateDescriptorStorageBuffer(ds, 8, m_grassStatsBuffers[i], sizeof(GrassCullStats));
+				m_renderingDevice->UpdateDescriptorStorageBuffer(ds, 9, writeSimBuf, simBytes);
+				m_grassComputeDescriptorSets[p][i] = ds;
 			}
-			m_renderingDevice->UpdateDescriptorStorageBuffer(m_grassComputeDescriptorSets[i], 8, m_grassStatsBuffers[i], sizeof(GrassCullStats));
 
 			m_grassRenderDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("Grass::Render");
 			m_renderingDevice->UpdateDescriptorStorageBuffer(m_grassRenderDescriptorSets[i], 0, m_grassVisibleBladeBuffers[i], visibleBytes);
@@ -4195,6 +4239,7 @@ namespace BetterThanNothing
 
 		m_grassBoundHeightfieldTexId = InvalidResourceId;
 		m_grassBoundDensityMapTexId = InvalidResourceId;
+		m_grassHasPrevCamera = false;
 		m_grassSimNeedsReset = true;
 		m_grassGpuReady = true;
 		Logger::Log<SUCCESS>("GPU grass resources: ok (patch: {}, active tiles: {}, candidate blades: {})",
@@ -4206,11 +4251,16 @@ namespace BetterThanNothing
 		m_grassGpuReady = false;
 		m_grassBoundHeightfieldTexId = InvalidResourceId;
 		m_grassBoundDensityMapTexId = InvalidResourceId;
+		m_grassHasPrevCamera = false;
 
-		for (Handle& h : m_grassComputeDescriptorSets)
+		for (uint32_t p = 0u; p < 2u; ++p)
 		{
-			if (h.IsValid())
-				m_renderingDevice->DestroyDescriptorSet(h);
+			for (Handle& h : m_grassComputeDescriptorSets[p])
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyDescriptorSet(h);
+			}
+			m_grassComputeDescriptorSets[p].clear();
 		}
 		for (Handle& h : m_grassRenderDescriptorSets)
 		{
@@ -4238,7 +4288,6 @@ namespace BetterThanNothing
 				m_renderingDevice->DestroyBuffer(h);
 		}
 
-		m_grassComputeDescriptorSets.clear();
 		m_grassRenderDescriptorSets.clear();
 		m_grassUniformBuffers.clear();
 		m_grassVisibleBladeBuffers.clear();
@@ -4250,10 +4299,13 @@ namespace BetterThanNothing
 			m_renderingDevice->DestroyBuffer(m_grassPatchBuffer);
 			m_grassPatchBuffer = {};
 		}
-		if (m_grassSimStateBuffer.IsValid())
+		for (Handle& h : m_grassSimStateBuffers)
 		{
-			m_renderingDevice->DestroyBuffer(m_grassSimStateBuffer);
-			m_grassSimStateBuffer = {};
+			if (h.IsValid())
+			{
+				m_renderingDevice->DestroyBuffer(h);
+				h = {};
+			}
 		}
 		if (m_grassBladeVertexBuffer.IsValid())
 		{

@@ -54,7 +54,7 @@ layout(std140, set = 0, binding = 0) uniform GrassUniforms {
     uint colliderCount;
     uint bladeIndexCount;
     uint distanceLevels;
-    uint _pad0;
+    float cameraNearPlane;
     vec4 colliders[MAX_GRASS_COLLIDERS];
 } ubo;
 
@@ -62,7 +62,7 @@ layout(std430, set = 0, binding = 1) readonly buffer PatchBuffer {
     GrassPatchBlade blades[];
 } patchBuf;
 
-layout(std430, set = 0, binding = 2) readonly buffer SimStateBuffer {
+layout(std430, set = 0, binding = 9) readonly buffer SimStateBuffer {
     GrassBladeSimState states[];
 } simBuf;
 
@@ -131,7 +131,7 @@ bool PointInFrustum(vec3 p, float tolerance)
     return (clip.x >= -h && clip.x <= h && clip.y >= -h && clip.y <= h && clip.z >= -tolerance && clip.z <= h);
 }
 
-bool PointVisibleHiZ(vec3 p, float bias)
+bool PointVisibleHiZ(vec3 p, float bias, float distToCam)
 {
     vec4 clip = ubo.prevViewProj * vec4(p, 1.0);
     if (clip.w <= 0.0)
@@ -140,7 +140,10 @@ bool PointVisibleHiZ(vec3 p, float bias)
     vec2 uv = ndc.xy * 0.5 + 0.5;
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
         return true;
-    float hiZDepth = textureLod(hiZPyramid, uv, 1.0).r;
+    // L8: adaptive mip level based on distance to avoid over-culling thin near blades.
+    float maxMip = float(max(ubo.hiZMipLevels, 1u) - 1u);
+    float mip = clamp(floor(log2(max(distToCam * 0.25, 1.0))), 0.0, maxMip);
+    float hiZDepth = textureLod(hiZPyramid, uv, mip).r;
     return ndc.z <= hiZDepth + bias;
 }
 
@@ -160,8 +163,6 @@ void main()
     uint totalBlades = ubo.tileGridDim * ubo.tileGridDim * ubo.bladesPerTile;
     if (globalIdx >= totalBlades)
         return;
-
-    atomicAdd(statsBuf.totalCandidates, 1u);
 
     uint tileSlotIdx = globalIdx / ubo.bladesPerTile;
     uint bladeInTile = globalIdx - tileSlotIdx * ubo.bladesPerTile;
@@ -196,29 +197,21 @@ void main()
     float maxDist = max(ubo.cameraPosAndFadeDist.w, 15.0);
     float distToCam = length(ubo.cameraPosAndFadeDist.xz - worldXZ);
     if (distToCam > maxDist)
-    {
-        atomicAdd(statsBuf.culledByDensityLod, 1u);
         return;
-    }
 
     float density = SampleDensity(worldXZ) * max(ubo.cullParams.z, 0.0);
     float distFade = 1.0 - smoothstep(maxDist * 0.80, maxDist, distToCam);
     if (density * distFade <= blade.posAngleThreshold.w)
-    {
-        atomicAdd(statsBuf.culledByDensityLod, 1u);
         return;
-    }
 
-    // B2: Fan et al. §5.1 distance-based blade-count LOD per tile.
+    // B2: Fan et al. §5.1 distance-based blade-count LOD per tile:
+    // L(z) = (1 - 7*(z - zNear) / (8*zFar)) * C.
     // Hash bladeInTile so distant tiles thin uniformly instead of clipping a Morton sub-quadrant.
-    float lodRatio = clamp(1.0 - (7.0 * distToCam) / (8.0 * maxDist), 0.0, 1.0);
+    float lodRatio = clamp(1.0 - (7.0 * max(distToCam - ubo.cameraNearPlane, 0.0)) / (8.0 * maxDist), 0.0, 1.0);
     uint lodMaxBlades = uint(round(lodRatio * float(ubo.bladesPerTile)));
     uint lodRank = (bladeInTile * 2654435761u) % ubo.bladesPerTile;
     if (lodRank >= lodMaxBlades)
-    {
-        atomicAdd(statsBuf.culledByDensityLod, 1u);
         return;
-    }
 
     float groundY = SampleTerrainHeight(worldXZ);
     vec3 v0 = vec3(worldXZ.x, groundY, worldXZ.y);
@@ -232,25 +225,20 @@ void main()
     {
         vec3 viewDir = normalize(ubo.cameraPosAndFadeDist.xyz - v0 + vec3(0.0, 1e-4, 0.0));
         if (abs(dot(viewDir.xz, widthDir.xz)) > ubo.cullParams.x)
-        {
-            atomicAdd(statsBuf.culledByOrientation, 1u);
             return;
-        }
     }
 
     // B1: Distance dithering test using Morton-sorted blade index (eq. 19-20).
+    // M2: ceil() prevents a hard cutoff ring at 0.875 * maxDist.
     if ((ubo.flags & FLAG_ENABLE_DISTANCE) != 0u)
     {
         vec3 toBlade = v0 - ubo.cameraPosAndFadeDist.xyz;
         float dProj = length(toBlade - up * dot(toBlade, up));
         uint nLevels = max(ubo.distanceLevels, 1u);
         float frac = clamp(1.0 - dProj / maxDist, 0.0, 1.0);
-        uint threshold = uint(floor(float(nLevels) * frac));
+        uint threshold = uint(ceil(float(nLevels) * frac));
         if ((bladeInTile % nLevels) >= threshold)
-        {
-            atomicAdd(statsBuf.culledByDistance, 1u);
             return;
-        }
     }
 
     GrassBladeSimState st = simBuf.states[globalIdx];
@@ -266,22 +254,22 @@ void main()
     {
         float tol = 0.55;
         if (!PointInFrustum(v0, tol) && !PointInFrustum(mid, tol) && !PointInFrustum(v2, tol))
-        {
-            atomicAdd(statsBuf.culledByFrustum, 1u);
             return;
-        }
     }
 
     // B1: Hi-Z occlusion test on v0, m, v2.
     if ((ubo.flags & FLAG_ENABLE_OCCLUSION) != 0u && ubo.hiZWidth > 1u)
     {
         float bias = max(ubo.cullParams.y, 0.002);
-        if (!PointVisibleHiZ(v0, bias) && !PointVisibleHiZ(mid, bias) && !PointVisibleHiZ(v2, bias))
-        {
-            atomicAdd(statsBuf.culledByOcclusion, 1u);
+        if (!PointVisibleHiZ(v0, bias, distToCam) && !PointVisibleHiZ(mid, bias, distToCam) && !PointVisibleHiZ(v2, bias, distToCam))
             return;
-        }
     }
+
+    // M3: Fade actual Bézier control points smoothly toward v0 so distant blades
+    // sink naturally instead of thinning into sub-pixel vertical needles.
+    v1 = mix(v0, v1, distFade);
+    v2 = mix(v0, v2, distFade);
+    prevV2 = mix(v0, prevV2, distFade);
 
     uint dst = atomicAdd(indirectCmd.instanceCount, 1u);
     if (dst >= MAX_VISIBLE_BLADES)
@@ -293,7 +281,7 @@ void main()
 
     float phase = float((tileHash ^ (bladeInTile * 2654435761u)) & 0xFFu) / 255.0;
     GrassVisibleBlade outBlade;
-    outBlade.v0AndWidth = vec4(v0, blade.shapeColor.y * distFade);
+    outBlade.v0AndWidth = vec4(v0, blade.shapeColor.y * mix(0.65, 1.0, distFade));
     outBlade.v1AndHeight = vec4(v1, h * distFade);
     outBlade.v2AndAngle = vec4(v2, angle);
     outBlade.prevV2AndColor = vec4(prevV2, PackBladeColor(blade.shapeColor.w, blade.shapeColor.z, phase));

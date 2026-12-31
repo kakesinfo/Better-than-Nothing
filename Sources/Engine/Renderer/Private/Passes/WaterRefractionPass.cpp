@@ -80,6 +80,7 @@ namespace BetterThanNothing
 		refraction.waterRefractionTransparentStream = nullptr;
 		refraction.waterReflectionEnabled = false;
 		refraction.waterRefractionEnabled = false;
+		refraction.grassIndirectEnabled = false; // Grass only grows above water; planar reflection keeps GPU grass enabled.
 		refraction.resetShadowHistory = true;
 		refraction.skipAtmosphereLutUpdates = true;
 		refraction.lightTilingEnabled = false; // brute-force lights; tile lists are main-view only

@@ -135,7 +135,8 @@ void main() {
     // tapered blade sides toward a full quad to prevent sub-pixel shimmer/aliasing.
     float pxWidthApprox = (0.045 * max(float(globalUniforms.screenHeight), 1.0)) / max(distToCam, 0.5);
     float widthPhi = 1.0 - clamp((pxWidthApprox - 1.0) / 2.0, 0.0, 1.0);
-    vec3 sideDir = normalize(cross(baseNormal, vec3(0.0, 0.0, 1.0)) + vec3(1e-4, 0.0, 0.0));
+    vec3 toCam = normalize(globalUniforms.cameraPosition - currWorldPos + vec3(1e-4, 0.0, 0.0));
+    vec3 sideDir = normalize(cross(vec3(0.0, 1.0, 0.0), toCam) + vec3(1e-4, 0.0, 0.0));
     float sideSign = (inTexCoord.x - 0.5) * 2.0;
     float widen = widthPhi * h * 0.025 * distScale;
     currWorldPos += sideDir * sideSign * widen;

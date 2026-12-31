@@ -224,11 +224,21 @@ namespace BetterThanNothing
 				if (settings.enableGrassCollisions)
 				{
 					UiTheme::LabelToggle("Camera Collider", &settings.enableGrassCameraCollider);
+					if (settings.enableGrassCameraCollider)
+						UiTheme::LabelSliderFloat("Collider Radius", &settings.grassCameraColliderRadius, 0.25f, 4.0f, "%.2f m");
 					UiTheme::LabelSliderFloat("Collision Decay", &settings.grassCollisionDecayRate, 0.05f, 2.0f, "%.2f");
 				}
 				UiTheme::LabelToggle("Orientation Cull", &settings.enableGrassOrientationCull);
+				if (settings.enableGrassOrientationCull)
+					UiTheme::LabelSliderFloat("Orient Threshold", &settings.grassOrientationCullThreshold, 0.50f, 0.99f, "%.2f");
 				UiTheme::LabelToggle("Distance Cull", &settings.enableGrassDistanceCull);
 				UiTheme::LabelToggle("Occlusion Cull", &settings.enableGrassOcclusionCull);
+			}
+			else
+			{
+				UiTheme::LabelToggle("Cast RT Shadows", &settings.grassCastRTShadows);
+				if (settings.grassCastRTShadows)
+					UiTheme::LabelSliderFloat("RT Shadow Radius", &settings.grassRTShadowRadius, 5.0f, 120.0f, "%.0f m");
 			}
 		}
 

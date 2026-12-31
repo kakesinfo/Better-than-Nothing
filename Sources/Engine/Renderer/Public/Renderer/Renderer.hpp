@@ -367,21 +367,26 @@ namespace BetterThanNothing
 		float							  m_lastGpuCullCpuTimeMs = 0.0f;
 
 		// GPU-driven instanced & responsive grass resources (issue #57).
-		Handle				m_grassPatchBuffer{};
-		Handle				m_grassSimStateBuffer{};
-		Handle				m_grassBladeVertexBuffer{};
-		Handle				m_grassBladeIndexBuffer{};
-		uint32_t			m_grassBladeIndexCount = 0u;
-		std::vector<Handle> m_grassUniformBuffers;
-		std::vector<Handle> m_grassVisibleBladeBuffers;
-		std::vector<Handle> m_grassIndirectBuffers;
-		std::vector<Handle> m_grassStatsBuffers;
-		std::vector<Handle> m_grassComputeDescriptorSets;
-		std::vector<Handle> m_grassRenderDescriptorSets;
-		ResourceId			m_grassBoundHeightfieldTexId = InvalidResourceId;
-		ResourceId			m_grassBoundDensityMapTexId = InvalidResourceId;
-		bool				m_grassSimNeedsReset = true;
-		bool				m_grassGpuReady = false;
+		Handle								  m_grassPatchBuffer{};
+		std::array<Handle, 2>				  m_grassSimStateBuffers{};
+		uint32_t							  m_grassSimPingPong = 0u;
+		Handle								  m_grassBladeVertexBuffer{};
+		Handle								  m_grassBladeIndexBuffer{};
+		uint32_t							  m_grassBladeIndexCount = 0u;
+		std::vector<Handle>					  m_grassUniformBuffers;
+		std::vector<Handle>					  m_grassVisibleBladeBuffers;
+		std::vector<Handle>					  m_grassIndirectBuffers;
+		std::vector<Handle>					  m_grassStatsBuffers;
+		std::array<std::vector<Handle>, 2>	  m_grassComputeDescriptorSets;
+		std::vector<Handle>					  m_grassRenderDescriptorSets;
+		ResourceId							  m_grassBoundHeightfieldTexId = InvalidResourceId;
+		ResourceId							  m_grassBoundDensityMapTexId = InvalidResourceId;
+		Matrix4								  m_grassPrevJitteredViewProj = Matrix4::Identity;
+		bool								  m_grassHasPrevCamera = false;
+		Matrix4								  m_grassPrevMainView = Matrix4::Identity;
+		Vector3								  m_grassPrevMainPos{};
+		bool								  m_grassSimNeedsReset = true;
+		bool								  m_grassGpuReady = false;
 
 		std::chrono::steady_clock::time_point m_startTime = std::chrono::steady_clock::now();
 		float								  m_lastFrameElapsedSeconds = 0.0f;
