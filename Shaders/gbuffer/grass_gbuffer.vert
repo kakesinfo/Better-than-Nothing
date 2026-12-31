@@ -163,6 +163,7 @@ layout(location = 6) flat out uint outDebugCulled;
 vec3 EvaluateWindOffset(vec2 worldXZ, float h, float stiffness, float phase, float windT, vec3 bladeNormal) {
     float bend = h * h;
     float strength = max(globalUniforms.windMultipliersAndFlags.x, 0.0) * mix(0.65, 1.25, 1.0 - stiffness);
+    float overrideActive = globalUniforms.windMultipliersAndFlags.w;
 
     vec3 windMs = EvaluateWind(
         worldXZ,
@@ -170,22 +171,44 @@ vec3 EvaluateWindOffset(vec2 worldXZ, float h, float stiffness, float phase, flo
         globalUniforms.windDirectionAndSpeed,
         globalUniforms.windGustParams,
         globalUniforms.windTurbulenceParams,
-        globalUniforms.windMultipliersAndFlags.w);
-    vec2 windDir = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
-    vec3 windDir3 = vec3(windDir.x, 0.0, windDir.y);
+        overrideActive);
+    float localSpeed = length(windMs.xz);
+    if (localSpeed <= 1e-4)
+        return vec3(0.0);
+
+    vec2 localDir = windMs.xz / localSpeed;
+    vec3 windDir3 = vec3(localDir.x, 0.0, localDir.y);
 
     // Jahrmann & Wimmer (2017) eq. 7-8: directional alignment x straightness factor
-    // so bent/aligned blades catch less wind than upright blades facing the gust.
+    // with a realistic floor so strong gusts bend blades visibly.
     float fd = 1.0 - abs(dot(windDir3, normalize(bladeNormal + vec3(0.0, 0.001, 0.0))));
     float fr = mix(0.45, 1.0, clamp(bladeNormal.y, 0.0, 1.0));
-    float alignment = mix(0.35, 1.0, clamp(fd * fr, 0.0, 1.0));
+    float alignment = mix(0.35, 1.0, clamp(mix(0.25, 1.0, fd) * mix(0.22, 1.0, fr), 0.0, 1.0));
 
-    float flutter = sin(windT * 5.2 + phase * 18.8495) * 0.08;
-    float windSpeed = max(globalUniforms.windDirectionAndSpeed.w, 0.0);
-    float refScale = 1.0 / 4.5;
-    vec2 horiz = (windMs.xz * refScale * 0.24 + windDir * (flutter * min(windSpeed * refScale, 2.0))) * strength * alignment * bend;
+    float normSpeed = localSpeed / 4.5;
+    float rawMag = (normSpeed * 0.28 + normSpeed * normSpeed * 0.14) * strength * alignment;
+    vec2 rawHoriz;
+    if (overrideActive > 0.5)
+    {
+        rawHoriz = localDir * rawMag;
+    }
+    else
+    {
+        vec2 crossDir = vec2(-localDir.y, localDir.x);
+        float wave1 = sin(dot(worldXZ, localDir) * 0.35 - windT * 2.8 + phase * 6.28318);
+        float wave2 = cos(dot(worldXZ, crossDir) * 0.42 + dot(worldXZ, localDir) * 0.18 - windT * 3.9 + phase * 3.14159);
+        float flutter = sin(windT * 8.5 + phase * 18.8495) * smoothstep(2.0, 12.0, localSpeed);
+        rawHoriz = (localDir * (0.90 + 0.55 * wave1 + 0.25 * flutter) + crossDir * (0.35 * wave2 + 0.18 * flutter)) * rawMag;
+    }
+
+    // Softly saturate displacement so blades never stretch past ~0.85 * h even at Beaufort 12.
+    float rawLen = length(rawHoriz);
+    float maxDisp = max(0.85 * h, 1e-4);
+    float satLen = maxDisp * tanh((rawLen * bend) / maxDisp);
+    vec2 horiz = rawLen > 1e-5 ? (rawHoriz / rawLen) * satLen : vec2(0.0);
+
     // Slight vertical drop when bent to preserve blade arc length
-    float vert = -min(length(horiz) * 0.38, 0.25 * h);
+    float vert = -min(length(horiz) * 0.42, 0.35 * h);
     return vec3(horiz.x, vert, horiz.y);
 }
 
