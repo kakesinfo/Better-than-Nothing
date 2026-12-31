@@ -64,7 +64,7 @@ add_subdirectory("ThirdParty/spirv_cross")
 add_subdirectory("ThirdParty/stb")
 add_subdirectory("ThirdParty/imgui")
 add_subdirectory("ThirdParty/entt")
-add_subdirectory("ThirdParty/meshoptimizer")
+include(ThirdParty/meshoptimizer.cmake)
 add_subdirectory("ThirdParty/tinygltf")
 add_subdirectory("ThirdParty/bc7enc")
 
