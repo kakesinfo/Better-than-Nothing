@@ -8,11 +8,11 @@
 //   - Distance dithering test using Morton-sorted blade indices (eq. 19-20)
 //   - Hi-Z occlusion test on v0, m, v2
 
-layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
 
 const uint MAX_GRASS_COLLIDERS = 64u;
-const uint GRASS_PATCH_COUNT   = 16384u;
-const uint MAX_VISIBLE_BLADES  = 524288u;
+const uint GRASS_PATCH_COUNT   = 32768u;
+const uint MAX_VISIBLE_BLADES  = 1048576u;
 
 const uint FLAG_ENABLE_FRUSTUM     = 1u << 0;
 const uint FLAG_ENABLE_ORIENTATION = 1u << 1;
@@ -56,6 +56,9 @@ layout(std140, set = 0, binding = 0) uniform GrassUniforms {
     uint distanceLevels;
     float cameraNearPlane;
     vec4 colliders[MAX_GRASS_COLLIDERS];
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
 } ubo;
 
 layout(std430, set = 0, binding = 1) readonly buffer PatchBuffer {

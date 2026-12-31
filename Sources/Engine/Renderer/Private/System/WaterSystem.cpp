@@ -71,10 +71,21 @@ namespace BetterThanNothing
 	const WaterFrameData& WaterSystem::Update(const RenderFrameSnapshot& snapshot, const WaterViewContext& context)
 	{
 		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
-		return UpdateInternal(waterSystem, snapshot.settings, context);
+		const float					windAlpha = snapshot.settings.enableRenderInterpolation ? snapshot.interpolationAlpha : 1.0f;
+		const Vector3				windDir = snapshot.wind.GetInterpolatedDirection(windAlpha);
+		const float					windSpeedOverride = snapshot.wind.valid ? (snapshot.wind.GetInterpolatedSpeed(windAlpha) * snapshot.wind.waterMultiplier) : -1.0f;
+		const float					windDirX = snapshot.wind.valid ? windDir.GetX() : WaterWaves::kDefaultDominantDirectionX;
+		const float					windDirZ = snapshot.wind.valid ? windDir.GetZ() : WaterWaves::kDefaultDominantDirectionZ;
+		return UpdateInternal(waterSystem, snapshot.settings, context, windSpeedOverride, windDirX, windDirZ);
 	}
 
-	const WaterFrameData& WaterSystem::UpdateInternal(const WaterSystemComponent* waterSystem, const RenderSettingsData& settings, const WaterViewContext& context)
+	const WaterFrameData& WaterSystem::UpdateInternal(
+		const WaterSystemComponent* waterSystem,
+		const RenderSettingsData&	settings,
+		const WaterViewContext&		context,
+		const float					windSpeedOverride,
+		const float					windDirX,
+		const float					windDirZ)
 	{
 		m_reflectionWidth = context.reflectionWidth;
 		m_reflectionHeight = context.reflectionHeight;
@@ -88,7 +99,9 @@ namespace BetterThanNothing
 			settings.waterLevel,
 			settings.waterWaveScale,
 			settings.waterSubmersionBlendWidth,
-			waterSystem);
+			waterSystem,
+			windDirX,
+			windDirZ);
 
 		const bool waterDebugAllowed = settings.debugView == EDebugViewMode::Final || settings.debugView == EDebugViewMode::CloudTransmittance;
 
@@ -169,7 +182,7 @@ namespace BetterThanNothing
 		out.waterUnderwaterFogDensity = settings.waterUnderwaterFogDensity;
 		out.waterSpecularAAStrength = settings.waterSpecularAAStrength;
 		out.waterMurkiness = settings.waterMurkiness;
-		out.waterWindSpeed = settings.waterWindSpeed;
+		out.waterWindSpeed = windSpeedOverride >= 0.0f ? windSpeedOverride : settings.waterWindSpeed;
 		out.waterFoamPersistence = settings.waterFoamPersistence;
 		out.waterFoamLifetime = settings.waterFoamLifetime;
 		out.waterTessMaxFactor = std::clamp(settings.waterTessMaxFactor, 1.0f, deviceMaxTess);

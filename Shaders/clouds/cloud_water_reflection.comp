@@ -113,6 +113,27 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudShadowMapWorldSizeM;
     float apFroxelMaxDistM;
     mat4 cloudShadowViewProj;
+
+    float terrainHeightfieldOriginX;
+    float terrainHeightfieldOriginZ;
+    float terrainHeightfieldExtentX;
+    float terrainHeightfieldExtentZ;
+    float tessMinDistance;
+    float tessMaxDistance;
+    float tessMaxFactor;
+    float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
+    vec4 altitudeWindDirectionAndSpeed;
+    vec4 cloudWindOffset;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
@@ -124,6 +145,7 @@ layout(set = 1, binding = 5) uniform sampler2D prevReflCloudTex;
 layout(set = 1, binding = 6, rgba16f) uniform writeonly image2D outReflCloudTex;
 layout(set = 1, binding = 7, rgba16f) uniform image2D reflHdrColor;
 
+#include "Shaders/common/wind_common.glsl"
 #include "Shaders/sky/atmosphere_common.glsl"
 #include "Shaders/sky/cloud_common.glsl"
 
@@ -162,7 +184,8 @@ void main() {
             vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(lightR, sunDir.y), 0.0).rgb * smoothstep(-0.04, 0.02, sunDir.y);
             vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
             vec3 zenithSky = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
-            vec3 windOffset = CloudWindOffset(globalUniforms.time, globalUniforms.cloudSpeed);
+            vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.altitudeWindDirectionAndSpeed.xyz);
+            vec3 windOffset = vec3(globalUniforms.cloudWindOffset.x, 0.0, globalUniforms.cloudWindOffset.y);
             float phase = CloudNubisDualLobePhase(dot(rayDir, sunDir), globalUniforms.cloudPhaseG0, globalUniforms.cloudSilverIntensity, globalUniforms.cloudSilverSpread);
 
             vec3 inScatter = vec3(0.0);
@@ -175,8 +198,7 @@ void main() {
                 float hFrac;
                 vec4 covMap;
                 float sigmaT = SampleCloudDensityCheap(
-                    cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset,
-                    globalUniforms.time, globalUniforms.cloudSpeed,
+                    cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset, cloudWindDir,
                     globalUniforms.cloudCoverage, globalUniforms.cloudDensity,
                     layerBottom, layerTop, globalUniforms.cloudCoverageMapScale,
                     globalUniforms.cloudCoverageContrast, globalUniforms.cloudNoiseScale,

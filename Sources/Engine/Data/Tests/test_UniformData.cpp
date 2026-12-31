@@ -12,11 +12,17 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(DynamicUniformData, model) == 0);
 	static_assert(offsetof(DynamicUniformData, prevModel) == 64);
 
-	static_assert(sizeof(GlobalUniformData) == 848);
+	static_assert(sizeof(GlobalUniformData) == 944);
 	static_assert(offsetof(GlobalUniformData, grassTranslucency) == 832);
 	static_assert(offsetof(GlobalUniformData, grassShadowMaskStrength) == 836);
 	static_assert(offsetof(GlobalUniformData, grassFarParallaxStrength) == 840);
 	static_assert(offsetof(GlobalUniformData, _grassPad0) == 844);
+	static_assert(offsetof(GlobalUniformData, windDirectionAndSpeed) == 848);
+	static_assert(offsetof(GlobalUniformData, windGustParams) == 864);
+	static_assert(offsetof(GlobalUniformData, windTurbulenceParams) == 880);
+	static_assert(offsetof(GlobalUniformData, windMultipliersAndFlags) == 896);
+	static_assert(offsetof(GlobalUniformData, altitudeWindDirectionAndSpeed) == 912);
+	static_assert(offsetof(GlobalUniformData, cloudWindOffset) == 928);
 	static_assert(offsetof(GlobalUniformData, terrainHeightfieldOriginX) == 800);
 	static_assert(offsetof(GlobalUniformData, terrainHeightfieldOriginZ) == 804);
 	static_assert(offsetof(GlobalUniformData, terrainHeightfieldExtentX) == 808);
@@ -120,7 +126,10 @@ TEST(UniformDataTest, GrassGpuDataMatchesStd430AndStd140Layout)
 	static_assert(sizeof(GrassVisibleBlade) == 64);
 	static_assert(sizeof(GrassCullStats) == 32);
 	static_assert(offsetof(GrassUniformData, colliders) == 256);
-	static_assert(sizeof(GrassUniformData) == 256 + MAX_GRASS_COLLIDERS * 16);
+	static_assert(offsetof(GrassUniformData, windDirectionAndSpeed) == 256 + MAX_GRASS_COLLIDERS * 16);
+	static_assert(offsetof(GrassUniformData, windGustParams) == 256 + MAX_GRASS_COLLIDERS * 16 + 16);
+	static_assert(offsetof(GrassUniformData, windTurbulenceParams) == 256 + MAX_GRASS_COLLIDERS * 16 + 32);
+	static_assert(sizeof(GrassUniformData) == 256 + MAX_GRASS_COLLIDERS * 16 + 48);
 
 	SUCCEED();
 }

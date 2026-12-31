@@ -51,6 +51,7 @@
 #include <Scene/System/SystemManager.hpp>
 #include <Scene/System/TransformSystem.hpp>
 #include <Scene/System/UpdateSystem.hpp>
+#include <Scene/System/WindSystem.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -209,6 +210,7 @@ namespace BetterThanNothing
 		m_systemManager = std::make_unique<SystemManager>();
 		m_systemManager->AddSystem<CameraControllerSystem>();
 		m_systemManager->AddSystem<UpdateSystem>();
+		m_systemManager->AddSystem<WindSystem>();
 		m_systemManager->AddSystem<TransformSystem>();
 		m_systemManager->AddSystem<CameraSystem>();
 	}
@@ -253,6 +255,7 @@ namespace BetterThanNothing
 		m_application->SetCommandLine(&m_cmdLine);
 		onEnableCalled.store(true, std::memory_order_release);
 		m_application->OnEnable(m_defaultScene.get());
+		WindSystem::UpdateWind(m_defaultScene->GetRegistry(), 0.0f);
 		TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
 		CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
 		m_platform->ShowWindow();
@@ -407,6 +410,7 @@ namespace BetterThanNothing
 
 							   startupProgress.SetStepLabel("Finalizing scene...");
 							   startupProgress.AdvanceProgress(0.95f);
+							   WindSystem::UpdateWind(m_defaultScene->GetRegistry(), 0.0f);
 							   TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
 							   CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
 						   }

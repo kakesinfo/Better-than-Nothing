@@ -390,6 +390,11 @@ namespace BetterThanNothing
 
 		std::chrono::steady_clock::time_point m_startTime = std::chrono::steady_clock::now();
 		float								  m_lastFrameElapsedSeconds = 0.0f;
+		float								  m_prevRenderedWindTime = 0.0f;
+		bool								  m_hasPrevRenderedWindTime = false;
+		Vector3								  m_prevRenderedCloudWindOffset = Vector3::Zero;
+		bool								  m_hasPrevRenderedCloudWindOffset = false;
+		bool								  m_prevWindValid = false;
 
 		RenderSettingsData m_activeRenderSettings{};
 	};

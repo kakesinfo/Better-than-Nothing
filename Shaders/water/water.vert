@@ -81,7 +81,65 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterWindSpeed;
     float _pad2;
     float _pad3;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
+
+    float terrainHeightfieldOriginX;
+    float terrainHeightfieldOriginZ;
+    float terrainHeightfieldExtentX;
+    float terrainHeightfieldExtentZ;
+    float tessMinDistance;
+    float tessMaxDistance;
+    float tessMaxFactor;
+    float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
 } globalUniforms;
+
+#include "Shaders/common/wind_common.glsl"
 
 layout(push_constant) uniform PushConstants {
     mat4 model;
@@ -117,10 +175,11 @@ void main() {
     float t = globalUniforms.time;
 
     // Macro waves are vertex-displaced; micro waves are evaluated per pixel.
+    vec2 windDirXZ = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
     vec3 disp;
     vec3 tangent;
     vec3 bitangent;
-    EvaluateWaterWaves(baseWorld.xz, t, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, disp, tangent, bitangent);
+    EvaluateWaterWaves(baseWorld.xz, t, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, windDirXZ, disp, tangent, bitangent);
 
     // Previous-frame surface position for foam-history reprojection. It uses
     // the previous model matrix and wave time, not just the current position.
@@ -129,7 +188,7 @@ void main() {
     vec3 prevTangent;
     vec3 prevBitangent;
     float prevT = t - globalUniforms.deltaTime;
-    EvaluateWaterWaves(prevBaseWorld.xz, prevT, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, prevDisp, prevTangent, prevBitangent);
+    EvaluateWaterWaves(prevBaseWorld.xz, prevT, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, windDirXZ, prevDisp, prevTangent, prevBitangent);
     vec3 prevWorldPos = prevBaseWorld.xyz + prevDisp;
 
     vec3 worldPos = baseWorld.xyz + disp;

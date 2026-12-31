@@ -348,4 +348,69 @@ namespace BetterThanNothing
 			transform.SetRotation(ComputeRotation());
 		}
 	};
+
+	// Unified scene wind state (issue #92), inspired by God of War (SIGGRAPH 2018)
+	// 3-tier model: static global vector + travelling gusts + divergence-free
+	// curl-noise turbulence. Authored in m/s (exposed via Beaufort 0-12 in editor).
+	struct WindComponent : Component
+	{
+		// Authored parameters
+		float azimuthDegrees = 34.8f; // matches legacy (0.82, 0.57) direction
+		float elevationDegrees = 0.0f; // clamped to [-45, 45] deg
+		float baseSpeed = 4.5f;		   // m/s (Beaufort 3: Gentle breeze)
+		float gustStrength = 0.45f;	   // [0..2] relative to baseSpeed
+		float gustFrequency = 0.35f;   // Hz
+		float turbulenceAmplitude = 0.35f; // [0..2] curl-noise amplitude relative to speed
+		float turbulenceScale = 0.08f;	   // spatial frequency (1/m)
+		float turbulenceTimeScale = 0.45f; // temporal animation rate
+		float directionDriftAmplitudeDeg = 8.0f; // slow azimuth wander (deg)
+		float directionDriftFrequency = 0.07f;	 // Hz
+		bool  paused = false;
+
+		// Optional per-system art multipliers
+		float grassMultiplier = 1.0f;
+		float cloudMultiplier = 1.0f;
+		float waterMultiplier = 1.0f;
+
+		// Altitude wind (upper-troposphere clouds).
+		// Hybrid by default (Ekman-spiral azimuth offset + speed ratio from surface wind),
+		// or fully independent when altitudeIndependent is enabled.
+		bool  altitudeIndependent = false;
+		float altitudeAzimuthOffsetDeg = 25.0f;
+		float altitudeSpeedScale = 6.0f;
+		float altitudeAzimuthDegrees = 60.0f;
+		float altitudeSpeed = 27.0f;
+
+		// Debug override: replaces simulation with one uniform wind vector
+		bool	overrideEnabled = false;
+		Vector3 overrideVector = Vector3(5.0f, 0.0f, 0.0f);
+
+		// Evaluated runtime state (refreshed by WindSystem)
+		float	windTime = 0.0f;
+		float	prevWindTime = 0.0f;
+		Vector3 effectiveDirection = Vector3(0.8211f, 0.0f, 0.5708f);
+		Vector3 prevEffectiveDirection = Vector3(0.8211f, 0.0f, 0.5708f);
+		float	effectiveSpeed = 4.5f;
+		float	prevEffectiveSpeed = 4.5f;
+		Vector3 effectiveAltitudeDirection = Vector3(0.5030f, 0.0f, 0.8643f);
+		Vector3 prevEffectiveAltitudeDirection = Vector3(0.5030f, 0.0f, 0.8643f);
+		float	effectiveAltitudeSpeed = 27.0f;
+		float	prevEffectiveAltitudeSpeed = 27.0f;
+		Vector3 cloudWindOffset = Vector3::Zero;
+		Vector3 prevCloudWindOffset = Vector3::Zero;
+		float	currentGustFactor = 0.0f;
+		Vector3 cpuTurbulenceSample = Vector3::Zero;
+		bool	hasPrevState = false;
+
+		void ResetInterpolationHistory()
+		{
+			hasPrevState = false;
+			prevWindTime = windTime;
+			prevEffectiveDirection = effectiveDirection;
+			prevEffectiveSpeed = effectiveSpeed;
+			prevEffectiveAltitudeDirection = effectiveAltitudeDirection;
+			prevEffectiveAltitudeSpeed = effectiveAltitudeSpeed;
+			prevCloudWindOffset = cloudWindOffset;
+		}
+	};
 }

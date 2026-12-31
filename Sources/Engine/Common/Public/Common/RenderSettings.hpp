@@ -46,7 +46,9 @@ namespace BetterThanNothing
 		CloudStepCount = 16,
 		CloudShadowMap = 17,
 		CloudWeatherMap = 18,
-		CloudTileCostHeatmap = 19
+		CloudTileCostHeatmap = 19,
+		WindFieldSlice = 20,
+		WindFieldMagnitude = 21
 	};
 
 	enum class ECloudQualityPreset : uint32_t
@@ -289,6 +291,11 @@ namespace BetterThanNothing
 		bool editorViewportHovered = false;
 		bool editorViewportFocused = false;
 		bool editorViewportActive = false; // true when the offscreen viewport path is in use
+
+		// Wind debug visualization controls (issue #92).
+		bool  debugShowWindVectors = false;
+		int	  debugWindVectorColorMode = 0; // 0 = Magnitude, 1 = Direction RGB (GoW)
+		float debugWindGridExtentM = 24.0f;
 	};
 
 	static_assert(std::is_trivially_copyable_v<RenderSettingsData>, "RenderSettingsData must remain trivially copyable for per-frame snapshotting");

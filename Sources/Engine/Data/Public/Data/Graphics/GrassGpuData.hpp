@@ -28,12 +28,12 @@ namespace BetterThanNothing
 	// GPU-driven instanced & responsive grass constants (issue #57).
 	// Combines Fan et al. (2015) patch instancing & tile management with
 	// Jahrmann & Wimmer (2017) persistent Bézier physics and per-blade culling.
-	inline constexpr uint32_t GRASS_PATCH_BLADE_COUNT = 16384u;
+	inline constexpr uint32_t GRASS_PATCH_BLADE_COUNT = 32768u;
 	inline constexpr uint32_t GRASS_TILE_GRID_DIM = 16u;
 	inline constexpr uint32_t GRASS_TILE_COUNT = GRASS_TILE_GRID_DIM * GRASS_TILE_GRID_DIM; // 256 active toroidal tiles
-	inline constexpr uint32_t GRASS_BLADES_PER_TILE = 4096u;
-	inline constexpr uint32_t GRASS_TOTAL_SIM_BLADES = GRASS_TILE_COUNT * GRASS_BLADES_PER_TILE; // 1,048,576 candidate blades (16 blades/m^2)
-	inline constexpr uint32_t GRASS_MAX_VISIBLE_BLADES = 524288u;								 // 32 MB per-frame visible SSBO cap
+	inline constexpr uint32_t GRASS_BLADES_PER_TILE = 16384u;
+	inline constexpr uint32_t GRASS_TOTAL_SIM_BLADES = GRASS_TILE_COUNT * GRASS_BLADES_PER_TILE; // 4,194,304 candidate blades (64 blades/m^2)
+	inline constexpr uint32_t GRASS_MAX_VISIBLE_BLADES = 1048576u;								 // 64 MB per-frame visible SSBO cap
 	inline constexpr float	  GRASS_TILE_SIZE_M = 16.0f;										 // 16 * 16m = 256m x 256m around camera
 	inline constexpr uint32_t MAX_GRASS_COLLIDERS = 64u;
 	inline constexpr uint32_t GRASS_BLADE_INDEX_COUNT = 15u; // 7 vertices / 5 triangles with central spine (V-fold)
@@ -109,6 +109,10 @@ namespace BetterThanNothing
 		uint32_t distanceLevels = 8u;
 		float	 cameraNearPlane = 0.1f;
 		alignas(16) Vector4 colliders[MAX_GRASS_COLLIDERS]{}; // xyz = world center, w = radius
+		// Unified wind state (issue #92).
+		alignas(16) Vector4 windDirectionAndSpeed = Vector4(0.8211f, 0.0f, 0.5708f, 4.5f); // xyz = dir, w = speed (m/s)
+		alignas(16) Vector4 windGustParams = Vector4(0.45f, 0.35f, 0.0f, 0.0f);			   // x = strength, y = freq, z = currentFactor, w = windTime
+		alignas(16) Vector4 windTurbulenceParams = Vector4(0.35f, 0.08f, 0.45f, 0.0f);	   // x = amp, y = scale, z = timeScale, w = overrideActive
 	};
 	static_assert(offsetof(GrassUniformData, viewProj) == 0);
 	static_assert(offsetof(GrassUniformData, prevViewProj) == 64);
@@ -130,7 +134,10 @@ namespace BetterThanNothing
 	static_assert(offsetof(GrassUniformData, distanceLevels) == 248);
 	static_assert(offsetof(GrassUniformData, cameraNearPlane) == 252);
 	static_assert(offsetof(GrassUniformData, colliders) == 256);
-	static_assert(sizeof(GrassUniformData) == 256 + MAX_GRASS_COLLIDERS * 16);
+	static_assert(offsetof(GrassUniformData, windDirectionAndSpeed) == 256 + MAX_GRASS_COLLIDERS * 16);
+	static_assert(offsetof(GrassUniformData, windGustParams) == 256 + MAX_GRASS_COLLIDERS * 16 + 16);
+	static_assert(offsetof(GrassUniformData, windTurbulenceParams) == 256 + MAX_GRASS_COLLIDERS * 16 + 32);
+	static_assert(sizeof(GrassUniformData) == 256 + MAX_GRASS_COLLIDERS * 16 + 48);
 
 	// Atomic counters written by grass_cull.comp for profiling / telemetry.
 	struct GrassCullStats

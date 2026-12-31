@@ -3301,7 +3301,7 @@ namespace BetterThanNothing
 				grassUbo->prevViewProj = m_grassHasPrevCamera ? m_grassPrevJitteredViewProj : gUbo->viewProj;
 				grassUbo->cameraPosAndFadeDist = Vector4(m_denoiserCameraPosition.GetX(), m_denoiserCameraPosition.GetY(), m_denoiserCameraPosition.GetZ(), grassFrameData.fadeDistance);
 				grassUbo->heightfieldBounds = Vector4(settings.terrainHeightfieldOriginX, settings.terrainHeightfieldOriginZ, settings.terrainHeightfieldExtentX, settings.terrainHeightfieldExtentZ);
-				grassUbo->windParams = Vector4(gUbo->time, gUbo->deltaTime, grassFrameData.windStrength, grassFrameData.windSpeed);
+				grassUbo->windParams = Vector4(gUbo->windGustParams.GetW(), gUbo->deltaTime, grassFrameData.windStrength, grassFrameData.windSpeed);
 				grassUbo->cullParams = Vector4(grassFrameData.orientationCullThreshold, std::max(settings.hiZDepthBias, 0.002f), grassFrameData.densityScale, grassFrameData.collisionDecayRate);
 				grassUbo->screenAndTileParams = Vector4(static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), GRASS_TILE_SIZE_M, settings.waterLevel);
 				grassUbo->tileOriginX = grassFrameData.tileOriginX;
@@ -3332,6 +3332,13 @@ namespace BetterThanNothing
 				grassUbo->cameraNearPlane = 0.1f;
 				for (uint32_t c = 0u; c < grassUbo->colliderCount; ++c)
 					grassUbo->colliders[c] = grassFrameData.colliders[c];
+				grassUbo->windDirectionAndSpeed = gUbo->windDirectionAndSpeed;
+				grassUbo->windGustParams = gUbo->windGustParams;
+				grassUbo->windTurbulenceParams = Vector4(
+					gUbo->windTurbulenceParams.GetX(),
+					gUbo->windTurbulenceParams.GetY(),
+					gUbo->windTurbulenceParams.GetZ(),
+					gUbo->windMultipliersAndFlags.GetW());
 				m_renderingDevice->FlushBuffer(m_grassUniformBuffers[frameIndex], 0, sizeof(GrassUniformData));
 				m_grassSimNeedsReset = false;
 			}
@@ -3751,6 +3758,58 @@ namespace BetterThanNothing
 		const WaterFrameData& waterFrame = m_waterSystem->GetFrameData();
 		m_waterSystem->ApplyToGlobalUniforms(*globalUniform);
 		m_grassSystem->ApplyToGlobalUniforms(*globalUniform);
+
+		// Unified scene wind block (issue #92).
+		if (snapshot.wind.valid != m_prevWindValid)
+		{
+			// F10: reset history on wind valid-state transition to avoid reprojection teleports.
+			m_hasPrevRenderedWindTime = false;
+			m_hasPrevRenderedCloudWindOffset = false;
+			m_prevWindValid = snapshot.wind.valid;
+		}
+		if (snapshot.wind.valid)
+		{
+			const float	  windAlpha = settings.enableRenderInterpolation ? snapshot.interpolationAlpha : 1.0f;
+			const Vector3 windDir = snapshot.wind.GetInterpolatedDirection(windAlpha);
+			const float	  windSpeed = snapshot.wind.GetInterpolatedSpeed(windAlpha);
+			const Vector3 altWindDir = snapshot.wind.GetInterpolatedAltitudeDirection(windAlpha);
+			const float	  altWindSpeed = snapshot.wind.GetInterpolatedAltitudeSpeed(windAlpha);
+			const Vector3 currCloudOffset = snapshot.wind.GetInterpolatedCloudWindOffset(windAlpha);
+			const Vector3 prevCloudOffset = m_hasPrevRenderedCloudWindOffset ? m_prevRenderedCloudWindOffset : snapshot.wind.prevCloudWindOffset;
+			m_prevRenderedCloudWindOffset = currCloudOffset;
+			m_hasPrevRenderedCloudWindOffset = true;
+			const float	  windTime = snapshot.wind.GetInterpolatedWindTime(windAlpha);
+			const float	  prevWindTime = m_hasPrevRenderedWindTime ? m_prevRenderedWindTime : snapshot.wind.prevWindTime;
+			m_prevRenderedWindTime = windTime;
+			m_hasPrevRenderedWindTime = true;
+
+			globalUniform->windDirectionAndSpeed = Vector4(windDir.GetX(), windDir.GetY(), windDir.GetZ(), windSpeed);
+			globalUniform->windGustParams = Vector4(snapshot.wind.gustStrength, snapshot.wind.gustFrequency, snapshot.wind.currentGustFactor, windTime);
+			globalUniform->windTurbulenceParams = Vector4(snapshot.wind.turbulenceAmplitude, snapshot.wind.turbulenceScale, snapshot.wind.turbulenceTimeScale, prevWindTime);
+			globalUniform->windMultipliersAndFlags = Vector4(
+				snapshot.wind.grassMultiplier,
+				snapshot.wind.cloudMultiplier,
+				snapshot.wind.waterMultiplier,
+				snapshot.wind.overrideEnabled ? 1.0f : 0.0f);
+			globalUniform->altitudeWindDirectionAndSpeed = Vector4(altWindDir.GetX(), altWindDir.GetY(), altWindDir.GetZ(), altWindSpeed);
+			globalUniform->cloudWindOffset = Vector4(currCloudOffset.GetX(), currCloudOffset.GetZ(), prevCloudOffset.GetX(), prevCloudOffset.GetZ());
+		}
+		else
+		{
+			const float	  prevWindTime = m_hasPrevRenderedWindTime ? m_prevRenderedWindTime : std::max(0.0f, elapsedTime - deltaTime);
+			m_prevRenderedWindTime = elapsedTime;
+			m_hasPrevRenderedWindTime = true;
+			const Vector3 currCloudOffset(0.5030f * 27.0f * elapsedTime, 0.0f, 0.8643f * 27.0f * elapsedTime);
+			const Vector3 prevCloudOffset = m_hasPrevRenderedCloudWindOffset ? m_prevRenderedCloudWindOffset : Vector3(0.5030f * 27.0f * prevWindTime, 0.0f, 0.8643f * 27.0f * prevWindTime);
+			m_prevRenderedCloudWindOffset = currCloudOffset;
+			m_hasPrevRenderedCloudWindOffset = true;
+			globalUniform->windDirectionAndSpeed = Vector4(0.8211f, 0.0f, 0.5708f, 4.5f);
+			globalUniform->windGustParams = Vector4(0.45f, 0.35f, 0.0f, elapsedTime);
+			globalUniform->windTurbulenceParams = Vector4(0.35f, 0.08f, 0.45f, prevWindTime);
+			globalUniform->windMultipliersAndFlags = Vector4(1.0f, 1.0f, 1.0f, 0.0f);
+			globalUniform->altitudeWindDirectionAndSpeed = Vector4(0.5030f, 0.0f, 0.8643f, 27.0f);
+			globalUniform->cloudWindOffset = Vector4(currCloudOffset.GetX(), currCloudOffset.GetZ(), prevCloudOffset.GetX(), prevCloudOffset.GetZ());
+		}
 
 		if (settings.terrainHeightfieldTextureId != InvalidResourceId &&
 			settings.terrainHeightfieldTextureId != m_boundWaterHeightfieldId &&

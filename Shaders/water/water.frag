@@ -122,7 +122,28 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudShadowMapWorldSizeM;
     float apFroxelMaxDistM;
     mat4 cloudShadowViewProj;
+
+    float terrainHeightfieldOriginX;
+    float terrainHeightfieldOriginZ;
+    float terrainHeightfieldExtentX;
+    float terrainHeightfieldExtentZ;
+    float tessMinDistance;
+    float tessMaxDistance;
+    float tessMaxFactor;
+    float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
 } globalUniforms;
+
+#include "Shaders/common/wind_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
 layout(set = 1, binding = 1) uniform sampler2D sceneColorTex;
@@ -216,10 +237,9 @@ float ValueNoise(vec2 p) {
 
 #include "flow_common.glsl"
 
-float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
-    vec2 windDir = normalize(vec2(0.85, 0.52));
-    vec2 crossDir = vec2(-windDir.y, windDir.x);
-    float along = dot(worldXZ, windDir);
+float WindStreakFoam(vec2 worldXZ, float t, float windSpeed, vec2 windDirXZ) {
+    vec2 crossDir = vec2(-windDirXZ.y, windDirXZ.x);
+    float along = dot(worldXZ, windDirXZ);
     float across = dot(worldXZ, crossDir);
     float streakNoise = ValueNoise(vec2(along * 0.18 - t * windSpeed * 0.35, across * 1.8));
     return smoothstep(0.58, 0.82, streakNoise) * smoothstep(1.5, 6.0, windSpeed) * 0.35;
@@ -249,8 +269,8 @@ vec3 SampleDetailNormal(vec2 uv, float strength) {
 
 // Valve-style bounded two-phase advection with phase-noise anti-pulsing and
 // flow-speed-dependent normal strength (shared with foam UVs).
-vec3 SampleFlowAdvectedNormal(vec2 baseUV, vec2 velocity, float t, float strength, float phaseDuration) {
-    WaterFlowSample flow = GetWaterFlowSample(baseUV, velocity, t, phaseDuration);
+vec3 SampleFlowAdvectedNormal(vec2 baseUV, vec2 velocity, float t, float strength, float phaseDuration, vec2 fallbackDir) {
+    WaterFlowSample flow = GetWaterFlowSample(baseUV, velocity, t, phaseDuration, fallbackDir);
     float scaledStrength = strength * flow.normalStrength;
     vec3 n0 = SampleDetailNormal(flow.uv0, scaledStrength);
     vec3 n1 = SampleDetailNormal(flow.uv1, scaledStrength);
@@ -517,7 +537,9 @@ void main() {
     float shoreAtten = WaveShoalingScale(waterDepth, globalUniforms.waterWaveScale);
 
     // Micro Gerstner waves per pixel, faded by wavelength and view distance.
-    vec3 shortWaveN = GerstnerNormal(inBaseWorldXZ, globalUniforms.time, shoreAtten, waterDepth, viewDist, WATER_LOD_MICRO);
+    vec2 windDirXZ = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
+    vec2 windCrossXZ = vec2(-windDirXZ.y, windDirXZ.x);
+    vec3 shortWaveN = GerstnerNormal(inBaseWorldXZ, globalUniforms.time, shoreAtten, waterDepth, viewDist, WATER_LOD_MICRO, windDirXZ);
 
     // Dual-scale scrolling detail normals with flow advection
     float detailFade = 1.0 - smoothstep(20.0, 80.0, viewDist);
@@ -528,15 +550,15 @@ void main() {
 
     // Per-pixel crest factor from the analytic wave height (smooth, no mesh
     // faceting) — used for backlit SSS, not as a foam source.
-    float crestFactor = clamp(GerstnerHeight(inBaseWorldXZ, t, shoreAtten, waterDepth, viewDist, WATER_LOD_ALL) * 4.5, 0.0, 1.0);
+    float crestFactor = clamp(GerstnerHeight(inBaseWorldXZ, t, shoreAtten, waterDepth, viewDist, WATER_LOD_ALL, windDirXZ) * 4.5, 0.0, 1.0);
 
     // Scale 1: large detail, slow bounded flow advection.
     float windSpeed = max(globalUniforms.waterWindSpeed, 0.0);
-    vec2 detailVelocity1 = flowDir * 0.6 + vec2(0.16, 0.10) * windSpeed;
-    vec3 detailN1 = SampleFlowAdvectedNormal(inWorldXZ * 1.8, detailVelocity1, t, detailStrength, 2.5);
+    vec2 detailVelocity1 = flowDir * 0.6 + windDirXZ * (0.19 * windSpeed);
+    vec3 detailN1 = SampleFlowAdvectedNormal(inWorldXZ * 1.8, detailVelocity1, t, detailStrength, 2.5, windDirXZ);
     // Scale 2: small detail, faster bounded advection in another direction.
-    vec2 detailVelocity2 = flowDir * 0.8 + vec2(-0.44, 0.32) * windSpeed;
-    vec3 detailN2 = SampleFlowAdvectedNormal(inWorldXZ * 6.5 + vec2(5.2, 1.3), detailVelocity2, t, detailStrength * 0.7, 1.9);
+    vec2 detailVelocity2 = flowDir * 0.8 + (windDirXZ * -0.22 + windCrossXZ * 0.50) * windSpeed;
+    vec3 detailN2 = SampleFlowAdvectedNormal(inWorldXZ * 6.5 + vec2(5.2, 1.3), detailVelocity2, t, detailStrength * 0.7, 1.9, windDirXZ);
 
     // Legacy micro-ripples as distance fallback
     float rippleFade = 1.0 - smoothstep(25.0, 140.0, viewDist);
@@ -682,7 +704,7 @@ void main() {
     // ------------------------------------------------------------------
 
     // Shared bounded flow advection for procedural and photographic detail.
-    float foamTex = SampleWaterFoamDetail(photographicFoamTex, inWorldXZ, flowDir, t, viewDist, windSpeed);
+    float foamTex = SampleWaterFoamDetail(photographicFoamTex, inWorldXZ, flowDir, t, viewDist, windSpeed, windDirXZ);
 
     // Baked world-space depth is used only to gate foam sources. The
     // reconstructed waterDepth remains the shoreline/optical depth: replacing
@@ -734,7 +756,7 @@ void main() {
     // Combine sources into a coverage mask, then erode with the foam texture:
     // high mask + high noise -> solid foam, edges break up softly. The erosion
     // is deliberately strong so no source forms a solid white outline.
-    float windStreaks = WindStreakFoam(inWorldXZ, t, globalUniforms.waterWindSpeed);
+    float windStreaks = WindStreakFoam(inWorldXZ, t, globalUniforms.waterWindSpeed, windDirXZ);
     float foamMask = clamp(shoreMask * 0.85 + obstacleMask + rapidsMask + windStreaks, 0.0, 1.0);
     float foamErode = smoothstep(0.20, 0.80, foamTex);
     float foam = clamp(foamMask * 1.4 - (1.0 - foamErode) * 1.5, 0.0, 1.0);

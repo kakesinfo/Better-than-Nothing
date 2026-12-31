@@ -131,6 +131,27 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudShadowMapWorldSizeM;
     float apFroxelMaxDistM;
     mat4 cloudShadowViewProj;
+
+    float terrainHeightfieldOriginX;
+    float terrainHeightfieldOriginZ;
+    float terrainHeightfieldExtentX;
+    float terrainHeightfieldExtentZ;
+    float tessMinDistance;
+    float tessMaxDistance;
+    float tessMaxFactor;
+    float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
+    vec4 altitudeWindDirectionAndSpeed;
+    vec4 cloudWindOffset;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
@@ -152,6 +173,7 @@ layout(std430, set = 1, binding = 11) readonly buffer TileLightIndexBuffer {
     uint indices[];
 } tileLightIndices;
 
+#include "Shaders/common/wind_common.glsl"
 #include "Shaders/sky/atmosphere_common.glsl"
 #include "Shaders/sky/cloud_common.glsl"
 
@@ -310,7 +332,8 @@ void main() {
 
             vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
             vec3 zenithSkyNits = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
-            vec3 windOffset = CloudWindOffset(globalUniforms.time, globalUniforms.cloudSpeed);
+            vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.altitudeWindDirectionAndSpeed.xyz);
+            vec3 windOffset = vec3(globalUniforms.cloudWindOffset.x, 0.0, globalUniforms.cloudWindOffset.y);
             ivec2 fullPixel = ivec2(uv * vec2(globalUniforms.screenWidth, globalUniforms.screenHeight));
 
             vec3 cloudInScatterNits = vec3(0.0);
@@ -333,8 +356,7 @@ void main() {
 
                 if (!inCloud) {
                     float coarseSigma = SampleCloudDensityCheap(
-                        cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset,
-                        globalUniforms.time, globalUniforms.cloudSpeed,
+                        cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset, cloudWindDir,
                         globalUniforms.cloudCoverage, globalUniforms.cloudDensity,
                         layerBottom, layerTop, globalUniforms.cloudCoverageMapScale,
                         globalUniforms.cloudCoverageContrast, globalUniforms.cloudNoiseScale,
@@ -353,8 +375,7 @@ void main() {
                 }
 
                 float sigmaT = SampleCloudDensity(
-                    cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset,
-                    globalUniforms.time, globalUniforms.cloudSpeed,
+                    cloudNoise3DTex, cloudCoverageTex, posWorld, windOffset, cloudWindDir,
                     globalUniforms.cloudCoverage, globalUniforms.cloudDensity,
                     layerBottom, layerTop, globalUniforms.cloudCoverageMapScale,
                     globalUniforms.cloudCoverageContrast, globalUniforms.cloudNoiseScale,

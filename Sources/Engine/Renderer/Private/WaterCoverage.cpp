@@ -45,6 +45,7 @@ namespace BetterThanNothing
 		template <typename DepthSampler>
 		[[nodiscard]] WaveInverseResult InvertWaveXZ(
 			const float worldX, const float worldZ, const float time, const float waveScale,
+			const float windDirX, const float windDirZ,
 			DepthSampler&& sampleDepth) noexcept
 		{
 			struct Residual
@@ -57,7 +58,7 @@ namespace BetterThanNothing
 				const float depth = std::max(sampleDepth(x, z), 0.0f);
 				const float ampScale = WaterWaves::ShoalingScale(depth, waveScale);
 				const WaterWaves::Displacement2D offset = WaterWaves::HorizontalDisplacement(
-					x, z, time, ampScale, depth, WaterWaves::Lod::Macro);
+					x, z, time, ampScale, depth, WaterWaves::Lod::Macro, 0.0f, windDirX, windDirZ);
 				const float residualX = x + offset.x - worldX;
 				const float residualZ = z + offset.z - worldZ;
 				return Residual{residualX, residualZ, std::hypot(residualX, residualZ)};
@@ -148,7 +149,9 @@ namespace BetterThanNothing
 		const float waterLevel,
 		const float waveScale,
 		const float submersionBlendWidth,
-		const WaterSystemComponent* waterSystem) noexcept
+		const WaterSystemComponent* waterSystem,
+		const float windDirX,
+		const float windDirZ) noexcept
 	{
 		WaterCameraEvaluation result{};
 		result.surfaceY = waterLevel;
@@ -192,7 +195,7 @@ namespace BetterThanNothing
 		float inversionResidual = 0.0f;
 		if (waveScale > 0.0f && (hasTerrainSampler || !hasWaterSystem))
 		{
-			const WaveInverseResult inverse = InvertWaveXZ(worldX, worldZ, time, waveScale,
+			const WaveInverseResult inverse = InvertWaveXZ(worldX, worldZ, time, waveScale, windDirX, windDirZ,
 				[&](const float sampleX, const float sampleZ) {
 					float height = waterLevel;
 					return sampleTerrain(sampleX, sampleZ, height);
@@ -215,7 +218,7 @@ namespace BetterThanNothing
 		result.staticDepth = renderedDepth;
 		const float fallbackDepthFade = WaterWaves::Smoothstep(0.0f, 0.15f, result.staticDepth);
 		const float fallbackAmpScale = WaterWaves::ShoalingScale(result.staticDepth, waveScale);
-		result.surfaceY = waterLevel + WaterWaves::Height(x, z, time, fallbackAmpScale, result.staticDepth, WaterWaves::Lod::Macro);
+		result.surfaceY = waterLevel + WaterWaves::Height(x, z, time, fallbackAmpScale, result.staticDepth, WaterWaves::Lod::Macro, 0.0f, windDirX, windDirZ);
 		const float fallbackSubmersion = WaterWaves::Smoothstep(-0.5f * blendWidth, 0.5f * blendWidth,
 			result.surfaceY - cameraPosition.GetY());
 		const float fallbackCoverage = fallbackDepthFade * fallbackSubmersion;
@@ -244,7 +247,7 @@ namespace BetterThanNothing
 				float bodyResidual = inversionResidual;
 				if (!hasTerrainSampler && waveScale > 0.0f)
 				{
-					const WaveInverseResult inverse = InvertWaveXZ(worldX, worldZ, time, waveScale,
+					const WaveInverseResult inverse = InvertWaveXZ(worldX, worldZ, time, waveScale, windDirX, windDirZ,
 						[&](float, float) { return staticDepth; });
 					bodyX = inverse.x;
 					bodyZ = inverse.z;
@@ -258,7 +261,7 @@ namespace BetterThanNothing
 				if (secondary <= 0.0f)
 					continue;
 				const float ampScale = WaterWaves::ShoalingScale(staticDepth, waveScale);
-				const float surfaceY = body.waterLevel + WaterWaves::Height(bodyX, bodyZ, time, ampScale, staticDepth, WaterWaves::Lod::Macro);
+				const float surfaceY = body.waterLevel + WaterWaves::Height(bodyX, bodyZ, time, ampScale, staticDepth, WaterWaves::Lod::Macro, 0.0f, windDirX, windDirZ);
 				const float submersion = WaterWaves::Smoothstep(-0.5f * blendWidth, 0.5f * blendWidth,
 					surfaceY - cameraPosition.GetY());
 				const float coverage = secondary * submersion;

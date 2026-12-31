@@ -193,8 +193,17 @@ namespace BetterThanNothing
 		GrassFrameData out{};
 		out.enabled = s.enableProceduralGrass;
 		out.enableGpuGrass = s.enableGpuGrass;
-		out.windStrength = s.grassWindStrength;
-		out.windSpeed = s.grassWindSpeed;
+		if (snapshot.wind.valid)
+		{
+			const float windAlpha = s.enableRenderInterpolation ? snapshot.interpolationAlpha : 1.0f;
+			out.windStrength = snapshot.wind.grassMultiplier;
+			out.windSpeed = snapshot.wind.GetInterpolatedSpeed(windAlpha);
+		}
+		else
+		{
+			out.windStrength = s.grassWindStrength;
+			out.windSpeed = s.grassWindSpeed;
+		}
 		out.fadeDistance = s.grassFadeDistance;
 		out.translucency = s.grassTranslucency;
 		out.shadowMaskStrength = s.grassShadowMaskStrength;

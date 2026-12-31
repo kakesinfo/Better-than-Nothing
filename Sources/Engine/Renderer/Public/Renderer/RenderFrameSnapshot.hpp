@@ -25,6 +25,7 @@
 #include <Math/Vector3.hpp>
 #include <Math/Vector4.hpp>
 #include <Scene/SceneObject_Components.hpp>
+#include <Scene/System/WindSystem.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -203,6 +204,7 @@ namespace BetterThanNothing
 		std::vector<RenderableSnapshot>		renderables;
 		std::vector<Vector4>				grassColliders; // xyz = world center, w = world radius
 		std::optional<WaterSystemComponent> waterSystem;
+		WindStateSnapshot					wind{};
 
 		void Clear() noexcept
 		{
@@ -213,6 +215,7 @@ namespace BetterThanNothing
 			renderables.clear();
 			grassColliders.clear();
 			waterSystem.reset();
+			wind = {};
 		}
 	};
 

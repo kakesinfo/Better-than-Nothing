@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "../common/wind_common.glsl"
 
 // Multi-Layer Terrain PBR G-Buffer Fragment Shader
 // Blends 8 PBR texture packs (Color + NormalGL + Roughness):
@@ -131,6 +134,11 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float grassShadowMaskStrength;
     float grassFarParallaxStrength;
     float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
 } globalUniforms;
 
 layout(set = 1, binding = 0)  uniform sampler2D sandAlbedo;
@@ -364,8 +372,8 @@ void main() {
         float NdotV = clamp(dot(geomN, Vdir), 0.0, 1.0);
         // 3 height slices along the horizontal view ray give subtle canopy parallax.
         vec2 parallaxDir = Vdir.xz * (1.0 - NdotV) * 0.12;
-        vec2 windDir = normalize(vec2(0.82, 0.57));
-        float wTime = globalUniforms.time * max(globalUniforms.grassWindSpeed, 0.0);
+        vec2 windDir = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
+        float wTime = globalUniforms.windGustParams.w * max(globalUniforms.windDirectionAndSpeed.w, 0.0) * 0.25;
         float gustWave = sin(dot(inWorldPos.xz, vec2(0.09, 0.06)) + wTime * 1.65) * 0.5 + 0.5;
         vec3 sliceAccum = vec3(0.0);
         for (int s = 0; s < 3; ++s)

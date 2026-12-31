@@ -114,6 +114,27 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudShadowMapWorldSizeM;
     float apFroxelMaxDistM;
     mat4 cloudShadowViewProj;
+
+    float terrainHeightfieldOriginX;
+    float terrainHeightfieldOriginZ;
+    float terrainHeightfieldExtentX;
+    float terrainHeightfieldExtentZ;
+    float tessMinDistance;
+    float tessMaxDistance;
+    float tessMaxFactor;
+    float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
+    vec4 altitudeWindDirectionAndSpeed;
+    vec4 cloudWindOffset;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D cloudHalfTex;
@@ -123,6 +144,7 @@ layout(set = 1, binding = 3) uniform sampler2D cloudHistoryDepthRead;
 layout(set = 1, binding = 4, rgba16f) uniform writeonly image2D outCloudHistoryWrite;
 layout(set = 1, binding = 5, rg16f) uniform writeonly image2D outCloudHistoryDepthWrite;
 
+#include "Shaders/common/wind_common.glsl"
 #include "Shaders/sky/atmosphere_common.glsl"
 #include "Shaders/sky/cloud_common.glsl"
 
@@ -187,7 +209,8 @@ void main() {
     float meanDepthM = max(baseDepthSteps.r, 2000.0);
     vec3 rayDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
     vec3 worldPos = globalUniforms.cameraPosition + rayDir * meanDepthM;
-    vec3 prevWorldPos = worldPos - CloudWindOffset(globalUniforms.deltaTime, globalUniforms.cloudSpeed);
+    vec2 deltaCloudOffsetXZ = globalUniforms.cloudWindOffset.xy - globalUniforms.cloudWindOffset.zw;
+    vec3 prevWorldPos = worldPos - vec3(deltaCloudOffsetXZ.x, 0.0, deltaCloudOffsetXZ.y);
     vec4 prevClip = globalUniforms.prevUnjitteredViewProj * vec4(prevWorldPos, 1.0);
 
     vec4 resolvedColor = baseColor;

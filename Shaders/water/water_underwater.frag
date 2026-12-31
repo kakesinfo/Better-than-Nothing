@@ -121,7 +121,28 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float cloudShadowMapWorldSizeM;
     float apFroxelMaxDistM;
     mat4 cloudShadowViewProj;
+
+    float terrainHeightfieldOriginX;
+    float terrainHeightfieldOriginZ;
+    float terrainHeightfieldExtentX;
+    float terrainHeightfieldExtentZ;
+    float tessMinDistance;
+    float tessMaxDistance;
+    float tessMaxFactor;
+    float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
 } globalUniforms;
+
+#include "Shaders/common/wind_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
 layout(set = 1, binding = 1) uniform sampler2D sceneColorTex;
@@ -280,7 +301,8 @@ void main() {
     float t = globalUniforms.time;
     float ampScale = WaveShoalingScale(waveDepth, globalUniforms.waterWaveScale);
 
-    vec3 N = GerstnerNormal(inBaseWorldXZ, t, ampScale, waveDepth, dist, WATER_LOD_ALL);
+    vec2 windDirXZ = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
+    vec3 N = GerstnerNormal(inBaseWorldXZ, t, ampScale, waveDepth, dist, WATER_LOD_ALL, windDirXZ);
     float detailFade = 1.0 - smoothstep(10.0, 60.0, dist);
     vec3 detailN = SampleDetailNormal(inWorldXZ * 2.5 + vec2(t * 0.09, t * 0.06), 0.10 * detailFade * globalUniforms.waterDetailNormalStrength);
     N = normalize(vec3(N.x + detailN.x, max(N.y, 0.35), N.z + detailN.z));

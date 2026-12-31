@@ -102,7 +102,45 @@ namespace BetterThanNothing::WaterWaves
 		return LimitedSteepness(wave.steepness * ampScale * lodFade * AmplitudeModulation(wave, x, z, t), depth, ampScale);
 	}
 
-	[[nodiscard]] inline float Phase(const Wave& wave, const float x, const float z, const float t, const float depth) noexcept
+	// Normalized steepness-weighted mean direction of kWaves (WaterWaveTable.inc).
+	// Rotating from this vector to the global wind direction aligns the dominant
+	// wave train while preserving the seeded angular spread.
+	inline constexpr float kDefaultDominantDirectionX = 0.715593406f;
+	inline constexpr float kDefaultDominantDirectionZ = 0.698517056f;
+
+	inline void RotateWaveDirection(
+		const float dirX,
+		const float dirZ,
+		const float windDirX,
+		const float windDirZ,
+		float&		outX,
+		float&		outZ) noexcept
+	{
+		const float lenSq = windDirX * windDirX + windDirZ * windDirZ;
+		if (lenSq <= 1e-8f)
+		{
+			outX = dirX;
+			outZ = dirZ;
+			return;
+		}
+		const float invLen = 1.0f / std::sqrt(lenSq);
+		const float wx = windDirX * invLen;
+		const float wz = windDirZ * invLen;
+		// 2D rotation mapping kDefaultDominantDirection -> (wx, wz).
+		const float cosA = kDefaultDominantDirectionX * wx + kDefaultDominantDirectionZ * wz;
+		const float sinA = kDefaultDominantDirectionX * wz - kDefaultDominantDirectionZ * wx;
+		outX = dirX * cosA - dirZ * sinA;
+		outZ = dirX * sinA + dirZ * cosA;
+	}
+
+	[[nodiscard]] inline float Phase(
+		const Wave& wave,
+		const float x,
+		const float z,
+		const float t,
+		const float depth,
+		const float windDirX = kDefaultDominantDirectionX,
+		const float windDirZ = kDefaultDominantDirectionZ) noexcept
 	{
 		(void)depth;
 		const float k = 2.0f * Pi() / wave.wavelength;
@@ -115,7 +153,10 @@ namespace BetterThanNothing::WaterWaves
 		const float warpZ = 0.18f * (std::cos(b + t * 0.043f) + 0.45f * std::cos(a - t * 0.071f));
 		const float phaseModulation = 0.18f * std::sin(t * 0.041f + wave.phase * 1.3f)
 			+ 0.09f * std::sin(t * 0.067f + wave.phase * 2.1f);
-		return k * (wave.directionX * (x + warpX) + wave.directionZ * (z + warpZ)) - omega * t + wave.phase + phaseModulation;
+		float dirX = wave.directionX;
+		float dirZ = wave.directionZ;
+		RotateWaveDirection(wave.directionX, wave.directionZ, windDirX, windDirZ, dirX, dirZ);
+		return k * (dirX * (x + warpX) + dirZ * (z + warpZ)) - omega * t + wave.phase + phaseModulation;
 	}
 
 	struct Displacement2D
@@ -128,7 +169,8 @@ namespace BetterThanNothing::WaterWaves
 	// Shaders/water/wave_common.glsl. Used to invert mesh displacement for CPU
 	// camera coverage instead of treating world XZ as undisplaced mesh XZ.
 	[[nodiscard]] inline Displacement2D HorizontalDisplacement(const float x, const float z, const float t, const float ampScale,
-		const float depth, const Lod lod = Lod::All, const float viewDist = 0.0f) noexcept
+		const float depth, const Lod lod = Lod::All, const float viewDist = 0.0f,
+		const float windDirX = kDefaultDominantDirectionX, const float windDirZ = kDefaultDominantDirectionZ) noexcept
 	{
 		Displacement2D result{};
 		for (const Wave& wave : kWaves)
@@ -140,15 +182,19 @@ namespace BetterThanNothing::WaterWaves
 			const float steepness = Steepness(wave, x, z, t, ampScale, depth, lodFade);
 			const float k = 2.0f * Pi() / wave.wavelength;
 			const float amplitude = steepness / k;
-			const float cosPhase = std::cos(Phase(wave, x, z, t, depth));
-			result.x += wave.directionX * amplitude * cosPhase;
-			result.z += wave.directionZ * amplitude * cosPhase;
+			const float cosPhase = std::cos(Phase(wave, x, z, t, depth, windDirX, windDirZ));
+			float		dirX = wave.directionX;
+			float		dirZ = wave.directionZ;
+			RotateWaveDirection(wave.directionX, wave.directionZ, windDirX, windDirZ, dirX, dirZ);
+			result.x += dirX * amplitude * cosPhase;
+			result.z += dirZ * amplitude * cosPhase;
 		}
 		return result;
 	}
 
 	[[nodiscard]] inline float Height(const float x, const float z, const float t, const float ampScale,
-		const float depth, const Lod lod = Lod::All, const float viewDist = 0.0f) noexcept
+		const float depth, const Lod lod = Lod::All, const float viewDist = 0.0f,
+		const float windDirX = kDefaultDominantDirectionX, const float windDirZ = kDefaultDominantDirectionZ) noexcept
 	{
 		float height = 0.0f;
 		for (const Wave& wave : kWaves)
@@ -159,7 +205,7 @@ namespace BetterThanNothing::WaterWaves
 			const float lodFade = MicroFade(wave, viewDist);
 			const float steepness = Steepness(wave, x, z, t, ampScale, depth, lodFade);
 			const float k = 2.0f * Pi() / wave.wavelength;
-			height += (steepness / k) * std::sin(Phase(wave, x, z, t, depth));
+			height += (steepness / k) * std::sin(Phase(wave, x, z, t, depth, windDirX, windDirZ));
 		}
 		return height;
 	}

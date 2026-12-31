@@ -118,8 +118,8 @@ TEST(WaterShadersTest, CausticsUseSnellEntryAndHoistInvariantWork)
 	for (const std::string& body : {evalBody, heightBody, orbital})
 	{
 		EXPECT_EQ(countOccurrences(body, "WaterDomainWarp("), 1u);
-		EXPECT_NE(body.find("WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth)"), std::string::npos);
-		EXPECT_EQ(body.find("WaterWavePhase(wave, xz, t, depth)"), std::string::npos);
+		EXPECT_NE(body.find("WaterWavePhaseFromWarpedXZ(wave, warpedXZ, t, depth, windDirXZ)"), std::string::npos);
+		EXPECT_EQ(body.find("WaterWavePhase(wave, xz, t, depth, windDirXZ)"), std::string::npos);
 	}
 }
 

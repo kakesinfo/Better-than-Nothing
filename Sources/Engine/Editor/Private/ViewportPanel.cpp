@@ -18,10 +18,14 @@
 
 #include <Editor/ViewportPanel.hpp>
 
+#include <Common/RenderSettings.hpp>
 #include <Editor/Editor.hpp>
 #include <Editor/EditorLoadingSnapshot.hpp>
 #include <Editor/UiTheme.hpp>
+#include <Math/Matrix4.hpp>
+#include <Scene/System/WindSystem.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <imgui.h>
 
@@ -115,7 +119,90 @@ namespace BetterThanNothing
 				// content region by construction. Draw at full content size —
 				// any 1-frame mismatch during resize is a brief stretch, which
 				// is preferable to complex crop/letterbox logic.
+				const ImVec2 imgMin = ImGui::GetCursorScreenPos();
 				ImGui::Image(m_editor->GetViewportTextureId(), contentSize);
+
+				// In-world 3D wind vector field visualization (issue #92).
+				const auto&				   settings = RenderSettings::Get();
+				const EditorSceneSnapshot* snapshot = m_editor->GetActiveUiSceneSnapshot();
+				if (settings.debugShowWindVectors && snapshot && snapshot->hasCameraMatrices && snapshot->wind.has_value())
+				{
+					const float	  aspect = static_cast<float>(width) / static_cast<float>(height);
+					const Matrix4 proj = Matrix4::Perspective(snapshot->cameraFov, aspect, snapshot->cameraNearPlane, snapshot->cameraFarPlane);
+					const Matrix4 viewProj = proj * snapshot->cameraViewMatrix;
+
+					auto projectToScreen = [&](const Vector3& worldPos, ImVec2& outScreen) -> bool {
+						const glm::vec4 clip = viewProj.Value() * glm::vec4(worldPos.GetX(), worldPos.GetY(), worldPos.GetZ(), 1.0f);
+						if (clip.w <= 1e-4f)
+							return false;
+						const float ndcX = clip.x / clip.w;
+						const float ndcY = clip.y / clip.w;
+						if (ndcX < -1.2f || ndcX > 1.2f || ndcY < -1.2f || ndcY > 1.2f)
+							return false;
+						outScreen.x = imgMin.x + (ndcX * 0.5f + 0.5f) * contentSize.x;
+						outScreen.y = imgMin.y + (ndcY * 0.5f + 0.5f) * contentSize.y;
+						return true;
+					};
+
+					const WindStateSnapshot windSnap = WindSystem::ExtractSnapshot(*snapshot->wind);
+					const float				extent = std::clamp(settings.debugWindGridExtentM, 8.0f, 64.0f);
+					constexpr float			kSpacing = 6.0f;
+					const float				camX = std::floor(snapshot->cameraWorldPosition.GetX() / kSpacing) * kSpacing;
+					const float				camZ = std::floor(snapshot->cameraWorldPosition.GetZ() / kSpacing) * kSpacing;
+					const float				baseY = std::max(0.5f, snapshot->cameraWorldPosition.GetY() - 6.0f);
+
+					ImDrawList* drawList = ImGui::GetWindowDrawList();
+					drawList->PushClipRect(imgMin, ImVec2(imgMin.x + contentSize.x, imgMin.y + contentSize.y), true);
+
+					for (float gz = -extent; gz <= extent; gz += kSpacing)
+					{
+						for (float gx = -extent; gx <= extent; gx += kSpacing)
+						{
+							const Vector3 pos(camX + gx, baseY, camZ + gz);
+							const Vector3 vel = WindSystem::SampleWind(windSnap, pos);
+							const float	  mag = vel.Magnitude();
+							const Vector3 tip = pos + vel * 0.25f;
+
+							ImVec2 p0{}, p1{};
+							if (!projectToScreen(pos, p0) || !projectToScreen(tip, p1))
+								continue;
+
+							ImU32 col = IM_COL32(255, 255, 255, 220);
+							if (settings.debugWindVectorColorMode == 0)
+							{
+								const float t = std::clamp(mag / 20.0f, 0.0f, 1.0f);
+								const int	r = static_cast<int>(std::clamp(t * 2.0f, 0.0f, 1.0f) * 255.0f);
+								const int	g = static_cast<int>(std::clamp(1.0f - std::abs(t - 0.5f) * 2.0f, 0.0f, 1.0f) * 255.0f);
+								const int	b = static_cast<int>(std::clamp((1.0f - t) * 2.0f, 0.0f, 1.0f) * 255.0f);
+								col = IM_COL32(r, g, b, 215);
+							}
+							else
+							{
+								const int r = static_cast<int>(std::clamp((vel.GetX() / 20.0f) * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f);
+								const int g = static_cast<int>(std::clamp((vel.GetY() / 20.0f) * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f);
+								const int b = static_cast<int>(std::clamp((vel.GetZ() / 20.0f) * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f);
+								col = IM_COL32(r, g, b, 225);
+							}
+
+							drawList->AddLine(p0, p1, col, 1.8f);
+							drawList->AddCircleFilled(p0, 2.0f, col);
+							const float dx = p1.x - p0.x;
+							const float dy = p1.y - p0.y;
+							const float len = std::hypot(dx, dy);
+							if (len > 4.0f)
+							{
+								const float ux = dx / len;
+								const float uy = dy / len;
+								const float head = std::min(6.0f, len * 0.4f);
+								const ImVec2 left(p1.x - ux * head - uy * (head * 0.5f), p1.y - uy * head + ux * (head * 0.5f));
+								const ImVec2 right(p1.x - ux * head + uy * (head * 0.5f), p1.y - uy * head - ux * (head * 0.5f));
+								drawList->AddTriangleFilled(p1, left, right, col);
+							}
+						}
+					}
+
+					drawList->PopClipRect();
+				}
 			}
 		}
 		else
