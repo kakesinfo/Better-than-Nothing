@@ -53,6 +53,21 @@ FetchContent_MakeAvailable(ktx-software)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
 
 # ==================================================================================================
+# meshoptimizer
+# ==================================================================================================
+set(MESHOPT_BUILD_DEMO OFF CACHE BOOL "" FORCE)
+set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "" FORCE)
+set(MESHOPT_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(
+    meshoptimizer
+    GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+    GIT_TAG v1.0
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(meshoptimizer)
+
+# ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
 add_subdirectory("ThirdParty/sdl")
@@ -64,7 +79,6 @@ add_subdirectory("ThirdParty/spirv_cross")
 add_subdirectory("ThirdParty/stb")
 add_subdirectory("ThirdParty/imgui")
 add_subdirectory("ThirdParty/entt")
-add_subdirectory("ThirdParty/meshoptimizer")
 add_subdirectory("ThirdParty/tinygltf")
 add_subdirectory("ThirdParty/bc7enc")
 
