@@ -1,5 +1,6 @@
 #include <Common/JobSystem.hpp>
 #include <Common/RenderSettings.hpp>
+#include <Data/Graphics/VertexData.hpp>
 #include <Renderer/RenderFrameSnapshot.hpp>
 #include <Renderer/System/RenderSystem.hpp>
 #include <ResourceManager/ResourceManager.hpp>
@@ -148,7 +149,7 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
 	mesh.vertexCount = 24u;
 	mesh.vertexOffset = 1234;
-	mesh.vertexByteOffset = static_cast<uint64_t>(1234u) * 44u;
+	mesh.vertexByteOffset = static_cast<uint64_t>(1234u) * sizeof(VertexData);
 	mesh.indexCount = 36u;
 	mesh.firstIndex = 5678u;
 	mesh.indexByteOffset = static_cast<uint64_t>(5678u) * 4u;

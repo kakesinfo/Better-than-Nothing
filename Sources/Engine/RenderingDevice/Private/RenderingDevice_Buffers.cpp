@@ -207,11 +207,13 @@ namespace BetterThanNothing
 	{
 		if (vertexData == nullptr || vertexCount == 0u || vertexStride == 0u || indexData == nullptr || indexCount == 0u)
 			throw std::invalid_argument("AllocateGeometryBuffers requires non-empty vertex and index data");
+		if ((vertexStride % 4u) != 0u)
+			throw std::invalid_argument("AllocateGeometryBuffers requires vertexStride to be a multiple of 4 bytes");
 
 		const auto				 startTime = std::chrono::steady_clock::now();
 		GeometryBufferAllocation out{};
 
-		if (RenderSettings::Get().enableUberGeometryBuffers)
+		if (m_self->enableUberGeometryBuffers)
 		{
 			std::lock_guard lock(m_self->uberGeometryMutex);
 
@@ -235,78 +237,96 @@ namespace BetterThanNothing
 				vertexPool = &m_self->uberVertexPools.back();
 			}
 
-			const auto vAlloc = vertexPool->allocator.Allocate(vertexCount);
-			bool	   createdVbChunk = false;
-			if (vAlloc.createdNewChunk)
-			{
-				try
-				{
-					vertexPool->chunks.push_back(CreateEmptyVertexBuffer(vAlloc.newChunkByteSize));
-					createdVbChunk = true;
-				}
-				catch (...)
-				{
-					vertexPool->allocator.RollbackLastChunk();
-					throw;
-				}
-			}
-
+			UberBufferAllocator::Allocation vAlloc{};
+			bool							hasVAlloc = false;
+			bool							createdVbChunk = false;
 			UberBufferAllocator::Allocation iAlloc{};
 			bool							hasIAlloc = false;
 			bool							createdIbChunk = false;
-			try
-			{
-				iAlloc = m_self->uberIndexAllocator.Allocate(indexCount);
-				hasIAlloc = true;
-				if (iAlloc.createdNewChunk)
-				{
-					m_self->uberIndexChunks.push_back(CreateEmptyIndexBuffer(iAlloc.newChunkByteSize));
-					createdIbChunk = true;
-				}
-			}
-			catch (...)
-			{
-				if (hasIAlloc)
-					m_self->uberIndexAllocator.RollbackAllocation(iAlloc);
-				if (createdVbChunk)
-				{
-					DestroyBuffer(vertexPool->chunks.back());
-					vertexPool->chunks.pop_back();
-				}
-				vertexPool->allocator.RollbackAllocation(vAlloc);
-				throw;
-			}
 
-			const Handle vbHandle = vertexPool->chunks[vAlloc.chunkIndex];
-			const Handle ibHandle = m_self->uberIndexChunks[iAlloc.chunkIndex];
-
-			if (!StageDataToBuffer(vbHandle, vertexData, vAlloc.byteSize, vAlloc.byteOffset) ||
-				!StageDataToBuffer(ibHandle, indexData, iAlloc.byteSize, iAlloc.byteOffset))
-			{
+			auto rollbackAll = [&]() noexcept {
 				if (createdIbChunk)
 				{
 					DestroyBuffer(m_self->uberIndexChunks.back());
 					m_self->uberIndexChunks.pop_back();
+					createdIbChunk = false;
 				}
-				m_self->uberIndexAllocator.RollbackAllocation(iAlloc);
+				if (hasIAlloc)
+				{
+					m_self->uberIndexAllocator.RollbackAllocation(iAlloc);
+					hasIAlloc = false;
+				}
 				if (createdVbChunk)
 				{
 					DestroyBuffer(vertexPool->chunks.back());
 					vertexPool->chunks.pop_back();
+					createdVbChunk = false;
 				}
-				vertexPool->allocator.RollbackAllocation(vAlloc);
-				throw std::runtime_error("Failed to stage mesh geometry into uber buffers!");
-			}
+				if (hasVAlloc)
+				{
+					vertexPool->allocator.RollbackAllocation(vAlloc);
+					hasVAlloc = false;
+				}
+			};
 
-			out.vertexBuffer = vbHandle;
-			out.vertexCount = vAlloc.elementCount;
-			out.vertexOffset = static_cast<int32_t>(vAlloc.elementOffset);
-			out.vertexByteOffset = vAlloc.byteOffset;
-			out.indexBuffer = ibHandle;
-			out.indexCount = iAlloc.elementCount;
-			out.firstIndex = iAlloc.elementOffset;
-			out.indexByteOffset = iAlloc.byteOffset;
-			out.usesUberBuffer = true;
+			try
+			{
+				vAlloc = vertexPool->allocator.Allocate(vertexCount);
+				hasVAlloc = true;
+				if (vAlloc.createdNewChunk)
+				{
+					const Handle newVb = CreateEmptyVertexBuffer(vAlloc.newChunkByteSize);
+					try
+					{
+						vertexPool->chunks.push_back(newVb);
+					}
+					catch (...)
+					{
+						DestroyBuffer(newVb);
+						throw;
+					}
+					createdVbChunk = true;
+				}
+
+				iAlloc = m_self->uberIndexAllocator.Allocate(indexCount);
+				hasIAlloc = true;
+				if (iAlloc.createdNewChunk)
+				{
+					const Handle newIb = CreateEmptyIndexBuffer(iAlloc.newChunkByteSize);
+					try
+					{
+						m_self->uberIndexChunks.push_back(newIb);
+					}
+					catch (...)
+					{
+						DestroyBuffer(newIb);
+						throw;
+					}
+					createdIbChunk = true;
+				}
+
+				const Handle vbHandle = vertexPool->chunks[vAlloc.chunkIndex];
+				const Handle ibHandle = m_self->uberIndexChunks[iAlloc.chunkIndex];
+
+				if (!StageDataToBuffer(vbHandle, vertexData, vAlloc.byteSize, vAlloc.byteOffset) ||
+					!StageDataToBuffer(ibHandle, indexData, iAlloc.byteSize, iAlloc.byteOffset))
+					throw std::runtime_error("Failed to stage mesh geometry into uber buffers!");
+
+				out.vertexBuffer = vbHandle;
+				out.vertexCount = vAlloc.elementCount;
+				out.vertexOffset = static_cast<int32_t>(vAlloc.elementOffset);
+				out.vertexByteOffset = vAlloc.byteOffset;
+				out.indexBuffer = ibHandle;
+				out.indexCount = iAlloc.elementCount;
+				out.firstIndex = iAlloc.elementOffset;
+				out.indexByteOffset = iAlloc.byteOffset;
+				out.usesUberBuffer = true;
+			}
+			catch (...)
+			{
+				rollbackAll();
+				throw;
+			}
 
 			const auto endTime = std::chrono::steady_clock::now();
 			m_self->meshBufferCreateMs += std::chrono::duration<double, std::milli>(endTime - startTime).count();
@@ -316,10 +336,18 @@ namespace BetterThanNothing
 		const size_t vertexBufferSize = static_cast<size_t>(vertexCount) * vertexStride;
 		const size_t indexBufferSize = static_cast<size_t>(indexCount) * sizeof(uint32_t);
 		out.vertexBuffer = CreateVertexBuffer(vertexData, vertexBufferSize);
+		try
+		{
+			out.indexBuffer = CreateIndexBuffer(indexData, indexBufferSize);
+		}
+		catch (...)
+		{
+			DestroyBuffer(out.vertexBuffer);
+			throw;
+		}
 		out.vertexCount = vertexCount;
 		out.vertexOffset = 0;
 		out.vertexByteOffset = 0u;
-		out.indexBuffer = CreateIndexBuffer(indexData, indexBufferSize);
 		out.indexCount = indexCount;
 		out.firstIndex = 0u;
 		out.indexByteOffset = 0u;

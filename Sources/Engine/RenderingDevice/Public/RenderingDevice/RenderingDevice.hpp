@@ -204,6 +204,9 @@ namespace BetterThanNothing
 		Handle				  CreateEmptyIndexBuffer(size_t size);
 		Handle				  CreateVertexBuffer(const void* data, size_t size);
 		Handle				  CreateIndexBuffer(const void* data, size_t size);
+		// Allocates vertex/index storage in the uber pools (or standalone buffers when
+		// --no-uber-buffers is set). Thread-safe via internal mutex, but callers must
+		// invoke in a deterministic order for same-seed repeatability.
 		GeometryBufferAllocation AllocateGeometryBuffers(const void* vertexData, uint32_t vertexCount, uint32_t vertexStride, const uint32_t* indexData, uint32_t indexCount);
 		void				  DestroyGeometryBuffers(const GeometryBufferAllocation& allocation);
 		void				  ResetUberGeometryBuffers();

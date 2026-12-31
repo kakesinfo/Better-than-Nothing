@@ -4269,9 +4269,21 @@ namespace BetterThanNothing
 
 		// 3. Blade template vertex/index buffers (7 verts / 15 indices with central spine),
 		// routed through ResourceManager so it shares the uber vertex/index buffers.
-		const MeshData bladeMesh = GrassSystem::GenerateBladeTemplateMesh();
-		m_grassBladeMeshId = m_resourceManager->CreateMesh(bladeMesh);
-		const MeshResourceCache* bladeCache = m_resourceManager->GetMeshData(m_grassBladeMeshId);
+		// Reuse an existing mesh id across re-init cycles to avoid leaking bump space.
+		const MeshResourceCache* bladeCache = nullptr;
+		if (m_grassBladeMeshId != InvalidResourceId)
+		{
+			const auto readView = m_resourceManager->AcquireReadView();
+			bladeCache = readView.FindMesh(m_grassBladeMeshId);
+		}
+		if (!bladeCache)
+		{
+			const MeshData bladeMesh = GrassSystem::GenerateBladeTemplateMesh();
+			m_grassBladeMeshId = m_resourceManager->CreateMesh(bladeMesh);
+			bladeCache = m_resourceManager->GetMeshData(m_grassBladeMeshId);
+		}
+		if (!bladeCache)
+			throw std::runtime_error("Failed to create or retrieve grass blade template mesh");
 		m_grassBladeVertexBuffer = bladeCache->vertexBuffer;
 		m_grassBladeIndexBuffer = bladeCache->indexBuffer;
 		m_grassBladeIndexCount = bladeCache->indexCount;
@@ -4408,9 +4420,9 @@ namespace BetterThanNothing
 			}
 		}
 		// Blade VB/IB are owned by ResourceManager (may live in uber buffers).
+		// Keep m_grassBladeMeshId so re-initializing grass reuses the allocation.
 		m_grassBladeVertexBuffer = {};
 		m_grassBladeIndexBuffer = {};
-		m_grassBladeMeshId = InvalidResourceId;
 		m_grassBladeIndexCount = 0u;
 		m_grassBladeFirstIndex = 0u;
 		m_grassBladeVertexOffset = 0;

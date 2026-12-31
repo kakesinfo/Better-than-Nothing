@@ -144,4 +144,20 @@ TEST(UberBufferAllocatorTest, RespectsMaxElementOffset)
 	EXPECT_EQ(a.chunkIndex, 0u);
 	EXPECT_EQ(b.chunkIndex, 1u);
 	EXPECT_EQ(b.elementOffset, 0u);
+
+	UberBufferAllocator exact(kVertexStride, 120u, 120u);
+	const auto			full = exact.Allocate(120u);
+	EXPECT_TRUE(full.createdNewChunk);
+	EXPECT_EQ(full.elementOffset, 0u);
+	EXPECT_EQ(full.elementCount, 120u);
+}
+
+TEST(UberBufferAllocatorTest, FirstFitRespectsMaxOffsetEvenWhenChunkCapacityIsLarger)
+{
+	UberBufferAllocator alloc(kVertexStride, 200u, 100u);
+	const auto			a = alloc.Allocate(80u);
+	const auto			b = alloc.Allocate(30u); // chunk 0 has 120 free, but 80 + 30 > maxElementOffset (100)
+	EXPECT_EQ(a.chunkIndex, 0u);
+	EXPECT_EQ(b.chunkIndex, 1u);
+	EXPECT_EQ(b.elementOffset, 0u);
 }

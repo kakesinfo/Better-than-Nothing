@@ -33,6 +33,7 @@
 #include <Common/CacheManager.hpp>
 #include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
+#include <Common/RenderSettings.hpp>
 #include <RenderingApi.hpp>
 #include <array>
 #include <cassert>
@@ -133,6 +134,7 @@ namespace BetterThanNothing
 		const auto [windowWidth, windowHeight] = m_createInfo.platform->GetWindowSize();
 
 		m_self = std::make_unique<RenderingDeviceInternals>();
+		m_self->enableUberGeometryBuffers = RenderSettings::Get().enableUberGeometryBuffers;
 
 		m_self->instance = RenderingApi::Instance::Create({.enableValidation = m_createInfo.enableValidation});
 		m_self->surface = RenderingApi::Surface::Create({m_createInfo.platform->GetWindow(), m_self->instance.get()});

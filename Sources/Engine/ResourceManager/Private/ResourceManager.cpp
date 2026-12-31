@@ -143,6 +143,37 @@ namespace BetterThanNothing
 		return std::make_unique<ResourceManager>(renderingDevice, jobSystem);
 	}
 
+	namespace
+	{
+		void PopulateMeshCache(const GeometryBufferAllocation& alloc, MeshResourceCache& outMesh) noexcept
+		{
+			outMesh.vertexBuffer = alloc.vertexBuffer;
+			outMesh.vertexCount = alloc.vertexCount;
+			outMesh.vertexOffset = alloc.vertexOffset;
+			outMesh.vertexByteOffset = alloc.vertexByteOffset;
+			outMesh.indexBuffer = alloc.indexBuffer;
+			outMesh.indexCount = alloc.indexCount;
+			outMesh.firstIndex = alloc.firstIndex;
+			outMesh.indexByteOffset = alloc.indexByteOffset;
+			outMesh.usesUberBuffer = alloc.usesUberBuffer;
+		}
+
+		GeometryBufferAllocation ToGeometryBufferAllocation(const MeshResourceCache& mesh) noexcept
+		{
+			return GeometryBufferAllocation{
+				.vertexBuffer = mesh.vertexBuffer,
+				.vertexCount = mesh.vertexCount,
+				.vertexOffset = mesh.vertexOffset,
+				.vertexByteOffset = mesh.vertexByteOffset,
+				.indexBuffer = mesh.indexBuffer,
+				.indexCount = mesh.indexCount,
+				.firstIndex = mesh.firstIndex,
+				.indexByteOffset = mesh.indexByteOffset,
+				.usesUberBuffer = mesh.usesUberBuffer,
+			};
+		}
+	}
+
 	ResourceId ResourceManager::GenerateUniqueResourceId()
 	{
 		if (!m_freeIds.empty())
@@ -184,17 +215,7 @@ namespace BetterThanNothing
 		{
 			if (!mesh)
 				continue;
-			m_renderingDevice->DestroyGeometryBuffers(GeometryBufferAllocation{
-				.vertexBuffer = mesh->vertexBuffer,
-				.vertexCount = mesh->vertexCount,
-				.vertexOffset = mesh->vertexOffset,
-				.vertexByteOffset = mesh->vertexByteOffset,
-				.indexBuffer = mesh->indexBuffer,
-				.indexCount = mesh->indexCount,
-				.firstIndex = mesh->firstIndex,
-				.indexByteOffset = mesh->indexByteOffset,
-				.usesUberBuffer = mesh->usesUberBuffer,
-			});
+			m_renderingDevice->DestroyGeometryBuffers(ToGeometryBufferAllocation(*mesh));
 		}
 		m_meshes.clear();
 		m_renderingDevice->ResetUberGeometryBuffers();
@@ -485,22 +506,6 @@ namespace BetterThanNothing
 		m_materialsLUT[matName] = materialId;
 		++m_materialCount;
 		return materialId;
-	}
-
-	namespace
-	{
-		void PopulateMeshCache(const GeometryBufferAllocation& alloc, MeshResourceCache& outMesh) noexcept
-		{
-			outMesh.vertexBuffer = alloc.vertexBuffer;
-			outMesh.vertexCount = alloc.vertexCount;
-			outMesh.vertexOffset = alloc.vertexOffset;
-			outMesh.vertexByteOffset = alloc.vertexByteOffset;
-			outMesh.indexBuffer = alloc.indexBuffer;
-			outMesh.indexCount = alloc.indexCount;
-			outMesh.firstIndex = alloc.firstIndex;
-			outMesh.indexByteOffset = alloc.indexByteOffset;
-			outMesh.usesUberBuffer = alloc.usesUberBuffer;
-		}
 	}
 
 	ResourceId ResourceManager::CreateMesh(const MeshData& meshData)

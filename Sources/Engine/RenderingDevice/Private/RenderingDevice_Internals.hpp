@@ -134,6 +134,7 @@ namespace BetterThanNothing
 		std::vector<Handle>			uberIndexChunks;
 		uint32_t					standaloneMeshCount = 0u;
 		double						meshBufferCreateMs = 0.0;
+		bool						enableUberGeometryBuffers = true;
 
 		HandleRegistry<RenderingApi::Buffer, HandleType::Buffer>			   buffers;
 		HandleRegistry<RenderingApi::Texture, HandleType::Texture>			   textures;

@@ -22,6 +22,7 @@
 #include "RenderingDevice_FormatUtils.hpp"
 #include "RenderingDevice_Internals.hpp"
 
+#include <Common/Logger.hpp>
 #include <RenderingApi.hpp>
 #include <cstring>
 #include <vector>
@@ -35,6 +36,8 @@ namespace BetterThanNothing
 		return (value + alignment - 1) & ~(alignment - 1);
 	}
 
+	// Assumes zero byte offsets into vertexBuffer/indexBuffer. For sub-allocated
+	// uber-buffer meshes, call CreateBlasBatch() with explicit BlasBuildRequest offsets.
 	Handle RenderingDevice::CreateBlas(const Handle& vertexBuffer, const uint32_t vertexCount, const uint32_t vertexStride, const Handle& indexBuffer, const uint32_t indexCount)
 	{
 		const BlasBuildRequest req{vertexBuffer, vertexCount, vertexStride, indexBuffer, indexCount};
@@ -105,7 +108,18 @@ namespace BetterThanNothing
 			const uint64_t				indexByteSize = static_cast<uint64_t>(req.indexCount) * sizeof(uint32_t);
 			if (req.vertexByteOffset > vb->size || vertexByteSize > vb->size - req.vertexByteOffset ||
 				req.indexByteOffset > ib->size || indexByteSize > ib->size - req.indexByteOffset)
+			{
+				Logger::Log<WARNING>(
+					"CreateBlasBatch: skipping request {} due to out-of-bounds buffer range (vbOffset={} vbBytes={} vbSize={}, ibOffset={} ibBytes={} ibSize={})",
+					i,
+					req.vertexByteOffset,
+					vertexByteSize,
+					vb->size,
+					req.indexByteOffset,
+					indexByteSize,
+					ib->size);
 				continue;
+			}
 
 			const VkDeviceAddress vbAddress = m_self->device->GetBufferDeviceAddress(vb->value);
 			const VkDeviceAddress ibAddress = m_self->device->GetBufferDeviceAddress(ib->value);

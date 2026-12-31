@@ -19,6 +19,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -135,7 +136,9 @@ namespace BetterThanNothing
 				return;
 			}
 			Chunk& chunk = m_chunks[alloc.chunkIndex];
-			if (chunk.usedElements == static_cast<uint64_t>(alloc.elementOffset) + alloc.elementCount)
+			const bool isLifoTail = (chunk.usedElements == static_cast<uint64_t>(alloc.elementOffset) + alloc.elementCount);
+			assert(isLifoTail && "UberBufferAllocator::RollbackAllocation requires LIFO order within a chunk");
+			if (isLifoTail)
 			{
 				chunk.usedElements = alloc.elementOffset;
 				if (m_allocationCount > 0u)
