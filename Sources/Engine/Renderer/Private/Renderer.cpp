@@ -3044,19 +3044,22 @@ namespace BetterThanNothing
 			m_gpuCullFrozen = false;
 		}
 
-		const size_t globalFlushOffset = static_cast<size_t>(frameIndex) * m_globalUniformAlignedStride;
-		const size_t clipFlushOffset = static_cast<size_t>(frameIndex) * m_waterClipAlignedStride;
+		const WaterFrameData& waterFrame = m_waterSystem->GetFrameData();
+		const size_t		  globalFlushOffset = static_cast<size_t>(frameIndex) * m_globalUniformAlignedStride;
+		const size_t		  clipFlushOffset = static_cast<size_t>(frameIndex) * m_waterClipAlignedStride;
 		if (m_globalUniformBuffer.IsValid() && m_globalUniformAlignedStride > 0u)
 			m_renderingDevice->FlushBuffer(m_globalUniformBuffer, globalFlushOffset, m_globalUniformAlignedStride);
-		if (m_waterReflectionUniformBuffer.IsValid() && m_globalUniformAlignedStride > 0u)
+		if (waterFrame.reflectionEnabled && m_waterReflectionUniformBuffer.IsValid() && m_globalUniformAlignedStride > 0u)
 			m_renderingDevice->FlushBuffer(m_waterReflectionUniformBuffer, globalFlushOffset, m_globalUniformAlignedStride);
-		if (m_waterRefractionUniformBuffer.IsValid() && m_globalUniformAlignedStride > 0u)
+		if (waterFrame.refractionEnabled && m_waterRefractionUniformBuffer.IsValid() && m_globalUniformAlignedStride > 0u)
 			m_renderingDevice->FlushBuffer(m_waterRefractionUniformBuffer, globalFlushOffset, m_globalUniformAlignedStride);
 		for (const Handle& clipHandle : m_waterClipBuffers)
 		{
 			if (clipHandle.IsValid() && m_waterClipAlignedStride > 0u)
 				m_renderingDevice->FlushBuffer(clipHandle, clipFlushOffset, m_waterClipAlignedStride);
 		}
+		if (m_waterViewBuffers.size() > frameIndex && m_waterViewBuffers[frameIndex].IsValid())
+			m_renderingDevice->FlushBuffer(m_waterViewBuffers[frameIndex], 0u, sizeof(WaterViewData));
 
 		RenderPassContext ctx{};
 		ctx.renderingDevice = m_renderingDevice;
@@ -3094,7 +3097,6 @@ namespace BetterThanNothing
 		ctx.waterReflectionGlobalDescriptorSet = m_waterReflectionGlobalDescriptorSet;
 		ctx.waterReflectionDeferredDescriptorSet = m_waterReflectionDeferredDescriptorSets.size() > frameIndex ? m_waterReflectionDeferredDescriptorSets[frameIndex] : Handle{};
 		ctx.waterReflectionSkyDescriptorSet = m_waterReflectionSkyDescriptorSets.size() > frameIndex ? m_waterReflectionSkyDescriptorSets[frameIndex] : Handle{};
-		const WaterFrameData& waterFrame = m_waterSystem->GetFrameData();
 		ctx.waterReflectionViewProj = waterFrame.reflectionViewProj;
 		ctx.waterReflectionProjection = waterFrame.reflectionProjection;
 		ctx.waterReflectionInverseProjection = waterFrame.reflectionInverseProjection;
@@ -3128,10 +3130,8 @@ namespace BetterThanNothing
 		ctx.prefilteredEnvLUT = m_prefilteredEnvLUT;
 		ctx.brdfLUT = m_brdfLUT;
 		ctx.globalDescriptorSet = m_globalDescriptorSet;
-		ctx.globalDynamicOffsets = {
-			static_cast<uint32_t>(static_cast<size_t>(frameIndex) * m_globalUniformAlignedStride),
-			static_cast<uint32_t>(static_cast<size_t>(frameIndex) * m_waterClipAlignedStride),
-		};
+		ctx.globalDynamicOffsets[0] = static_cast<uint32_t>(static_cast<size_t>(frameIndex) * m_globalUniformAlignedStride);
+		ctx.globalDynamicOffsets[1] = static_cast<uint32_t>(static_cast<size_t>(frameIndex) * m_waterClipAlignedStride);
 		ctx.globalDynamicOffsetCount = 2u;
 		ctx.deferredLightingDescriptorSet = m_deferredDescriptorSets[frameIndex];
 		ctx.waterDescriptorSet = m_waterDescriptorSets.size() > frameIndex ? m_waterDescriptorSets[frameIndex] : Handle{};
@@ -3912,12 +3912,22 @@ namespace BetterThanNothing
 		m_globalUniformBuffer = m_renderingDevice->CreateUniformBuffer(globalBufferSize);
 		m_waterReflectionUniformBuffer = m_renderingDevice->CreateUniformBuffer(globalBufferSize);
 		m_waterRefractionUniformBuffer = m_renderingDevice->CreateUniformBuffer(globalBufferSize);
+		for (uint32_t i = 0; i < frameCount; ++i)
+		{
+			*GetGlobalUniformBuffer(i) = GlobalUniformData{};
+			*GetWaterReflectionUniformBuffer(i) = GlobalUniformData{};
+			*GetWaterRefractionUniformBuffer(i) = GlobalUniformData{};
+		}
+		m_renderingDevice->FlushBuffer(m_globalUniformBuffer, 0u, globalBufferSize);
+		m_renderingDevice->FlushBuffer(m_waterReflectionUniformBuffer, 0u, globalBufferSize);
+		m_renderingDevice->FlushBuffer(m_waterRefractionUniformBuffer, 0u, globalBufferSize);
 
 		for (uint32_t view = 0; view < static_cast<uint32_t>(m_waterClipBuffers.size()); ++view)
 		{
 			m_waterClipBuffers[view] = m_renderingDevice->CreateUniformBuffer(clipBufferSize);
 			for (uint32_t i = 0; i < frameCount; ++i)
 				*GetWaterClipBuffer(view, i) = WaterClipData{};
+			m_renderingDevice->FlushBuffer(m_waterClipBuffers[view], 0u, clipBufferSize);
 		}
 
 		m_waterViewBuffers.resize(frameCount);
@@ -3925,6 +3935,7 @@ namespace BetterThanNothing
 		{
 			m_waterViewBuffers[i] = m_renderingDevice->CreateUniformBuffer(sizeof(WaterViewData));
 			*GetWaterViewBuffer(i) = WaterViewData{};
+			m_renderingDevice->FlushBuffer(m_waterViewBuffers[i], 0u, sizeof(WaterViewData));
 		}
 
 		Logger::Log<SUCCESS>(

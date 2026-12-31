@@ -266,6 +266,8 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 		EXPECT_EQ(pIt->pipeline, sIt->pipeline);
 		EXPECT_EQ(pIt->pipelineLayout, sIt->pipelineLayout);
 		EXPECT_EQ(pIt->descriptorSetCount, sIt->descriptorSetCount);
+		EXPECT_EQ(pIt->descriptorSets[0], ctx.globalDescriptorSet);
+		EXPECT_EQ(sIt->descriptorSets[0], ctx.globalDescriptorSet);
 		EXPECT_EQ(pIt->indirectCommandIndex, sIt->indirectCommandIndex);
 		EXPECT_EQ(pIt->dynamicOffsetCount, 2u);
 		EXPECT_EQ(pIt->dynamicOffsets[0], 256u);
@@ -277,18 +279,27 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 	EXPECT_EQ(sIt, seqOpaque.end());
 	EXPECT_EQ(pIt, parOpaque.end());
 
-	for (const DrawPacket& p : seqSys.GetWaterReflectionStream()->Build())
-	{
-		EXPECT_EQ(p.dynamicOffsetCount, 2u);
-		EXPECT_EQ(p.dynamicOffsets[0], 256u);
-		EXPECT_EQ(p.dynamicOffsets[1], 192u);
-	}
-	for (const DrawPacket& p : seqSys.GetWaterRefractionStream()->Build())
-	{
-		EXPECT_EQ(p.dynamicOffsetCount, 2u);
-		EXPECT_EQ(p.dynamicOffsets[0], 256u);
-		EXPECT_EQ(p.dynamicOffsets[1], 192u);
-	}
+	auto verifyViewStream = [](DrawStream* seqStream, DrawStream* parStream, const Handle expectedSet0) {
+		const auto seqView = seqStream->Build();
+		const auto parView = parStream->Build();
+		auto	   sv = seqView.begin();
+		auto	   pv = parView.begin();
+		for (; sv != seqView.end() && pv != parView.end(); ++sv, ++pv)
+		{
+			EXPECT_EQ(sv->descriptorSets[0], expectedSet0);
+			EXPECT_EQ(pv->descriptorSets[0], expectedSet0);
+			EXPECT_EQ(sv->dynamicOffsetCount, 2u);
+			EXPECT_EQ(sv->dynamicOffsets[0], 256u);
+			EXPECT_EQ(sv->dynamicOffsets[1], 192u);
+			EXPECT_EQ(pv->dynamicOffsetCount, 2u);
+			EXPECT_EQ(pv->dynamicOffsets[0], 256u);
+			EXPECT_EQ(pv->dynamicOffsets[1], 192u);
+		}
+		EXPECT_EQ(sv, seqView.end());
+		EXPECT_EQ(pv, parView.end());
+	};
+	verifyViewStream(seqSys.GetWaterReflectionStream(), parSys.GetWaterReflectionStream(), ctx.reflectionGlobalDescriptorSet);
+	verifyViewStream(seqSys.GetWaterRefractionStream(), parSys.GetWaterRefractionStream(), ctx.refractionGlobalDescriptorSet);
 
 	settings.enableGPUCulling = prevGpuCull;
 	settings.enableProceduralGrass = prevGrass;

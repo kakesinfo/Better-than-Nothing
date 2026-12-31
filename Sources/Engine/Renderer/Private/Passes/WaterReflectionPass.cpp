@@ -137,8 +137,8 @@ namespace BetterThanNothing
 				ctx.renderingDevice->TransitionTexture(ctx.waterReflectionTargets.color, ImageLayout::General);
 
 				ctx.renderingDevice->BindComputePipeline(reflCloudPipe->pipeline);
-				const std::array<Handle, 2> sets = {ctx.waterReflectionGlobalDescriptorSet, ctx.waterReflectionCloudDescriptorSet};
-				ctx.renderingDevice->BindComputeDescriptorSets("Clouds::WaterReflection", 0, sets, ctx.GetGlobalDynamicOffsets());
+				const std::array<Handle, 2> sets = {reflection.globalDescriptorSet, ctx.waterReflectionCloudDescriptorSet};
+				ctx.renderingDevice->BindComputeDescriptorSets("Clouds::WaterReflection", 0, sets, reflection.GetGlobalDynamicOffsets());
 
 				const uint32_t gx = (reflection.viewportWidth + 7u) / 8u;
 				const uint32_t gy = (reflection.viewportHeight + 7u) / 8u;

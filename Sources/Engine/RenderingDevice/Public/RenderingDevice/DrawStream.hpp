@@ -22,6 +22,7 @@
 #include "Types.hpp"
 
 #include <Common/EShaderType.hpp>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -80,6 +81,66 @@ namespace BetterThanNothing
 		}
 	};
 	static_assert(std::is_trivially_copyable_v<DrawPacket>, "DrawPacket must be trivially copyable (no heap allocations)");
+
+	// Tracks last-bound descriptor sets and set-0 dynamic offsets within a single
+	// ExecuteDrawStream call so redundant binds are skipped while offset or layout
+	// changes always trigger a rebind.
+	struct DrawStreamDescriptorBindCache
+	{
+		Handle												lastPipelineLayout{};
+		std::array<Handle, DrawPacket::MaxDescriptorSets>	lastDescriptorSets{};
+		std::array<uint32_t, DrawPacket::MaxDynamicOffsets> lastSet0DynamicOffsets{};
+		uint32_t											lastSet0DynamicOffsetCount = 0u;
+
+		bool OnPipelineLayout(const Handle layout) noexcept
+		{
+			if (lastPipelineLayout == layout)
+				return false;
+			lastPipelineLayout = layout;
+			lastDescriptorSets.fill({});
+			lastSet0DynamicOffsetCount = 0u;
+			return true;
+		}
+
+		bool ShouldBindDescriptorSet(
+			const uint32_t										setIdx,
+			const Handle										setHandle,
+			const std::array<uint32_t, DrawPacket::MaxDynamicOffsets>& dynamicOffsets,
+			uint32_t											dynamicOffsetCount) noexcept
+		{
+			if (!setHandle.IsValid() || setIdx >= DrawPacket::MaxDescriptorSets)
+				return false;
+
+			dynamicOffsetCount = std::min(dynamicOffsetCount, DrawPacket::MaxDynamicOffsets);
+			bool offsetsChanged = false;
+			if (setIdx == 0u)
+			{
+				offsetsChanged = (dynamicOffsetCount != lastSet0DynamicOffsetCount);
+				if (!offsetsChanged)
+				{
+					for (uint32_t o = 0u; o < dynamicOffsetCount; ++o)
+					{
+						if (dynamicOffsets[o] != lastSet0DynamicOffsets[o])
+						{
+							offsetsChanged = true;
+							break;
+						}
+					}
+				}
+			}
+
+			if (lastDescriptorSets[setIdx] == setHandle && !offsetsChanged)
+				return false;
+
+			lastDescriptorSets[setIdx] = setHandle;
+			if (setIdx == 0u)
+			{
+				lastSet0DynamicOffsets = dynamicOffsets;
+				lastSet0DynamicOffsetCount = dynamicOffsetCount;
+			}
+			return true;
+		}
+	};
 
 	struct DrawPacketSortKey
 	{

@@ -12,7 +12,7 @@ TEST(GlobalUniformDynamicBuffer, AlignUniformBufferStrideHandlesAllAlignments)
 	EXPECT_EQ(Renderer::AlignUniformBufferStride(sizeof(GlobalUniformData), 0u), sizeof(GlobalUniformData));
 	EXPECT_EQ(Renderer::AlignUniformBufferStride(sizeof(GlobalUniformData), 1u), sizeof(GlobalUniformData));
 
-	constexpr std::array<size_t, 5> kAlignments = {16u, 32u, 64u, 256u, 512u};
+	constexpr std::array<size_t, 6> kAlignments = {16u, 32u, 64u, 256u, 512u, 4096u};
 	for (const size_t align : kAlignments)
 	{
 		const size_t globalStride = Renderer::AlignUniformBufferStride(sizeof(GlobalUniformData), align);
@@ -31,7 +31,7 @@ TEST(GlobalUniformDynamicBuffer, AlignUniformBufferStrideHandlesAllAlignments)
 TEST(GlobalUniformDynamicBuffer, TripleBufferedSlicesAreNonOverlappingAndAligned)
 {
 	constexpr uint32_t				kFramesInFlight = 3u;
-	constexpr std::array<size_t, 3> kAlignments = {16u, 64u, 256u};
+	constexpr std::array<size_t, 4> kAlignments = {16u, 64u, 256u, 4096u};
 
 	for (const size_t align : kAlignments)
 	{

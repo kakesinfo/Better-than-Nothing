@@ -34,6 +34,7 @@
 #include <Common/Logger.hpp>
 #include <RenderingApi.hpp>
 #include <array>
+#include <cassert>
 #include <cmath>
 
 namespace BetterThanNothing
@@ -797,14 +798,11 @@ namespace BetterThanNothing
 		const auto cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		const RenderingApi::Buffer* indirectBuf = drawStream.GetIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetIndirectBuffer()) : nullptr;
 
-		Handle												  lastPipeline{};
-		Handle												  lastPipelineLayout{};
-		VkPipelineLayout									  currentVkLayout = VK_NULL_HANDLE;
-		std::array<Handle, DrawPacket::MaxDescriptorSets>	  lastDescriptorSets{};
-		std::array<uint32_t, DrawPacket::MaxDynamicOffsets>	  lastSet0DynamicOffsets{};
-		uint32_t											  lastSet0DynamicOffsetCount = 0u;
-		Handle												  lastVertexBuffer{};
-		Handle												  lastIndexBuffer{};
+		Handle					   lastPipeline{};
+		VkPipelineLayout		   currentVkLayout = VK_NULL_HANDLE;
+		DrawStreamDescriptorBindCache bindCache{};
+		Handle					   lastVertexBuffer{};
+		Handle					   lastIndexBuffer{};
 
 		for (const DrawPacket& packet : drawStream)
 		{
@@ -815,50 +813,22 @@ namespace BetterThanNothing
 				lastPipeline = packet.pipeline;
 			}
 
-			if (lastPipelineLayout != packet.pipelineLayout)
+			if (bindCache.OnPipelineLayout(packet.pipelineLayout))
 			{
 				currentVkLayout = GetPipelineLayout(packet.pipelineLayout)->Handle();
-				lastPipelineLayout = packet.pipelineLayout;
-				lastDescriptorSets.fill({});
-				lastSet0DynamicOffsetCount = 0u;
 			}
 
+			assert(packet.dynamicOffsetCount <= DrawPacket::MaxDynamicOffsets);
 			for (uint32_t setIdx = 0; setIdx < packet.descriptorSetCount; ++setIdx)
 			{
 				const Handle setHandle = packet.descriptorSets[setIdx];
-				if (!setHandle.IsValid())
-					continue;
-
-				bool offsetsChanged = false;
-				if (setIdx == 0u)
-				{
-					offsetsChanged = (packet.dynamicOffsetCount != lastSet0DynamicOffsetCount);
-					if (!offsetsChanged)
-					{
-						for (uint32_t o = 0u; o < packet.dynamicOffsetCount; ++o)
-						{
-							if (packet.dynamicOffsets[o] != lastSet0DynamicOffsets[o])
-							{
-								offsetsChanged = true;
-								break;
-							}
-						}
-					}
-				}
-
-				if (lastDescriptorSets[setIdx] == setHandle && !offsetsChanged)
+				if (!bindCache.ShouldBindDescriptorSet(setIdx, setHandle, packet.dynamicOffsets, packet.dynamicOffsetCount))
 					continue;
 
 				const auto*		descSet = GetDescriptorSet(setHandle);
 				const uint32_t	dynCount = (setIdx == 0u) ? packet.dynamicOffsetCount : 0u;
 				const uint32_t* dynPtr = (dynCount > 0u) ? packet.dynamicOffsets.data() : nullptr;
 				cmd->BindDescriptorSets(currentVkLayout, setIdx, 1, &descSet->value, dynCount, dynPtr);
-				lastDescriptorSets[setIdx] = setHandle;
-				if (setIdx == 0u)
-				{
-					lastSet0DynamicOffsets = packet.dynamicOffsets;
-					lastSet0DynamicOffsetCount = packet.dynamicOffsetCount;
-				}
 			}
 
 			if (packet.pushConstantSize > 0)
@@ -896,6 +866,7 @@ namespace BetterThanNothing
 
 	void RenderingDevice::DrawFullscreenTriangle(const Handle& pipeline, const std::string_view layoutName, const std::span<const Handle> descriptorSets, const std::span<const uint32_t> set0DynamicOffsets)
 	{
+		assert(set0DynamicOffsets.empty() || !descriptorSets.empty());
 		const auto			   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		const auto*			   p = GetPipeline(pipeline);
 		const VkPipelineLayout vkLayout = GetPipelineLayout(layoutName)->Handle();
@@ -921,6 +892,7 @@ namespace BetterThanNothing
 
 	void RenderingDevice::BindComputeDescriptorSets(const std::string_view layoutName, const uint32_t firstSet, const std::span<const Handle> sets, const std::span<const uint32_t> firstSetDynamicOffsets)
 	{
+		assert(firstSetDynamicOffsets.empty() || !sets.empty());
 		const VkPipelineLayout layout = GetPipelineLayout(layoutName)->Handle();
 		auto*				   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		for (uint32_t i = 0; i < static_cast<uint32_t>(sets.size()); ++i)
@@ -956,6 +928,7 @@ namespace BetterThanNothing
 		const uint32_t				  stride,
 		const std::span<const uint32_t> set0DynamicOffsets)
 	{
+		assert(set0DynamicOffsets.empty() || !descriptorSets.empty());
 		const auto			   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		const auto*			   p = GetPipeline(pipeline);
 		const VkPipelineLayout vkLayout = GetPipelineLayout(layoutName)->Handle();

@@ -262,12 +262,14 @@ namespace BetterThanNothing
 		void BeginRenderPass(const RenderPassDescriptor& desc);
 		void EndRenderPass();
 		void ExecuteDrawStream(const DrawStreamView& drawStream);
+		// Dynamic offsets, when provided, apply only to the first set in the span (set 0 for graphics helpers, firstSet for compute).
 		void DrawFullscreenTriangle(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets, std::span<const uint32_t> set0DynamicOffsets = {});
 		void DrawMeshIndexedIndirect(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets, const Handle& vertexBuffer, const Handle& indexBuffer, const Handle& indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride, std::span<const uint32_t> set0DynamicOffsets = {});
 		void DrawIndexedIndirect(const Handle& indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride);
 		void DrawIndexedIndirectCount(const Handle& indirectBuffer, uint64_t offset, const Handle& countBuffer, uint64_t countOffset, uint32_t maxDrawCount, uint32_t stride);
 		void FillBuffer(const Handle& dstBuffer, uint64_t offset, uint64_t size, uint32_t value);
 		void BindComputePipeline(const Handle& pipeline);
+		// Dynamic offsets, when provided, apply only to sets[0] (bound at firstSet).
 		void BindComputeDescriptorSets(std::string_view layoutName, uint32_t firstSet, std::span<const Handle> sets, std::span<const uint32_t> firstSetDynamicOffsets = {});
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ);
 		void ComputeBarrier();
