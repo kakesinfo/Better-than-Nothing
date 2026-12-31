@@ -53,17 +53,6 @@ FetchContent_MakeAvailable(ktx-software)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
 
 # ==================================================================================================
-# EnTT
-# ==================================================================================================
-FetchContent_Declare(
-    entt
-    GIT_REPOSITORY https://github.com/skypjack/entt.git
-    GIT_TAG v3.16.0
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(entt)
-
-# ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
 add_subdirectory("ThirdParty/sdl")
@@ -74,6 +63,7 @@ add_subdirectory("ThirdParty/glslang")
 include(ThirdParty/spirv_cross.cmake)
 add_subdirectory("ThirdParty/stb")
 add_subdirectory("ThirdParty/imgui")
+include(ThirdParty/entt.cmake)
 include(ThirdParty/meshoptimizer.cmake)
 include(ThirdParty/tinygltf.cmake)
 add_subdirectory("ThirdParty/bc7enc")
