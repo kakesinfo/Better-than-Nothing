@@ -132,6 +132,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     vec4 windGustParams;
     vec4 windTurbulenceParams;
     vec4 windMultipliersAndFlags;
+    vec4 altitudeWindDirectionAndSpeed;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
@@ -182,8 +183,8 @@ void main() {
             vec3 sunTrans = textureLod(transmittanceLUT, TransmittanceUV(lightR, sunDir.y), 0.0).rgb * smoothstep(-0.04, 0.02, sunDir.y);
             vec3 sunIrradiance = globalUniforms.lightColor * globalUniforms.sunIlluminanceLux * sunTrans;
             vec3 zenithSky = textureLod(skyViewLUT, DirectionToSkyViewUV(vec3(0.0, 1.0, 0.0)), 0.0).rgb;
-            vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
-            float cloudWindSpeedMs = max(globalUniforms.windDirectionAndSpeed.w, 0.0) * max(globalUniforms.windMultipliersAndFlags.y, 0.0) * CLOUD_ALTITUDE_SPEED_RATIO;
+            vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.altitudeWindDirectionAndSpeed.xyz);
+            float cloudWindSpeedMs = max(globalUniforms.altitudeWindDirectionAndSpeed.w, 0.0) * max(globalUniforms.windMultipliersAndFlags.y, 0.0);
             float cloudWindTime = globalUniforms.windGustParams.w;
             vec3 windOffset = CloudWindOffset(cloudWindTime, cloudWindDir, cloudWindSpeedMs);
             float phase = CloudNubisDualLobePhase(dot(rayDir, sunDir), globalUniforms.cloudPhaseG0, globalUniforms.cloudSilverIntensity, globalUniforms.cloudSilverSpread);

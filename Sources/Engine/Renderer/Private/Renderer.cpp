@@ -3765,6 +3765,8 @@ namespace BetterThanNothing
 			const float	  windAlpha = settings.enableRenderInterpolation ? snapshot.interpolationAlpha : 1.0f;
 			const Vector3 windDir = snapshot.wind.GetInterpolatedDirection(windAlpha);
 			const float	  windSpeed = snapshot.wind.GetInterpolatedSpeed(windAlpha);
+			const Vector3 altWindDir = snapshot.wind.GetInterpolatedAltitudeDirection(windAlpha);
+			const float	  altWindSpeed = snapshot.wind.GetInterpolatedAltitudeSpeed(windAlpha);
 			const float	  windTime = snapshot.wind.GetInterpolatedWindTime(windAlpha);
 			const float	  prevWindTime = m_hasPrevRenderedWindTime ? m_prevRenderedWindTime : snapshot.wind.prevWindTime;
 			m_prevRenderedWindTime = windTime;
@@ -3778,6 +3780,7 @@ namespace BetterThanNothing
 				snapshot.wind.cloudMultiplier,
 				snapshot.wind.waterMultiplier,
 				snapshot.wind.overrideEnabled ? 1.0f : 0.0f);
+			globalUniform->altitudeWindDirectionAndSpeed = Vector4(altWindDir.GetX(), altWindDir.GetY(), altWindDir.GetZ(), altWindSpeed);
 		}
 		else
 		{
@@ -3788,6 +3791,7 @@ namespace BetterThanNothing
 			globalUniform->windGustParams = Vector4(0.45f, 0.35f, 0.0f, elapsedTime);
 			globalUniform->windTurbulenceParams = Vector4(0.35f, 0.08f, 0.45f, prevWindTime);
 			globalUniform->windMultipliersAndFlags = Vector4(1.0f, 1.0f, 1.0f, 0.0f);
+			globalUniform->altitudeWindDirectionAndSpeed = Vector4(0.5030f, 0.0f, 0.8643f, 27.0f);
 		}
 
 		if (settings.terrainHeightfieldTextureId != InvalidResourceId &&

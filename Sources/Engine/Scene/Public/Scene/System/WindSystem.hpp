@@ -79,6 +79,11 @@ namespace BetterThanNothing
 		float	grassMultiplier = 1.0f;
 		float	cloudMultiplier = 1.0f;
 		float	waterMultiplier = 1.0f;
+		Vector3 altitudeDirection = Vector3(0.5030f, 0.0f, 0.8643f);
+		Vector3 prevAltitudeDirection = Vector3(0.5030f, 0.0f, 0.8643f);
+		float	altitudeSpeed = 27.0f;
+		float	prevAltitudeSpeed = 27.0f;
+		bool	altitudeIndependent = false;
 		bool	overrideEnabled = false;
 		Vector3 cpuTurbulenceSample = Vector3::Zero;
 
@@ -97,6 +102,23 @@ namespace BetterThanNothing
 		{
 			const float t = std::clamp(alpha, 0.0f, 1.0f);
 			return prevSpeed + (speed - prevSpeed) * t;
+		}
+
+		[[nodiscard]] Vector3 GetInterpolatedAltitudeDirection(const float alpha) const noexcept
+		{
+			const float t = std::clamp(alpha, 0.0f, 1.0f);
+			if (t >= 1.0f - 1e-6f || prevAltitudeDirection == altitudeDirection)
+				return altitudeDirection;
+			if (t <= 1e-6f)
+				return prevAltitudeDirection;
+			const Vector3 blended = prevAltitudeDirection + (altitudeDirection - prevAltitudeDirection) * t;
+			return blended.SquaredMagnitude() > 1e-8f ? blended.Normalized() : altitudeDirection;
+		}
+
+		[[nodiscard]] float GetInterpolatedAltitudeSpeed(const float alpha) const noexcept
+		{
+			const float t = std::clamp(alpha, 0.0f, 1.0f);
+			return prevAltitudeSpeed + (altitudeSpeed - prevAltitudeSpeed) * t;
 		}
 
 		[[nodiscard]] float GetInterpolatedWindTime(const float alpha) const noexcept
@@ -130,5 +152,6 @@ namespace BetterThanNothing
 		// Dynamic 3D volume tier is deferred; when overrideEnabled is true, returns
 		// the uniform override vector minus objectVelocity.
 		[[nodiscard]] static Vector3 SampleWind(const WindStateSnapshot& state, const Vector3& worldPos, const Vector3& objectVelocity = Vector3::Zero) noexcept;
+		[[nodiscard]] static Vector3 SampleAltitudeWind(const WindStateSnapshot& state, const Vector3& objectVelocity = Vector3::Zero) noexcept;
 	};
 }

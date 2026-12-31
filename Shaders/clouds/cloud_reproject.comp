@@ -133,6 +133,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     vec4 windGustParams;
     vec4 windTurbulenceParams;
     vec4 windMultipliersAndFlags;
+    vec4 altitudeWindDirectionAndSpeed;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D cloudHalfTex;
@@ -207,8 +208,8 @@ void main() {
     float meanDepthM = max(baseDepthSteps.r, 2000.0);
     vec3 rayDir = ReconstructWorldRayDir(uv, globalUniforms.proj, globalUniforms.view);
     vec3 worldPos = globalUniforms.cameraPosition + rayDir * meanDepthM;
-    vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
-    float cloudWindSpeedMs = max(globalUniforms.windDirectionAndSpeed.w, 0.0) * max(globalUniforms.windMultipliersAndFlags.y, 0.0) * CLOUD_ALTITUDE_SPEED_RATIO;
+    vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.altitudeWindDirectionAndSpeed.xyz);
+    float cloudWindSpeedMs = max(globalUniforms.altitudeWindDirectionAndSpeed.w, 0.0) * max(globalUniforms.windMultipliersAndFlags.y, 0.0);
     float windDeltaTime = globalUniforms.windGustParams.w - globalUniforms.windTurbulenceParams.w;
     vec3 prevWorldPos = worldPos - CloudWindOffset(windDeltaTime, cloudWindDir, cloudWindSpeedMs);
     vec4 prevClip = globalUniforms.prevUnjitteredViewProj * vec4(prevWorldPos, 1.0);

@@ -165,6 +165,26 @@ namespace BetterThanNothing
 				currentWind.effectiveDirection.GetY(),
 				currentWind.effectiveDirection.GetZ());
 
+			if (ImGui::TreeNode("Altitude Wind (Clouds)"))
+			{
+				windChanged |= UiTheme::LabelToggle("Independent", &currentWind.altitudeIndependent);
+				if (currentWind.altitudeIndependent)
+				{
+					windChanged |= UiTheme::LabelSliderFloat("Alt Azimuth", &currentWind.altitudeAzimuthDegrees, 0.0f, 360.0f, "%.1f deg");
+					windChanged |= UiTheme::LabelSliderFloat("Alt Speed", &currentWind.altitudeSpeed, 0.0f, 120.0f, "%.1f m/s");
+				}
+				else
+				{
+					windChanged |= UiTheme::LabelSliderFloat("Alt Azimuth Offset", &currentWind.altitudeAzimuthOffsetDeg, -180.0f, 180.0f, "%+.1f deg");
+					windChanged |= UiTheme::LabelSliderFloat("Alt Speed Ratio", &currentWind.altitudeSpeedScale, 0.0f, 15.0f, "%.2fx");
+				}
+				ImGui::TextDisabled("alt=%.1f m/s | dir=(%.2f, %.2f)",
+					currentWind.effectiveAltitudeSpeed,
+					currentWind.effectiveAltitudeDirection.GetX(),
+					currentWind.effectiveAltitudeDirection.GetZ());
+				ImGui::TreePop();
+			}
+
 			if (ImGui::TreeNode("System Multipliers"))
 			{
 				windChanged |= UiTheme::LabelSliderFloat("Grass Mult", &currentWind.grassMultiplier, 0.0f, 3.0f, "%.2fx");
@@ -215,6 +235,11 @@ namespace BetterThanNothing
 						w.grassMultiplier = updated.grassMultiplier;
 						w.cloudMultiplier = updated.cloudMultiplier;
 						w.waterMultiplier = updated.waterMultiplier;
+						w.altitudeIndependent = updated.altitudeIndependent;
+						w.altitudeAzimuthOffsetDeg = updated.altitudeAzimuthOffsetDeg;
+						w.altitudeSpeedScale = updated.altitudeSpeedScale;
+						w.altitudeAzimuthDegrees = updated.altitudeAzimuthDegrees;
+						w.altitudeSpeed = updated.altitudeSpeed;
 						w.overrideEnabled = updated.overrideEnabled;
 						w.overrideVector = updated.overrideVector;
 					}

@@ -205,6 +205,8 @@ namespace BetterThanNothing
 			wind.prevWindTime = wind.windTime;
 			wind.prevEffectiveDirection = wind.effectiveDirection;
 			wind.prevEffectiveSpeed = wind.effectiveSpeed;
+			wind.prevEffectiveAltitudeDirection = wind.effectiveAltitudeDirection;
+			wind.prevEffectiveAltitudeSpeed = wind.effectiveAltitudeSpeed;
 		}
 
 		if (!wind.paused && deltaTime > 0.0f)
@@ -215,6 +217,8 @@ namespace BetterThanNothing
 			const float mag = wind.overrideVector.Magnitude();
 			wind.effectiveSpeed = mag;
 			wind.effectiveDirection = mag > 1e-5f ? (wind.overrideVector * (1.0f / mag)) : Vector3(1.0f, 0.0f, 0.0f);
+			wind.effectiveAltitudeDirection = wind.effectiveDirection;
+			wind.effectiveAltitudeSpeed = wind.effectiveSpeed;
 			wind.currentGustFactor = 0.0f;
 			wind.cpuTurbulenceSample = Vector3::Zero;
 		}
@@ -238,6 +242,20 @@ namespace BetterThanNothing
 			const float turbAmp = std::max(0.0f, wind.turbulenceAmplitude) * base * 0.35f;
 			const Vec2f curl = EvaluateWindCurl2D(0.0f, 0.0f, wind.windTime, wind.turbulenceScale, wind.turbulenceTimeScale, turbAmp);
 			wind.cpuTurbulenceSample = Vector3(curl.x, 0.0f, curl.y);
+
+			// Upper-troposphere altitude wind: steady (no surface gusts/drift).
+			if (wind.altitudeIndependent)
+			{
+				const float altAzimRad = wind.altitudeAzimuthDegrees * kDegToRad;
+				wind.effectiveAltitudeDirection = Vector3(std::cos(altAzimRad), 0.0f, std::sin(altAzimRad));
+				wind.effectiveAltitudeSpeed = std::max(0.0f, wind.altitudeSpeed);
+			}
+			else
+			{
+				const float altAzimRad = (wind.azimuthDegrees + wind.altitudeAzimuthOffsetDeg) * kDegToRad;
+				wind.effectiveAltitudeDirection = Vector3(std::cos(altAzimRad), 0.0f, std::sin(altAzimRad));
+				wind.effectiveAltitudeSpeed = base * std::max(0.0f, wind.altitudeSpeedScale);
+			}
 		}
 
 		if (!wind.hasPrevState)
@@ -245,6 +263,8 @@ namespace BetterThanNothing
 			wind.prevWindTime = wind.windTime;
 			wind.prevEffectiveDirection = wind.effectiveDirection;
 			wind.prevEffectiveSpeed = wind.effectiveSpeed;
+			wind.prevEffectiveAltitudeDirection = wind.effectiveAltitudeDirection;
+			wind.prevEffectiveAltitudeSpeed = wind.effectiveAltitudeSpeed;
 			wind.hasPrevState = true;
 		}
 	}
@@ -268,6 +288,11 @@ namespace BetterThanNothing
 		snap.grassMultiplier = wind.grassMultiplier;
 		snap.cloudMultiplier = wind.cloudMultiplier;
 		snap.waterMultiplier = wind.waterMultiplier;
+		snap.altitudeDirection = wind.effectiveAltitudeDirection;
+		snap.prevAltitudeDirection = wind.hasPrevState ? wind.prevEffectiveAltitudeDirection : wind.effectiveAltitudeDirection;
+		snap.altitudeSpeed = wind.effectiveAltitudeSpeed;
+		snap.prevAltitudeSpeed = wind.hasPrevState ? wind.prevEffectiveAltitudeSpeed : wind.effectiveAltitudeSpeed;
+		snap.altitudeIndependent = wind.altitudeIndependent;
 		snap.overrideEnabled = wind.overrideEnabled;
 		snap.cpuTurbulenceSample = wind.cpuTurbulenceSample;
 		return snap;
@@ -303,6 +328,11 @@ namespace BetterThanNothing
 		const Vector3 staticAndGust = state.direction * (speed * gust);
 		const Vector3 turbulence(curl.x, 0.0f, curl.y);
 		return staticAndGust + turbulence - objectVelocity;
+	}
+
+	Vector3 WindSystem::SampleAltitudeWind(const WindStateSnapshot& state, const Vector3& objectVelocity) noexcept
+	{
+		return state.altitudeDirection * std::max(0.0f, state.altitudeSpeed) - objectVelocity;
 	}
 
 	void WindSystem::UpdateWind(entt::registry& registry, const float deltaTime)

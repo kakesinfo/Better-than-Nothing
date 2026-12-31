@@ -193,10 +193,11 @@ namespace BetterThanNothing
 		float _grassPad0 = 0.0f;
 
 		// Unified wind state (issue #92).
-		alignas(16) Vector4 windDirectionAndSpeed = Vector4(0.8211f, 0.0f, 0.5708f, 4.5f); // xyz = dir, w = speed (m/s)
-		alignas(16) Vector4 windGustParams = Vector4(0.45f, 0.35f, 0.0f, 0.0f);			   // x = strength, y = freq, z = currentFactor, w = windTime
-		alignas(16) Vector4 windTurbulenceParams = Vector4(0.35f, 0.08f, 0.45f, 0.0f);	   // x = amp, y = scale, z = timeScale, w = prevWindTime
-		alignas(16) Vector4 windMultipliersAndFlags = Vector4(1.0f, 1.0f, 1.0f, 0.0f);	   // x = grass, y = cloud, z = water, w = overrideActive
+		alignas(16) Vector4 windDirectionAndSpeed = Vector4(0.8211f, 0.0f, 0.5708f, 4.5f);		  // xyz = dir, w = speed (m/s)
+		alignas(16) Vector4 windGustParams = Vector4(0.45f, 0.35f, 0.0f, 0.0f);					  // x = strength, y = freq, z = currentFactor, w = windTime
+		alignas(16) Vector4 windTurbulenceParams = Vector4(0.35f, 0.08f, 0.45f, 0.0f);			  // x = amp, y = scale, z = timeScale, w = prevWindTime
+		alignas(16) Vector4 windMultipliersAndFlags = Vector4(1.0f, 1.0f, 1.0f, 0.0f);			  // x = grass, y = cloud, z = water, w = overrideActive
+		alignas(16) Vector4 altitudeWindDirectionAndSpeed = Vector4(0.5030f, 0.0f, 0.8643f, 27.0f); // xyz = dir, w = speed (m/s)
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -304,5 +305,6 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, windGustParams) == 864);
 	static_assert(offsetof(GlobalUniformData, windTurbulenceParams) == 880);
 	static_assert(offsetof(GlobalUniformData, windMultipliersAndFlags) == 896);
-	static_assert(sizeof(GlobalUniformData) == 912);
+	static_assert(offsetof(GlobalUniformData, altitudeWindDirectionAndSpeed) == 912);
+	static_assert(sizeof(GlobalUniformData) == 928);
 }

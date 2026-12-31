@@ -372,6 +372,15 @@ namespace BetterThanNothing
 		float cloudMultiplier = 1.0f;
 		float waterMultiplier = 1.0f;
 
+		// Altitude wind (upper-troposphere clouds).
+		// Hybrid by default (Ekman-spiral azimuth offset + speed ratio from surface wind),
+		// or fully independent when altitudeIndependent is enabled.
+		bool  altitudeIndependent = false;
+		float altitudeAzimuthOffsetDeg = 25.0f;
+		float altitudeSpeedScale = 6.0f;
+		float altitudeAzimuthDegrees = 60.0f;
+		float altitudeSpeed = 27.0f;
+
 		// Debug override: replaces simulation with one uniform wind vector
 		bool	overrideEnabled = false;
 		Vector3 overrideVector = Vector3(5.0f, 0.0f, 0.0f);
@@ -383,6 +392,10 @@ namespace BetterThanNothing
 		Vector3 prevEffectiveDirection = Vector3(0.8211f, 0.0f, 0.5708f);
 		float	effectiveSpeed = 4.5f;
 		float	prevEffectiveSpeed = 4.5f;
+		Vector3 effectiveAltitudeDirection = Vector3(0.5030f, 0.0f, 0.8643f);
+		Vector3 prevEffectiveAltitudeDirection = Vector3(0.5030f, 0.0f, 0.8643f);
+		float	effectiveAltitudeSpeed = 27.0f;
+		float	prevEffectiveAltitudeSpeed = 27.0f;
 		float	currentGustFactor = 0.0f;
 		Vector3 cpuTurbulenceSample = Vector3::Zero;
 		bool	hasPrevState = false;
@@ -393,6 +406,8 @@ namespace BetterThanNothing
 			prevWindTime = windTime;
 			prevEffectiveDirection = effectiveDirection;
 			prevEffectiveSpeed = effectiveSpeed;
+			prevEffectiveAltitudeDirection = effectiveAltitudeDirection;
+			prevEffectiveAltitudeSpeed = effectiveAltitudeSpeed;
 		}
 	};
 }

@@ -134,3 +134,88 @@ TEST(WindSystemTest, UpdateWindPublishesDoubleBufferedSnapshot)
 	EXPECT_NEAR(published.direction.GetX(), 0.0f, 1e-4f);
 	EXPECT_NEAR(published.direction.GetZ(), 1.0f, 1e-4f);
 }
+
+TEST(WindSystemTest, HybridAltitudeWindUsesOffsetAndSpeedRatioWithoutGusts)
+{
+	WindComponent wind{};
+	wind.azimuthDegrees = 30.0f;
+	wind.baseSpeed = 5.0f;
+	wind.gustStrength = 1.5f;
+	wind.gustFrequency = 0.8f;
+	wind.directionDriftAmplitudeDeg = 20.0f;
+	wind.altitudeIndependent = false;
+	wind.altitudeAzimuthOffsetDeg = 60.0f; // 30 + 60 = 90 deg -> (0, 0, 1)
+	wind.altitudeSpeedScale = 4.0f;		   // 5 * 4 = 20 m/s
+
+	WindSystem::EvaluateComponent(wind, 0.3f);
+	const float speedT1 = wind.effectiveAltitudeSpeed;
+	const float dirXT1 = wind.effectiveAltitudeDirection.GetX();
+	const float dirZT1 = wind.effectiveAltitudeDirection.GetZ();
+
+	WindSystem::EvaluateComponent(wind, 0.7f);
+	EXPECT_NEAR(wind.effectiveAltitudeSpeed, 20.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeSpeed, speedT1, 1e-5f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetX(), 0.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetZ(), 1.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetX(), dirXT1, 1e-5f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetZ(), dirZT1, 1e-5f);
+
+	const WindStateSnapshot snap = WindSystem::ExtractSnapshot(wind);
+	const Vector3			altVec = WindSystem::SampleAltitudeWind(snap, Vector3(1.0f, 2.0f, 3.0f));
+	EXPECT_NEAR(altVec.GetX(), -1.0f, 1e-4f);
+	EXPECT_NEAR(altVec.GetY(), -2.0f, 1e-4f);
+	EXPECT_NEAR(altVec.GetZ(), 17.0f, 1e-4f);
+}
+
+TEST(WindSystemTest, IndependentAltitudeWindIgnoresSurfaceWind)
+{
+	WindComponent wind{};
+	wind.azimuthDegrees = 0.0f;
+	wind.baseSpeed = 2.0f;
+	wind.altitudeIndependent = true;
+	wind.altitudeAzimuthDegrees = 180.0f; // (-1, 0, 0)
+	wind.altitudeSpeed = 35.0f;
+
+	WindSystem::EvaluateComponent(wind, 0.5f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetX(), -1.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetZ(), 0.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeSpeed, 35.0f, 1e-4f);
+
+	// Changing surface wind must not affect independent altitude wind.
+	wind.azimuthDegrees = 123.0f;
+	wind.baseSpeed = 18.0f;
+	WindSystem::EvaluateComponent(wind, 0.5f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetX(), -1.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetZ(), 0.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeSpeed, 35.0f, 1e-4f);
+}
+
+TEST(WindSystemTest, GlobalOverrideOverridesAltitudeWindAndSnapshotInterpolates)
+{
+	WindComponent wind{};
+	wind.altitudeIndependent = true;
+	wind.altitudeAzimuthDegrees = 0.0f;
+	wind.altitudeSpeed = 10.0f;
+	WindSystem::EvaluateComponent(wind, 0.1f);
+
+	// Change speed and evaluate so prevAltitude != altitude.
+	wind.altitudeAzimuthDegrees = 90.0f;
+	wind.altitudeSpeed = 30.0f;
+	WindSystem::EvaluateComponent(wind, 0.1f);
+
+	const WindStateSnapshot snap = WindSystem::ExtractSnapshot(wind);
+	EXPECT_NEAR(snap.GetInterpolatedAltitudeSpeed(0.0f), 10.0f, 1e-4f);
+	EXPECT_NEAR(snap.GetInterpolatedAltitudeSpeed(0.5f), 20.0f, 1e-4f);
+	EXPECT_NEAR(snap.GetInterpolatedAltitudeSpeed(1.0f), 30.0f, 1e-4f);
+	const Vector3 midDir = snap.GetInterpolatedAltitudeDirection(0.5f);
+	EXPECT_NEAR(midDir.GetX(), 0.7071f, 1e-3f);
+	EXPECT_NEAR(midDir.GetZ(), 0.7071f, 1e-3f);
+
+	wind.overrideEnabled = true;
+	wind.overrideVector = Vector3(0.0f, 3.0f, 4.0f);
+	WindSystem::EvaluateComponent(wind, 0.1f);
+	EXPECT_NEAR(wind.effectiveAltitudeSpeed, 5.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetX(), 0.0f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetY(), 0.6f, 1e-4f);
+	EXPECT_NEAR(wind.effectiveAltitudeDirection.GetZ(), 0.8f, 1e-4f);
+}

@@ -13,7 +13,6 @@
 #define PI 3.14159265359
 #endif
 
-const float CLOUD_ALTITUDE_SPEED_RATIO = 6.0; // upper-troposphere speed ratio vs surface wind (m/s)
 const float CLOUD_COVERAGE_MAP_BIAS = 1.6;   // coverage map influence strength
 const float CLOUD_WORLEY_PERTURB = 0.25;     // Worley threshold perturbation
 const float CLOUD_COVERAGE_RAMP = 0.36;      // smoothstep ramp width

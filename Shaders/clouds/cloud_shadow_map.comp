@@ -132,6 +132,7 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     vec4 windGustParams;
     vec4 windTurbulenceParams;
     vec4 windMultipliersAndFlags;
+    vec4 altitudeWindDirectionAndSpeed;
 } globalUniforms;
 
 layout(set = 1, binding = 0) uniform sampler2D cloudCoverageTex;
@@ -197,8 +198,8 @@ void main() {
     const int SHADOW_STEPS = 8;
     float marchLen = min(tExit - tEnter, 12000.0);
     float stepSize = marchLen / float(SHADOW_STEPS);
-    vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
-    float cloudWindSpeedMs = max(globalUniforms.windDirectionAndSpeed.w, 0.0) * max(globalUniforms.windMultipliersAndFlags.y, 0.0) * CLOUD_ALTITUDE_SPEED_RATIO;
+    vec2 cloudWindDir = WindSafeDirXZ(globalUniforms.altitudeWindDirectionAndSpeed.xyz);
+    float cloudWindSpeedMs = max(globalUniforms.altitudeWindDirectionAndSpeed.w, 0.0) * max(globalUniforms.windMultipliersAndFlags.y, 0.0);
     float cloudWindTime = globalUniforms.windGustParams.w;
     vec3 windOffset = CloudWindOffset(cloudWindTime, cloudWindDir, cloudWindSpeedMs);
 
