@@ -107,6 +107,9 @@ namespace BetterThanNothing
 
 		void CreatePointLightBuffers();
 		void CreatePointLightDescriptorSets();
+		void CreateInstanceBuffers();
+		void DestroyInstanceBuffers();
+		void SyncInstanceDataBuffer(uint32_t frameIndex);
 		void CreateGpuCullBuffers();
 		void DestroyGpuCullBuffers();
 		void CreateBindlessResources();
@@ -361,10 +364,16 @@ namespace BetterThanNothing
 			std::vector<Handle> perObjectIndirectBuffers;
 			std::vector<Handle> compactedIndirectBuffers;
 			std::vector<Handle> countBuffers;
+			std::vector<Handle> instancedIndirectBuffers;
 			std::vector<Handle> statsBuffers;
 			std::vector<Handle> visibilityBuffers;
 			std::vector<Handle> descriptorSets;
 		};
+		std::vector<Handle>				  m_instanceDataBuffers;
+		std::vector<bool>				  m_instanceDataBufferDirty;
+		std::vector<Handle>				  m_gpuVisibleInstanceBuffers;
+		std::vector<Handle>				  m_cpuInstanceDescriptorSets;
+		std::vector<Handle>				  m_gpuInstanceDescriptorSets;
 		std::vector<Handle>				  m_gpuCullObjectBuffers;
 		std::vector<bool>				  m_gpuCullObjectBufferDirty;
 		std::array<GpuCullViewBuffers, 3> m_gpuCullViews; // 0 = main, 1 = water reflection, 2 = water refraction

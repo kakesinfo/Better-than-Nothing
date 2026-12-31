@@ -244,6 +244,7 @@ namespace BetterThanNothing
 				shaderPaths.push_back("Shaders/gbuffer/gbuffer_mdi.vert");
 				shaderPaths.push_back("Shaders/gbuffer/gbuffer_mdi.frag");
 			}
+			shaderPaths.push_back("Shaders/gbuffer/gbuffer_instanced.vert");
 			m_resourceManager->PreloadShadersParallel(shaderPaths);
 		}
 		if (isCancelled())
@@ -342,6 +343,59 @@ namespace BetterThanNothing
 				->AddShader(gbufferVert)
 				->AddShader(gbufferFrag)
 				->SetPipelineLayout("Forward")
+				->SetColorFormats(gbufferFormats)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetBlendEnable(false)
+				->SetAlphaToCoverage(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(true)
+				->SetCullMode(CullMode::None);
+		});
+
+		const std::array<DescriptorBindingDesc, 1> instanceDataBindings = {{
+			{.binding = 0, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Vertex},
+		}};
+		m_renderingDevice->CreateDescriptorSetLayout("InstanceData", instanceDataBindings);
+		m_renderingDevice->CreatePipelineLayout("GBuffer::Instanced", [&](PipelineLayoutBlueprint* blueprint) {
+			blueprint->AddDescriptorSetLayout("GlobalUniforms");
+			blueprint->AddDescriptorSetLayout("Material");
+			blueprint->AddDescriptorSetLayout("InstanceData");
+		});
+		const auto gbufferInstancedVert = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer_instanced.vert");
+		m_resourceManager->CreatePipeline("GBuffer::OpaqueInstanced", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(gbufferInstancedVert)
+				->AddShader(gbufferFrag)
+				->SetPipelineLayout("GBuffer::Instanced")
+				->SetColorFormats(gbufferFormats)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetBlendEnable(false)
+				->SetAlphaToCoverage(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(true)
+				->SetCullMode(CullMode::Back);
+		});
+		m_resourceManager->CreatePipeline("GBuffer::OpaqueDoubleSidedInstanced", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(gbufferInstancedVert)
+				->AddShader(gbufferFrag)
+				->SetPipelineLayout("GBuffer::Instanced")
+				->SetColorFormats(gbufferFormats)
+				->SetDepthFormat(TextureFormat::D32_SFLOAT)
+				->SetUseMsaa(false)
+				->SetBlendEnable(false)
+				->SetAlphaToCoverage(false)
+				->SetDepthTest(true)
+				->SetDepthWrite(true)
+				->SetCullMode(CullMode::None);
+		});
+		m_resourceManager->CreatePipeline("GBuffer::MaskedInstanced", [&](PipelineBlueprint* blueprint) {
+			blueprint->SetVertexLayout(vertexLayout)
+				->AddShader(gbufferInstancedVert)
+				->AddShader(gbufferFrag)
+				->SetPipelineLayout("GBuffer::Instanced")
 				->SetColorFormats(gbufferFormats)
 				->SetDepthFormat(TextureFormat::D32_SFLOAT)
 				->SetUseMsaa(false)
@@ -603,8 +657,8 @@ namespace BetterThanNothing
 		});
 		m_resourceManager->CreateComputePipeline("HiZ::Downsample", m_resourceManager->LoadShader("Shaders/hiz/hi_z_downsample.comp"), "HiZ::Downsample");
 
-		// GPU-driven frustum + Hi-Z occlusion culling pipeline (issue #70).
-		const std::array<DescriptorBindingDesc, 8> gpuCullBindings = {{
+		// GPU-driven frustum + Hi-Z occlusion culling pipeline (issue #70 / #97 / #98).
+		const std::array<DescriptorBindingDesc, 11> gpuCullBindings = {{
 			{.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 2, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
@@ -613,6 +667,9 @@ namespace BetterThanNothing
 			{.binding = 5, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 6, .type = DescriptorType::CombinedImageSampler, .count = 1, .stages = ShaderStageFlags::Compute},
 			{.binding = 7, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 8, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 9, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
+			{.binding = 10, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Compute},
 		}};
 		m_renderingDevice->CreateDescriptorSetLayout("GpuCull", gpuCullBindings);
 		m_renderingDevice->CreatePipelineLayout("GpuCull", [&](PipelineLayoutBlueprint* blueprint) {
@@ -1280,6 +1337,7 @@ namespace BetterThanNothing
 		CreateGlobalUniformDescriptorSets();
 		CreatePointLightBuffers();
 		CreatePointLightDescriptorSets();
+		CreateInstanceBuffers();
 		CreateGpuCullBuffers();
 		CreateBindlessResources();
 		CreateGrassGpuResources();
@@ -1383,6 +1441,7 @@ namespace BetterThanNothing
 		DestroyGrassGpuResources();
 		DestroyBindlessResources();
 		DestroyGpuCullBuffers();
+		DestroyInstanceBuffers();
 
 		if (m_globalDescriptorSet.IsValid())
 			m_renderingDevice->DestroyDescriptorSet(m_globalDescriptorSet);
@@ -2999,6 +3058,8 @@ namespace BetterThanNothing
 		const auto& settings = RenderSettings::Get();
 		const bool	gpuCullActive = IsGpuCullActive(frameIndex);
 
+		SyncInstanceDataBuffer(frameIndex);
+
 		if (gpuCullActive)
 		{
 			if (m_renderSystem->ConsumeGpuObjectsDirty())
@@ -3035,7 +3096,9 @@ namespace BetterThanNothing
 					Metrics::SetGpuCullStats(totalSubmitted, totalFrustumCulled, stats->occlusionCulled, stats->visibleCount, m_lastGpuCullCpuTimeMs, mismatches);
 					const uint32_t submittedDrawCalls = (m_mdiSupported && settings.enableMultiDrawIndirect && m_renderSystem->GetOpaqueStream())
 															? static_cast<uint32_t>(m_renderSystem->GetOpaqueStream()->GetMdiBuckets().size() + m_renderSystem->GetOpaqueStream()->Size())
-															: stats->visibleCount;
+															: (settings.enableInstancedRendering && m_renderSystem->GetOpaqueStream())
+																? static_cast<uint32_t>(m_renderSystem->GetOpaqueStream()->Size())
+																: stats->visibleCount;
 					Metrics::AddGpuCullDrawCounts(submittedDrawCalls, totalFrustumCulled + stats->occlusionCulled);
 				}
 			}
@@ -3105,7 +3168,11 @@ namespace BetterThanNothing
 			// Attach per-object indirect buffers to the main opaque stream only.
 			// Secondary water reflection/refraction views use CPU frustum culling.
 			if (auto* opaqueStream = m_renderSystem->GetOpaqueStream())
-				opaqueStream->SetIndirectBuffers(m_gpuCullViews[0].perObjectIndirectBuffers[frameIndex], m_gpuCullViews[0].compactedIndirectBuffers[frameIndex], m_gpuCullViews[0].countBuffers[frameIndex]);
+				opaqueStream->SetIndirectBuffers(
+					m_gpuCullViews[0].perObjectIndirectBuffers[frameIndex],
+					m_gpuCullViews[0].compactedIndirectBuffers[frameIndex],
+					m_gpuCullViews[0].countBuffers[frameIndex],
+					m_gpuCullViews[0].instancedIndirectBuffers[frameIndex]);
 
 			// Propagate flat-color culled debug flag & Hi-Z debug mip to global uniforms.
 			auto* mutableGlobal = GetGlobalUniformBuffer(frameIndex);
@@ -3324,11 +3391,13 @@ namespace BetterThanNothing
 		ctx.gpuCullEnabled = gpuCullActive;
 		ctx.freezeCulling = settings.freezeCulling || settings.debugShowCulled;
 		ctx.gpuCullObjectCount = gpuCullActive ? static_cast<uint32_t>(std::min<size_t>(m_renderSystem->GetGpuObjects().size(), MAX_GPU_CULL_OBJECTS)) : 0u;
+		ctx.instancedBatchCount = gpuCullActive ? m_renderSystem->GetInstancedBatchCount() : 0u;
 		if (gpuCullActive)
 		{
 			ctx.gpuCullViews[0].descriptorSet = m_gpuCullViews[0].descriptorSets[frameIndex];
 			ctx.gpuCullViews[0].countBuffer = m_gpuCullViews[0].countBuffers[frameIndex];
 			ctx.gpuCullViews[0].statsBuffer = m_gpuCullViews[0].statsBuffers[frameIndex];
+			ctx.gpuCullViews[0].instancedIndirectBuffer = m_gpuCullViews[0].instancedIndirectBuffers[frameIndex];
 			ctx.gpuCullViews[0].enabled = true;
 			ctx.gpuCullViews[1].enabled = false;
 			ctx.gpuCullViews[2].enabled = false;
@@ -3659,6 +3728,10 @@ namespace BetterThanNothing
 										   IsGpuCullActive(frameIndex) &&
 										   m_bindlessDescriptorSets.size() > frameIndex && m_bindlessDescriptorSets[frameIndex].IsValid();
 		viewContext.bindlessSceneDescriptorSet = viewContext.useMultiDrawIndirect ? m_bindlessDescriptorSets[frameIndex] : Handle{};
+		viewContext.enableInstancing = settings.enableInstancedRendering &&
+									   m_cpuInstanceDescriptorSets.size() > frameIndex && m_cpuInstanceDescriptorSets[frameIndex].IsValid();
+		viewContext.cpuInstanceDescriptorSet = viewContext.enableInstancing ? m_cpuInstanceDescriptorSets[frameIndex] : Handle{};
+		viewContext.gpuInstanceDescriptorSet = (viewContext.enableInstancing && m_gpuInstanceDescriptorSets.size() > frameIndex) ? m_gpuInstanceDescriptorSets[frameIndex] : Handle{};
 		viewContext.cameraPosition = out.cameraPosition;
 		viewContext.reflectionCameraPosition = waterFrame.reflectionCameraPosition;
 		viewContext.waterCameraCoverage = waterFrame.camera.coverage;
@@ -4221,6 +4294,82 @@ namespace BetterThanNothing
 		Logger::Log<SUCCESS>("Point light descriptor sets: ok (count: {})", m_pointLightDescriptorSets.size());
 	}
 
+	void Renderer::CreateInstanceBuffers()
+	{
+		DestroyInstanceBuffers();
+
+		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
+		const size_t   instanceBufSize = static_cast<size_t>(MAX_INSTANCED_OBJECTS) * sizeof(InstanceData);
+
+		m_instanceDataBuffers.resize(frameCount);
+		m_instanceDataBufferDirty.assign(frameCount, true);
+		m_gpuVisibleInstanceBuffers.resize(frameCount);
+		m_cpuInstanceDescriptorSets.resize(frameCount);
+		m_gpuInstanceDescriptorSets.resize(frameCount);
+
+		for (uint32_t i = 0; i < frameCount; ++i)
+		{
+			m_instanceDataBuffers[i] = m_renderingDevice->CreateStorageBuffer(instanceBufSize);
+			m_gpuVisibleInstanceBuffers[i] = m_renderingDevice->CreateDeviceStorageBuffer(instanceBufSize);
+
+			m_cpuInstanceDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("InstanceData");
+			m_renderingDevice->UpdateDescriptorStorageBuffer(m_cpuInstanceDescriptorSets[i], 0, m_instanceDataBuffers[i], instanceBufSize);
+
+			m_gpuInstanceDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("InstanceData");
+			m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuInstanceDescriptorSets[i], 0, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
+		}
+
+		Logger::Log<SUCCESS>("Instance buffers: ok (frames: {}, max instances: {})", frameCount, MAX_INSTANCED_OBJECTS);
+	}
+
+	void Renderer::DestroyInstanceBuffers()
+	{
+		for (Handle& h : m_cpuInstanceDescriptorSets)
+		{
+			if (h.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(h);
+		}
+		for (Handle& h : m_gpuInstanceDescriptorSets)
+		{
+			if (h.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(h);
+		}
+		for (Handle& h : m_instanceDataBuffers)
+		{
+			if (h.IsValid())
+				m_renderingDevice->DestroyBuffer(h);
+		}
+		for (Handle& h : m_gpuVisibleInstanceBuffers)
+		{
+			if (h.IsValid())
+				m_renderingDevice->DestroyBuffer(h);
+		}
+		m_cpuInstanceDescriptorSets.clear();
+		m_gpuInstanceDescriptorSets.clear();
+		m_instanceDataBuffers.clear();
+		m_instanceDataBufferDirty.clear();
+		m_gpuVisibleInstanceBuffers.clear();
+	}
+
+	void Renderer::SyncInstanceDataBuffer(const uint32_t frameIndex)
+	{
+		if (m_renderSystem->ConsumeInstanceDataDirty())
+			std::fill(m_instanceDataBufferDirty.begin(), m_instanceDataBufferDirty.end(), true);
+
+		if (frameIndex >= m_instanceDataBuffers.size() || !m_instanceDataBuffers[frameIndex].IsValid())
+			return;
+
+		const auto& instanceData = m_renderSystem->GetInstanceData();
+		if (!instanceData.empty() && m_instanceDataBufferDirty[frameIndex])
+		{
+			const size_t uploadCount = std::min<size_t>(instanceData.size(), MAX_INSTANCED_OBJECTS);
+			const size_t uploadBytes = uploadCount * sizeof(InstanceData);
+			m_renderingDevice->CopyDataToBuffer(m_instanceDataBuffers[frameIndex], instanceData.data(), uploadBytes);
+			m_renderingDevice->FlushBuffer(m_instanceDataBuffers[frameIndex], 0, uploadBytes);
+			m_instanceDataBufferDirty[frameIndex] = false;
+		}
+	}
+
 	void Renderer::CreateGpuCullBuffers()
 	{
 		DestroyGpuCullBuffers();
@@ -4228,6 +4377,8 @@ namespace BetterThanNothing
 		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
 		const size_t   objectBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(GpuCullObjectData);
 		const size_t   indirectBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(DrawIndexedIndirectCommand);
+		const size_t   instancedIndirectBufSize = static_cast<size_t>(MAX_INSTANCE_BATCHES) * sizeof(DrawIndexedIndirectCommand);
+		const size_t   instanceBufSize = static_cast<size_t>(MAX_INSTANCED_OBJECTS) * sizeof(InstanceData);
 		const size_t   visBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(uint32_t);
 
 		m_gpuCullObjectBuffers.resize(frameCount);
@@ -4242,6 +4393,7 @@ namespace BetterThanNothing
 			vb.perObjectIndirectBuffers.resize(frameCount);
 			vb.compactedIndirectBuffers.resize(frameCount);
 			vb.countBuffers.resize(frameCount);
+			vb.instancedIndirectBuffers.resize(frameCount);
 			vb.statsBuffers.resize(frameCount);
 			vb.visibilityBuffers.resize(frameCount);
 			vb.descriptorSets.resize(frameCount);
@@ -4252,6 +4404,7 @@ namespace BetterThanNothing
 				vb.perObjectIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(indirectBufSize);
 				vb.compactedIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(indirectBufSize);
 				vb.countBuffers[i] = m_renderingDevice->CreateIndirectBuffer(static_cast<size_t>(MAX_MDI_BUCKETS) * sizeof(uint32_t));
+				vb.instancedIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(instancedIndirectBufSize);
 				vb.statsBuffers[i] = m_renderingDevice->CreateReadbackBuffer(sizeof(GpuCullStats));
 				vb.visibilityBuffers[i] = m_renderingDevice->CreateReadbackBuffer(visBufSize);
 
@@ -4267,6 +4420,9 @@ namespace BetterThanNothing
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 4, vb.countBuffers[i], static_cast<size_t>(MAX_MDI_BUCKETS) * sizeof(uint32_t));
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 5, vb.statsBuffers[i], sizeof(GpuCullStats));
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 7, vb.visibilityBuffers[i], visBufSize);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 8, vb.instancedIndirectBuffers[i], instancedIndirectBufSize);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 9, m_instanceDataBuffers[i], instanceBufSize);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 10, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
 			}
 		}
 
@@ -4311,6 +4467,11 @@ namespace BetterThanNothing
 					m_renderingDevice->DestroyBuffer(h);
 			}
 			for (Handle& h : vb.countBuffers)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyBuffer(h);
+			}
+			for (Handle& h : vb.instancedIndirectBuffers)
 			{
 				if (h.IsValid())
 					m_renderingDevice->DestroyBuffer(h);

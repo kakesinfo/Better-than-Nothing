@@ -59,6 +59,7 @@ namespace BetterThanNothing
 		bool												grassEnabled = true;
 		bool												gpuGrassActive = false;
 		bool												useMultiDrawIndirect = false;
+		bool												enableInstancing = false;
 		Vector3												cameraPosition = Vector3::Zero;
 		Vector3												reflectionCameraPosition = Vector3::Zero;
 		float												waterCameraCoverage = 0.0f;
@@ -72,6 +73,8 @@ namespace BetterThanNothing
 		Handle												waterDescriptorSet{};
 		Handle												forwardIblDescriptorSet{};
 		Handle												bindlessSceneDescriptorSet{};
+		Handle												cpuInstanceDescriptorSet{};
+		Handle												gpuInstanceDescriptorSet{};
 	};
 
 	// Mesh/draw-stream collection system: iterates the TransformComponent +
@@ -87,6 +90,7 @@ namespace BetterThanNothing
 	{
 	public:
 		static constexpr uint32_t kParallelThreshold = 1024u;
+		static constexpr uint32_t kMinInstanceBatchSize = 2u;
 
 		explicit RenderSystem(ResourceManager* resourceManager, JobSystem* jobSystem = nullptr);
 
@@ -120,6 +124,10 @@ namespace BetterThanNothing
 		[[nodiscard]] const std::vector<MdiObjectData>&		GetMdiObjects() const { return m_mdiObjects; }
 		[[nodiscard]] bool									ConsumeMdiObjectsDirty();
 		[[nodiscard]] uint32_t								GetMdiBucketCount() const { return m_mdiBucketCount; }
+		[[nodiscard]] const std::vector<InstanceData>&		GetInstanceData() const { return m_instanceData; }
+		[[nodiscard]] bool									ConsumeInstanceDataDirty();
+		[[nodiscard]] uint32_t								GetInstancedBatchCount() const { return m_instancedBatchCount; }
+		[[nodiscard]] uint32_t								GetInstancedObjectCount() const { return m_instancedObjectCount; }
 		[[nodiscard]] const std::vector<uint8_t>&			GetCpuFrustumVisible() const { return m_cpuFrustumVisible; }
 		[[nodiscard]] uint32_t								GetCpuFrustumCulledOpaque() const { return m_cpuFrustumCulledOpaque; }
 
@@ -145,29 +153,57 @@ namespace BetterThanNothing
 			DrawPacket fallbackPacket{};
 		};
 
+		struct PendingInstanceEntry
+		{
+			uint32_t   itemOrder = 0u;
+			uint32_t   gpuObjectId = UINT32_MAX;
+			ResourceId meshId = InvalidResourceId;
+			ResourceId materialId = InvalidResourceId;
+			Handle	   instancedPipeline{};
+			Handle	   instancedPipelineLayout{};
+			Handle	   materialDescriptorSet{};
+			Handle	   vertexBuffer{};
+			Handle	   indexBuffer{};
+			uint32_t   indexCount = 0u;
+			uint32_t   firstIndex = 0u;
+			int32_t	   vertexOffset = 0;
+			uint32_t   vertexCount = 0u;
+			Matrix4	   worldMatrix = Matrix4::Identity;
+			Matrix4	   prevWorldMatrix = Matrix4::Identity;
+			float	   distanceToCamera = 0.0f;
+			DrawPacket fallbackPacket{};
+			bool	   canUseMdiFallback = false;
+			Handle	   mdiPipeline{};
+			Handle	   mdiPipelineLayout{};
+			uint32_t   mdiMaterialIndex = 0u;
+		};
+
 		struct ChunkOutput
 		{
-			std::vector<DrawPacket>		   opaque;
-			std::vector<DrawPacket>		   transparent;
-			std::vector<DrawPacket>		   transparentBeforeWater;
-			std::vector<DrawPacket>		   water;
-			std::vector<DrawPacket>		   underwater;
-			std::vector<DrawPacket>		   waterReflection;
-			std::vector<DrawPacket>		   waterReflectionTransparent;
-			std::vector<DrawPacket>		   waterRefraction;
-			std::vector<DrawPacket>		   waterRefractionTransparent;
-			std::vector<DrawPacket>		   waterFoam;
-			std::vector<GpuCullObjectData> gpuObjects;
-			std::vector<MdiObjectData>	   mdiObjects;
-			std::vector<PendingMdiEntry>   pendingMdi;
-			uint32_t					   cpuFrustumCulledOpaque = 0u;
-			uint32_t					   culledDrawCalls = 0u;
-			uint32_t					   drawCalls = 0u;
-			uint32_t					   verticesRendered = 0u;
-			uint32_t					   tessBaseTriangles = 0u;
-			uint32_t					   tessSubdividedTriangles = 0u;
-			uint32_t					   tessTerrainChunks = 0u;
-			uint32_t					   tessWaterChunks = 0u;
+			std::vector<DrawPacket>			  opaque;
+			std::vector<DrawPacket>			  transparent;
+			std::vector<DrawPacket>			  transparentBeforeWater;
+			std::vector<DrawPacket>			  water;
+			std::vector<DrawPacket>			  underwater;
+			std::vector<DrawPacket>			  waterReflection;
+			std::vector<DrawPacket>			  waterReflectionTransparent;
+			std::vector<DrawPacket>			  waterRefraction;
+			std::vector<DrawPacket>			  waterRefractionTransparent;
+			std::vector<DrawPacket>			  waterFoam;
+			std::vector<GpuCullObjectData>	  gpuObjects;
+			std::vector<MdiObjectData>		  mdiObjects;
+			std::vector<PendingMdiEntry>	  pendingMdi;
+			std::vector<PendingInstanceEntry> pendingMainInstances;
+			std::vector<PendingInstanceEntry> pendingReflectionInstances;
+			std::vector<PendingInstanceEntry> pendingRefractionInstances;
+			uint32_t						  cpuFrustumCulledOpaque = 0u;
+			uint32_t						  culledDrawCalls = 0u;
+			uint32_t						  drawCalls = 0u;
+			uint32_t						  verticesRendered = 0u;
+			uint32_t						  tessBaseTriangles = 0u;
+			uint32_t						  tessSubdividedTriangles = 0u;
+			uint32_t						  tessTerrainChunks = 0u;
+			uint32_t						  tessWaterChunks = 0u;
 
 			void Clear() noexcept
 			{
@@ -184,6 +220,9 @@ namespace BetterThanNothing
 				gpuObjects.clear();
 				mdiObjects.clear();
 				pendingMdi.clear();
+				pendingMainInstances.clear();
+				pendingReflectionInstances.clear();
+				pendingRefractionInstances.clear();
 				cpuFrustumCulledOpaque = 0u;
 				culledDrawCalls = 0u;
 				drawCalls = 0u;
@@ -221,6 +260,11 @@ namespace BetterThanNothing
 		std::vector<MdiObjectData>				  m_mdiObjects;
 		std::vector<MdiObjectData>				  m_prevMdiObjects;
 		std::vector<PendingMdiEntry>			  m_pendingMdi;
+		std::vector<InstanceData>				  m_instanceData;
+		std::vector<InstanceData>				  m_prevInstanceData;
+		std::vector<PendingInstanceEntry>		  m_pendingMainInstances;
+		std::vector<PendingInstanceEntry>		  m_pendingReflectionInstances;
+		std::vector<PendingInstanceEntry>		  m_pendingRefractionInstances;
 		std::vector<uint8_t>					  m_cpuFrustumVisible;
 		std::vector<ChunkOutput>				  m_chunkScratch;
 		std::unordered_map<ResourceId, ResourceId> m_fallbackMaterialsScratch;
@@ -232,7 +276,10 @@ namespace BetterThanNothing
 		RenderFrameSnapshot						  m_snapshotScratch;
 		bool									  m_gpuObjectsDirty = true;
 		bool									  m_mdiObjectsDirty = true;
+		bool									  m_instanceDataDirty = true;
 		uint32_t								  m_mdiBucketCount = 0u;
+		uint32_t								  m_instancedBatchCount = 0u;
+		uint32_t								  m_instancedObjectCount = 0u;
 		uint32_t								  m_cpuFrustumCulledOpaque = 0u;
 	};
 }

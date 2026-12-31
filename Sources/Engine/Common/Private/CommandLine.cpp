@@ -66,6 +66,7 @@ namespace BetterThanNothing
 			{"no-light-tiling", false},
 			{"no-uber-buffers", false},
 			{"no-mdi", false},
+			{"no-instancing", false},
 			// Benchmark
 			{"frames", true},
 			{"target-fps", true},
@@ -342,6 +343,7 @@ namespace BetterThanNothing
 			"  --no-light-tiling             Disable light tiling\n"
 			"  --no-uber-buffers             Disable uber vertex/index buffers (use per-mesh buffers)\n"
 			"  --no-mdi                      Disable multi-draw indirect (use per-packet indirect draws)\n"
+			"  --no-instancing               Disable instanced rendering for repeated scene objects\n"
 			"\n"
 			"Benchmark:\n"
 			"  --frames <N>                  Render N frames then exit (N > 0)\n"

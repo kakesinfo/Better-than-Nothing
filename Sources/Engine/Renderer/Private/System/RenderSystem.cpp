@@ -49,6 +49,17 @@ namespace BetterThanNothing
 				return "GBuffer::MaskedMDI";
 			return {};
 		}
+
+		[[nodiscard]] std::string_view ResolveInstancedPipelineName(const std::string_view pipelineName) noexcept
+		{
+			if (pipelineName == "GBuffer::Opaque")
+				return "GBuffer::OpaqueInstanced";
+			if (pipelineName == "GBuffer::OpaqueDoubleSided")
+				return "GBuffer::OpaqueDoubleSidedInstanced";
+			if (pipelineName == "GBuffer::Masked")
+				return "GBuffer::MaskedInstanced";
+			return {};
+		}
 	}
 	float RenderSystem::ComputeTessellationFactor(const float distance, const float minDistance, const float maxDistance, const float maxFactor) noexcept
 	{
@@ -105,6 +116,13 @@ namespace BetterThanNothing
 	{
 		const bool dirty = m_mdiObjectsDirty;
 		m_mdiObjectsDirty = false;
+		return dirty;
+	}
+
+	bool RenderSystem::ConsumeInstanceDataDirty()
+	{
+		const bool dirty = m_instanceDataDirty;
+		m_instanceDataDirty = false;
 		return dirty;
 	}
 
@@ -272,12 +290,20 @@ namespace BetterThanNothing
 
 		const bool useGpuCull = settings.enableGPUCulling;
 		const bool useMdi = useGpuCull && context.useMultiDrawIndirect && context.bindlessSceneDescriptorSet.IsValid();
+		const bool useInstancing = context.enableInstancing && context.cpuInstanceDescriptorSet.IsValid();
+		const bool useGpuInstancing = useInstancing && useGpuCull && context.gpuInstanceDescriptorSet.IsValid();
 		m_gpuObjects.clear();
 		m_mdiObjects.clear();
 		m_pendingMdi.clear();
+		m_instanceData.clear();
+		m_pendingMainInstances.clear();
+		m_pendingReflectionInstances.clear();
+		m_pendingRefractionInstances.clear();
 		m_cpuFrustumVisible.clear();
 		m_cpuFrustumCulledOpaque = 0u;
 		m_mdiBucketCount = 0u;
+		m_instancedBatchCount = 0u;
+		m_instancedObjectCount = 0u;
 
 		if (useGpuCull)
 		{
@@ -289,6 +315,15 @@ namespace BetterThanNothing
 			}
 			if (settings.validateGPUCulling)
 				m_cpuFrustumVisible.reserve(estimatedCount);
+		}
+		if (useInstancing)
+		{
+			m_instanceData.reserve(estimatedCount);
+			m_pendingMainInstances.reserve(estimatedCount);
+			if (context.reflectionEnabled)
+				m_pendingReflectionInstances.reserve(estimatedCount);
+			if (context.refractionEnabled)
+				m_pendingRefractionInstances.reserve(estimatedCount);
 		}
 
 		const bool useTess = settings.tessellationSupported && settings.enableTessellation;
@@ -319,7 +354,7 @@ namespace BetterThanNothing
 		const PipelineResourceCache* grassPipe = readView.FindPipeline("GBuffer::Grass");
 		const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
 
-		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, std::vector<MdiObjectData>& mdiObjects, std::vector<PendingMdiEntry>& pendingMdi, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
+		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, std::vector<MdiObjectData>& mdiObjects, std::vector<PendingMdiEntry>& pendingMdi, std::vector<PendingInstanceEntry>& pendingMainInstances, std::vector<PendingInstanceEntry>& pendingReflectionInstances, std::vector<PendingInstanceEntry>& pendingRefractionInstances, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
 			if (item.meshId == InvalidResourceId)
 				return;
 
@@ -552,13 +587,18 @@ namespace BetterThanNothing
 			}
 			else
 			{
+				const std::string_view		 instPipeName = (!isTerrainChunk && useInstancing) ? ResolveInstancedPipelineName(material->pipelineName) : std::string_view{};
+				const PipelineResourceCache* instPipe = !instPipeName.empty() ? readView.FindPipeline(instPipeName) : nullptr;
+				bool						 deferredMainInstance = false;
+
 				if (inMainView)
 				{
-					bool emittedAsMdi = false;
+					bool	 emittedAsMdi = false;
+					uint32_t objId = UINT32_MAX;
 					if (useGpuCull && gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
 					{
-						const uint32_t objId = static_cast<uint32_t>(gpuObjects.size());
-						uint32_t	   viewMask = GpuCullViewBits::Main;
+						objId = static_cast<uint32_t>(gpuObjects.size());
+						uint32_t viewMask = GpuCullViewBits::Main;
 						if (context.reflectionEnabled)
 							viewMask |= GpuCullViewBits::WaterReflection;
 						if (context.refractionEnabled)
@@ -574,35 +614,71 @@ namespace BetterThanNothing
 						gpuObj.vertexOffset = meshData->vertexOffset;
 						gpuObjects.push_back(gpuObj);
 						packet.indirectCommandIndex = objId;
+					}
 
-						if (useMdi)
+					const std::string_view		 mdiPipeName = (!isTerrainChunk && useMdi && objId != UINT32_MAX) ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
+					const PipelineResourceCache* mdiPipe = (!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
+
+					const bool canInstanceMain = (instPipe != nullptr) && (!useGpuCull || (useGpuInstancing && objId != UINT32_MAX));
+					if (canInstanceMain)
+					{
+						if (useMdi && objId != UINT32_MAX)
+							mdiObjects.push_back(MdiObjectData{});
+
+						PendingInstanceEntry entry{};
+						entry.itemOrder = static_cast<uint32_t>(itemIndex);
+						entry.gpuObjectId = objId;
+						entry.meshId = item.meshId;
+						entry.materialId = materialId;
+						entry.instancedPipeline = instPipe->pipeline;
+						entry.instancedPipelineLayout = instPipe->pipelineLayout;
+						entry.materialDescriptorSet = material->descriptorSetHandle;
+						entry.vertexBuffer = meshData->vertexBuffer;
+						entry.indexBuffer = meshData->indexBuffer;
+						entry.indexCount = meshData->indexCount;
+						entry.firstIndex = meshData->firstIndex;
+						entry.vertexOffset = meshData->vertexOffset;
+						entry.vertexCount = meshData->vertexCount;
+						entry.worldMatrix = worldMatrix;
+						entry.prevWorldMatrix = prevRenderWorld;
+						entry.distanceToCamera = distance;
+						entry.fallbackPacket = packet;
+						if (mdiPipe != nullptr)
 						{
-							const std::string_view		 mdiPipeName = !isTerrainChunk ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
-							const PipelineResourceCache* mdiPipe = (!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
-							if (mdiPipe)
-							{
-								MdiObjectData mdiObj{};
-								mdiObj.model = worldMatrix;
-								mdiObj.prevModel = prevRenderWorld;
-								mdiObj.materialIndex = material->bindlessIndex;
-								mdiObjects.push_back(mdiObj);
-								pendingMdi.push_back(PendingMdiEntry{
-									.objectId = objId,
-									.pipeline = mdiPipe->pipeline,
-									.pipelineLayout = mdiPipe->pipelineLayout,
-									.vertexBuffer = meshData->vertexBuffer,
-									.indexBuffer = meshData->indexBuffer,
-									.fallbackPacket = packet,
-								});
-								emittedAsMdi = true;
-							}
-							else
-							{
-								mdiObjects.push_back(MdiObjectData{});
-							}
+							entry.canUseMdiFallback = true;
+							entry.mdiPipeline = mdiPipe->pipeline;
+							entry.mdiPipelineLayout = mdiPipe->pipelineLayout;
+							entry.mdiMaterialIndex = material->bindlessIndex;
+						}
+						pendingMainInstances.push_back(entry);
+						deferredMainInstance = true;
+					}
+					else if (useMdi && objId != UINT32_MAX)
+					{
+						if (mdiPipe)
+						{
+							MdiObjectData mdiObj{};
+							mdiObj.model = worldMatrix;
+							mdiObj.prevModel = prevRenderWorld;
+							mdiObj.materialIndex = material->bindlessIndex;
+							mdiObjects.push_back(mdiObj);
+							pendingMdi.push_back(PendingMdiEntry{
+								.objectId = objId,
+								.pipeline = mdiPipe->pipeline,
+								.pipelineLayout = mdiPipe->pipelineLayout,
+								.vertexBuffer = meshData->vertexBuffer,
+								.indexBuffer = meshData->indexBuffer,
+								.fallbackPacket = packet,
+							});
+							emittedAsMdi = true;
+						}
+						else
+						{
+							mdiObjects.push_back(MdiObjectData{});
 						}
 					}
-					if (!emittedAsMdi)
+
+					if (!deferredMainInstance && !emittedAsMdi)
 						emitOpaque(packet);
 				}
 				else if (useGpuCull)
@@ -616,7 +692,31 @@ namespace BetterThanNothing
 					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
 					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
 					reflectionPacket.sortBackToFront = false;
-					emitReflection(reflectionPacket);
+					if (instPipe != nullptr)
+					{
+						PendingInstanceEntry entry{};
+						entry.itemOrder = static_cast<uint32_t>(itemIndex);
+						entry.meshId = item.meshId;
+						entry.materialId = materialId;
+						entry.instancedPipeline = instPipe->pipeline;
+						entry.instancedPipelineLayout = instPipe->pipelineLayout;
+						entry.materialDescriptorSet = material->descriptorSetHandle;
+						entry.vertexBuffer = meshData->vertexBuffer;
+						entry.indexBuffer = meshData->indexBuffer;
+						entry.indexCount = meshData->indexCount;
+						entry.firstIndex = meshData->firstIndex;
+						entry.vertexOffset = meshData->vertexOffset;
+						entry.vertexCount = meshData->vertexCount;
+						entry.worldMatrix = worldMatrix;
+						entry.prevWorldMatrix = prevRenderWorld;
+						entry.distanceToCamera = reflectionPacket.distanceToCamera;
+						entry.fallbackPacket = reflectionPacket;
+						pendingReflectionInstances.push_back(entry);
+					}
+					else
+					{
+						emitReflection(reflectionPacket);
+					}
 				}
 				if (inMainView && context.refractionEnabled)
 				{
@@ -624,8 +724,39 @@ namespace BetterThanNothing
 					refractionPacket.indirectCommandIndex = UINT32_MAX;
 					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
 					refractionPacket.sortBackToFront = false;
-					emitRefraction(refractionPacket);
+					if (instPipe != nullptr)
+					{
+						PendingInstanceEntry entry{};
+						entry.itemOrder = static_cast<uint32_t>(itemIndex);
+						entry.meshId = item.meshId;
+						entry.materialId = materialId;
+						entry.instancedPipeline = instPipe->pipeline;
+						entry.instancedPipelineLayout = instPipe->pipelineLayout;
+						entry.materialDescriptorSet = material->descriptorSetHandle;
+						entry.vertexBuffer = meshData->vertexBuffer;
+						entry.indexBuffer = meshData->indexBuffer;
+						entry.indexCount = meshData->indexCount;
+						entry.firstIndex = meshData->firstIndex;
+						entry.vertexOffset = meshData->vertexOffset;
+						entry.vertexCount = meshData->vertexCount;
+						entry.worldMatrix = worldMatrix;
+						entry.prevWorldMatrix = prevRenderWorld;
+						entry.distanceToCamera = refractionPacket.distanceToCamera;
+						entry.fallbackPacket = refractionPacket;
+						pendingRefractionInstances.push_back(entry);
+					}
+					else
+					{
+						emitRefraction(refractionPacket);
+					}
 				}
+
+				if (inMainView && !useGpuCull && !deferredMainInstance)
+				{
+					++drawCalls;
+					verticesRendered += meshData->vertexCount;
+				}
+				return;
 			}
 
 			if (inMainView && (!useGpuCull || isTransparent))
@@ -684,6 +815,9 @@ namespace BetterThanNothing
 							chunk.gpuObjects,
 							chunk.mdiObjects,
 							chunk.pendingMdi,
+							chunk.pendingMainInstances,
+							chunk.pendingReflectionInstances,
+							chunk.pendingRefractionInstances,
 							chunk.cpuFrustumCulledOpaque,
 							chunk.culledDrawCalls,
 							chunk.drawCalls,
@@ -730,6 +864,38 @@ namespace BetterThanNothing
 					}
 					if (settings.validateGPUCulling && copyCount > 0u)
 						m_cpuFrustumVisible.insert(m_cpuFrustumVisible.end(), copyCount, 1u);
+				}
+
+				if (useInstancing)
+				{
+					for (const PendingInstanceEntry& entry : chunk.pendingMainInstances)
+					{
+						PendingInstanceEntry remappedEntry = entry;
+						if (useGpuCull && remappedEntry.gpuObjectId != UINT32_MAX)
+						{
+							const uint64_t remapped = static_cast<uint64_t>(baseObjId) + static_cast<uint64_t>(remappedEntry.gpuObjectId);
+							if (remapped < MAX_GPU_CULL_OBJECTS)
+							{
+								remappedEntry.gpuObjectId = static_cast<uint32_t>(remapped);
+								remappedEntry.fallbackPacket.indirectCommandIndex = static_cast<uint32_t>(remapped);
+							}
+							else
+							{
+								remappedEntry.gpuObjectId = UINT32_MAX;
+								remappedEntry.fallbackPacket.indirectCommandIndex = UINT32_MAX;
+								remappedEntry.canUseMdiFallback = false;
+							}
+						}
+						m_pendingMainInstances.push_back(remappedEntry);
+					}
+					m_pendingReflectionInstances.insert(
+						m_pendingReflectionInstances.end(),
+						chunk.pendingReflectionInstances.begin(),
+						chunk.pendingReflectionInstances.end());
+					m_pendingRefractionInstances.insert(
+						m_pendingRefractionInstances.end(),
+						chunk.pendingRefractionInstances.begin(),
+						chunk.pendingRefractionInstances.end());
 				}
 
 				for (DrawPacket p : chunk.opaque)
@@ -790,6 +956,9 @@ namespace BetterThanNothing
 					m_gpuObjects,
 					m_mdiObjects,
 					m_pendingMdi,
+					m_pendingMainInstances,
+					m_pendingReflectionInstances,
+					m_pendingRefractionInstances,
 					m_cpuFrustumCulledOpaque,
 					culledDrawCalls,
 					drawCalls,
@@ -805,6 +974,150 @@ namespace BetterThanNothing
 		}
 
 		m_hasResolvedWorldMatrices = true;
+
+		if (useInstancing)
+		{
+			struct InstanceBatchKey
+			{
+				uint32_t   pipelineId = 0u;
+				ResourceId meshId = InvalidResourceId;
+				ResourceId materialId = InvalidResourceId;
+
+				bool operator<(const InstanceBatchKey& other) const noexcept
+				{
+					if (pipelineId != other.pipelineId)
+						return pipelineId < other.pipelineId;
+					if (meshId != other.meshId)
+						return meshId < other.meshId;
+					return materialId < other.materialId;
+				}
+				bool operator==(const InstanceBatchKey& other) const noexcept
+				{
+					return pipelineId == other.pipelineId && meshId == other.meshId && materialId == other.materialId;
+				}
+			};
+
+			const auto resolveInstances = [&](std::vector<PendingInstanceEntry>& pending, DrawStream* targetStream, const Handle viewGlobalSet, const bool isMainView, const bool isGpuCulledView) {
+				if (pending.empty() || !targetStream)
+					return;
+
+				std::sort(pending.begin(), pending.end(), [](const PendingInstanceEntry& a, const PendingInstanceEntry& b) {
+					const InstanceBatchKey ka{a.instancedPipeline.GetId(), a.meshId, a.materialId};
+					const InstanceBatchKey kb{b.instancedPipeline.GetId(), b.meshId, b.materialId};
+					if (ka != kb)
+						return ka < kb;
+					return a.itemOrder < b.itemOrder;
+				});
+
+				size_t idx = 0u;
+				while (idx < pending.size())
+				{
+					const InstanceBatchKey key{pending[idx].instancedPipeline.GetId(), pending[idx].meshId, pending[idx].materialId};
+					size_t				   endIdx = idx + 1u;
+					while (endIdx < pending.size())
+					{
+						const InstanceBatchKey nextKey{pending[endIdx].instancedPipeline.GetId(), pending[endIdx].meshId, pending[endIdx].materialId};
+						if (nextKey != key)
+							break;
+						++endIdx;
+					}
+
+					const size_t count = endIdx - idx;
+					const bool	 fitsInstances = (m_instanceData.size() + count) <= MAX_INSTANCED_OBJECTS;
+					const bool	 fitsBatch = !isGpuCulledView || (m_instancedBatchCount < MAX_INSTANCE_BATCHES);
+
+					if (count >= kMinInstanceBatchSize && fitsInstances && fitsBatch)
+					{
+						const uint32_t				firstInstance = static_cast<uint32_t>(m_instanceData.size());
+						const uint32_t				batchIdx = isGpuCulledView ? m_instancedBatchCount++ : UINT32_MAX;
+						const PendingInstanceEntry& first = pending[idx];
+
+						for (size_t e = idx; e < endIdx; ++e)
+						{
+							const PendingInstanceEntry& entry = pending[e];
+							const uint32_t				srcIdx = static_cast<uint32_t>(m_instanceData.size());
+							m_instanceData.push_back(InstanceData{entry.worldMatrix, entry.prevWorldMatrix});
+							if (isGpuCulledView && entry.gpuObjectId < m_gpuObjects.size())
+							{
+								m_gpuObjects[entry.gpuObjectId].instanceBatchIndex = batchIdx;
+								m_gpuObjects[entry.gpuObjectId].instanceBatchFirstInstance = firstInstance;
+								m_gpuObjects[entry.gpuObjectId].instanceSourceIndex = srcIdx;
+							}
+						}
+
+						DrawPacket instPacket{};
+						instPacket.pipeline = first.instancedPipeline;
+						instPacket.pipelineLayout = first.instancedPipelineLayout;
+						instPacket.vertexBuffer = first.vertexBuffer;
+						instPacket.indexBuffer = first.indexBuffer;
+						instPacket.indexCount = first.indexCount;
+						instPacket.firstIndex = first.firstIndex;
+						instPacket.vertexOffset = first.vertexOffset;
+						instPacket.instanceCount = isGpuCulledView ? 1u : static_cast<uint32_t>(count);
+						instPacket.firstInstance = isGpuCulledView ? 0u : firstInstance;
+						instPacket.indirectCommandIndex = isGpuCulledView ? batchIdx : UINT32_MAX;
+						instPacket.useInstancedIndirectBuffer = isGpuCulledView;
+						instPacket.descriptorSets[0] = viewGlobalSet;
+						instPacket.descriptorSets[1] = first.materialDescriptorSet;
+						instPacket.descriptorSets[2] = isGpuCulledView ? context.gpuInstanceDescriptorSet : context.cpuInstanceDescriptorSet;
+						instPacket.descriptorSetCount = 3u;
+						instPacket.dynamicOffsets = context.globalDynamicOffsets;
+						instPacket.dynamicOffsetCount = context.globalDynamicOffsetCount;
+						instPacket.pushConstantSize = 0u;
+						instPacket.distanceToCamera = first.distanceToCamera;
+						targetStream->Draw(instPacket);
+
+						if (isMainView)
+						{
+							m_instancedObjectCount += static_cast<uint32_t>(count);
+							if (!useGpuCull)
+							{
+								++drawCalls;
+								verticesRendered += first.vertexCount * static_cast<uint32_t>(count);
+							}
+						}
+					}
+					else
+					{
+						for (size_t e = idx; e < endIdx; ++e)
+						{
+							const PendingInstanceEntry& entry = pending[e];
+							if (isMainView && useMdi && entry.canUseMdiFallback && entry.gpuObjectId < m_mdiObjects.size())
+							{
+								MdiObjectData mdiObj{};
+								mdiObj.model = entry.worldMatrix;
+								mdiObj.prevModel = entry.prevWorldMatrix;
+								mdiObj.materialIndex = entry.mdiMaterialIndex;
+								m_mdiObjects[entry.gpuObjectId] = mdiObj;
+								m_pendingMdi.push_back(PendingMdiEntry{
+									.objectId = entry.gpuObjectId,
+									.pipeline = entry.mdiPipeline,
+									.pipelineLayout = entry.mdiPipelineLayout,
+									.vertexBuffer = entry.vertexBuffer,
+									.indexBuffer = entry.indexBuffer,
+									.fallbackPacket = entry.fallbackPacket,
+								});
+							}
+							else
+							{
+								targetStream->Draw(entry.fallbackPacket);
+								if (isMainView && !useGpuCull)
+								{
+									++drawCalls;
+									verticesRendered += entry.vertexCount;
+								}
+							}
+						}
+					}
+
+					idx = endIdx;
+				}
+			};
+
+			resolveInstances(m_pendingMainInstances, m_opaqueDrawStream.get(), context.globalDescriptorSet, true, useGpuInstancing);
+			resolveInstances(m_pendingReflectionInstances, m_waterReflectionDrawStream.get(), context.reflectionGlobalDescriptorSet, false, false);
+			resolveInstances(m_pendingRefractionInstances, m_waterRefractionDrawStream.get(), context.refractionGlobalDescriptorSet, false, false);
+		}
 
 		if (useMdi && !m_pendingMdi.empty())
 		{
@@ -921,6 +1234,17 @@ namespace BetterThanNothing
 					m_prevMdiObjects = m_mdiObjects;
 					m_mdiObjectsDirty = true;
 				}
+			}
+		}
+
+		if (useInstancing)
+		{
+			const bool instChanged = (m_instanceData.size() != m_prevInstanceData.size()) ||
+									 (!m_instanceData.empty() && std::memcmp(m_instanceData.data(), m_prevInstanceData.data(), m_instanceData.size() * sizeof(InstanceData)) != 0);
+			if (instChanged)
+			{
+				m_prevInstanceData = m_instanceData;
+				m_instanceDataDirty = true;
 			}
 		}
 	}
