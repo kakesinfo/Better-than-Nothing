@@ -198,9 +198,11 @@ void main()
     }
 
     // B2: Fan et al. §5.1 distance-based blade-count LOD per tile.
+    // Hash bladeInTile so distant tiles thin uniformly instead of clipping a Morton sub-quadrant.
     float lodRatio = clamp(1.0 - (7.0 * distToCam) / (8.0 * maxDist), 0.0, 1.0);
     uint lodMaxBlades = uint(round(lodRatio * float(ubo.bladesPerTile)));
-    if (bladeInTile >= lodMaxBlades)
+    uint lodRank = (bladeInTile * 2654435761u) % ubo.bladesPerTile;
+    if (lodRank >= lodMaxBlades)
     {
         atomicAdd(statsBuf.culledByDensityLod, 1u);
         return;
@@ -261,7 +263,7 @@ void main()
     // B1: Hi-Z occlusion test on v0, m, v2.
     if ((ubo.flags & FLAG_ENABLE_OCCLUSION) != 0u && ubo.hiZWidth > 1u)
     {
-        float bias = max(ubo.cullParams.y, 0.0005);
+        float bias = max(ubo.cullParams.y, 0.002);
         if (!PointVisibleHiZ(v0, bias) && !PointVisibleHiZ(mid, bias) && !PointVisibleHiZ(v2, bias))
         {
             atomicAdd(statsBuf.culledByOcclusion, 1u);

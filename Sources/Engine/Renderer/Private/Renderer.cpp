@@ -3254,7 +3254,7 @@ namespace BetterThanNothing
 				if (const TextureResourceCache* hfTex = m_resourceManager->GetTextureData(settings.terrainHeightfieldTextureId))
 				{
 					for (uint32_t i = 0u; i < frameCount && i < m_grassComputeDescriptorSets.size(); ++i)
-						m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 5, hfTex->textureHandle, m_linearClampSampler);
+						m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 5, hfTex->textureHandle, hfTex->samplerHandle);
 					m_grassBoundHeightfieldTexId = settings.terrainHeightfieldTextureId;
 				}
 			}
@@ -3263,7 +3263,7 @@ namespace BetterThanNothing
 				if (const TextureResourceCache* dmTex = m_resourceManager->GetTextureData(settings.grassDensityMapTextureId))
 				{
 					for (uint32_t i = 0u; i < frameCount && i < m_grassComputeDescriptorSets.size(); ++i)
-						m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 6, dmTex->textureHandle, m_linearClampSampler);
+						m_renderingDevice->UpdateDescriptorCombinedImage(m_grassComputeDescriptorSets[i], 6, dmTex->textureHandle, dmTex->samplerHandle);
 					m_grassBoundDensityMapTexId = settings.grassDensityMapTextureId;
 				}
 			}
@@ -4163,15 +4163,14 @@ namespace BetterThanNothing
 			m_grassIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(sizeof(DrawIndexedIndirectCommand));
 			m_grassStatsBuffers[i] = m_renderingDevice->CreateReadbackBuffer(sizeof(GrassCullStats));
 
-			// Initialize indirect command header once (GrassComputePass resets instanceCount every frame).
+			// Initialize indirect command header via staging buffer (buffer is GpuOnly).
 			DrawIndexedIndirectCommand initCmd{};
 			initCmd.indexCount = m_grassBladeIndexCount;
 			initCmd.instanceCount = 0u;
 			initCmd.firstIndex = 0u;
 			initCmd.vertexOffset = 0;
 			initCmd.firstInstance = 0u;
-			m_renderingDevice->CopyDataToBuffer(m_grassIndirectBuffers[i], &initCmd, sizeof(initCmd));
-			m_renderingDevice->FlushBuffer(m_grassIndirectBuffers[i], 0, sizeof(initCmd));
+			m_renderingDevice->StageDataToBuffer(m_grassIndirectBuffers[i], &initCmd, sizeof(initCmd));
 
 			if (void* ptr = m_renderingDevice->GetBufferData(m_grassStatsBuffers[i]))
 				std::memset(ptr, 0, sizeof(GrassCullStats));

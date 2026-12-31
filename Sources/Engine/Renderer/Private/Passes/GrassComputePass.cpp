@@ -40,8 +40,12 @@ namespace BetterThanNothing
 
 		RenderingDevice* device = ctx.renderingDevice;
 
-		// Reset indirect instanceCount (offset 4, 4 bytes) and stats buffer.
+		// Reset indirect command header fields individually (non-overlapping ranges avoid WAW hazards) on GPU (GpuOnly buffer).
+		device->FillBuffer(ctx.grassIndirectBuffer, offsetof(DrawIndexedIndirectCommand, indexCount), sizeof(uint32_t), ctx.grassBladeIndexCount);
 		device->FillBuffer(ctx.grassIndirectBuffer, offsetof(DrawIndexedIndirectCommand, instanceCount), sizeof(uint32_t), 0u);
+		device->FillBuffer(ctx.grassIndirectBuffer, offsetof(DrawIndexedIndirectCommand, firstIndex), sizeof(uint32_t), 0u);
+		device->FillBuffer(ctx.grassIndirectBuffer, offsetof(DrawIndexedIndirectCommand, vertexOffset), sizeof(uint32_t), 0u);
+		device->FillBuffer(ctx.grassIndirectBuffer, offsetof(DrawIndexedIndirectCommand, firstInstance), sizeof(uint32_t), 0u);
 		if (ctx.grassStatsBuffer.IsValid())
 			device->FillBuffer(ctx.grassStatsBuffer, 0, sizeof(GrassCullStats), 0u);
 
