@@ -284,10 +284,12 @@ namespace BetterThanNothing
 		m_opaqueSceneConfigSig = 0u;
 		m_cachedRenderableMeta.clear();
 		m_cachedNonOpaqueIndices.clear();
+		m_coldOverflowIndicesScratch.clear();
 		m_cachedTerrainChunks.clear();
 		m_cachedMdiBuckets.clear();
 		m_cachedInstancedPackets.clear();
 		m_cachedDirectOpaquePackets.clear();
+		m_replayBucketsScratch.clear();
 	}
 
 	Matrix4 RenderSystem::ResolvePrevRenderWorldMatrix(const RenderableSnapshot& item, const Matrix4& currentRenderWorld) const noexcept
@@ -353,6 +355,7 @@ namespace BetterThanNothing
 			mix(context.gpuGrassActive ? 1ull : 0ull);
 			mix(m_resourceManager ? m_resourceManager->GetBindlessEpoch() : 0ull);
 			mix(m_resourceManager ? m_resourceManager->GetBindlessMaterialVersion() : 0ull);
+			mix(m_resourceManager ? m_resourceManager->GetResourceGeneration() : 0ull);
 			return sig;
 		};
 
@@ -414,8 +417,8 @@ namespace BetterThanNothing
 
 			if (!m_cachedMdiBuckets.empty())
 			{
-				std::vector<MultiDrawIndirectBucket> mainBuckets;
-				mainBuckets.reserve(m_cachedMdiBuckets.size());
+				m_replayBucketsScratch.clear();
+				m_replayBucketsScratch.reserve(m_cachedMdiBuckets.size());
 				for (const CachedMdiBucketTemplate& tpl : m_cachedMdiBuckets)
 				{
 					MultiDrawIndirectBucket b = tpl.bucket;
@@ -424,24 +427,24 @@ namespace BetterThanNothing
 						b.set1DescriptorSet = context.bindlessSceneDescriptorSet;
 					b.dynamicOffsets = context.globalDynamicOffsets;
 					b.dynamicOffsetCount = context.globalDynamicOffsetCount;
-					mainBuckets.push_back(b);
+					m_replayBucketsScratch.push_back(b);
 				}
+
+				const std::span<const MultiDrawIndirectBucket> bucketsSpan(m_replayBucketsScratch);
+				m_opaqueDrawStream->SetMdiBuckets(bucketsSpan);
 
 				if (context.reflectionEnabled)
 				{
-					std::vector<MultiDrawIndirectBucket> reflBuckets = mainBuckets;
-					for (MultiDrawIndirectBucket& b : reflBuckets)
+					for (MultiDrawIndirectBucket& b : m_replayBucketsScratch)
 						b.globalDescriptorSet = context.reflectionGlobalDescriptorSet;
-					m_waterReflectionDrawStream->SetMdiBuckets(std::move(reflBuckets));
+					m_waterReflectionDrawStream->SetMdiBuckets(bucketsSpan);
 				}
 				if (context.refractionEnabled)
 				{
-					std::vector<MultiDrawIndirectBucket> refrBuckets = mainBuckets;
-					for (MultiDrawIndirectBucket& b : refrBuckets)
+					for (MultiDrawIndirectBucket& b : m_replayBucketsScratch)
 						b.globalDescriptorSet = context.refractionGlobalDescriptorSet;
-					m_waterRefractionDrawStream->SetMdiBuckets(std::move(refrBuckets));
+					m_waterRefractionDrawStream->SetMdiBuckets(bucketsSpan);
 				}
-				m_opaqueDrawStream->SetMdiBuckets(std::move(mainBuckets));
 			}
 		};
 
@@ -484,7 +487,7 @@ namespace BetterThanNothing
 			}
 		};
 
-		auto processNonOpaqueItem = [&](const size_t itemIndex, const RenderableSnapshot& item, const auto& readView, const PipelineResourceCache* waterPipe, const PipelineResourceCache* underwaterPipe, const PipelineResourceCache* foamPipe, const PipelineResourceCache* terrainTessPipe, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
+		auto processNonOpaqueItem = [&](const size_t itemIndex, const RenderableSnapshot& item, const auto& readView, const PipelineResourceCache* waterPipe, const PipelineResourceCache* underwaterPipe, const PipelineResourceCache* foamPipe, const PipelineResourceCache* grassPipe, const PipelineResourceCache* terrainTessPipe, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
 			if (item.meshId == InvalidResourceId)
 				return;
 
@@ -547,6 +550,48 @@ namespace BetterThanNothing
 					foamPacket.pipeline = foamPipe->pipeline;
 					foamPacket.pipelineLayout = foamPipe->pipelineLayout;
 					emitFoam(foamPacket);
+				}
+				return;
+			}
+
+			if (HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
+			{
+				if (!context.grassEnabled || context.gpuGrassActive || !grassPipe)
+					return;
+				DrawPacket packet{};
+				packet.pipeline = grassPipe->pipeline;
+				packet.pipelineLayout = grassPipe->pipelineLayout;
+				packet.vertexBuffer = meshData->vertexBuffer;
+				packet.indexBuffer = meshData->indexBuffer;
+				packet.indexCount = meshData->indexCount;
+				packet.firstIndex = meshData->firstIndex;
+				packet.vertexOffset = meshData->vertexOffset;
+				packet.descriptorSets[0] = context.globalDescriptorSet;
+				packet.descriptorSetCount = 1;
+				packet.dynamicOffsets = context.globalDynamicOffsets;
+				packet.dynamicOffsetCount = context.globalDynamicOffsetCount;
+				packet.SetPushConstant(DynamicUniformData{worldMatrix, prevRenderWorld}, ShaderStageFlags::Vertex);
+				packet.distanceToCamera = Vector3::Distance2(context.cameraPosition, worldMatrix.GetTranslation());
+				if (inMainView)
+				{
+					emitOpaque(packet);
+					++drawCalls;
+					verticesRendered += meshData->vertexCount;
+				}
+				if (inReflectionView)
+				{
+					DrawPacket reflectionPacket = packet;
+					reflectionPacket.indirectCommandIndex = UINT32_MAX;
+					reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
+					reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
+					emitReflection(reflectionPacket);
+				}
+				if (inMainView && context.refractionEnabled)
+				{
+					DrawPacket refractionPacket = packet;
+					refractionPacket.indirectCommandIndex = UINT32_MAX;
+					refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
+					emitRefraction(refractionPacket);
 				}
 				return;
 			}
@@ -668,26 +713,26 @@ namespace BetterThanNothing
 			bool mdiDirty = false;
 			bool instDirty = false;
 
-			auto checkAndUpdateRange = [&](const size_t begin, const size_t end, bool& outTopoDirty, bool& outGpuDirty, bool& outMdiDirty, bool& outInstDirty) {
+			auto scanRangeReadOnly = [&](const size_t begin, const size_t end, WarmChunkScratch& scratch) {
 				for (size_t i = begin; i < end; ++i)
 				{
-					const RenderableSnapshot& item = snapshot.renderables[i];
-					CachedRenderableMeta&	  meta = m_cachedRenderableMeta[i];
+					const RenderableSnapshot&	item = snapshot.renderables[i];
+					const CachedRenderableMeta& meta = m_cachedRenderableMeta[i];
 					if (item.entityId != meta.entityId || item.meshId != meta.meshId || item.materialId != meta.materialId ||
 						item.textureId != meta.textureId || item.flags != meta.flags)
 					{
-						outTopoDirty = true;
+						scratch.topologyDirty = true;
 						return;
 					}
 
 					if (meta.gpuObjectId == UINT32_MAX)
 						continue;
 
-					const Matrix4 prevResolvedForStatic = ResolvePrevRenderWorldMatrix(item, meta.worldMatrix);
+					// Short-circuit converged static items without a hash lookup.
 					if (item.teleportGeneration == meta.teleportGeneration &&
 						item.worldMatrix == meta.worldMatrix &&
 						item.prevWorldMatrix == item.worldMatrix &&
-						prevResolvedForStatic == meta.prevRenderWorld)
+						meta.prevRenderWorld == meta.worldMatrix)
 					{
 						m_resolvedWorldMatrices[i] = meta.worldMatrix;
 						m_resolvedWorldMatrixValid[i] = 1u;
@@ -702,90 +747,120 @@ namespace BetterThanNothing
 						const bool canTerrainMdiNow = (worldMatrix == Matrix4::Identity && prevRenderWorld == Matrix4::Identity);
 						if (canTerrainMdiNow != meta.isTerrainMdi)
 						{
-							outTopoDirty = true;
+							scratch.topologyDirty = true;
 							return;
 						}
 					}
 
-					const Matrix4 oldWorldMatrix = meta.worldMatrix;
-					const bool	  worldChanged = (worldMatrix != oldWorldMatrix);
-					const bool	  prevChanged = (prevRenderWorld != meta.prevRenderWorld);
+					const bool worldChanged = (worldMatrix != meta.worldMatrix);
+					const bool prevChanged = (prevRenderWorld != meta.prevRenderWorld);
 
-					meta.worldMatrix = worldMatrix;
-					meta.prevRenderWorld = prevRenderWorld;
-					meta.teleportGeneration = item.teleportGeneration;
 					m_resolvedWorldMatrices[i] = worldMatrix;
 					m_resolvedWorldMatrixValid[i] = 1u;
 
-					if (worldChanged || prevChanged)
+					if (worldChanged || prevChanged || item.teleportGeneration != meta.teleportGeneration)
 					{
-						if (worldChanged)
-						{
-							m_gpuObjects[meta.gpuObjectId].worldMatrix = worldMatrix;
-							outGpuDirty = true;
-						}
-						if (meta.isMdiObject)
-						{
-							m_mdiObjects[meta.gpuObjectId].model = worldMatrix;
-							m_mdiObjects[meta.gpuObjectId].prevModel = prevRenderWorld;
-							outMdiDirty = true;
-						}
-						if (meta.instanceSourceIndex != UINT32_MAX)
-						{
-							m_instanceData[meta.instanceSourceIndex] = InstanceData{worldMatrix, prevRenderWorld};
-							outInstDirty = true;
-						}
-						if (meta.directOpaquePacketIndex != UINT32_MAX)
-						{
-							m_cachedDirectOpaquePackets[meta.directOpaquePacketIndex].packet.SetPushConstant(
-								DynamicUniformData{worldMatrix, prevRenderWorld},
-								ShaderStageFlags::Vertex);
-						}
+						scratch.dirtyUpdates.push_back(WarmDirtyUpdate{
+							.itemIndex = i,
+							.worldMatrix = worldMatrix,
+							.prevRenderWorld = prevRenderWorld,
+							.teleportGeneration = item.teleportGeneration,
+							.worldChanged = worldChanged,
+							.prevChanged = prevChanged,
+						});
 					}
 				}
 			};
 
+			size_t activeWarmChunks = 1u;
 			if (m_jobSystem && m_jobSystem->GetWorkerCount() > 0 && itemCount >= kParallelThreshold)
 			{
 				constexpr size_t minChunkSize = 256u;
 				const size_t	 maxChunks = static_cast<size_t>(m_jobSystem->GetWorkerCount()) + 1u;
-				const size_t	 numChunks = std::max<size_t>(1u, std::min(maxChunks, (itemCount + minChunkSize - 1u) / minChunkSize));
-				const size_t	 chunkSize = (itemCount + numChunks - 1u) / numChunks;
+				activeWarmChunks = std::max<size_t>(1u, std::min(maxChunks, (itemCount + minChunkSize - 1u) / minChunkSize));
+				const size_t chunkSize = (itemCount + activeWarmChunks - 1u) / activeWarmChunks;
 
-				struct DirtyFlags
-				{
-					bool topo = false;
-					bool gpu = false;
-					bool mdi = false;
-					bool inst = false;
-				};
-				std::vector<DirtyFlags> chunkFlags(numChunks);
+				m_warmChunkScratch.resize(activeWarmChunks);
+				for (WarmChunkScratch& scratch : m_warmChunkScratch)
+					scratch.Clear();
+
 				m_jobSystem->ParallelFor(
-					static_cast<uint32_t>(numChunks),
+					static_cast<uint32_t>(activeWarmChunks),
 					[&](const uint32_t chunkIdx) {
 						const size_t begin = static_cast<size_t>(chunkIdx) * chunkSize;
 						if (begin >= itemCount)
 							return;
 						const size_t end = std::min(begin + chunkSize, itemCount);
-						DirtyFlags&	 f = chunkFlags[chunkIdx];
-						checkAndUpdateRange(begin, end, f.topo, f.gpu, f.mdi, f.inst);
+						scanRangeReadOnly(begin, end, m_warmChunkScratch[chunkIdx]);
 					},
 					1u);
-				for (const DirtyFlags& f : chunkFlags)
-				{
-					topologyDirty |= f.topo;
-					gpuObjDirty |= f.gpu;
-					mdiDirty |= f.mdi;
-					instDirty |= f.inst;
-				}
 			}
 			else
 			{
-				checkAndUpdateRange(0u, itemCount, topologyDirty, gpuObjDirty, mdiDirty, instDirty);
+				m_warmChunkScratch.resize(1u);
+				m_warmChunkScratch[0].Clear();
+				scanRangeReadOnly(0u, itemCount, m_warmChunkScratch[0]);
+			}
+
+			for (size_t c = 0u; c < activeWarmChunks; ++c)
+			{
+				if (m_warmChunkScratch[c].topologyDirty)
+				{
+					topologyDirty = true;
+					break;
+				}
 			}
 
 			if (!topologyDirty)
 			{
+				// Apply dirty transform updates sequentially in deterministic index order.
+				for (size_t c = 0u; c < activeWarmChunks; ++c)
+				{
+					for (const WarmDirtyUpdate& u : m_warmChunkScratch[c].dirtyUpdates)
+					{
+						CachedRenderableMeta& meta = m_cachedRenderableMeta[u.itemIndex];
+						meta.worldMatrix = u.worldMatrix;
+						meta.prevRenderWorld = u.prevRenderWorld;
+						meta.teleportGeneration = u.teleportGeneration;
+
+						if (u.worldChanged || u.prevChanged)
+						{
+							if (u.worldChanged)
+							{
+								m_gpuObjects[meta.gpuObjectId].worldMatrix = u.worldMatrix;
+								if (meta.gpuObjectId < m_prevGpuObjects.size())
+									m_prevGpuObjects[meta.gpuObjectId].worldMatrix = u.worldMatrix;
+								gpuObjDirty = true;
+							}
+							if (meta.isMdiObject)
+							{
+								m_mdiObjects[meta.gpuObjectId].model = u.worldMatrix;
+								m_mdiObjects[meta.gpuObjectId].prevModel = u.prevRenderWorld;
+								if (meta.gpuObjectId < m_prevMdiObjects.size())
+								{
+									m_prevMdiObjects[meta.gpuObjectId].model = u.worldMatrix;
+									m_prevMdiObjects[meta.gpuObjectId].prevModel = u.prevRenderWorld;
+								}
+								mdiDirty = true;
+							}
+							if (meta.instanceSourceIndex != UINT32_MAX)
+							{
+								const InstanceData inst{u.worldMatrix, u.prevRenderWorld};
+								m_instanceData[meta.instanceSourceIndex] = inst;
+								if (meta.instanceSourceIndex < m_prevInstanceData.size())
+									m_prevInstanceData[meta.instanceSourceIndex] = inst;
+								instDirty = true;
+							}
+							if (meta.directOpaquePacketIndex != UINT32_MAX)
+							{
+								m_cachedDirectOpaquePackets[meta.directOpaquePacketIndex].packet.SetPushConstant(
+									DynamicUniformData{u.worldMatrix, u.prevRenderWorld},
+									ShaderStageFlags::Vertex);
+							}
+						}
+					}
+				}
+
 				m_gpuObjectsDirty |= gpuObjDirty;
 				m_mdiObjectsDirty |= mdiDirty;
 				m_instanceDataDirty |= instDirty;
@@ -817,6 +892,7 @@ namespace BetterThanNothing
 					const PipelineResourceCache* waterPipe = readView.FindPipeline(useTess ? "Water::SurfaceTess" : "Water::Surface");
 					const PipelineResourceCache* underwaterPipe = readView.FindPipeline(useTess ? "Water::UnderwaterTess" : "Water::Underwater");
 					const PipelineResourceCache* foamPipe = readView.FindPipeline(useTess ? "Water::FoamTess" : "Water::Foam");
+					const PipelineResourceCache* grassPipe = readView.FindPipeline("GBuffer::Grass");
 					const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
 					for (const size_t idx : m_cachedNonOpaqueIndices)
 					{
@@ -827,6 +903,7 @@ namespace BetterThanNothing
 							waterPipe,
 							underwaterPipe,
 							foamPipe,
+							grassPipe,
 							terrainTessPipe,
 							[&](const DrawPacket& p) { m_opaqueDrawStream->Draw(p); },
 							[&](const DrawPacket& p) { m_transparentDrawStream->Draw(p); },
@@ -872,6 +949,7 @@ namespace BetterThanNothing
 		m_instancedObjectCount = 0u;
 		m_opaqueSceneCacheValid = false;
 		m_cachedNonOpaqueIndices.clear();
+		m_coldOverflowIndicesScratch.clear();
 		m_cachedTerrainChunks.clear();
 		m_cachedMdiBuckets.clear();
 		m_cachedInstancedPackets.clear();
@@ -919,7 +997,7 @@ namespace BetterThanNothing
 		const PipelineResourceCache* terrainMdiPipe = useMdi ? readView.FindPipeline("GBuffer::TerrainMDI") : nullptr;
 		const PipelineResourceCache* terrainTessMdiPipe = (useMdi && useTess) ? readView.FindPipeline("GBuffer::TerrainTessMDI") : nullptr;
 
-		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, std::vector<MdiObjectData>& mdiObjects, std::vector<PendingMdiEntry>& pendingMdi, std::vector<PendingInstanceEntry>& pendingMainInstances, std::vector<PendingInstanceEntry>& pendingReflectionInstances, std::vector<PendingInstanceEntry>& pendingRefractionInstances, std::vector<CachedDirectOpaquePacketTemplate>& directOpaquePackets, std::vector<uint32_t>& directOpaqueGpuObjIndices, std::vector<size_t>& nonOpaqueIndices, std::vector<CachedTerrainChunk>& terrainChunks, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
+		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, std::vector<MdiObjectData>& mdiObjects, std::vector<PendingMdiEntry>& pendingMdi, std::vector<PendingInstanceEntry>& pendingMainInstances, std::vector<PendingInstanceEntry>& pendingReflectionInstances, std::vector<PendingInstanceEntry>& pendingRefractionInstances, std::vector<CachedDirectOpaquePacketTemplate>& directOpaquePackets, std::vector<uint32_t>& directOpaqueGpuObjIndices, std::vector<size_t>& nonOpaqueIndices, std::vector<size_t>& overflowIndices, std::vector<CachedTerrainChunk>& terrainChunks, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
 			if (useGpuCull)
 			{
 				CachedRenderableMeta& meta = m_cachedRenderableMeta[itemIndex];
@@ -1061,28 +1139,9 @@ namespace BetterThanNothing
 				}
 				else if (useGpuCull)
 				{
-					// Overflow beyond MAX_GPU_CULL_OBJECTS: fall back to CPU frustum culling.
+					// Overflow beyond MAX_GPU_CULL_OBJECTS: unified post-merge CPU fallback (3 views + frustum + metrics).
 					nonOpaqueIndices.push_back(itemIndex);
-					const bool ovInMain = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
-					const bool ovInRefl = context.reflectionEnabled &&
-										  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
-					if (ovInMain)
-						emitOpaque(packet);
-					if (ovInRefl)
-					{
-						DrawPacket reflectionPacket = packet;
-						reflectionPacket.indirectCommandIndex = UINT32_MAX;
-						reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
-						reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
-						emitReflection(reflectionPacket);
-					}
-					if (ovInMain && context.refractionEnabled)
-					{
-						DrawPacket refractionPacket = packet;
-						refractionPacket.indirectCommandIndex = UINT32_MAX;
-						refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
-						emitRefraction(refractionPacket);
-					}
+					overflowIndices.push_back(itemIndex);
 					return;
 				}
 
@@ -1286,32 +1345,9 @@ namespace BetterThanNothing
 				}
 				else
 				{
-					// Overflow beyond MAX_GPU_CULL_OBJECTS: fall back to CPU frustum culling.
+					// Overflow beyond MAX_GPU_CULL_OBJECTS: unified post-merge CPU fallback (3 views + frustum + metrics).
 					nonOpaqueIndices.push_back(itemIndex);
-					const bool ovInMain = mainFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
-					const bool ovInRefl = context.reflectionEnabled &&
-										  waterReflectionFrustum.IntersectsLocalAABB(meshData->boundsMin, meshData->boundsMax, worldMatrix);
-					if (ovInMain)
-					{
-						emitOpaque(packet);
-						++drawCalls;
-						verticesRendered += meshData->vertexCount;
-					}
-					if (ovInRefl)
-					{
-						DrawPacket reflectionPacket = packet;
-						reflectionPacket.indirectCommandIndex = UINT32_MAX;
-						reflectionPacket.descriptorSets[0] = context.reflectionGlobalDescriptorSet;
-						reflectionPacket.distanceToCamera = Vector3::Distance2(context.reflectionCameraPosition, worldMatrix.GetTranslation());
-						emitReflection(reflectionPacket);
-					}
-					if (ovInMain && context.refractionEnabled)
-					{
-						DrawPacket refractionPacket = packet;
-						refractionPacket.indirectCommandIndex = UINT32_MAX;
-						refractionPacket.descriptorSets[0] = context.refractionGlobalDescriptorSet;
-						emitRefraction(refractionPacket);
-					}
+					overflowIndices.push_back(itemIndex);
 					return;
 				}
 
@@ -1564,6 +1600,7 @@ namespace BetterThanNothing
 							chunk.directOpaquePackets,
 							chunk.directOpaqueGpuObjIndices,
 							chunk.nonOpaqueIndices,
+							chunk.overflowIndices,
 							chunk.terrainChunks,
 							chunk.cpuFrustumCulledOpaque,
 							chunk.culledDrawCalls,
@@ -1618,6 +1655,7 @@ namespace BetterThanNothing
 								meta.isMdiObject = false;
 								meta.isTerrainMdi = false;
 								m_cachedNonOpaqueIndices.push_back(i);
+								m_coldOverflowIndicesScratch.push_back(i);
 							}
 						}
 					}
@@ -1635,12 +1673,7 @@ namespace BetterThanNothing
 									remappedEntry.fallbackPacket.indirectCommandIndex = static_cast<uint32_t>(remapped);
 								m_pendingMdi.push_back(remappedEntry);
 							}
-							else
-							{
-								DrawPacket fallbackPacket = entry.fallbackPacket;
-								fallbackPacket.indirectCommandIndex = UINT32_MAX;
-								m_opaqueDrawStream->Draw(fallbackPacket);
-							}
+							// Overflow items are handled uniformly by m_coldOverflowIndicesScratch below.
 						}
 					}
 
@@ -1654,15 +1687,11 @@ namespace BetterThanNothing
 							m_cachedDirectOpaquePackets.push_back(tpl);
 							mergedDirectOpaqueGpuObjIndices.push_back(static_cast<uint32_t>(remapped));
 						}
-						else
-						{
-							DrawPacket fallbackPacket = chunk.directOpaquePackets[d].packet;
-							fallbackPacket.indirectCommandIndex = UINT32_MAX;
-							m_opaqueDrawStream->Draw(fallbackPacket);
-						}
+						// Overflow items are handled uniformly by m_coldOverflowIndicesScratch below.
 					}
 
 					m_cachedNonOpaqueIndices.insert(m_cachedNonOpaqueIndices.end(), chunk.nonOpaqueIndices.begin(), chunk.nonOpaqueIndices.end());
+					m_coldOverflowIndicesScratch.insert(m_coldOverflowIndicesScratch.end(), chunk.overflowIndices.begin(), chunk.overflowIndices.end());
 					m_cachedTerrainChunks.insert(m_cachedTerrainChunks.end(), chunk.terrainChunks.begin(), chunk.terrainChunks.end());
 				}
 
@@ -1680,11 +1709,7 @@ namespace BetterThanNothing
 								remappedEntry.fallbackPacket.indirectCommandIndex = static_cast<uint32_t>(remapped);
 								m_pendingMainInstances.push_back(remappedEntry);
 							}
-							else
-							{
-								remappedEntry.fallbackPacket.indirectCommandIndex = UINT32_MAX;
-								m_opaqueDrawStream->Draw(remappedEntry.fallbackPacket);
-							}
+							// Overflow items are handled uniformly by m_coldOverflowIndicesScratch below.
 						}
 						else
 						{
@@ -1768,6 +1793,7 @@ namespace BetterThanNothing
 					m_cachedDirectOpaquePackets,
 					mergedDirectOpaqueGpuObjIndices,
 					m_cachedNonOpaqueIndices,
+					m_coldOverflowIndicesScratch,
 					m_cachedTerrainChunks,
 					m_cpuFrustumCulledOpaque,
 					culledDrawCalls,
@@ -1782,6 +1808,47 @@ namespace BetterThanNothing
 		}
 
 		m_hasResolvedWorldMatrices = true;
+
+		if (useGpuCull)
+		{
+			// Keep deterministic global item order across sequential and parallel builds.
+			std::sort(m_cachedNonOpaqueIndices.begin(), m_cachedNonOpaqueIndices.end());
+			std::sort(m_coldOverflowIndicesScratch.begin(), m_coldOverflowIndicesScratch.end());
+			std::sort(m_cachedTerrainChunks.begin(), m_cachedTerrainChunks.end(), [](const CachedTerrainChunk& a, const CachedTerrainChunk& b) {
+				return a.itemIndex < b.itemIndex;
+			});
+
+			// Emit overflow items uniformly for both sequential and parallel paths (CPU frustum + 3 views + metrics).
+			for (const size_t idx : m_coldOverflowIndicesScratch)
+			{
+				processNonOpaqueItem(
+					idx,
+					snapshot.renderables[idx],
+					readView,
+					waterPipe,
+					underwaterPipe,
+					foamPipe,
+					grassPipe,
+					terrainTessPipe,
+					[&](const DrawPacket& p) { m_opaqueDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_transparentDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_transparentBeforeWaterDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_underwaterDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterFoamDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterReflectionDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterReflectionTransparentDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterRefractionDrawStream->Draw(p); },
+					[&](const DrawPacket& p) { m_waterRefractionTransparentDrawStream->Draw(p); },
+					culledDrawCalls,
+					drawCalls,
+					verticesRendered,
+					tessBaseTriangles,
+					tessSubdividedTriangles,
+					tessTerrainChunks,
+					tessWaterChunks);
+			}
+		}
 
 		// Build objectId -> itemIndex map for direct opaque / MDI overflow metadata wiring.
 		std::vector<size_t> objectIdToItemIndex;

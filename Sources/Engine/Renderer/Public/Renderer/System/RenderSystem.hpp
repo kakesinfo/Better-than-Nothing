@@ -232,6 +232,28 @@ namespace BetterThanNothing
 			Vector3	 localCenter = Vector3::Zero;
 		};
 
+		struct WarmDirtyUpdate
+		{
+			size_t	 itemIndex = 0u;
+			Matrix4	 worldMatrix = Matrix4::Identity;
+			Matrix4	 prevRenderWorld = Matrix4::Identity;
+			uint32_t teleportGeneration = 0u;
+			bool	 worldChanged = false;
+			bool	 prevChanged = false;
+		};
+
+		struct WarmChunkScratch
+		{
+			std::vector<WarmDirtyUpdate> dirtyUpdates;
+			bool						 topologyDirty = false;
+
+			void Clear() noexcept
+			{
+				dirtyUpdates.clear();
+				topologyDirty = false;
+			}
+		};
+
 		struct ChunkOutput
 		{
 			std::vector<DrawPacket>						  opaque;
@@ -253,6 +275,7 @@ namespace BetterThanNothing
 			std::vector<CachedDirectOpaquePacketTemplate> directOpaquePackets;
 			std::vector<uint32_t>						  directOpaqueGpuObjIndices;
 			std::vector<size_t>							  nonOpaqueIndices;
+			std::vector<size_t>							  overflowIndices;
 			std::vector<CachedTerrainChunk>				  terrainChunks;
 			uint32_t									  cpuFrustumCulledOpaque = 0u;
 			uint32_t									  culledDrawCalls = 0u;
@@ -284,6 +307,7 @@ namespace BetterThanNothing
 				directOpaquePackets.clear();
 				directOpaqueGpuObjIndices.clear();
 				nonOpaqueIndices.clear();
+				overflowIndices.clear();
 				terrainChunks.clear();
 				cpuFrustumCulledOpaque = 0u;
 				culledDrawCalls = 0u;
@@ -340,10 +364,13 @@ namespace BetterThanNothing
 		uint64_t												  m_opaqueSceneConfigSig = 0u;
 		std::vector<CachedRenderableMeta>						  m_cachedRenderableMeta;
 		std::vector<size_t>										  m_cachedNonOpaqueIndices;
+		std::vector<size_t>										  m_coldOverflowIndicesScratch;
 		std::vector<CachedTerrainChunk>							  m_cachedTerrainChunks;
 		std::vector<CachedMdiBucketTemplate>					  m_cachedMdiBuckets;
 		std::vector<CachedInstancedPacketTemplate>				  m_cachedInstancedPackets;
 		std::vector<CachedDirectOpaquePacketTemplate>			  m_cachedDirectOpaquePackets;
+		std::vector<WarmChunkScratch>							  m_warmChunkScratch;
+		std::vector<MultiDrawIndirectBucket>					  m_replayBucketsScratch;
 		uint64_t												  m_opaqueSceneRebuildCount = 0u;
 		bool									  m_gpuObjectsDirty = true;
 		bool									  m_mdiObjectsDirty = true;

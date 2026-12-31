@@ -3126,21 +3126,21 @@ namespace BetterThanNothing
 				{
 					uint32_t mismatches = 0u;
 					if (settings.validateGPUCulling &&
-						frameIndex < m_gpuCullValidationCpuVisible.size() &&
-						!m_gpuCullValidationCpuVisible[frameIndex].empty() &&
+						frameIndex < m_gpuCullValidationSlots.size() &&
+						!m_gpuCullValidationSlots[frameIndex].cpuVisible.empty() &&
 						m_gpuCullViews[0].visibilityBuffers.size() > frameIndex && m_gpuCullViews[0].visibilityBuffers[frameIndex].IsValid())
 					{
-						const uint32_t valCount = m_gpuCullValidationObjectCount[frameIndex];
-						if (valCount > 0u)
+						const GpuCullValidationSlot& slot = m_gpuCullValidationSlots[frameIndex];
+						if (slot.objectCount > 0u)
 						{
-							m_renderingDevice->InvalidateBuffer(m_gpuCullViews[0].visibilityBuffers[frameIndex], 0, static_cast<size_t>(valCount) * sizeof(uint32_t));
+							m_renderingDevice->InvalidateBuffer(m_gpuCullViews[0].visibilityBuffers[frameIndex], 0, static_cast<size_t>(slot.objectCount) * sizeof(uint32_t));
 							const auto* vis = static_cast<const uint32_t*>(m_renderingDevice->GetBufferData(m_gpuCullViews[0].visibilityBuffers[frameIndex]));
 							if (vis != nullptr)
 							{
 								mismatches = RenderSystem::CompareCpuVsGpuVisibility(
-									m_gpuCullValidationCpuVisible[frameIndex],
-									std::span<const uint32_t>(vis, valCount),
-									m_gpuCullValidationHiZUsed[frameIndex]
+									slot.cpuVisible,
+									std::span<const uint32_t>(vis, slot.objectCount),
+									slot.hiZUsed
 								);
 							}
 						}
@@ -3179,19 +3179,21 @@ namespace BetterThanNothing
 								   HiZPass::IsCameraCut(m_gpuCullPrevMainPos, m_denoiserCameraPosition, m_gpuCullPrevMainView, currentGlobal->view);
 			const bool allowHiZ = settings.enableHiZOcclusion && m_hiZValid && !m_resetShadowHistory && (!cameraCut || preserveHiZ);
 
-			if (frameIndex < m_gpuCullValidationCpuVisible.size())
+			if (frameIndex < m_gpuCullValidationSlots.size())
 			{
+				GpuCullValidationSlot& slot = m_gpuCullValidationSlots[frameIndex];
 				if (settings.validateGPUCulling)
 				{
-					m_gpuCullValidationCpuVisible[frameIndex] = m_renderSystem->GetCpuFrustumVisible();
-					m_gpuCullValidationHiZUsed[frameIndex] = allowHiZ;
-					m_gpuCullValidationObjectCount[frameIndex] = objectCount;
+					const auto& cpuVis = m_renderSystem->GetCpuFrustumVisible();
+					slot.cpuVisible.assign(cpuVis.begin(), cpuVis.end());
+					slot.hiZUsed = allowHiZ;
+					slot.objectCount = objectCount;
 				}
 				else
 				{
-					m_gpuCullValidationCpuVisible[frameIndex].clear();
-					m_gpuCullValidationHiZUsed[frameIndex] = false;
-					m_gpuCullValidationObjectCount[frameIndex] = 0u;
+					slot.cpuVisible.clear();
+					slot.hiZUsed = false;
+					slot.objectCount = 0u;
 				}
 			}
 
@@ -3235,36 +3237,36 @@ namespace BetterThanNothing
 			};
 
 			writeCullUbo(0u, mainCullVP, mainPrevVP, GpuCullViewBits::Main, mainFlags);
+			// Hi-Z pyramid belongs to the main view only; water reflection and refraction run frustum culling only.
 			if (waterFrame.reflectionEnabled)
 				writeCullUbo(1u, waterFrame.reflectionCullViewProj, waterFrame.reflectionCullViewProj, GpuCullViewBits::WaterReflection, GpuCullFlags::EnableFrustum);
 			if (waterFrame.refractionEnabled)
 				writeCullUbo(2u, mainCullVP, mainCullVP, GpuCullViewBits::WaterRefraction, GpuCullFlags::EnableFrustum);
 
 			// Attach per-view indirect buffers to main, water reflection, and water refraction streams.
-			if (auto* opaqueStream = m_renderSystem->GetOpaqueStream())
-				opaqueStream->SetIndirectBuffers(
-					m_gpuCullViews[0].perObjectIndirectBuffers[frameIndex],
-					m_gpuCullViews[0].compactedIndirectBuffers[frameIndex],
-					m_gpuCullViews[0].countBuffers[frameIndex],
-					m_gpuCullViews[0].instancedIndirectBuffers[frameIndex]);
+			auto attachIndirectBuffers = [&](DrawStream* stream, const uint32_t viewIdx) {
+				if (!stream)
+					return;
+				const auto& vb = m_gpuCullViews[viewIdx];
+				if (frameIndex >= vb.perObjectIndirectBuffers.size() ||
+					frameIndex >= vb.compactedIndirectBuffers.size() ||
+					frameIndex >= vb.countBuffers.size() ||
+					frameIndex >= vb.instancedIndirectBuffers.size())
+				{
+					return;
+				}
+				stream->SetIndirectBuffers(
+					vb.perObjectIndirectBuffers[frameIndex],
+					vb.compactedIndirectBuffers[frameIndex],
+					vb.countBuffers[frameIndex],
+					vb.instancedIndirectBuffers[frameIndex]);
+			};
+
+			attachIndirectBuffers(m_renderSystem->GetOpaqueStream(), 0u);
 			if (waterFrame.reflectionEnabled)
-			{
-				if (auto* reflectionStream = m_renderSystem->GetWaterReflectionStream())
-					reflectionStream->SetIndirectBuffers(
-						m_gpuCullViews[1].perObjectIndirectBuffers[frameIndex],
-						m_gpuCullViews[1].compactedIndirectBuffers[frameIndex],
-						m_gpuCullViews[1].countBuffers[frameIndex],
-						m_gpuCullViews[1].instancedIndirectBuffers[frameIndex]);
-			}
+				attachIndirectBuffers(m_renderSystem->GetWaterReflectionStream(), 1u);
 			if (waterFrame.refractionEnabled)
-			{
-				if (auto* refractionStream = m_renderSystem->GetWaterRefractionStream())
-					refractionStream->SetIndirectBuffers(
-						m_gpuCullViews[2].perObjectIndirectBuffers[frameIndex],
-						m_gpuCullViews[2].compactedIndirectBuffers[frameIndex],
-						m_gpuCullViews[2].countBuffers[frameIndex],
-						m_gpuCullViews[2].instancedIndirectBuffers[frameIndex]);
-			}
+				attachIndirectBuffers(m_renderSystem->GetWaterRefractionStream(), 2u);
 
 			// Propagate flat-color culled debug flag & Hi-Z debug mip to global uniforms.
 			auto* mutableGlobal = GetGlobalUniformBuffer(frameIndex);
@@ -3485,23 +3487,27 @@ namespace BetterThanNothing
 		ctx.instancedBatchCount = gpuCullActive ? m_renderSystem->GetInstancedBatchCount() : 0u;
 		if (gpuCullActive)
 		{
-			ctx.gpuCullViews[0].descriptorSet = m_gpuCullViews[0].descriptorSets[frameIndex];
-			ctx.gpuCullViews[0].countBuffer = m_gpuCullViews[0].countBuffers[frameIndex];
-			ctx.gpuCullViews[0].statsBuffer = m_gpuCullViews[0].statsBuffers[frameIndex];
-			ctx.gpuCullViews[0].instancedIndirectBuffer = m_gpuCullViews[0].instancedIndirectBuffers[frameIndex];
-			ctx.gpuCullViews[0].enabled = true;
+			auto setPassGpuCullView = [&](const uint32_t viewIdx, const bool enabled) {
+				const auto& vb = m_gpuCullViews[viewIdx];
+				if (!enabled ||
+					frameIndex >= vb.descriptorSets.size() ||
+					frameIndex >= vb.countBuffers.size() ||
+					frameIndex >= vb.statsBuffers.size() ||
+					frameIndex >= vb.instancedIndirectBuffers.size())
+				{
+					ctx.gpuCullViews[viewIdx].enabled = false;
+					return;
+				}
+				ctx.gpuCullViews[viewIdx].descriptorSet = vb.descriptorSets[frameIndex];
+				ctx.gpuCullViews[viewIdx].countBuffer = vb.countBuffers[frameIndex];
+				ctx.gpuCullViews[viewIdx].statsBuffer = vb.statsBuffers[frameIndex];
+				ctx.gpuCullViews[viewIdx].instancedIndirectBuffer = vb.instancedIndirectBuffers[frameIndex];
+				ctx.gpuCullViews[viewIdx].enabled = true;
+			};
 
-			ctx.gpuCullViews[1].descriptorSet = m_gpuCullViews[1].descriptorSets[frameIndex];
-			ctx.gpuCullViews[1].countBuffer = m_gpuCullViews[1].countBuffers[frameIndex];
-			ctx.gpuCullViews[1].statsBuffer = m_gpuCullViews[1].statsBuffers[frameIndex];
-			ctx.gpuCullViews[1].instancedIndirectBuffer = m_gpuCullViews[1].instancedIndirectBuffers[frameIndex];
-			ctx.gpuCullViews[1].enabled = waterFrame.reflectionEnabled && ctx.gpuCullObjectCount > 0u;
-
-			ctx.gpuCullViews[2].descriptorSet = m_gpuCullViews[2].descriptorSets[frameIndex];
-			ctx.gpuCullViews[2].countBuffer = m_gpuCullViews[2].countBuffers[frameIndex];
-			ctx.gpuCullViews[2].statsBuffer = m_gpuCullViews[2].statsBuffers[frameIndex];
-			ctx.gpuCullViews[2].instancedIndirectBuffer = m_gpuCullViews[2].instancedIndirectBuffers[frameIndex];
-			ctx.gpuCullViews[2].enabled = waterFrame.refractionEnabled && ctx.gpuCullObjectCount > 0u;
+			setPassGpuCullView(0u, true);
+			setPassGpuCullView(1u, waterFrame.reflectionEnabled && ctx.gpuCullObjectCount > 0u);
+			setPassGpuCullView(2u, waterFrame.refractionEnabled && ctx.gpuCullObjectCount > 0u);
 		}
 
 		// GPU-driven instanced & responsive grass (issue #57).
@@ -4526,9 +4532,13 @@ namespace BetterThanNothing
 
 		m_gpuCullObjectBuffers.resize(frameCount);
 		m_gpuCullObjectBufferDirty.assign(frameCount, true);
-		m_gpuCullValidationCpuVisible.resize(frameCount);
-		m_gpuCullValidationHiZUsed.assign(frameCount, false);
-		m_gpuCullValidationObjectCount.assign(frameCount, 0u);
+		m_gpuCullValidationSlots.resize(frameCount);
+		for (GpuCullValidationSlot& slot : m_gpuCullValidationSlots)
+		{
+			slot.cpuVisible.clear();
+			slot.hiZUsed = false;
+			slot.objectCount = 0u;
+		}
 		for (uint32_t i = 0; i < frameCount; ++i)
 			m_gpuCullObjectBuffers[i] = m_renderingDevice->CreateStorageBuffer(objectBufSize);
 
@@ -4657,9 +4667,7 @@ namespace BetterThanNothing
 		}
 		m_gpuCullObjectBuffers.clear();
 		m_gpuCullObjectBufferDirty.clear();
-		m_gpuCullValidationCpuVisible.clear();
-		m_gpuCullValidationHiZUsed.clear();
-		m_gpuCullValidationObjectCount.clear();
+		m_gpuCullValidationSlots.clear();
 	}
 
 	bool Renderer::IsGpuCullActive(const uint32_t frameIndex) const noexcept

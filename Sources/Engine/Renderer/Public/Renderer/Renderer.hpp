@@ -379,10 +379,14 @@ namespace BetterThanNothing
 		uint32_t						  m_instanceBufferCapacity = 0u;
 		std::vector<Handle>				  m_gpuCullObjectBuffers;
 		std::vector<bool>				  m_gpuCullObjectBufferDirty;
-		std::array<GpuCullViewBuffers, 3> m_gpuCullViews; // 0 = main, 1 = water reflection, 2 = water refraction
-		std::vector<std::vector<uint8_t>> m_gpuCullValidationCpuVisible;
-		std::vector<bool>				  m_gpuCullValidationHiZUsed;
-		std::vector<uint32_t>			  m_gpuCullValidationObjectCount;
+		struct GpuCullValidationSlot
+		{
+			std::vector<uint8_t> cpuVisible;
+			bool				 hiZUsed = false;
+			uint32_t			 objectCount = 0u;
+		};
+		std::array<GpuCullViewBuffers, 3>  m_gpuCullViews; // 0 = main, 1 = water reflection, 2 = water refraction
+		std::vector<GpuCullValidationSlot> m_gpuCullValidationSlots;
 		bool							  m_gpuCullFrozen = false;
 		Matrix4							  m_frozenViewProj = Matrix4::Identity;
 		Matrix4							  m_frozenPrevViewProj = Matrix4::Identity;
