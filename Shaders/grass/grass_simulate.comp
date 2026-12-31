@@ -120,18 +120,29 @@ void main()
     uint tileHash = Hash2U(tileCoord);
     float tileHashF = float(tileHash & 0x00FFFFFFu);
 
-    uint patchStart = tileHash % GRASS_PATCH_COUNT;
-    GrassPatchBlade blade = patchBuf.blades[(patchStart + bladeInTile) % GRASS_PATCH_COUNT];
+    // Strided sampling spans the entire [0,1]x[0,1] Morton-sorted patch evenly
+    // instead of selecting a single small sub-quadrant of the tile.
+    uint stride = max(GRASS_PATCH_COUNT / ubo.bladesPerTile, 1u);
+    uint patchIdx = (bladeInTile * stride + (tileHash % stride)) % GRASS_PATCH_COUNT;
+    GrassPatchBlade blade = patchBuf.blades[patchIdx];
+
+    // Aperiodic 90-degree tile rotation (Boulanger et al.) to hide patch repetition.
+    uint rot = (tileHash >> 8u) & 3u;
+    vec2 localXZ = blade.posAngleThreshold.xy;
+    float rotAngle = 0.0;
+    if (rot == 1u) { localXZ = vec2(1.0 - localXZ.y, localXZ.x); rotAngle = 1.5707963; }
+    else if (rot == 2u) { localXZ = vec2(1.0 - localXZ.x, 1.0 - localXZ.y); rotAngle = 3.1415926; }
+    else if (rot == 3u) { localXZ = vec2(localXZ.y, 1.0 - localXZ.x); rotAngle = 4.7123889; }
 
     float tileSize = ubo.screenAndTileParams.z;
-    vec2 worldXZ = (vec2(tileCoord) + blade.posAngleThreshold.xy) * tileSize;
+    vec2 worldXZ = (vec2(tileCoord) + localXZ) * tileSize;
     float groundY = SampleTerrainHeight(worldXZ);
     vec3 up = SampleTerrainNormal(worldXZ);
     vec3 v0 = vec3(worldXZ.x, groundY, worldXZ.y);
 
     float h = blade.shapeColor.x;
     float stiffness = clamp(blade.shapeColor.z, 0.2, 1.0);
-    float angle = blade.posAngleThreshold.z;
+    float angle = blade.posAngleThreshold.z + rotAngle;
     vec3 widthDir = normalize(vec3(cos(angle), 0.0, sin(angle)));
     vec3 frontDir = normalize(cross(up, widthDir) + vec3(1e-5, 0.0, 0.0));
     vec3 iv2 = v0 + up * h;

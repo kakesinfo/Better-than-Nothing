@@ -101,8 +101,8 @@ namespace BetterThanNothing
 
 				const float angle = rng.NextRange(0.0f, kTwoPi);
 				const float densityThreshold = rng.NextFloat();
-				const float height = rng.NextRange(0.35f, 0.78f);
-				const float width = rng.NextRange(0.032f, 0.058f);
+				const float height = rng.NextRange(0.38f, 0.82f);
+				const float width = rng.NextRange(0.042f, 0.072f);
 				const float stiffness = rng.NextRange(0.25f, 0.95f);
 				const float hueVar = rng.NextFloat();
 

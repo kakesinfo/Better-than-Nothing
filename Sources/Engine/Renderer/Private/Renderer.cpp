@@ -4147,7 +4147,7 @@ namespace BetterThanNothing
 		if (const TextureResourceCache* def = m_resourceManager->GetTextureData(m_resourceManager->GetDefaultTexture()))
 			fallbackTex = def->textureHandle;
 
-		const size_t visibleBytes = static_cast<size_t>(GRASS_TOTAL_SIM_BLADES) * sizeof(GrassVisibleBlade);
+		const size_t visibleBytes = static_cast<size_t>(GRASS_MAX_VISIBLE_BLADES) * sizeof(GrassVisibleBlade);
 
 		m_grassUniformBuffers.resize(frameCount);
 		m_grassVisibleBladeBuffers.resize(frameCount);

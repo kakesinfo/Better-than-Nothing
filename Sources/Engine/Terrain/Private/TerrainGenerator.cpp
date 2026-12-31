@@ -553,8 +553,8 @@ namespace BetterThanNothing
 				const auto	splat = ComputeSplatWeights(wx, wz, h, slope);
 				const float grassWeight = splat[1];
 				const float shoreFade = QuinticSmoothstep(std::clamp((h - (m_config.waterLevel + 0.22f)) / 0.85f, 0.0f, 1.0f));
-				const float slopeFade = 1.0f - QuinticSmoothstep(std::clamp((slope - 0.14f) / 0.14f, 0.0f, 1.0f));
-				const float meadowNoise = 0.55f + 0.45f * std::clamp(FBM2D(wx * 0.035f, wz * 0.035f, 3, 2.0f, 0.5f, m_config.seed + 1103u) * 0.5f + 0.5f, 0.0f, 1.0f);
+				const float slopeFade = 1.0f - QuinticSmoothstep(std::clamp((slope - 0.16f) / 0.12f, 0.0f, 1.0f));
+				const float meadowNoise = 0.80f + 0.20f * std::clamp(FBM2D(wx * 0.035f, wz * 0.035f, 3, 2.0f, 0.5f, m_config.seed + 1103u) * 0.5f + 0.5f, 0.0f, 1.0f);
 				dm.densities[static_cast<size_t>(z) * res + x] = std::clamp(grassWeight * shoreFade * slopeFade * meadowNoise, 0.0f, 1.0f);
 			}
 		};

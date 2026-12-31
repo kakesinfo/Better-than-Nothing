@@ -12,6 +12,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 const uint MAX_GRASS_COLLIDERS = 64u;
 const uint GRASS_PATCH_COUNT   = 16384u;
+const uint MAX_VISIBLE_BLADES  = 524288u;
 
 const uint FLAG_ENABLE_FRUSTUM     = 1u << 0;
 const uint FLAG_ENABLE_ORIENTATION = 1u << 1;
@@ -174,11 +175,22 @@ void main()
     ivec2 tileCoord = ivec2(tx, tz);
 
     uint tileHash = Hash2U(tileCoord);
-    uint patchStart = tileHash % GRASS_PATCH_COUNT;
-    GrassPatchBlade blade = patchBuf.blades[(patchStart + bladeInTile) % GRASS_PATCH_COUNT];
+    // Strided sampling spans the entire [0,1]x[0,1] Morton-sorted patch evenly
+    // instead of selecting a single small sub-quadrant of the tile.
+    uint stride = max(GRASS_PATCH_COUNT / ubo.bladesPerTile, 1u);
+    uint patchIdx = (bladeInTile * stride + (tileHash % stride)) % GRASS_PATCH_COUNT;
+    GrassPatchBlade blade = patchBuf.blades[patchIdx];
+
+    // Aperiodic 90-degree tile rotation (Boulanger et al.) to hide patch repetition.
+    uint rot = (tileHash >> 8u) & 3u;
+    vec2 localXZ = blade.posAngleThreshold.xy;
+    float rotAngle = 0.0;
+    if (rot == 1u) { localXZ = vec2(1.0 - localXZ.y, localXZ.x); rotAngle = 1.5707963; }
+    else if (rot == 2u) { localXZ = vec2(1.0 - localXZ.x, 1.0 - localXZ.y); rotAngle = 3.1415926; }
+    else if (rot == 3u) { localXZ = vec2(localXZ.y, 1.0 - localXZ.x); rotAngle = 4.7123889; }
 
     float tileSize = ubo.screenAndTileParams.z;
-    vec2 worldXZ = (vec2(tileCoord) + blade.posAngleThreshold.xy) * tileSize;
+    vec2 worldXZ = (vec2(tileCoord) + localXZ) * tileSize;
 
     // B4: Density map threshold + smooth distance falloff.
     float maxDist = max(ubo.cameraPosAndFadeDist.w, 15.0);
@@ -190,7 +202,7 @@ void main()
     }
 
     float density = SampleDensity(worldXZ) * max(ubo.cullParams.z, 0.0);
-    float distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, distToCam);
+    float distFade = 1.0 - smoothstep(maxDist * 0.80, maxDist, distToCam);
     if (density * distFade <= blade.posAngleThreshold.w)
     {
         atomicAdd(statsBuf.culledByDensityLod, 1u);
@@ -212,7 +224,7 @@ void main()
     vec3 v0 = vec3(worldXZ.x, groundY, worldXZ.y);
     vec3 up = SampleTerrainNormal(worldXZ);
     float h = blade.shapeColor.x;
-    float angle = blade.posAngleThreshold.z;
+    float angle = blade.posAngleThreshold.z + rotAngle;
     vec3 widthDir = vec3(cos(angle), 0.0, sin(angle));
 
     // B1: Orientation test (Jahrmann & Wimmer eq. 17).
@@ -272,6 +284,11 @@ void main()
     }
 
     uint dst = atomicAdd(indirectCmd.instanceCount, 1u);
+    if (dst >= MAX_VISIBLE_BLADES)
+    {
+        atomicMin(indirectCmd.instanceCount, MAX_VISIBLE_BLADES);
+        return;
+    }
     atomicAdd(statsBuf.visibleBlades, 1u);
 
     float phase = float((tileHash ^ (bladeInTile * 2654435761u)) & 0xFFu) / 255.0;

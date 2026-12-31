@@ -31,8 +31,9 @@ namespace BetterThanNothing
 	inline constexpr uint32_t GRASS_PATCH_BLADE_COUNT = 16384u;
 	inline constexpr uint32_t GRASS_TILE_GRID_DIM = 16u;
 	inline constexpr uint32_t GRASS_TILE_COUNT = GRASS_TILE_GRID_DIM * GRASS_TILE_GRID_DIM; // 256 active toroidal tiles
-	inline constexpr uint32_t GRASS_BLADES_PER_TILE = 1024u;
-	inline constexpr uint32_t GRASS_TOTAL_SIM_BLADES = GRASS_TILE_COUNT * GRASS_BLADES_PER_TILE; // 262,144 candidate blades
+	inline constexpr uint32_t GRASS_BLADES_PER_TILE = 4096u;
+	inline constexpr uint32_t GRASS_TOTAL_SIM_BLADES = GRASS_TILE_COUNT * GRASS_BLADES_PER_TILE; // 1,048,576 candidate blades (16 blades/m^2)
+	inline constexpr uint32_t GRASS_MAX_VISIBLE_BLADES = 524288u;								 // 32 MB per-frame visible SSBO cap
 	inline constexpr float	  GRASS_TILE_SIZE_M = 16.0f;										 // 16 * 16m = 256m x 256m around camera
 	inline constexpr uint32_t MAX_GRASS_COLLIDERS = 64u;
 	inline constexpr uint32_t GRASS_BLADE_INDEX_COUNT = 15u; // 7 vertices / 5 triangles with central spine (V-fold)
