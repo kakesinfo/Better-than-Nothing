@@ -335,6 +335,8 @@ namespace BetterThanNothing
 				packet.vertexBuffer = meshData->vertexBuffer;
 				packet.indexBuffer = meshData->indexBuffer;
 				packet.indexCount = meshData->indexCount;
+				packet.firstIndex = meshData->firstIndex;
+				packet.vertexOffset = meshData->vertexOffset;
 				packet.descriptorSets[0] = context.globalDescriptorSet;
 				packet.descriptorSets[1] = context.waterDescriptorSet;
 				packet.descriptorSetCount = 2;
@@ -370,6 +372,8 @@ namespace BetterThanNothing
 				packet.vertexBuffer = meshData->vertexBuffer;
 				packet.indexBuffer = meshData->indexBuffer;
 				packet.indexCount = meshData->indexCount;
+				packet.firstIndex = meshData->firstIndex;
+				packet.vertexOffset = meshData->vertexOffset;
 				packet.descriptorSets[0] = context.globalDescriptorSet;
 				packet.descriptorSetCount = 1;
 				packet.dynamicOffsets = context.globalDynamicOffsets;
@@ -393,6 +397,8 @@ namespace BetterThanNothing
 						gpuObj.objectId = objId;
 						gpuObj.indexCount = meshData->indexCount;
 						gpuObj.viewMask = viewMask;
+						gpuObj.firstIndex = meshData->firstIndex;
+						gpuObj.vertexOffset = meshData->vertexOffset;
 						gpuObjects.push_back(gpuObj);
 						packet.indirectCommandIndex = objId;
 					}
@@ -458,6 +464,8 @@ namespace BetterThanNothing
 			packet.vertexBuffer = meshData->vertexBuffer;
 			packet.indexBuffer = meshData->indexBuffer;
 			packet.indexCount = meshData->indexCount;
+			packet.firstIndex = meshData->firstIndex;
+			packet.vertexOffset = meshData->vertexOffset;
 			packet.descriptorSets[0] = context.globalDescriptorSet;
 			packet.descriptorSets[1] = material->descriptorSetHandle;
 			packet.dynamicOffsets = context.globalDynamicOffsets;
@@ -528,6 +536,8 @@ namespace BetterThanNothing
 						gpuObj.objectId = objId;
 						gpuObj.indexCount = meshData->indexCount;
 						gpuObj.viewMask = viewMask;
+						gpuObj.firstIndex = meshData->firstIndex;
+						gpuObj.vertexOffset = meshData->vertexOffset;
 						gpuObjects.push_back(gpuObj);
 						packet.indirectCommandIndex = objId;
 					}

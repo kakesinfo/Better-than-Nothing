@@ -93,14 +93,18 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 
 TEST(UniformDataTest, GpuCullDataMatchesStd430AndStd140Layout)
 {
-	static_assert(sizeof(GpuCullObjectData) == 112);
+	static_assert(sizeof(GpuCullObjectData) == 128);
 	static_assert(offsetof(GpuCullObjectData, worldMatrix) == 0);
 	static_assert(offsetof(GpuCullObjectData, boundsMin) == 64);
 	static_assert(offsetof(GpuCullObjectData, boundsMax) == 80);
 	static_assert(offsetof(GpuCullObjectData, objectId) == 96);
 	static_assert(offsetof(GpuCullObjectData, indexCount) == 100);
 	static_assert(offsetof(GpuCullObjectData, viewMask) == 104);
-	static_assert(offsetof(GpuCullObjectData, _pad) == 108);
+	static_assert(offsetof(GpuCullObjectData, firstIndex) == 108);
+	static_assert(offsetof(GpuCullObjectData, vertexOffset) == 112);
+	static_assert(offsetof(GpuCullObjectData, _pad0) == 116);
+	static_assert(offsetof(GpuCullObjectData, _pad1) == 120);
+	static_assert(offsetof(GpuCullObjectData, _pad2) == 124);
 
 	static_assert(sizeof(GpuCullUniformData) == 160);
 	static_assert(offsetof(GpuCullUniformData, viewProj) == 0);

@@ -101,17 +101,23 @@ namespace BetterThanNothing
 
 			const RenderingApi::Buffer* vb = GetBuffer(req.vertexBuffer);
 			const RenderingApi::Buffer* ib = GetBuffer(req.indexBuffer);
-			const VkDeviceAddress		vbAddress = m_self->device->GetBufferDeviceAddress(vb->value);
-			const VkDeviceAddress		ibAddress = m_self->device->GetBufferDeviceAddress(ib->value);
+			const uint64_t				vertexByteSize = static_cast<uint64_t>(req.vertexCount) * req.vertexStride;
+			const uint64_t				indexByteSize = static_cast<uint64_t>(req.indexCount) * sizeof(uint32_t);
+			if (req.vertexByteOffset > vb->size || vertexByteSize > vb->size - req.vertexByteOffset ||
+				req.indexByteOffset > ib->size || indexByteSize > ib->size - req.indexByteOffset)
+				continue;
+
+			const VkDeviceAddress vbAddress = m_self->device->GetBufferDeviceAddress(vb->value);
+			const VkDeviceAddress ibAddress = m_self->device->GetBufferDeviceAddress(ib->value);
 
 			VkAccelerationStructureGeometryTrianglesDataKHR triangles{};
 			triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
 			triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
-			triangles.vertexData.deviceAddress = vbAddress;
+			triangles.vertexData.deviceAddress = vbAddress + req.vertexByteOffset;
 			triangles.vertexStride = req.vertexStride;
 			triangles.maxVertex = req.vertexCount - 1;
 			triangles.indexType = VK_INDEX_TYPE_UINT32;
-			triangles.indexData.deviceAddress = ibAddress;
+			triangles.indexData.deviceAddress = ibAddress + req.indexByteOffset;
 
 			VkAccelerationStructureGeometryKHR geometry{};
 			geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;

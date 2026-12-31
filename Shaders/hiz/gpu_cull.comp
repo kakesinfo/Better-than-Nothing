@@ -14,7 +14,11 @@ struct GpuCullObjectData {
     uint objectId;
     uint indexCount;
     uint viewMask;
-    uint _pad;
+    uint firstIndex;
+    int  vertexOffset;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
 };
 
 struct DrawIndexedIndirectCommand {
@@ -67,13 +71,13 @@ layout(std430, set = 0, binding = 7) writeonly buffer VisibilityBuffer {
     uint visible[];
 } visibilityBuf;
 
-void EmitDebugCulled(uint idx, uint indexCount)
+void EmitDebugCulled(uint idx, uint indexCount, uint firstIndex, int vertexOffset)
 {
     DrawIndexedIndirectCommand cmd;
     cmd.indexCount = indexCount;
     cmd.instanceCount = 1u;
-    cmd.firstIndex = 0u;
-    cmd.vertexOffset = 0;
+    cmd.firstIndex = firstIndex;
+    cmd.vertexOffset = vertexOffset;
     cmd.firstInstance = idx;
     perObjectCmds.cmds[idx] = cmd;
 
@@ -92,8 +96,8 @@ void main()
     DrawIndexedIndirectCommand culledCmd;
     culledCmd.indexCount = obj.indexCount;
     culledCmd.instanceCount = 0u;
-    culledCmd.firstIndex = 0u;
-    culledCmd.vertexOffset = 0;
+    culledCmd.firstIndex = obj.firstIndex;
+    culledCmd.vertexOffset = obj.vertexOffset;
     culledCmd.firstInstance = idx;
     perObjectCmds.cmds[idx] = culledCmd;
 
@@ -149,7 +153,7 @@ void main()
             if (recordVis)
                 visibilityBuf.visible[idx] = 0u;
             if (invertForDebug)
-                EmitDebugCulled(idx, obj.indexCount);
+                EmitDebugCulled(idx, obj.indexCount, obj.firstIndex, obj.vertexOffset);
             return;
         }
     }
@@ -215,7 +219,7 @@ void main()
                 if (recordVis)
                     visibilityBuf.visible[idx] = 0u;
                 if (invertForDebug)
-                    EmitDebugCulled(idx, obj.indexCount);
+                    EmitDebugCulled(idx, obj.indexCount, obj.firstIndex, obj.vertexOffset);
                 return;
             }
         }
@@ -231,8 +235,8 @@ void main()
         DrawIndexedIndirectCommand visCmd;
         visCmd.indexCount = obj.indexCount;
         visCmd.instanceCount = 1u;
-        visCmd.firstIndex = 0u;
-        visCmd.vertexOffset = 0;
+        visCmd.firstIndex = obj.firstIndex;
+        visCmd.vertexOffset = obj.vertexOffset;
         visCmd.firstInstance = idx;
         perObjectCmds.cmds[idx] = visCmd;
 

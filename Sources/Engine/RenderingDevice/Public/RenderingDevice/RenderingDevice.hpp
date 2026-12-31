@@ -115,6 +115,8 @@ namespace BetterThanNothing
 		uint32_t vertexStride = 0;
 		Handle	 indexBuffer{};
 		uint32_t indexCount = 0;
+		uint64_t vertexByteOffset = 0;
+		uint64_t indexByteOffset = 0;
 	};
 
 	class RenderingDevice
@@ -176,9 +178,11 @@ namespace BetterThanNothing
 		Handle				  CreateDeviceStorageBuffer(size_t size);
 		Handle				  CreateIndirectBuffer(size_t size);
 		Handle				  CreateReadbackBuffer(size_t size);
+		Handle				  CreateEmptyVertexBuffer(size_t size);
+		Handle				  CreateEmptyIndexBuffer(size_t size);
 		Handle				  CreateVertexBuffer(const void* data, size_t size);
 		Handle				  CreateIndexBuffer(const void* data, size_t size);
-		bool				  StageDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size);
+		bool				  StageDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size, uint64_t dstBaseOffset = 0);
 		bool				  CopyDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size);
 		bool				  FlushBuffer(const Handle& bufferHandle, size_t offset, size_t size);
 		bool				  InvalidateBuffer(const Handle& bufferHandle, size_t offset, size_t size);

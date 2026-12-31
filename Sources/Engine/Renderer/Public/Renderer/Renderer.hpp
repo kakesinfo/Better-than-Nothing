@@ -375,7 +375,10 @@ namespace BetterThanNothing
 		uint32_t							  m_grassSimPingPong = 0u;
 		Handle								  m_grassBladeVertexBuffer{};
 		Handle								  m_grassBladeIndexBuffer{};
+		ResourceId							  m_grassBladeMeshId = InvalidResourceId;
 		uint32_t							  m_grassBladeIndexCount = 0u;
+		uint32_t							  m_grassBladeFirstIndex = 0u;
+		int32_t								  m_grassBladeVertexOffset = 0;
 		std::vector<Handle>					  m_grassUniformBuffers;
 		std::vector<Handle>					  m_grassVisibleBladeBuffers;
 		std::vector<Handle>					  m_grassIndirectBuffers;

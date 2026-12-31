@@ -38,8 +38,13 @@ namespace BetterThanNothing
 	{
 		Handle	 vertexBuffer;
 		uint32_t vertexCount = 0;
+		int32_t	 vertexOffset = 0;
+		uint64_t vertexByteOffset = 0;
 		Handle	 indexBuffer;
 		uint32_t indexCount = 0;
+		uint32_t firstIndex = 0;
+		uint64_t indexByteOffset = 0;
+		bool	 usesUberBuffer = false;
 		Vector3	 boundsMin = Vector3(-0.5f);
 		Vector3	 boundsMax = Vector3(0.5f);
 	};

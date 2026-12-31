@@ -33,6 +33,8 @@ namespace BetterThanNothing
 		uint32_t culledLights = 0;
 		uint32_t pointLights = 0;
 		uint32_t verticesRendered = 0;
+		uint32_t vertexBufferBinds = 0;
+		uint32_t indexBufferBinds = 0;
 		uint64_t totalDrawCalls = 0;
 		uint64_t totalVerticesRendered = 0;
 		float	 frameTime = 0.0f;
@@ -102,6 +104,14 @@ namespace BetterThanNothing
 			if (count == 0u)
 				return;
 			s_culledLights.fetch_add(count, std::memory_order_relaxed);
+		}
+
+		static void AddBufferBinds(const uint32_t vertexBufferBinds, const uint32_t indexBufferBinds)
+		{
+			if (vertexBufferBinds == 0u && indexBufferBinds == 0u)
+				return;
+			s_vertexBufferBinds.fetch_add(vertexBufferBinds, std::memory_order_relaxed);
+			s_indexBufferBinds.fetch_add(indexBufferBinds, std::memory_order_relaxed);
 		}
 
 		static void SetPointLightCount(const uint32_t count)
@@ -178,6 +188,8 @@ namespace BetterThanNothing
 			s_culledDrawCalls.store(0u, std::memory_order_relaxed);
 			s_culledLights.store(0u, std::memory_order_relaxed);
 			s_verticesRendered.store(0u, std::memory_order_relaxed);
+			s_vertexBufferBinds.store(0u, std::memory_order_relaxed);
+			s_indexBufferBinds.store(0u, std::memory_order_relaxed);
 
 			std::lock_guard lock(s_mutex);
 			s_currentFrameMetrics.drawCalls = 0;
@@ -185,6 +197,8 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.culledLights = 0;
 			s_currentFrameMetrics.pointLights = 0;
 			s_currentFrameMetrics.verticesRendered = 0;
+			s_currentFrameMetrics.vertexBufferBinds = 0;
+			s_currentFrameMetrics.indexBufferBinds = 0;
 			s_currentFrameMetrics.frameTime = 0.0f;
 			s_currentFrameMetrics.gpuCullSubmitted = 0;
 			s_currentFrameMetrics.gpuCullFrustumCulled = 0;
@@ -207,6 +221,8 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.culledDrawCalls = s_culledDrawCalls.load(std::memory_order_relaxed);
 			s_currentFrameMetrics.culledLights = s_culledLights.load(std::memory_order_relaxed);
 			s_currentFrameMetrics.verticesRendered = s_verticesRendered.load(std::memory_order_relaxed);
+			s_currentFrameMetrics.vertexBufferBinds = s_vertexBufferBinds.load(std::memory_order_relaxed);
+			s_currentFrameMetrics.indexBufferBinds = s_indexBufferBinds.load(std::memory_order_relaxed);
 
 			s_currentFrameMetrics.frameCount++;
 			s_currentFrameMetrics.totalDrawCalls += s_currentFrameMetrics.drawCalls;
@@ -226,6 +242,8 @@ namespace BetterThanNothing
 		static std::atomic<uint32_t> s_culledDrawCalls;
 		static std::atomic<uint32_t> s_culledLights;
 		static std::atomic<uint32_t> s_verticesRendered;
+		static std::atomic<uint32_t> s_vertexBufferBinds;
+		static std::atomic<uint32_t> s_indexBufferBinds;
 		static RenderMetricsData	 s_currentFrameMetrics;
 		static RenderMetricsData	 s_lastFrameMetrics;
 		static std::mutex			 s_mutex;

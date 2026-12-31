@@ -51,7 +51,11 @@ namespace BetterThanNothing
 		uint32_t objectId = 0;
 		uint32_t indexCount = 0;
 		uint32_t viewMask = 0;
-		uint32_t _pad = 0;
+		uint32_t firstIndex = 0;
+		int32_t	 vertexOffset = 0;
+		uint32_t _pad0 = 0;
+		uint32_t _pad1 = 0;
+		uint32_t _pad2 = 0;
 	};
 	static_assert(offsetof(GpuCullObjectData, worldMatrix) == 0);
 	static_assert(offsetof(GpuCullObjectData, boundsMin) == 64);
@@ -59,8 +63,12 @@ namespace BetterThanNothing
 	static_assert(offsetof(GpuCullObjectData, objectId) == 96);
 	static_assert(offsetof(GpuCullObjectData, indexCount) == 100);
 	static_assert(offsetof(GpuCullObjectData, viewMask) == 104);
-	static_assert(offsetof(GpuCullObjectData, _pad) == 108);
-	static_assert(sizeof(GpuCullObjectData) == 112);
+	static_assert(offsetof(GpuCullObjectData, firstIndex) == 108);
+	static_assert(offsetof(GpuCullObjectData, vertexOffset) == 112);
+	static_assert(offsetof(GpuCullObjectData, _pad0) == 116);
+	static_assert(offsetof(GpuCullObjectData, _pad1) == 120);
+	static_assert(offsetof(GpuCullObjectData, _pad2) == 124);
+	static_assert(sizeof(GpuCullObjectData) == 128);
 
 	// std140-aligned per-view uniform buffer for gpu_cull.comp.
 	struct GpuCullUniformData

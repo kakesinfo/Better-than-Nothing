@@ -145,7 +145,7 @@ namespace BetterThanNothing
 		return CreateBuffer(desc);
 	}
 
-	Handle RenderingDevice::CreateVertexBuffer(const void* data, const size_t size)
+	Handle RenderingDevice::CreateEmptyVertexBuffer(const size_t size)
 	{
 		BufferDescription desc{};
 		desc.size = size;
@@ -154,9 +154,26 @@ namespace BetterThanNothing
 			desc.bufferUsage = desc.bufferUsage | BufferUsageFlags::ShaderDeviceAddress | BufferUsageFlags::AccelerationStructureBuildInputReadOnly;
 		desc.memoryUsage = BufferMemoryUsage::GpuOnly;
 
-		const Handle handle = CreateBuffer(desc);
+		return CreateBuffer(desc);
+	}
 
-		if (!StageDataToBuffer(handle, data, size))
+	Handle RenderingDevice::CreateEmptyIndexBuffer(const size_t size)
+	{
+		BufferDescription desc{};
+		desc.size = size;
+		desc.bufferUsage = BufferUsageFlags::TransferDst | BufferUsageFlags::Index;
+		if (m_self->device->IsRayQuerySupported())
+			desc.bufferUsage = desc.bufferUsage | BufferUsageFlags::ShaderDeviceAddress | BufferUsageFlags::AccelerationStructureBuildInputReadOnly;
+		desc.memoryUsage = BufferMemoryUsage::GpuOnly;
+
+		return CreateBuffer(desc);
+	}
+
+	Handle RenderingDevice::CreateVertexBuffer(const void* data, const size_t size)
+	{
+		const Handle handle = CreateEmptyVertexBuffer(size);
+
+		if (!StageDataToBuffer(handle, data, size, 0))
 		{
 			DestroyBuffer(handle);
 			throw std::runtime_error("Failed to copy data to vertex buffer!");
@@ -167,16 +184,9 @@ namespace BetterThanNothing
 
 	Handle RenderingDevice::CreateIndexBuffer(const void* data, const size_t size)
 	{
-		BufferDescription desc{};
-		desc.size = size;
-		desc.bufferUsage = BufferUsageFlags::TransferDst | BufferUsageFlags::Index;
-		if (m_self->device->IsRayQuerySupported())
-			desc.bufferUsage = desc.bufferUsage | BufferUsageFlags::ShaderDeviceAddress | BufferUsageFlags::AccelerationStructureBuildInputReadOnly;
-		desc.memoryUsage = BufferMemoryUsage::GpuOnly;
+		const Handle handle = CreateEmptyIndexBuffer(size);
 
-		const Handle handle = CreateBuffer(desc);
-
-		if (!StageDataToBuffer(handle, data, size))
+		if (!StageDataToBuffer(handle, data, size, 0))
 		{
 			DestroyBuffer(handle);
 			throw std::runtime_error("Failed to copy data to index buffer!");
@@ -185,16 +195,20 @@ namespace BetterThanNothing
 		return handle;
 	}
 
-	bool RenderingDevice::StageDataToBuffer(const Handle& dstBufferHandle, const void* data, const size_t size)
+	bool RenderingDevice::StageDataToBuffer(const Handle& dstBufferHandle, const void* data, const size_t size, const uint64_t dstBaseOffset)
 	{
 		if (data == nullptr || size == 0 || !m_self->buffers.Has(dstBufferHandle))
 			return false;
 
-		const VkBuffer dstBuffer = m_self->buffers.Get(dstBufferHandle)->value;
+		const RenderingApi::Buffer* dstBuf = m_self->buffers.Get(dstBufferHandle);
+		if (dstBaseOffset > dstBuf->size || size > dstBuf->size - dstBaseOffset)
+			return false;
+
+		const VkBuffer dstBuffer = dstBuf->value;
 		const auto*	   srcBytes = static_cast<const uint8_t*>(data);
 
 		constexpr uint64_t kAlignment = 4;
-		uint64_t		   dstOffset = 0;
+		uint64_t		   srcCopied = 0;
 		uint64_t		   remaining = size;
 
 		while (remaining > 0)
@@ -207,11 +221,11 @@ namespace BetterThanNothing
 
 			UploadSlice&   slice = m_self->uploadSlices[m_self->activeUploadSlice];
 			const uint64_t chunkSize = std::min(remaining, slice.stagingBuffer->GetAvailableSpace(kAlignment));
-			const uint64_t srcOffset = slice.stagingBuffer->Stage(srcBytes + dstOffset, chunkSize, kAlignment);
+			const uint64_t srcOffset = slice.stagingBuffer->Stage(srcBytes + srcCopied, chunkSize, kAlignment);
 
-			slice.commandBuffer->CopyBuffer(slice.stagingBuffer->GetBuffer(), dstBuffer, chunkSize, srcOffset, dstOffset);
+			slice.commandBuffer->CopyBuffer(slice.stagingBuffer->GetBuffer(), dstBuffer, chunkSize, srcOffset, dstBaseOffset + srcCopied);
 
-			dstOffset += chunkSize;
+			srcCopied += chunkSize;
 			remaining -= chunkSize;
 
 			if (remaining > 0)

@@ -3366,6 +3366,8 @@ namespace BetterThanNothing
 			ctx.grassBladeVertexBuffer = m_grassBladeVertexBuffer;
 			ctx.grassBladeIndexBuffer = m_grassBladeIndexBuffer;
 			ctx.grassBladeIndexCount = m_grassBladeIndexCount;
+			ctx.grassBladeFirstIndex = m_grassBladeFirstIndex;
+			ctx.grassBladeVertexOffset = m_grassBladeVertexOffset;
 			ctx.grassTotalCandidateBlades = GRASS_TOTAL_SIM_BLADES;
 		}
 
@@ -3427,6 +3429,8 @@ namespace BetterThanNothing
 						sizeof(VertexData),
 						meshData->indexBuffer,
 						meshData->indexCount,
+						meshData->vertexByteOffset,
+						meshData->indexByteOffset,
 					});
 				}
 			}
@@ -4263,11 +4267,16 @@ namespace BetterThanNothing
 		m_grassSimStateBuffers[1] = m_renderingDevice->CreateDeviceStorageBuffer(simBytes);
 		m_grassSimPingPong = 0u;
 
-		// 3. Blade template vertex/index buffers (7 verts / 15 indices with central spine).
+		// 3. Blade template vertex/index buffers (7 verts / 15 indices with central spine),
+		// routed through ResourceManager so it shares the uber vertex/index buffers.
 		const MeshData bladeMesh = GrassSystem::GenerateBladeTemplateMesh();
-		m_grassBladeIndexCount = static_cast<uint32_t>(bladeMesh.indices.size());
-		m_grassBladeVertexBuffer = m_renderingDevice->CreateVertexBuffer(bladeMesh.vertices.data(), bladeMesh.vertices.size() * sizeof(VertexData));
-		m_grassBladeIndexBuffer = m_renderingDevice->CreateIndexBuffer(bladeMesh.indices.data(), bladeMesh.indices.size() * sizeof(uint32_t));
+		m_grassBladeMeshId = m_resourceManager->CreateMesh(bladeMesh);
+		const MeshResourceCache* bladeCache = m_resourceManager->GetMeshData(m_grassBladeMeshId);
+		m_grassBladeVertexBuffer = bladeCache->vertexBuffer;
+		m_grassBladeIndexBuffer = bladeCache->indexBuffer;
+		m_grassBladeIndexCount = bladeCache->indexCount;
+		m_grassBladeFirstIndex = bladeCache->firstIndex;
+		m_grassBladeVertexOffset = bladeCache->vertexOffset;
 
 		// Default fallback texture bound to heightfield/density/Hi-Z slots until terrain finishes loading.
 		Handle fallbackTex{};
@@ -4295,8 +4304,8 @@ namespace BetterThanNothing
 			DrawIndexedIndirectCommand initCmd{};
 			initCmd.indexCount = m_grassBladeIndexCount;
 			initCmd.instanceCount = 0u;
-			initCmd.firstIndex = 0u;
-			initCmd.vertexOffset = 0;
+			initCmd.firstIndex = m_grassBladeFirstIndex;
+			initCmd.vertexOffset = m_grassBladeVertexOffset;
 			initCmd.firstInstance = 0u;
 			m_renderingDevice->StageDataToBuffer(m_grassIndirectBuffers[i], &initCmd, sizeof(initCmd));
 
@@ -4398,16 +4407,12 @@ namespace BetterThanNothing
 				h = {};
 			}
 		}
-		if (m_grassBladeVertexBuffer.IsValid())
-		{
-			m_renderingDevice->DestroyBuffer(m_grassBladeVertexBuffer);
-			m_grassBladeVertexBuffer = {};
-		}
-		if (m_grassBladeIndexBuffer.IsValid())
-		{
-			m_renderingDevice->DestroyBuffer(m_grassBladeIndexBuffer);
-			m_grassBladeIndexBuffer = {};
-		}
+		// Blade VB/IB are owned by ResourceManager (may live in uber buffers).
+		m_grassBladeVertexBuffer = {};
+		m_grassBladeIndexBuffer = {};
+		m_grassBladeMeshId = InvalidResourceId;
 		m_grassBladeIndexCount = 0u;
+		m_grassBladeFirstIndex = 0u;
+		m_grassBladeVertexOffset = 0;
 	}
 }

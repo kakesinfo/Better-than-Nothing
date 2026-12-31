@@ -21,6 +21,7 @@
 #include <Common/ResourceId.hpp>
 #include <Math/Matrix4.hpp>
 #include <Math/Vector4.hpp>
+#include <ResourceManager/UberBufferAllocator.hpp>
 #include <array>
 #include <atomic>
 #include <functional>
@@ -41,7 +42,16 @@ namespace BetterThanNothing
 	struct TextureResourceCache;
 	struct MaterialResourceCache;
 	struct MeshData;
+	struct VertexData;
 	enum class EAlphaMode : uint8_t;
+
+	struct UberGeometryStats
+	{
+		UberBufferAllocator::Stats vertex{};
+		UberBufferAllocator::Stats index{};
+		uint32_t				   standaloneMeshCount = 0u;
+		double					   totalBufferCreateMs = 0.0;
+	};
 
 	struct MeshResource
 	{
@@ -249,6 +259,7 @@ namespace BetterThanNothing
 		[[nodiscard]] ShaderResourceCache*	 GetShaderData(ResourceId id) const;
 		[[nodiscard]] PipelineResourceCache* GetPipelineData(ResourceId id) const;
 		[[nodiscard]] PipelineResourceCache* GetPipelineData(std::string_view name) const;
+		[[nodiscard]] UberGeometryStats		 GetUberGeometryStats() const;
 
 		// CPU-only registration helpers for unit tests and benchmarks without a GPU device.
 		ResourceId RegisterMeshCacheForTest(const MeshResourceCache& cache);
@@ -274,12 +285,15 @@ namespace BetterThanNothing
 		}
 
 		ResourceId CreateSolidColorTexture(const std::string& cacheKey, uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool isSRGB = true);
+		void	   AllocateMeshGeometry(std::span<const VertexData> vertices, std::span<const uint32_t> indices, MeshResourceCache& outMesh);
 
 		RenderingDevice*														m_renderingDevice;
 		JobSystem*																m_jobSystem = nullptr;
 		std::atomic<StartupProgressTracker*>									m_startupProgress{nullptr};
 		std::unique_ptr<ResourceImporter>										m_importer;
 		mutable std::shared_mutex												m_resourceMutex;
+		struct UberGeometryState;
+		std::unique_ptr<UberGeometryState>										m_uberGeometry;
 		std::vector<std::unique_ptr<MeshResourceCache>>							m_meshes;
 		std::unordered_map<ResourceId, std::unique_ptr<TextureResourceCache>>	m_textures;
 		std::vector<std::unique_ptr<MaterialResourceCache>>						m_materials;

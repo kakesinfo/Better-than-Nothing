@@ -127,6 +127,8 @@ namespace BetterThanNothing
 			settings.enableScreenSpaceShadows = false;
 		if (cmdLine.HasFlag("no-light-tiling"))
 			settings.enableLightTiling = false;
+		if (cmdLine.HasFlag("no-uber-buffers"))
+			settings.enableUberGeometryBuffers = false;
 
 		if (const auto targetFps = cmdLine.GetInt("target-fps"))
 		{

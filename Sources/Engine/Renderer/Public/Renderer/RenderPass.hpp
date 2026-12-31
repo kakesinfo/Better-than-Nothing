@@ -284,6 +284,8 @@ namespace BetterThanNothing
 		Handle	 grassBladeVertexBuffer{};
 		Handle	 grassBladeIndexBuffer{};
 		uint32_t grassBladeIndexCount = 0u;
+		uint32_t grassBladeFirstIndex = 0u;
+		int32_t	 grassBladeVertexOffset = 0;
 		uint32_t grassTotalCandidateBlades = 0u;
 	};
 
