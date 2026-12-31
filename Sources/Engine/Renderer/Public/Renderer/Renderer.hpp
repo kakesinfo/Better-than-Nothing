@@ -109,6 +109,7 @@ namespace BetterThanNothing
 		void CreatePointLightDescriptorSets();
 		void CreateInstanceBuffers();
 		void DestroyInstanceBuffers();
+		void EnsureInstanceBufferCapacity(uint32_t requiredInstances);
 		void SyncInstanceDataBuffer(uint32_t frameIndex);
 		void CreateGpuCullBuffers();
 		void DestroyGpuCullBuffers();
@@ -342,6 +343,7 @@ namespace BetterThanNothing
 		bool								   m_rtSupported = false;
 		bool								   m_tessellationSupported = false;
 		bool								   m_mdiSupported = false;
+		bool								   m_drawIndirectFirstInstanceSupported = false;
 		ResourceId							   m_boundWaterHeightfieldId = InvalidResourceId;
 		std::unordered_map<ResourceId, Handle> m_blasCache;
 		std::vector<Handle>					   m_tlasHandles;
@@ -374,6 +376,7 @@ namespace BetterThanNothing
 		std::vector<Handle>				  m_gpuVisibleInstanceBuffers;
 		std::vector<Handle>				  m_cpuInstanceDescriptorSets;
 		std::vector<Handle>				  m_gpuInstanceDescriptorSets;
+		uint32_t						  m_instanceBufferCapacity = 0u;
 		std::vector<Handle>				  m_gpuCullObjectBuffers;
 		std::vector<bool>				  m_gpuCullObjectBufferDirty;
 		std::array<GpuCullViewBuffers, 3> m_gpuCullViews; // 0 = main, 1 = water reflection, 2 = water refraction

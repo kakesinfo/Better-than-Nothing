@@ -288,7 +288,7 @@ namespace BetterThanNothing
 		m_waterRefractionTransparentDrawStream->Reset(estimatedCount / 4);
 		m_waterFoamDrawStream->Reset(estimatedCount / 8);
 
-		const bool useGpuCull = settings.enableGPUCulling;
+		const bool useGpuCull = settings.enableGPUCulling && context.gpuCullActive;
 		const bool useMdi = useGpuCull && context.useMultiDrawIndirect && context.bindlessSceneDescriptorSet.IsValid();
 		const bool useInstancing = context.enableInstancing && context.cpuInstanceDescriptorSet.IsValid();
 		const bool useGpuInstancing = useInstancing && useGpuCull && context.gpuInstanceDescriptorSet.IsValid();
@@ -878,15 +878,18 @@ namespace BetterThanNothing
 							{
 								remappedEntry.gpuObjectId = static_cast<uint32_t>(remapped);
 								remappedEntry.fallbackPacket.indirectCommandIndex = static_cast<uint32_t>(remapped);
+								m_pendingMainInstances.push_back(remappedEntry);
 							}
 							else
 							{
-								remappedEntry.gpuObjectId = UINT32_MAX;
 								remappedEntry.fallbackPacket.indirectCommandIndex = UINT32_MAX;
-								remappedEntry.canUseMdiFallback = false;
+								m_opaqueDrawStream->Draw(remappedEntry.fallbackPacket);
 							}
 						}
-						m_pendingMainInstances.push_back(remappedEntry);
+						else
+						{
+							m_pendingMainInstances.push_back(remappedEntry);
+						}
 					}
 					m_pendingReflectionInstances.insert(
 						m_pendingReflectionInstances.end(),
@@ -1025,8 +1028,20 @@ namespace BetterThanNothing
 					const size_t count = endIdx - idx;
 					const bool	 fitsInstances = (m_instanceData.size() + count) <= MAX_INSTANCED_OBJECTS;
 					const bool	 fitsBatch = !isGpuCulledView || (m_instancedBatchCount < MAX_INSTANCE_BATCHES);
+					bool		 allHaveValidGpuObjId = true;
+					if (isGpuCulledView)
+					{
+						for (size_t e = idx; e < endIdx; ++e)
+						{
+							if (pending[e].gpuObjectId >= m_gpuObjects.size())
+							{
+								allHaveValidGpuObjId = false;
+								break;
+							}
+						}
+					}
 
-					if (count >= kMinInstanceBatchSize && fitsInstances && fitsBatch)
+					if (count >= kMinInstanceBatchSize && fitsInstances && fitsBatch && allHaveValidGpuObjId)
 					{
 						const uint32_t				firstInstance = static_cast<uint32_t>(m_instanceData.size());
 						const uint32_t				batchIdx = isGpuCulledView ? m_instancedBatchCount++ : UINT32_MAX;

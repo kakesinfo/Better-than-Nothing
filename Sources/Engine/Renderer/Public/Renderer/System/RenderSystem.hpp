@@ -58,6 +58,7 @@ namespace BetterThanNothing
 		bool												refractionEnabled = false;
 		bool												grassEnabled = true;
 		bool												gpuGrassActive = false;
+		bool												gpuCullActive = true;
 		bool												useMultiDrawIndirect = false;
 		bool												enableInstancing = false;
 		Vector3												cameraPosition = Vector3::Zero;

@@ -91,6 +91,7 @@ namespace BetterThanNothing
 		m_tessellationSupported = m_renderingDevice->IsTessellationSupported();
 		RenderSettings::Get().tessellationSupported = m_tessellationSupported;
 		m_mdiSupported = m_renderingDevice->IsMultiDrawIndirectSupported();
+		m_drawIndirectFirstInstanceSupported = m_renderingDevice->IsDrawIndirectFirstInstanceSupported();
 		RenderSettings::Get().multiDrawIndirectSupported = m_mdiSupported;
 		if (!m_rtSupported && RenderSettings::Get().aoMode == EAOMode::RTAO)
 			RenderSettings::Get().aoMode = EAOMode::GTAO;
@@ -3724,14 +3725,16 @@ namespace BetterThanNothing
 		viewContext.gpuGrassActive = m_grassGpuReady && grassFrame.enabled && grassFrame.enableGpuGrass &&
 									 settings.terrainHeightfieldTextureId != InvalidResourceId &&
 									 settings.grassDensityMapTextureId != InvalidResourceId;
+		const bool gpuCullActive = IsGpuCullActive(frameIndex);
+		viewContext.gpuCullActive = gpuCullActive;
 		viewContext.useMultiDrawIndirect = m_mdiSupported && settings.enableMultiDrawIndirect &&
-										   IsGpuCullActive(frameIndex) &&
+										   gpuCullActive &&
 										   m_bindlessDescriptorSets.size() > frameIndex && m_bindlessDescriptorSets[frameIndex].IsValid();
 		viewContext.bindlessSceneDescriptorSet = viewContext.useMultiDrawIndirect ? m_bindlessDescriptorSets[frameIndex] : Handle{};
 		viewContext.enableInstancing = settings.enableInstancedRendering &&
 									   m_cpuInstanceDescriptorSets.size() > frameIndex && m_cpuInstanceDescriptorSets[frameIndex].IsValid();
 		viewContext.cpuInstanceDescriptorSet = viewContext.enableInstancing ? m_cpuInstanceDescriptorSets[frameIndex] : Handle{};
-		viewContext.gpuInstanceDescriptorSet = (viewContext.enableInstancing && m_gpuInstanceDescriptorSets.size() > frameIndex) ? m_gpuInstanceDescriptorSets[frameIndex] : Handle{};
+		viewContext.gpuInstanceDescriptorSet = (viewContext.enableInstancing && m_drawIndirectFirstInstanceSupported && gpuCullActive && m_gpuInstanceDescriptorSets.size() > frameIndex) ? m_gpuInstanceDescriptorSets[frameIndex] : Handle{};
 		viewContext.cameraPosition = out.cameraPosition;
 		viewContext.reflectionCameraPosition = waterFrame.reflectionCameraPosition;
 		viewContext.waterCameraCoverage = waterFrame.camera.coverage;
@@ -4299,7 +4302,8 @@ namespace BetterThanNothing
 		DestroyInstanceBuffers();
 
 		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
-		const size_t   instanceBufSize = static_cast<size_t>(MAX_INSTANCED_OBJECTS) * sizeof(InstanceData);
+		m_instanceBufferCapacity = RenderSettings::Get().enableInstancedRendering ? 4096u : 1u;
+		const size_t instanceBufSize = static_cast<size_t>(m_instanceBufferCapacity) * sizeof(InstanceData);
 
 		m_instanceDataBuffers.resize(frameCount);
 		m_instanceDataBufferDirty.assign(frameCount, true);
@@ -4319,7 +4323,49 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuInstanceDescriptorSets[i], 0, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
 		}
 
-		Logger::Log<SUCCESS>("Instance buffers: ok (frames: {}, max instances: {})", frameCount, MAX_INSTANCED_OBJECTS);
+		Logger::Log<SUCCESS>("Instance buffers: ok (frames: {}, initial capacity: {}, max: {})", frameCount, m_instanceBufferCapacity, MAX_INSTANCED_OBJECTS);
+	}
+
+	void Renderer::EnsureInstanceBufferCapacity(const uint32_t requiredInstances)
+	{
+		const uint32_t clampedRequired = std::min(requiredInstances, MAX_INSTANCED_OBJECTS);
+		if (clampedRequired <= m_instanceBufferCapacity)
+			return;
+
+		uint32_t newCapacity = std::max(m_instanceBufferCapacity, 4096u);
+		while (newCapacity < clampedRequired)
+			newCapacity = (newCapacity > MAX_INSTANCED_OBJECTS / 2u) ? MAX_INSTANCED_OBJECTS : (newCapacity * 2u);
+
+		m_renderingDevice->WaitIdle();
+
+		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
+		const size_t   instanceBufSize = static_cast<size_t>(newCapacity) * sizeof(InstanceData);
+		for (uint32_t i = 0; i < frameCount; ++i)
+		{
+			if (m_instanceDataBuffers[i].IsValid())
+				m_renderingDevice->DestroyBuffer(m_instanceDataBuffers[i]);
+			if (m_gpuVisibleInstanceBuffers[i].IsValid())
+				m_renderingDevice->DestroyBuffer(m_gpuVisibleInstanceBuffers[i]);
+
+			m_instanceDataBuffers[i] = m_renderingDevice->CreateStorageBuffer(instanceBufSize);
+			m_gpuVisibleInstanceBuffers[i] = m_renderingDevice->CreateDeviceStorageBuffer(instanceBufSize);
+
+			m_renderingDevice->UpdateDescriptorStorageBuffer(m_cpuInstanceDescriptorSets[i], 0, m_instanceDataBuffers[i], instanceBufSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuInstanceDescriptorSets[i], 0, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
+
+			for (uint32_t v = 0; v < 3u; ++v)
+			{
+				if (i < m_gpuCullViews[v].descriptorSets.size() && m_gpuCullViews[v].descriptorSets[i].IsValid())
+				{
+					m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuCullViews[v].descriptorSets[i], 9, m_instanceDataBuffers[i], instanceBufSize);
+					m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuCullViews[v].descriptorSets[i], 10, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
+				}
+			}
+		}
+
+		m_instanceBufferCapacity = newCapacity;
+		std::fill(m_instanceDataBufferDirty.begin(), m_instanceDataBufferDirty.end(), true);
+		Logger::Log<INFO>("Instance buffers grown to {} instances ({} bytes per buffer)", newCapacity, instanceBufSize);
 	}
 
 	void Renderer::DestroyInstanceBuffers()
@@ -4349,6 +4395,7 @@ namespace BetterThanNothing
 		m_instanceDataBuffers.clear();
 		m_instanceDataBufferDirty.clear();
 		m_gpuVisibleInstanceBuffers.clear();
+		m_instanceBufferCapacity = 0u;
 	}
 
 	void Renderer::SyncInstanceDataBuffer(const uint32_t frameIndex)
@@ -4360,10 +4407,15 @@ namespace BetterThanNothing
 			return;
 
 		const auto& instanceData = m_renderSystem->GetInstanceData();
-		if (!instanceData.empty() && m_instanceDataBufferDirty[frameIndex])
+		if (instanceData.empty())
+			return;
+
+		const uint32_t uploadCount = static_cast<uint32_t>(std::min<size_t>(instanceData.size(), MAX_INSTANCED_OBJECTS));
+		EnsureInstanceBufferCapacity(uploadCount);
+
+		if (m_instanceDataBufferDirty[frameIndex])
 		{
-			const size_t uploadCount = std::min<size_t>(instanceData.size(), MAX_INSTANCED_OBJECTS);
-			const size_t uploadBytes = uploadCount * sizeof(InstanceData);
+			const size_t uploadBytes = static_cast<size_t>(uploadCount) * sizeof(InstanceData);
 			m_renderingDevice->CopyDataToBuffer(m_instanceDataBuffers[frameIndex], instanceData.data(), uploadBytes);
 			m_renderingDevice->FlushBuffer(m_instanceDataBuffers[frameIndex], 0, uploadBytes);
 			m_instanceDataBufferDirty[frameIndex] = false;
@@ -4378,7 +4430,7 @@ namespace BetterThanNothing
 		const size_t   objectBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(GpuCullObjectData);
 		const size_t   indirectBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(DrawIndexedIndirectCommand);
 		const size_t   instancedIndirectBufSize = static_cast<size_t>(MAX_INSTANCE_BATCHES) * sizeof(DrawIndexedIndirectCommand);
-		const size_t   instanceBufSize = static_cast<size_t>(MAX_INSTANCED_OBJECTS) * sizeof(InstanceData);
+		const size_t   instanceBufSize = static_cast<size_t>(m_instanceBufferCapacity) * sizeof(InstanceData);
 		const size_t   visBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(uint32_t);
 
 		m_gpuCullObjectBuffers.resize(frameCount);

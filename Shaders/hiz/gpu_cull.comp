@@ -94,34 +94,43 @@ layout(std430, set = 0, binding = 10) writeonly buffer VisibleInstanceBuffer {
     InstanceData instances[];
 } visibleInstances;
 
-void EmitObject(uint idx, GpuCullObjectData obj)
+void EmitObject(
+    uint idx,
+    uint indexCount,
+    uint firstIndex,
+    int  vertexOffset,
+    uint bucketIndex,
+    uint bucketFirstCommand,
+    uint instanceBatchIndex,
+    uint instanceBatchFirstInstance,
+    uint instanceSourceIndex)
 {
-    if (obj.instanceBatchIndex != INVALID_INSTANCE_BATCH)
+    if (instanceBatchIndex != INVALID_INSTANCE_BATCH)
     {
-        uint slot = atomicAdd(instancedCmds.cmds[obj.instanceBatchIndex].instanceCount, 1u);
+        uint slot = atomicAdd(instancedCmds.cmds[instanceBatchIndex].instanceCount, 1u);
         if (slot == 0u)
         {
-            instancedCmds.cmds[obj.instanceBatchIndex].indexCount = obj.indexCount;
-            instancedCmds.cmds[obj.instanceBatchIndex].firstIndex = obj.firstIndex;
-            instancedCmds.cmds[obj.instanceBatchIndex].vertexOffset = obj.vertexOffset;
-            instancedCmds.cmds[obj.instanceBatchIndex].firstInstance = obj.instanceBatchFirstInstance;
+            instancedCmds.cmds[instanceBatchIndex].indexCount = indexCount;
+            instancedCmds.cmds[instanceBatchIndex].firstIndex = firstIndex;
+            instancedCmds.cmds[instanceBatchIndex].vertexOffset = vertexOffset;
+            instancedCmds.cmds[instanceBatchIndex].firstInstance = instanceBatchFirstInstance;
         }
-        visibleInstances.instances[obj.instanceBatchFirstInstance + slot] = srcInstances.instances[obj.instanceSourceIndex];
+        visibleInstances.instances[instanceBatchFirstInstance + slot] = srcInstances.instances[instanceSourceIndex];
         return;
     }
 
     DrawIndexedIndirectCommand cmd;
-    cmd.indexCount = obj.indexCount;
+    cmd.indexCount = indexCount;
     cmd.instanceCount = 1u;
-    cmd.firstIndex = obj.firstIndex;
-    cmd.vertexOffset = obj.vertexOffset;
+    cmd.firstIndex = firstIndex;
+    cmd.vertexOffset = vertexOffset;
     cmd.firstInstance = idx;
     perObjectCmds.cmds[idx] = cmd;
 
-    if (obj.bucketIndex != INVALID_MDI_BUCKET)
+    if (bucketIndex != INVALID_MDI_BUCKET)
     {
-        uint localDst = atomicAdd(countBuf.drawCounts[obj.bucketIndex], 1u);
-        compactedCmds.cmds[obj.bucketFirstCommand + localDst] = cmd;
+        uint localDst = atomicAdd(countBuf.drawCounts[bucketIndex], 1u);
+        compactedCmds.cmds[bucketFirstCommand + localDst] = cmd;
     }
 }
 
@@ -193,7 +202,16 @@ void main()
             if (recordVis)
                 visibilityBuf.visible[idx] = 0u;
             if (invertForDebug)
-                EmitObject(idx, obj);
+                EmitObject(
+                    idx,
+                    obj.indexCount,
+                    obj.firstIndex,
+                    obj.vertexOffset,
+                    obj.bucketIndex,
+                    obj.bucketFirstCommand,
+                    obj.instanceBatchIndex,
+                    obj.instanceBatchFirstInstance,
+                    obj.instanceSourceIndex);
             return;
         }
     }
@@ -259,7 +277,16 @@ void main()
                 if (recordVis)
                     visibilityBuf.visible[idx] = 0u;
                 if (invertForDebug)
-                    EmitObject(idx, obj);
+                    EmitObject(
+                        idx,
+                        obj.indexCount,
+                        obj.firstIndex,
+                        obj.vertexOffset,
+                        obj.bucketIndex,
+                        obj.bucketFirstCommand,
+                        obj.instanceBatchIndex,
+                        obj.instanceBatchFirstInstance,
+                        obj.instanceSourceIndex);
                 return;
             }
         }
@@ -272,6 +299,15 @@ void main()
 
     if (!invertForDebug)
     {
-        EmitObject(idx, obj);
+        EmitObject(
+            idx,
+            obj.indexCount,
+            obj.firstIndex,
+            obj.vertexOffset,
+            obj.bucketIndex,
+            obj.bucketFirstCommand,
+            obj.instanceBatchIndex,
+            obj.instanceBatchFirstInstance,
+            obj.instanceSourceIndex);
     }
 }

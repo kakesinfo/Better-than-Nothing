@@ -82,6 +82,7 @@ namespace BetterThanNothing::RenderingApi
 		vkGetPhysicalDeviceFeatures(m_physicalDevice, &supportedFeatures);
 		m_tessellationSupported = (supportedFeatures.tessellationShader == VK_TRUE);
 		m_multiDrawIndirectSupported = (supportedFeatures.multiDrawIndirect == VK_TRUE);
+		m_drawIndirectFirstInstanceSupported = (supportedFeatures.drawIndirectFirstInstance == VK_TRUE);
 
 		const VkSampleCountFlags counts = deviceProperties.limits.framebufferColorSampleCounts & deviceProperties.limits.framebufferDepthSampleCounts;
 
@@ -212,6 +213,7 @@ namespace BetterThanNothing::RenderingApi
 		deviceFeatures.shaderClipDistance = VK_TRUE; // Offscreen water reflection/refraction clip planes
 		deviceFeatures.tessellationShader = m_tessellationSupported ? VK_TRUE : VK_FALSE;
 		deviceFeatures.multiDrawIndirect = m_multiDrawIndirectSupported ? VK_TRUE : VK_FALSE;
+		deviceFeatures.drawIndirectFirstInstance = m_drawIndirectFirstInstanceSupported ? VK_TRUE : VK_FALSE;
 
 		VkPhysicalDeviceVulkan11Features vulkan11Features{};
 		vulkan11Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
@@ -705,7 +707,8 @@ namespace BetterThanNothing::RenderingApi
 
 	bool Device::IsMultiDrawIndirectSupported() const noexcept
 	{
-		return m_multiDrawIndirectSupported && m_drawIndirectCountSupported && m_shaderDrawParametersSupported && m_bindlessTexturesSupported;
+		return m_multiDrawIndirectSupported && m_drawIndirectCountSupported && m_drawIndirectFirstInstanceSupported &&
+			   m_shaderDrawParametersSupported && m_bindlessTexturesSupported;
 	}
 
 	bool Device::IsTessellationSupported() const

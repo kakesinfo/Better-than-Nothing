@@ -1154,6 +1154,11 @@ namespace BetterThanNothing
 		return m_self->device->IsDrawIndirectCountSupported();
 	}
 
+	bool RenderingDevice::IsDrawIndirectFirstInstanceSupported() const
+	{
+		return m_self->device->IsDrawIndirectFirstInstanceSupported();
+	}
+
 	bool RenderingDevice::IsMultiDrawIndirectSupported() const
 	{
 		return m_self->device->IsMultiDrawIndirectSupported();

@@ -324,6 +324,7 @@ namespace BetterThanNothing
 		[[nodiscard]] bool						  IsMsaaEnabled() const;
 		[[nodiscard]] bool						  IsRayQuerySupported() const;
 		[[nodiscard]] bool						  IsDrawIndirectCountSupported() const;
+		[[nodiscard]] bool						  IsDrawIndirectFirstInstanceSupported() const;
 		[[nodiscard]] bool						  IsMultiDrawIndirectSupported() const;
 		[[nodiscard]] uint32_t					  GetMaxBindlessTextures() const;
 		[[nodiscard]] uint32_t					  GetMaxDrawIndirectCount() const;

@@ -54,6 +54,8 @@ All options support `--option <value>` and `--option=<value>` (except boolean fl
 - `--no-water-refraction` — Disable water refraction
 - `--no-sss` — Disable screen-space shadows
 - `--no-light-tiling` — Disable light tiling
+- `--no-mdi` — Disable multi-draw indirect (use per-packet indirect draws)
+- `--no-instancing` — Disable instanced rendering for repeated scene objects
 
 **Benchmark**
 - `--frames <N>` — Render `N` frames then exit (`N > 0`)

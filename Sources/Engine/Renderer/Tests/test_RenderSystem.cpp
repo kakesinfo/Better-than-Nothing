@@ -737,6 +737,34 @@ TEST(RenderSystemParallelTest, InstancedBatchingGroupsRepeatedMeshesAndMatchesPa
 	EXPECT_EQ(parSys.GetWaterReflectionStream()->Size(), 4u);
 	EXPECT_EQ(parSys.GetWaterRefractionStream()->Size(), 4u);
 
+	auto expectStreamsEqual = [](DrawStream* seqStream, DrawStream* parStream) {
+		const auto seqView = seqStream->Build();
+		const auto parView = parStream->Build();
+		auto	   seqIt = seqView.begin();
+		auto	   parIt = parView.begin();
+		while (seqIt != seqView.end() && parIt != parView.end())
+		{
+			EXPECT_EQ(parIt->pipeline, seqIt->pipeline);
+			EXPECT_EQ(parIt->vertexBuffer, seqIt->vertexBuffer);
+			EXPECT_EQ(parIt->indexBuffer, seqIt->indexBuffer);
+			EXPECT_EQ(parIt->indexCount, seqIt->indexCount);
+			EXPECT_EQ(parIt->instanceCount, seqIt->instanceCount);
+			EXPECT_EQ(parIt->firstInstance, seqIt->firstInstance);
+			EXPECT_EQ(parIt->indirectCommandIndex, seqIt->indirectCommandIndex);
+			EXPECT_EQ(parIt->useInstancedIndirectBuffer, seqIt->useInstancedIndirectBuffer);
+			EXPECT_EQ(parIt->descriptorSetCount, seqIt->descriptorSetCount);
+			for (uint32_t s = 0u; s < seqIt->descriptorSetCount; ++s)
+				EXPECT_EQ(parIt->descriptorSets[s], seqIt->descriptorSets[s]);
+			++seqIt;
+			++parIt;
+		}
+		EXPECT_EQ(seqIt, seqView.end());
+		EXPECT_EQ(parIt, parView.end());
+	};
+	expectStreamsEqual(seqSys.GetOpaqueStream(), parSys.GetOpaqueStream());
+	expectStreamsEqual(seqSys.GetWaterReflectionStream(), parSys.GetWaterReflectionStream());
+	expectStreamsEqual(seqSys.GetWaterRefractionStream(), parSys.GetWaterRefractionStream());
+
 	// Sequential vs parallel equivalence on GPU cull object metadata and instance buffers.
 	ASSERT_EQ(seqSys.GetGpuObjects().size(), parSys.GetGpuObjects().size());
 	ASSERT_EQ(seqSys.GetInstanceData().size(), parSys.GetInstanceData().size());
@@ -901,6 +929,155 @@ TEST(RenderSystemParallelTest, InstancedBatchOverflowFallsBackWithoutDroppingGeo
 	EXPECT_EQ(sys.GetInstancedObjectCount(), MAX_INSTANCE_BATCHES * 2u);
 	// MAX_INSTANCE_BATCHES instanced packets + (kExtraBatches * 2) fallback packets.
 	EXPECT_EQ(sys.GetOpaqueStream()->Size(), MAX_INSTANCE_BATCHES + kExtraBatches * 2u);
+
+	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, InstancedGpuCullInactiveFallsBackToDirectInstancedDraws)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "Test";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueInstanced", 2u);
+
+	RenderFrameSnapshot snapshot{};
+	for (uint32_t i = 0u; i < 6u; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = i + 1u;
+		item.meshId = meshId;
+		item.materialId = matId;
+		item.worldMatrix = Matrix4::Identity;
+		item.prevWorldMatrix = Matrix4::Identity;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto& settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.gpuCullActive = false;
+	ctx.enableInstancing = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.cpuInstanceDescriptorSet = Handle(300u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.gpuInstanceDescriptorSet = Handle(301u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	sys.BuildDrawStreams(snapshot, ctx);
+
+	EXPECT_EQ(sys.GetInstancedBatchCount(), 0u);
+	EXPECT_EQ(sys.GetInstancedObjectCount(), 6u);
+	EXPECT_TRUE(sys.GetGpuObjects().empty());
+	ASSERT_EQ(sys.GetOpaqueStream()->Size(), 1u);
+	const auto		  view = sys.GetOpaqueStream()->Build();
+	const DrawPacket& packet = *view.begin();
+	EXPECT_FALSE(packet.useInstancedIndirectBuffer);
+	EXPECT_EQ(packet.instanceCount, 6u);
+	EXPECT_EQ(packet.descriptorSets[2], ctx.cpuInstanceDescriptorSet);
+
+	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, InstancedParallelOverflowBeyondMaxGpuCullObjectsMatchesSequential)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "Test";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueInstanced", 2u);
+
+	constexpr uint32_t	kExtra = 10u;
+	constexpr uint32_t	kTotal = MAX_GPU_CULL_OBJECTS + kExtra;
+	RenderFrameSnapshot snapshot{};
+	snapshot.renderables.reserve(kTotal);
+	for (uint32_t i = 0u; i < kTotal; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = i + 1u;
+		item.meshId = meshId;
+		item.materialId = matId;
+		item.worldMatrix = Matrix4::Identity;
+		item.prevWorldMatrix = Matrix4::Identity;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto& settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	JobSystem	 parJobs(4u);
+	RenderSystem seqSys(&rm, nullptr);
+	RenderSystem parSys(&rm, &parJobs);
+
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.gpuCullActive = true;
+	ctx.enableInstancing = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.cpuInstanceDescriptorSet = Handle(300u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.gpuInstanceDescriptorSet = Handle(301u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+
+	EXPECT_EQ(seqSys.GetGpuObjects().size(), MAX_GPU_CULL_OBJECTS);
+	EXPECT_EQ(parSys.GetGpuObjects().size(), MAX_GPU_CULL_OBJECTS);
+	EXPECT_EQ(seqSys.GetInstancedBatchCount(), 1u);
+	EXPECT_EQ(parSys.GetInstancedBatchCount(), 1u);
+	EXPECT_EQ(seqSys.GetInstancedObjectCount(), MAX_GPU_CULL_OBJECTS);
+	EXPECT_EQ(parSys.GetInstancedObjectCount(), MAX_GPU_CULL_OBJECTS);
+	// 1 instanced indirect batch + kExtra direct fallback packets (zero dropped geometry).
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), 1u + kExtra);
+	EXPECT_EQ(parSys.GetOpaqueStream()->Size(), 1u + kExtra);
+	EXPECT_EQ(seqSys.GetInstanceData().size(), MAX_GPU_CULL_OBJECTS);
+	EXPECT_EQ(parSys.GetInstanceData().size(), MAX_GPU_CULL_OBJECTS);
 
 	settings.enableGPUCulling = prevGpuCull;
 }
