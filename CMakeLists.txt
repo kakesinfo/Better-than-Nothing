@@ -53,22 +53,12 @@ FetchContent_MakeAvailable(ktx-software)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
 
 # ==================================================================================================
-# GLM
-# ==================================================================================================
-FetchContent_Declare(
-    glm
-    GIT_REPOSITORY https://github.com/g-truc/glm.git
-    GIT_TAG 1.0.2
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(glm)
-
-# ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
 add_subdirectory("ThirdParty/sdl")
 add_subdirectory("ThirdParty/vulkan")
 add_subdirectory("ThirdParty/vma")
+include(ThirdParty/glm.cmake)
 add_subdirectory("ThirdParty/glslang")
 add_subdirectory("ThirdParty/spirv_cross")
 add_subdirectory("ThirdParty/stb")
