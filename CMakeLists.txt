@@ -53,9 +53,19 @@ FetchContent_MakeAvailable(ktx-software)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
 
 # ==================================================================================================
+# SDL3
+# ==================================================================================================
+FetchContent_Declare(
+    sdl
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+    GIT_TAG release-3.2.28
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(sdl)
+
+# ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
-add_subdirectory("ThirdParty/sdl")
 include(ThirdParty/vulkan.cmake)
 add_subdirectory("ThirdParty/vma")
 include(ThirdParty/glm.cmake)
