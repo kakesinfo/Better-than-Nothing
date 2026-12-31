@@ -22,8 +22,6 @@
 
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Renderer/RenderFrameSnapshot.hpp>
-#include <Scene/Scene.hpp>
-#include <Scene/SceneObject_Components.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -74,14 +72,6 @@ namespace BetterThanNothing
 	{
 		const WaterSystemComponent* waterSystem = snapshot.waterSystem.has_value() ? &*snapshot.waterSystem : nullptr;
 		return UpdateInternal(waterSystem, snapshot.settings, context);
-	}
-
-	const WaterFrameData& WaterSystem::Update(const Scene& scene, const RenderSettingsData& settings, const WaterViewContext& context)
-	{
-		const WaterSystemComponent* waterSystem = nullptr;
-		if (const auto view = scene.GetView<WaterSystemComponent>(); view.begin() != view.end())
-			waterSystem = &view.get<WaterSystemComponent>(*view.begin());
-		return UpdateInternal(waterSystem, settings, context);
 	}
 
 	const WaterFrameData& WaterSystem::UpdateInternal(const WaterSystemComponent* waterSystem, const RenderSettingsData& settings, const WaterViewContext& context)

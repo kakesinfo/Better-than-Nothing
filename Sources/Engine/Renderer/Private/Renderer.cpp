@@ -49,6 +49,7 @@
 #include <Data/Graphics/DynamicUniformData.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Data/Graphics/VertexData.hpp>
+#include <Data/Graphics/WaterViewData.hpp>
 #include <Editor/Editor.hpp>
 #include <Renderer/System/GrassSystem.hpp>
 #include <Renderer/System/LightSystem.hpp>
@@ -2054,8 +2055,7 @@ namespace BetterThanNothing
 		m_waterFoamCurrent = createTarget(TextureFormat::R16_SFLOAT, foamUsage);
 		m_waterFoamHistory = createTarget(TextureFormat::R16_SFLOAT, foamUsage);
 		m_waterFoamTargetsNeedClear = true;
-		if (m_waterSystem)
-			m_waterSystem->ResetHistory();
+		m_waterSystem->ResetHistory();
 
 		m_taaHistory[0] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
 		m_taaHistory[1] = createTarget(TextureFormat::R16G16B16A16_SFLOAT, TextureUsageFlags::Storage | TextureUsageFlags::Sampled | TextureUsageFlags::TransferDst);
@@ -2656,6 +2656,7 @@ namespace BetterThanNothing
 		destroyWaterTargets(m_waterRefractionTargets);
 		destroyIfValid(m_waterFoamCurrent);
 		destroyIfValid(m_waterFoamHistory);
+		// DestroyRenderTargets may run from ~Renderer() before InitializeDeferred() completes.
 		if (m_waterSystem)
 			m_waterSystem->InvalidateFoamHistory();
 

@@ -353,7 +353,7 @@ namespace BetterThanNothing
 
 			if (HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
 			{
-				if (!context.grassEnabled || !settings.enableProceduralGrass || !grassPipe)
+				if (!context.grassEnabled || !grassPipe)
 					return;
 				DrawPacket packet{};
 				packet.pipeline = grassPipe->pipeline;

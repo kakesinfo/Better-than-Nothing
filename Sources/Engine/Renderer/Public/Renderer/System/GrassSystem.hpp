@@ -18,37 +18,29 @@
 
 #pragma once
 
-#include <Common/RenderSettings.hpp>
-
-#include <cstdint>
-
 namespace BetterThanNothing
 {
-	class Scene;
 	struct GlobalUniformData;
 	struct RenderFrameSnapshot;
 
 	// Frame-ready CPU grass state produced by GrassSystem.
 	struct GrassFrameData
 	{
-		bool	 enabled = false;
-		uint32_t chunkCount = 0u;
-		float	 windStrength = 1.0f;
-		float	 windSpeed = 1.0f;
-		float	 fadeDistance = 145.0f;
+		bool  enabled = false;
+		float windStrength = 0.0f;
+		float windSpeed = 0.0f;
+		float fadeDistance = 0.0f;
 	};
 
 	// Per-frame grass system scheduled by the Renderer after TransformSystem,
 	// CameraSystem and LightSystem, and before RenderSystem.
 	//
 	// Collects per-frame grass simulation parameters (wind strength/speed, fade
-	// distance), enable state and active grass chunk count for RenderSystem and
-	// global shader uniforms.
+	// distance) and enable state for RenderSystem and global shader uniforms.
 	class GrassSystem
 	{
 	public:
 		const GrassFrameData& Update(const RenderFrameSnapshot& snapshot);
-		const GrassFrameData& Update(const Scene& scene, const RenderSettingsData& settings);
 
 		[[nodiscard]] const GrassFrameData& GetFrameData() const noexcept { return m_frameData; }
 

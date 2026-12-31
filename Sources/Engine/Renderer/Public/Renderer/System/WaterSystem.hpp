@@ -29,7 +29,6 @@
 
 namespace BetterThanNothing
 {
-	class Scene;
 	struct GlobalUniformData;
 	struct RenderFrameSnapshot;
 
@@ -73,19 +72,19 @@ namespace BetterThanNothing
 		WaterViewData				   viewData{};
 		std::array<WaterClipData, 3>   clipData{}; // 0 = main, 1 = reflection, 2 = refraction
 
-		float waterLevel = -1.6f;
-		float waterWaveScale = 1.0f;
-		float waterFoamIntensity = 1.0f;
-		float waterCausticsIntensity = 2.5f;
-		float waterFlowStrength = 1.0f;
-		float waterDetailNormalStrength = 1.0f;
-		float waterSSRStrength = 1.0f;
-		float waterUnderwaterFogDensity = 0.12f;
-		float waterSpecularAAStrength = 1.0f;
+		float waterLevel = 0.0f;
+		float waterWaveScale = 0.0f;
+		float waterFoamIntensity = 0.0f;
+		float waterCausticsIntensity = 0.0f;
+		float waterFlowStrength = 0.0f;
+		float waterDetailNormalStrength = 0.0f;
+		float waterSSRStrength = 0.0f;
+		float waterUnderwaterFogDensity = 0.0f;
+		float waterSpecularAAStrength = 0.0f;
 		float waterMurkiness = 0.0f;
-		float waterWindSpeed = 0.5f;
-		float waterFoamPersistence = 0.85f;
-		float waterFoamLifetime = 2.5f;
+		float waterWindSpeed = 0.0f;
+		float waterFoamPersistence = 0.0f;
+		float waterFoamLifetime = 0.0f;
 		float waterTessMaxFactor = 1.0f;
 	};
 
@@ -100,7 +99,6 @@ namespace BetterThanNothing
 	{
 	public:
 		const WaterFrameData& Update(const RenderFrameSnapshot& snapshot, const WaterViewContext& context);
-		const WaterFrameData& Update(const Scene& scene, const RenderSettingsData& settings, const WaterViewContext& context);
 
 		[[nodiscard]] const WaterFrameData& GetFrameData() const noexcept { return m_frameData; }
 

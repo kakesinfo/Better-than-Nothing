@@ -20,8 +20,6 @@
 
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Renderer/RenderFrameSnapshot.hpp>
-#include <Scene/Scene.hpp>
-#include <Scene/SceneObject_Components.hpp>
 
 namespace BetterThanNothing
 {
@@ -32,39 +30,6 @@ namespace BetterThanNothing
 		out.windStrength = snapshot.settings.grassWindStrength;
 		out.windSpeed = snapshot.settings.grassWindSpeed;
 		out.fadeDistance = snapshot.settings.grassFadeDistance;
-
-		if (out.enabled)
-		{
-			for (const RenderableSnapshot& item : snapshot.renderables)
-			{
-				if (item.meshId != InvalidResourceId && HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
-					++out.chunkCount;
-			}
-		}
-
-		m_frameData = out;
-		return m_frameData;
-	}
-
-	const GrassFrameData& GrassSystem::Update(const Scene& scene, const RenderSettingsData& settings)
-	{
-		GrassFrameData out{};
-		out.enabled = settings.enableProceduralGrass;
-		out.windStrength = settings.grassWindStrength;
-		out.windSpeed = settings.grassWindSpeed;
-		out.fadeDistance = settings.grassFadeDistance;
-
-		if (out.enabled)
-		{
-			const auto view = scene.GetView<GrassChunkComponent, MeshComponent>();
-			for (auto [entity, grass, mesh] : view.each())
-			{
-				(void)entity;
-				(void)grass;
-				if (mesh.meshId != InvalidResourceId)
-					++out.chunkCount;
-			}
-		}
 
 		m_frameData = out;
 		return m_frameData;
