@@ -511,10 +511,27 @@ TEST(CommandLineTest, ParsesSeedAndDeterministicOptions)
 
 TEST(CommandLineTest, RejectsInvalidSeedValues)
 {
-	for (const char* bad : {"-1", "abc", "12abc", "18446744073709551616"})
+	for (const char* bad : {"-1", "+42", " 42", "abc", "12abc", "18446744073709551616"})
 	{
 		FakeArgv	args{"--seed", bad};
 		CommandLine cmd(args.argc(), args.data());
 		EXPECT_FALSE(cmd.GetUInt64("seed").has_value()) << "Expected rejection for --seed " << bad;
+	}
+
+	{
+		FakeArgv	args{"--seed"};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetUInt64("seed").has_value());
+	}
+	{
+		FakeArgv	args{"--seed="};
+		CommandLine cmd(args.argc(), args.data());
+		EXPECT_FALSE(cmd.GetUInt64("seed").has_value());
+	}
+	{
+		FakeArgv	args{"--seed", "1", "--seed", "2"};
+		CommandLine cmd(args.argc(), args.data());
+		ASSERT_TRUE(cmd.GetUInt64("seed").has_value());
+		EXPECT_EQ(*cmd.GetUInt64("seed"), 2ull);
 	}
 }

@@ -67,7 +67,7 @@ namespace BetterThanNothing
 
 	[[nodiscard]] inline uint32_t HashCoords3D(const int32_t x, const int32_t y, const int32_t z, const uint32_t seed = 0u) noexcept
 	{
-		uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u + static_cast<uint32_t>(z) * 2147483647u + seed * 1442695041u;
+		uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u + static_cast<uint32_t>(z) * 2246822519u + seed * 1442695041u;
 		h = (h ^ (h >> 13u)) * 1274126177u;
 		return h ^ (h >> 16u);
 	}
@@ -88,6 +88,9 @@ namespace BetterThanNothing
 	}
 
 	// Deterministic Xorshift32 PRNG. Not suitable for cryptographic use.
+	// Note: seed == 0u is remapped to kSeededRngZeroFallback because Xorshift32's
+	// zero state is a fixed point, so SeededRng(0u) and SeededRng(kSeededRngZeroFallback)
+	// produce identical sequences.
 	class SeededRng
 	{
 	public:
@@ -107,6 +110,8 @@ namespace BetterThanNothing
 
 		[[nodiscard]] float NextRange(const float minVal, const float maxVal) noexcept { return minVal + NextFloat() * (maxVal - minVal); }
 
+		// Returns a uniform integer in [minVal, maxVal] (inclusive) using Lemire
+		// rejection sampling. Returns minVal when minVal >= maxVal.
 		[[nodiscard]] int32_t NextInt(const int32_t minVal, const int32_t maxVal) noexcept
 		{
 			if (minVal >= maxVal)
@@ -116,13 +121,21 @@ namespace BetterThanNothing
 			if (span >= (1ull << 32u))
 				return static_cast<int32_t>(NextU32());
 
-			const uint64_t offset = (static_cast<uint64_t>(NextU32()) * span) >> 32u;
-			return static_cast<int32_t>(static_cast<int64_t>(minVal) + static_cast<int64_t>(offset));
+			const uint32_t s = static_cast<uint32_t>(span);
+			const uint32_t threshold = static_cast<uint32_t>((1ull << 32u) % span);
+			for (;;)
+			{
+				const uint64_t product = static_cast<uint64_t>(NextU32()) * s;
+				if (static_cast<uint32_t>(product) >= threshold)
+					return static_cast<int32_t>(static_cast<int64_t>(minVal) + static_cast<int64_t>(product >> 32u));
+			}
 		}
 
+		// Returns false for probability <= 0.0f or NaN, and true for >= 1.0f,
+		// without consuming an RNG draw in those degenerate cases.
 		[[nodiscard]] bool NextBool(const float probability = 0.5f) noexcept
 		{
-			if (probability <= 0.0f)
+			if (!(probability > 0.0f))
 				return false;
 			if (probability >= 1.0f)
 				return true;

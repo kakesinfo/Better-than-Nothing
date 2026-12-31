@@ -23,7 +23,7 @@ Every change in the codebase MUST take into account that the engine must remain 
 - Follow the repository's `.clang-format` rules (tabs, Allman braces, 140-column limit, sorted includes).
 - Build with `cmake --build --preset ninja-debug --parallel $(nproc)`.
 - Run tests with `ctest --test-dir .build/debug --output-on-failure`.
-- Use `--seed <uint64>` to reproduce a run and `--deterministic` to force single-threaded `JobSystem` execution when diagnosing nondeterminism.
+- Use `--seed <uint64>` (decimal) to reproduce a run and `--deterministic` to force `JobSystem` to 1 worker (`ParallelFor` runs sequentially on the caller) when diagnosing nondeterminism.
 
 ### Available CLI Options (`./.build/debug/bin/Runtime [options]`)
 
@@ -66,8 +66,8 @@ All options support `--option <value>` and `--option=<value>` (except boolean fl
 - `--no-interpolation` — Disable render state interpolation (`alpha = 1`)
 
 **Determinism**
-- `--seed <uint64>` — Override master RNG seed for reproducible runs
-- `--deterministic` — Force single-threaded `JobSystem` execution
+- `--seed <uint64>` — Override master RNG seed (decimal uint64) for reproducible runs
+- `--deterministic` — Force `JobSystem` to 1 worker (`ParallelFor` runs sequentially on caller)
 
 **Debug**
 - `--validation` — Force-enable Vulkan validation layers

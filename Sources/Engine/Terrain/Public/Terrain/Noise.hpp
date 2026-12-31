@@ -27,9 +27,7 @@ namespace BetterThanNothing
 {
 	[[nodiscard]] inline uint32_t Hash2D(const int32_t x, const int32_t z, const uint32_t seed = 0u) noexcept
 	{
-		uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(z) * 668265263u + seed * 1442695041u;
-		h = (h ^ (h >> 13)) * 1274126177u;
-		return h ^ (h >> 16);
+		return HashCoords2D(x, z, seed);
 	}
 
 	[[nodiscard]] inline float QuinticSmoothstep(const float t) noexcept

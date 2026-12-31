@@ -78,6 +78,8 @@ namespace BetterThanNothing
 		//   2. No task reads mutable state written by another task in the same batch.
 		//   3. Results are merged sequentially in index order after the barrier.
 		// Violating these rules introduces non-determinism regardless of seed.
+		// Exceptions thrown by individual tasks are caught, logged, and isolated
+		// per index across all execution paths so remaining indices still run.
 		// For RNG inside ParallelFor, create a per-index RandomStream(masterSeed, domain, i)
 		// rather than sharing a mutable RNG across tasks.
 		void ParallelFor(uint32_t count, const std::function<void(uint32_t)>& task, uint32_t grainSize = 0);

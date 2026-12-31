@@ -293,15 +293,15 @@ namespace BetterThanNothing
 		bool editorViewportFocused = false;
 		bool editorViewportActive = false; // true when the offscreen viewport path is in use
 
-		// Determinism / RNG (issue #31).
-		uint64_t masterSeed = kDefaultMasterSeed;
-		bool	 masterSeedOverridden = false;
-		bool	 deterministicMode = false;
-
 		// Wind debug visualization controls (issue #92).
 		bool  debugShowWindVectors = false;
 		int	  debugWindVectorColorMode = 0; // 0 = Magnitude, 1 = Direction RGB (GoW)
 		float debugWindGridExtentM = 24.0f;
+
+		// Determinism / RNG (issue #31).
+		uint64_t masterSeed = kDefaultMasterSeed;
+		bool	 masterSeedOverridden = false;
+		bool	 deterministicMode = false;
 	};
 
 	static_assert(std::is_trivially_copyable_v<RenderSettingsData>, "RenderSettingsData must remain trivially copyable for per-frame snapshotting");

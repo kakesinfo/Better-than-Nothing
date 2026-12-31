@@ -160,9 +160,24 @@ namespace BetterThanNothing
 		if (count == 0 || !task)
 			return;
 
+		auto invokeTask = [&task](const uint32_t i) {
+			try
+			{
+				task(i);
+			}
+			catch (const std::exception& e)
+			{
+				Logger::Log<ERROR>("Unhandled exception in JobSystem ParallelFor task {}: {}", i, e.what());
+			}
+			catch (...)
+			{
+				Logger::Log<ERROR>("Unhandled unknown exception in JobSystem ParallelFor task {}", i);
+			}
+		};
+
 		if (count == 1)
 		{
-			task(0);
+			invokeTask(0u);
 			return;
 		}
 
@@ -170,19 +185,8 @@ namespace BetterThanNothing
 		// the calling thread with zero concurrency.
 		if (m_workerCount <= 1u)
 		{
-			try
-			{
-				for (uint32_t i = 0u; i < count; ++i)
-					task(i);
-			}
-			catch (const std::exception& e)
-			{
-				Logger::Log<ERROR>("Unhandled exception in JobSystem ParallelFor caller: {}", e.what());
-			}
-			catch (...)
-			{
-				Logger::Log<ERROR>("Unhandled unknown exception in JobSystem ParallelFor caller");
-			}
+			for (uint32_t i = 0u; i < count; ++i)
+				invokeTask(i);
 			return;
 		}
 
@@ -194,7 +198,7 @@ namespace BetterThanNothing
 		std::atomic<uint32_t> nextIndex{0u};
 		JobCounter			  counter;
 
-		auto runLoop = [&nextIndex, count, chunkSize, &task]() {
+		auto runLoop = [&nextIndex, count, chunkSize, &invokeTask]() {
 			for (;;)
 			{
 				const uint32_t start = nextIndex.fetch_add(chunkSize, std::memory_order_relaxed);
@@ -202,7 +206,7 @@ namespace BetterThanNothing
 					break;
 				const uint32_t end = std::min(start + chunkSize, count);
 				for (uint32_t i = start; i < end; ++i)
-					task(i);
+					invokeTask(i);
 			}
 		};
 
@@ -223,18 +227,7 @@ namespace BetterThanNothing
 				m_queueCv.notify_all();
 		}
 
-		try
-		{
-			runLoop();
-		}
-		catch (const std::exception& e)
-		{
-			Logger::Log<ERROR>("Unhandled exception in JobSystem ParallelFor caller: {}", e.what());
-		}
-		catch (...)
-		{
-			Logger::Log<ERROR>("Unhandled unknown exception in JobSystem ParallelFor caller");
-		}
+		runLoop();
 
 		Wait(counter);
 	}

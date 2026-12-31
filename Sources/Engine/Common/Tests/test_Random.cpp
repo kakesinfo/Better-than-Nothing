@@ -1,6 +1,8 @@
 #include <Common/Random.hpp>
 #include <array>
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <limits>
 #include <unordered_set>
 #include <vector>
 
@@ -59,14 +61,17 @@ TEST(RandomTest, SeededRngNextIntHandlesBoundsAndDegenerateRanges)
 
 TEST(RandomTest, SeededRngNextBoolRespectsProbabilities)
 {
-	SeededRng rng(99u);
+	SeededRng	   rng(99u);
+	const uint32_t stateBefore = rng.GetState();
 	for (int i = 0; i < 64; ++i)
 	{
 		EXPECT_FALSE(rng.NextBool(0.0f));
 		EXPECT_FALSE(rng.NextBool(-0.5f));
+		EXPECT_FALSE(rng.NextBool(std::numeric_limits<float>::quiet_NaN()));
 		EXPECT_TRUE(rng.NextBool(1.0f));
 		EXPECT_TRUE(rng.NextBool(1.5f));
 	}
+	EXPECT_EQ(rng.GetState(), stateBefore);
 
 	int trueCount = 0;
 	for (int i = 0; i < 1000; ++i)
@@ -76,6 +81,31 @@ TEST(RandomTest, SeededRngNextBoolRespectsProbabilities)
 	}
 	EXPECT_GT(trueCount, 350);
 	EXPECT_LT(trueCount, 650);
+}
+
+TEST(RandomTest, SeededRngNextIntFullRangeAndGoldenValues)
+{
+	SeededRng a(5150u);
+	SeededRng b(5150u);
+	for (int i = 0; i < 128; ++i)
+	{
+		EXPECT_EQ(a.NextInt(std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()), b.NextInt(std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
+	}
+
+	EXPECT_EQ(SplitMix64(0ull), 0xE220A8397B1DCDAFull);
+
+	SeededRng rng(0x12345678u);
+	EXPECT_EQ(rng.NextU32(), 0x87985AA5u);
+	EXPECT_EQ(rng.NextU32(), 0x155B24A3u);
+	EXPECT_EQ(rng.NextU32(), 0x4820F4C4u);
+	EXPECT_EQ(rng.NextU32(), 0x81B3AC98u);
+	EXPECT_EQ(rng.NextU32(), 0x703A0788u);
+
+	SeededRng rng42(42u);
+	EXPECT_EQ(rng42.NextU32(), 0x00AD4528u);
+
+	EXPECT_EQ(DeriveSeed(kDefaultMasterSeed, RandomDomain::Rendering, 1u), 2761007141u);
+	EXPECT_EQ(DeriveSeed(kDefaultMasterSeed, RandomDomain::ProceduralGeneration, 3u), 1477986182u);
 }
 
 TEST(RandomTest, RandomStreamSameParametersRepeatAndDifferentDomainsDiffer)
@@ -155,19 +185,23 @@ TEST(RandomTest, RandomStreamSubStreamsAndForkAreIndependent)
 
 TEST(RandomTest, StatelessHashingIsOrderIndependentAndDeterministic)
 {
-	const std::vector<std::pair<int32_t, int32_t>> coords = {
-		{0, 0}, {1, 0}, {-5, 12}, {100, -42}, {-100, -100},
-	};
+	constexpr int32_t	  kW = 8;
+	constexpr int32_t	  kH = 8;
+	std::vector<uint32_t> gridForward(static_cast<size_t>(kW * kH));
+	std::vector<uint32_t> gridReverse(static_cast<size_t>(kW * kH));
 
-	std::vector<uint32_t> forward(coords.size());
-	for (size_t i = 0; i < coords.size(); ++i)
-		forward[i] = HashCoords2D(coords[i].first, coords[i].second, 77u);
+	for (int32_t z = -4; z < 4; ++z)
+	{
+		for (int32_t x = -4; x < 4; ++x)
+			gridForward[static_cast<size_t>((z + 4) * kW + (x + 4))] = HashCoords2D(x, z, 77u);
+	}
+	for (int32_t z = 3; z >= -4; --z)
+	{
+		for (int32_t x = 3; x >= -4; --x)
+			gridReverse[static_cast<size_t>((z + 4) * kW + (x + 4))] = HashCoords2D(x, z, 77u);
+	}
 
-	std::vector<uint32_t> reverse(coords.size());
-	for (size_t i = coords.size(); i > 0; --i)
-		reverse[i - 1] = HashCoords2D(coords[i - 1].first, coords[i - 1].second, 77u);
-
-	EXPECT_EQ(forward, reverse);
+	EXPECT_EQ(gridForward, gridReverse);
 	EXPECT_NE(HashCoords2D(12, -7, 1u), HashCoords2D(12, -7, 2u));
 
 	EXPECT_EQ(HashCoords3D(3, -4, 5, 9u), HashCoords3D(3, -4, 5, 9u));

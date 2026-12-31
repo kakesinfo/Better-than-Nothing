@@ -162,17 +162,19 @@ namespace BetterThanNothing
 			settings.enableRenderInterpolation = false;
 
 		// --- Deterministic RNG master seed (issue #31) ---
-		uint64_t masterSeed = application ? application->GetDefaultMasterSeed() : kDefaultMasterSeed;
-		bool	 seedOverridden = false;
+		uint64_t	masterSeed = application ? application->GetDefaultMasterSeed() : kDefaultMasterSeed;
+		bool		seedOverridden = false;
+		const char* seedSource = (application && masterSeed != kDefaultMasterSeed) ? "application default" : "engine default";
 		if (const auto cliSeed = cmdLine.GetUInt64("seed"))
 		{
 			masterSeed = *cliSeed;
 			seedOverridden = true;
+			seedSource = "CLI --seed";
 		}
 		m_randomContext = RandomContext(masterSeed, seedOverridden);
 		settings.masterSeed = masterSeed;
 		settings.masterSeedOverridden = seedOverridden;
-		Logger::Log<INFO>("Active master seed: {} (source: {})", masterSeed, seedOverridden ? "CLI --seed" : "default");
+		Logger::Log<INFO>("Active master seed: {} (source: {})", masterSeed, seedSource);
 
 		settings.deterministicMode = cmdLine.HasFlag("deterministic");
 
