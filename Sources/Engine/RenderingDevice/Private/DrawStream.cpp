@@ -49,11 +49,6 @@ namespace BetterThanNothing
 		m_mdiBuckets = std::move(buckets);
 	}
 
-	void DrawStream::AddMdiBucket(const MultiDrawIndirectBucket& bucket)
-	{
-		m_mdiBuckets.push_back(bucket);
-	}
-
 	void DrawStream::SetIndirectBuffers(const Handle perObjectIndirectBuffer, const Handle compactedIndirectBuffer, const Handle countBuffer)
 	{
 		m_indirectBuffer = perObjectIndirectBuffer;

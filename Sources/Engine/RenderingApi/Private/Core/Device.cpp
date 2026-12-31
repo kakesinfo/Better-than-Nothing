@@ -76,6 +76,7 @@ namespace BetterThanNothing::RenderingApi
 		m_maxTexture3DSize = deviceProperties.limits.maxImageDimension3D;
 		m_maxTextureCubeSize = deviceProperties.limits.maxImageDimensionCube;
 		m_maxTessellationGenerationLevel = deviceProperties.limits.maxTessellationGenerationLevel;
+		m_maxDrawIndirectCount = std::max(1u, deviceProperties.limits.maxDrawIndirectCount);
 
 		VkPhysicalDeviceFeatures supportedFeatures{};
 		vkGetPhysicalDeviceFeatures(m_physicalDevice, &supportedFeatures);
@@ -171,10 +172,12 @@ namespace BetterThanNothing::RenderingApi
 				vulkan12Features.descriptorBindingUpdateUnusedWhilePending == VK_TRUE &&
 				vulkan12Features.runtimeDescriptorArray == VK_TRUE;
 			const uint32_t maxSampled = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSampledImages;
-			if (hasIndexing && maxSampled >= 1024u)
+			const uint32_t maxSamplers = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSamplers;
+			const uint32_t maxCombined = std::min({4096u, maxSampled, maxSamplers});
+			if (hasIndexing && maxCombined >= 1024u)
 			{
 				m_bindlessTexturesSupported = true;
-				m_maxBindlessTextures = std::min(4096u, maxSampled);
+				m_maxBindlessTextures = maxCombined;
 			}
 		}
 	}

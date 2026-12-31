@@ -592,6 +592,7 @@ namespace BetterThanNothing
 									.pipelineLayout = mdiPipe->pipelineLayout,
 									.vertexBuffer = meshData->vertexBuffer,
 									.indexBuffer = meshData->indexBuffer,
+									.fallbackPacket = packet,
 								});
 								emittedAsMdi = true;
 							}
@@ -721,6 +722,8 @@ namespace BetterThanNothing
 							{
 								PendingMdiEntry remappedEntry = entry;
 								remappedEntry.objectId = static_cast<uint32_t>(remapped);
+								if (remappedEntry.fallbackPacket.indirectCommandIndex != UINT32_MAX)
+									remappedEntry.fallbackPacket.indirectCommandIndex = static_cast<uint32_t>(remapped);
 								m_pendingMdi.push_back(remappedEntry);
 							}
 						}
@@ -882,7 +885,13 @@ namespace BetterThanNothing
 
 			if (idx < m_pendingMdi.size())
 			{
-				Logger::Log<WARNING>("MDI bucket limit ({}) reached; {} opaque draw(s) were not assigned a bucket.", MAX_MDI_BUCKETS, m_pendingMdi.size() - idx);
+				const size_t fallbackCount = m_pendingMdi.size() - idx;
+				Logger::Log<WARNING>(
+					"MDI bucket limit ({}) reached; falling back to per-packet indirect draws for {} object(s).",
+					MAX_MDI_BUCKETS,
+					fallbackCount);
+				for (size_t e = idx; e < m_pendingMdi.size(); ++e)
+					m_opaqueDrawStream->Draw(m_pendingMdi[e].fallbackPacket);
 			}
 
 			m_mdiBucketCount = static_cast<uint32_t>(buckets.size());

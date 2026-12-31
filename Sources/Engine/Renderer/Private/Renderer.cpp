@@ -358,7 +358,15 @@ namespace BetterThanNothing
 			const std::array<DescriptorBindingDesc, 3> bindlessSceneBindings = {{
 				{.binding = 0, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment},
 				{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
-				{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = maxBindlessTex, .stages = ShaderStageFlags::Fragment, .bindingFlags = DescriptorBindingFlags::PartiallyBound | DescriptorBindingFlags::UpdateAfterBind | DescriptorBindingFlags::UpdateUnusedWhilePending},
+				{
+					.binding = 2,
+					.type = DescriptorType::CombinedImageSampler,
+					.count = maxBindlessTex,
+					.stages = ShaderStageFlags::Fragment,
+					.bindingFlags = DescriptorBindingFlags::PartiallyBound |
+									DescriptorBindingFlags::UpdateAfterBind |
+									DescriptorBindingFlags::UpdateUnusedWhilePending,
+				},
 			}};
 			m_renderingDevice->CreateDescriptorSetLayout("BindlessScene", bindlessSceneBindings);
 			m_renderingDevice->CreatePipelineLayout("GBuffer::MDI", [&](PipelineLayoutBlueprint* blueprint) {
@@ -2989,8 +2997,7 @@ namespace BetterThanNothing
 		BuildDrawStreams(snapshot, frameIndex, tlasValid, prepared);
 
 		const auto& settings = RenderSettings::Get();
-		const bool	gpuCullActive = settings.enableGPUCulling && m_hiZPyramid.IsValid() &&
-									!m_gpuCullObjectBuffers.empty() && m_gpuCullObjectBuffers[frameIndex].IsValid();
+		const bool	gpuCullActive = IsGpuCullActive(frameIndex);
 
 		if (gpuCullActive)
 		{
@@ -3649,7 +3656,7 @@ namespace BetterThanNothing
 									 settings.terrainHeightfieldTextureId != InvalidResourceId &&
 									 settings.grassDensityMapTextureId != InvalidResourceId;
 		viewContext.useMultiDrawIndirect = m_mdiSupported && settings.enableMultiDrawIndirect &&
-										   settings.enableGPUCulling &&
+										   IsGpuCullActive(frameIndex) &&
 										   m_bindlessDescriptorSets.size() > frameIndex && m_bindlessDescriptorSets[frameIndex].IsValid();
 		viewContext.bindlessSceneDescriptorSet = viewContext.useMultiDrawIndirect ? m_bindlessDescriptorSets[frameIndex] : Handle{};
 		viewContext.cameraPosition = out.cameraPosition;
@@ -4330,6 +4337,12 @@ namespace BetterThanNothing
 		m_gpuCullObjectBufferDirty.clear();
 	}
 
+	bool Renderer::IsGpuCullActive(const uint32_t frameIndex) const noexcept
+	{
+		return RenderSettings::Get().enableGPUCulling && m_hiZPyramid.IsValid() &&
+			   frameIndex < m_gpuCullObjectBuffers.size() && m_gpuCullObjectBuffers[frameIndex].IsValid();
+	}
+
 	void Renderer::CreateBindlessResources()
 	{
 		DestroyBindlessResources();
@@ -4347,9 +4360,12 @@ namespace BetterThanNothing
 		m_mdiObjectBufferDirty.assign(frameCount, true);
 		m_bindlessMaterialBuffers.resize(frameCount);
 		m_syncedBindlessMaterialVersion.assign(frameCount, UINT64_MAX);
+		m_syncedBindlessMaterialCount.assign(frameCount, 0u);
+		m_syncedBindlessMaterialEpoch.assign(frameCount, UINT64_MAX);
 		m_bindlessDescriptorSets.resize(frameCount);
-		m_syncedBindlessTextureCount = 0u;
-		m_syncedBindlessTextureVersion = 0u;
+		m_syncedBindlessTextureCount.assign(frameCount, 0u);
+		m_syncedBindlessTextureVersion.assign(frameCount, UINT64_MAX);
+		m_syncedBindlessTextureEpoch.assign(frameCount, UINT64_MAX);
 
 		for (uint32_t i = 0u; i < frameCount; ++i)
 		{
@@ -4360,7 +4376,11 @@ namespace BetterThanNothing
 			m_renderingDevice->UpdateDescriptorStorageBuffer(m_bindlessDescriptorSets[i], 1, m_bindlessMaterialBuffers[i], materialBufSize);
 		}
 
-		Logger::Log<SUCCESS>("Bindless MDI resources: ok (frames: {}, max textures: {}, max materials: {})", frameCount, m_renderingDevice->GetMaxBindlessTextures(), MAX_BINDLESS_MATERIALS);
+		Logger::Log<SUCCESS>(
+			"Bindless MDI resources: ok (frames: {}, max textures: {}, max materials: {})",
+			frameCount,
+			m_renderingDevice->GetMaxBindlessTextures(),
+			MAX_BINDLESS_MATERIALS);
 	}
 
 	void Renderer::DestroyBindlessResources()
@@ -4385,8 +4405,11 @@ namespace BetterThanNothing
 		m_mdiObjectBuffers.clear();
 		m_mdiObjectBufferDirty.clear();
 		m_syncedBindlessMaterialVersion.clear();
-		m_syncedBindlessTextureCount = 0u;
-		m_syncedBindlessTextureVersion = 0u;
+		m_syncedBindlessMaterialCount.clear();
+		m_syncedBindlessMaterialEpoch.clear();
+		m_syncedBindlessTextureCount.clear();
+		m_syncedBindlessTextureVersion.clear();
+		m_syncedBindlessTextureEpoch.clear();
 	}
 
 	void Renderer::SyncBindlessResources(const uint32_t frameIndex)
@@ -4394,54 +4417,70 @@ namespace BetterThanNothing
 		if (!m_mdiSupported || frameIndex >= m_bindlessDescriptorSets.size() || !m_bindlessDescriptorSets[frameIndex].IsValid())
 			return;
 
-		// Sync newly registered bindless textures across all in-flight bindless sets.
+		const uint64_t currentEpoch = m_resourceManager->GetBindlessEpoch();
+
+		// Sync newly registered bindless textures for the CURRENT frame slot only
+		// (never mutate descriptor sets that may be referenced by in-flight CBs).
 		const uint64_t texVersion = m_resourceManager->GetBindlessTextureVersion();
-		if (texVersion != m_syncedBindlessTextureVersion)
+		if (currentEpoch != m_syncedBindlessTextureEpoch[frameIndex] || texVersion != m_syncedBindlessTextureVersion[frameIndex])
 		{
-			std::vector<BindlessTextureEntry> textures;
-			m_resourceManager->CopyBindlessTextures(textures);
-			const uint32_t maxBindlessTex = std::min(MAX_BINDLESS_TEXTURES, m_renderingDevice->GetMaxBindlessTextures());
-			const uint32_t texCount = static_cast<uint32_t>(std::min<size_t>(textures.size(), maxBindlessTex));
-
-			if (texCount < m_syncedBindlessTextureCount)
-				m_syncedBindlessTextureCount = 0u; // ResourceManager::Clear() occurred.
-
-			if (texCount > m_syncedBindlessTextureCount)
+			if (currentEpoch != m_syncedBindlessTextureEpoch[frameIndex])
 			{
-				const uint32_t start = m_syncedBindlessTextureCount;
-				const uint32_t delta = texCount - start;
-				std::vector<std::pair<Handle, Handle>> pairs;
-				pairs.reserve(delta);
-				for (uint32_t i = start; i < texCount; ++i)
-					pairs.emplace_back(textures[i].textureHandle, textures[i].samplerHandle);
-
-				for (const Handle& ds : m_bindlessDescriptorSets)
-				{
-					if (ds.IsValid())
-						m_renderingDevice->UpdateDescriptorCombinedImageArray(ds, 2u, start, pairs);
-				}
-				m_syncedBindlessTextureCount = texCount;
+				m_syncedBindlessTextureCount[frameIndex] = 0u;
+				m_syncedBindlessTextureEpoch[frameIndex] = currentEpoch;
 			}
-			m_syncedBindlessTextureVersion = texVersion;
+
+			m_resourceManager->CopyBindlessTextures(m_bindlessTextureScratch);
+			const uint32_t maxBindlessTex = std::min(MAX_BINDLESS_TEXTURES, m_renderingDevice->GetMaxBindlessTextures());
+			const uint32_t texCount = static_cast<uint32_t>(std::min<size_t>(m_bindlessTextureScratch.size(), maxBindlessTex));
+
+			if (texCount > m_syncedBindlessTextureCount[frameIndex])
+			{
+				const uint32_t start = m_syncedBindlessTextureCount[frameIndex];
+				m_bindlessTexturePairsScratch.clear();
+				m_bindlessTexturePairsScratch.reserve(texCount - start);
+				for (uint32_t i = start; i < texCount; ++i)
+					m_bindlessTexturePairsScratch.emplace_back(m_bindlessTextureScratch[i].textureHandle, m_bindlessTextureScratch[i].samplerHandle);
+
+				m_renderingDevice->UpdateDescriptorCombinedImageArray(
+					m_bindlessDescriptorSets[frameIndex],
+					2u,
+					start,
+					m_bindlessTexturePairsScratch);
+				m_syncedBindlessTextureCount[frameIndex] = texCount;
+			}
+			m_syncedBindlessTextureVersion[frameIndex] = texVersion;
 		}
 
-		// 2. Sync bindless material SSBO for the current frame slot.
+		// Sync bindless material SSBO delta for the current frame slot.
 		const uint64_t matVersion = m_resourceManager->GetBindlessMaterialVersion();
-		if (matVersion != m_syncedBindlessMaterialVersion[frameIndex])
+		if (currentEpoch != m_syncedBindlessMaterialEpoch[frameIndex] || matVersion != m_syncedBindlessMaterialVersion[frameIndex])
 		{
-			std::vector<BindlessMaterialData> materials;
-			m_resourceManager->CopyBindlessMaterials(materials);
-			if (!materials.empty())
+			if (currentEpoch != m_syncedBindlessMaterialEpoch[frameIndex])
 			{
-				const size_t uploadCount = std::min<size_t>(materials.size(), MAX_BINDLESS_MATERIALS);
-				const size_t uploadBytes = uploadCount * sizeof(BindlessMaterialData);
-				m_renderingDevice->CopyDataToBuffer(m_bindlessMaterialBuffers[frameIndex], materials.data(), uploadBytes);
-				m_renderingDevice->FlushBuffer(m_bindlessMaterialBuffers[frameIndex], 0, uploadBytes);
+				m_syncedBindlessMaterialCount[frameIndex] = 0u;
+				m_syncedBindlessMaterialEpoch[frameIndex] = currentEpoch;
+			}
+
+			m_resourceManager->CopyBindlessMaterials(m_bindlessMaterialScratch);
+			const uint32_t matCount = static_cast<uint32_t>(std::min<size_t>(m_bindlessMaterialScratch.size(), MAX_BINDLESS_MATERIALS));
+			const uint32_t prevCount = m_syncedBindlessMaterialCount[frameIndex];
+			if (matCount > prevCount)
+			{
+				const size_t byteOffset = static_cast<size_t>(prevCount) * sizeof(BindlessMaterialData);
+				const size_t deltaBytes = static_cast<size_t>(matCount - prevCount) * sizeof(BindlessMaterialData);
+				if (void* mapped = m_renderingDevice->GetBufferData(m_bindlessMaterialBuffers[frameIndex]))
+				{
+					auto* dst = static_cast<std::byte*>(mapped) + byteOffset;
+					std::memcpy(dst, m_bindlessMaterialScratch.data() + prevCount, deltaBytes);
+					m_renderingDevice->FlushBuffer(m_bindlessMaterialBuffers[frameIndex], byteOffset, deltaBytes);
+				}
+				m_syncedBindlessMaterialCount[frameIndex] = matCount;
 			}
 			m_syncedBindlessMaterialVersion[frameIndex] = matVersion;
 		}
 
-		// 3. Sync per-object MDI SSBO (model, prevModel, materialIndex) for the current frame slot.
+		// Sync per-object MDI SSBO (model, prevModel, materialIndex) for the current frame slot.
 		if (m_renderSystem->ConsumeMdiObjectsDirty())
 			std::fill(m_mdiObjectBufferDirty.begin(), m_mdiObjectBufferDirty.end(), true);
 

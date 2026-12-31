@@ -954,12 +954,13 @@ namespace BetterThanNothing
 
 				const VkDeviceSize indirectOffset = static_cast<VkDeviceSize>(bucket.firstCommand) * sizeof(VkDrawIndexedIndirectCommand);
 				const VkDeviceSize countOffset = static_cast<VkDeviceSize>(bucket.bucketIndex) * sizeof(uint32_t);
+				const uint32_t	   clampedMaxDrawCount = std::min(bucket.maxDrawCount, std::max(1u, m_self->device->GetMaxDrawIndirectCount()));
 				cmd->DrawIndexedIndirectCount(
 					compactedBuf->value,
 					indirectOffset,
 					countBuf->value,
 					countOffset,
-					bucket.maxDrawCount,
+					clampedMaxDrawCount,
 					sizeof(VkDrawIndexedIndirectCommand));
 			}
 		}
@@ -1155,6 +1156,11 @@ namespace BetterThanNothing
 	uint32_t RenderingDevice::GetMaxBindlessTextures() const
 	{
 		return m_self->device->GetMaxBindlessTextures();
+	}
+
+	uint32_t RenderingDevice::GetMaxDrawIndirectCount() const
+	{
+		return m_self->device->GetMaxDrawIndirectCount();
 	}
 
 	bool RenderingDevice::IsTessellationSupported() const

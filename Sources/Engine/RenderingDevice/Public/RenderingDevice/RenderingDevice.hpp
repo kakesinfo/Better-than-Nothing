@@ -326,6 +326,7 @@ namespace BetterThanNothing
 		[[nodiscard]] bool						  IsDrawIndirectCountSupported() const;
 		[[nodiscard]] bool						  IsMultiDrawIndirectSupported() const;
 		[[nodiscard]] uint32_t					  GetMaxBindlessTextures() const;
+		[[nodiscard]] uint32_t					  GetMaxDrawIndirectCount() const;
 		[[nodiscard]] bool						  IsTessellationSupported() const;
 		[[nodiscard]] uint32_t					  GetMaxTessellationGenerationLevel() const;
 		[[nodiscard]] uint32_t					  GetMinUniformBufferOffsetAlignment() const;

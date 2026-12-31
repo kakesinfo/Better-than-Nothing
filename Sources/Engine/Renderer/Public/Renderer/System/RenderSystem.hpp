@@ -137,11 +137,12 @@ namespace BetterThanNothing
 	private:
 		struct PendingMdiEntry
 		{
-			uint32_t objectId = 0u;
-			Handle	 pipeline{};
-			Handle	 pipelineLayout{};
-			Handle	 vertexBuffer{};
-			Handle	 indexBuffer{};
+			uint32_t   objectId = 0u;
+			Handle	   pipeline{};
+			Handle	   pipelineLayout{};
+			Handle	   vertexBuffer{};
+			Handle	   indexBuffer{};
+			DrawPacket fallbackPacket{};
 		};
 
 		struct ChunkOutput

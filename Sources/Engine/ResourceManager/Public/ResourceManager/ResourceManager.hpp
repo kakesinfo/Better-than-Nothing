@@ -253,6 +253,7 @@ namespace BetterThanNothing
 		[[nodiscard]] PipelineResourceCache* GetPipelineData(std::string_view name) const;
 
 		// Thread-safe bindless table snapshots for GPU upload in Renderer.
+		[[nodiscard]] uint64_t GetBindlessEpoch() const;
 		[[nodiscard]] uint64_t GetBindlessTextureVersion() const;
 		[[nodiscard]] uint64_t GetBindlessMaterialVersion() const;
 		void				   CopyBindlessTextures(std::vector<BindlessTextureEntry>& out) const;
@@ -305,6 +306,7 @@ namespace BetterThanNothing
 		size_t																	m_materialCount = 0;
 		std::vector<BindlessTextureEntry>										m_bindlessTextures;
 		std::vector<BindlessMaterialData>										m_bindlessMaterials;
+		uint64_t																m_bindlessEpoch = 0u;
 		uint64_t																m_bindlessTextureVersion = 0u;
 		uint64_t																m_bindlessMaterialVersion = 0u;
 

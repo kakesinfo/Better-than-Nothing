@@ -248,6 +248,7 @@ namespace BetterThanNothing
 		m_modelsLUT.clear();
 		m_bindlessTextures.clear();
 		m_bindlessMaterials.clear();
+		++m_bindlessEpoch;
 		++m_bindlessTextureVersion;
 		++m_bindlessMaterialVersion;
 		m_freeIds.clear();
@@ -264,6 +265,12 @@ namespace BetterThanNothing
 		tex.bindlessIndex = static_cast<uint32_t>(m_bindlessTextures.size());
 		m_bindlessTextures.push_back(BindlessTextureEntry{tex.textureHandle, tex.samplerHandle});
 		++m_bindlessTextureVersion;
+	}
+
+	uint64_t ResourceManager::GetBindlessEpoch() const
+	{
+		std::shared_lock lock(m_resourceMutex);
+		return m_bindlessEpoch;
 	}
 
 	uint64_t ResourceManager::GetBindlessTextureVersion() const

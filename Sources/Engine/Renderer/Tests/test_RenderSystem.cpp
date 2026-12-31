@@ -450,3 +450,176 @@ TEST(RenderSystemParallelTest, MdiBucketingMatchesBetweenSequentialAndParallel)
 
 	settings.enableGPUCulling = prevGpuCull;
 }
+
+TEST(RenderSystemParallelTest, MdiBucketOverflowFallsBackToPerPacketDraws)
+{
+	ResourceManager rm(nullptr);
+
+	MaterialResourceCache opaqueMat{};
+	opaqueMat.pipelineName = "GBuffer::Opaque";
+	opaqueMat.alphaMode = EAlphaMode::Opaque;
+	opaqueMat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	opaqueMat.bindlessIndex = 0u;
+	const ResourceId opaqueMatId = rm.RegisterMaterialCacheForTest(opaqueMat);
+
+	PipelineResourceCache opaquePipe{};
+	opaquePipe.name = "GBuffer::Opaque";
+	opaquePipe.layoutName = "Forward";
+	opaquePipe.pipeline = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	opaquePipe.pipelineLayout = Handle(1u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(opaquePipe);
+
+	PipelineResourceCache mdiPipe{};
+	mdiPipe.name = "GBuffer::OpaqueMDI";
+	mdiPipe.layoutName = "GBuffer::MDI";
+	mdiPipe.pipeline = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	mdiPipe.pipelineLayout = Handle(2u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(mdiPipe);
+
+	constexpr size_t	kExtra = 5u;
+	constexpr size_t	kTotal = MAX_MDI_BUCKETS + kExtra;
+	RenderFrameSnapshot snapshot{};
+	snapshot.renderables.reserve(kTotal);
+	for (size_t i = 0; i < kTotal; ++i)
+	{
+		MeshResourceCache mesh{};
+		mesh.vertexBuffer = Handle(static_cast<uint32_t>(i + 1u), 1u, static_cast<uint8_t>(HandleType::Buffer));
+		mesh.indexBuffer = Handle(static_cast<uint32_t>(i + 1u), 1u, static_cast<uint8_t>(HandleType::Buffer));
+		mesh.vertexCount = 3u;
+		mesh.indexCount = 3u;
+		mesh.boundsMin = Vector3(-0.5f);
+		mesh.boundsMax = Vector3(0.5f);
+		const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+		RenderableSnapshot item{};
+		item.entityId = static_cast<uint32_t>(i + 1u);
+		item.meshId = meshId;
+		item.materialId = opaqueMatId;
+		item.worldMatrix = Matrix4::Identity;
+		item.prevWorldMatrix = Matrix4::Identity;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto& settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	RenderSystem sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	sys.BuildDrawStreams(snapshot, ctx);
+
+	// First MAX_MDI_BUCKETS go to MDI; the remaining kExtra must fall back to regular DrawPackets (no dropped geometry).
+	EXPECT_EQ(sys.GetMdiBucketCount(), MAX_MDI_BUCKETS);
+	EXPECT_EQ(sys.GetOpaqueStream()->GetMdiBuckets().size(), MAX_MDI_BUCKETS);
+	EXPECT_EQ(sys.GetOpaqueStream()->Size(), kExtra);
+	ASSERT_EQ(sys.GetGpuObjects().size(), kTotal);
+	ASSERT_EQ(sys.GetMdiObjects().size(), kTotal);
+
+	const auto view = sys.GetOpaqueStream()->Build();
+	size_t	   fallbackCount = 0u;
+	for (const DrawPacket& packet : view)
+	{
+		EXPECT_NE(packet.indirectCommandIndex, UINT32_MAX);
+		ASSERT_LT(packet.indirectCommandIndex, sys.GetGpuObjects().size());
+		EXPECT_EQ(sys.GetGpuObjects()[packet.indirectCommandIndex].bucketIndex, INVALID_MDI_BUCKET);
+		++fallbackCount;
+	}
+	EXPECT_EQ(fallbackCount, kExtra);
+
+	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, MdiSkipsUnregisteredMaterialsAndTerrain)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mdiMat{};
+	mdiMat.pipelineName = "GBuffer::Opaque";
+	mdiMat.alphaMode = EAlphaMode::Opaque;
+	mdiMat.bindlessIndex = 3u;
+	const ResourceId mdiMatId = rm.RegisterMaterialCacheForTest(mdiMat);
+
+	MaterialResourceCache nonBindlessMat{};
+	nonBindlessMat.pipelineName = "GBuffer::Opaque";
+	nonBindlessMat.alphaMode = EAlphaMode::Opaque;
+	nonBindlessMat.bindlessIndex = UINT32_MAX;
+	const ResourceId nonBindlessMatId = rm.RegisterMaterialCacheForTest(nonBindlessMat);
+
+	MaterialResourceCache terrainMat{};
+	terrainMat.pipelineName = "GBuffer::Terrain";
+	terrainMat.alphaMode = EAlphaMode::Opaque;
+	terrainMat.bindlessIndex = 4u;
+	const ResourceId terrainMatId = rm.RegisterMaterialCacheForTest(terrainMat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "Test";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueMDI", 2u);
+	regPipe("GBuffer::Terrain", 3u);
+
+	RenderFrameSnapshot snapshot{};
+	RenderableSnapshot	a{};
+	a.entityId = 1u;
+	a.meshId = meshId;
+	a.materialId = mdiMatId;
+	snapshot.renderables.push_back(a);
+
+	RenderableSnapshot b{};
+	b.entityId = 2u;
+	b.meshId = meshId;
+	b.materialId = nonBindlessMatId;
+	snapshot.renderables.push_back(b);
+
+	RenderableSnapshot c{};
+	c.entityId = 3u;
+	c.meshId = meshId;
+	c.materialId = terrainMatId;
+	c.flags = RenderableFlags::TerrainChunk;
+	snapshot.renderables.push_back(c);
+
+	auto& settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	const bool prevTess = settings.enableTessellation;
+	settings.enableGPUCulling = true;
+	settings.enableTessellation = false;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	sys.BuildDrawStreams(snapshot, ctx);
+
+	EXPECT_EQ(sys.GetMdiBucketCount(), 1u);
+	EXPECT_EQ(sys.GetOpaqueStream()->Size(), 2u);
+	ASSERT_EQ(sys.GetGpuObjects().size(), 3u);
+	ASSERT_EQ(sys.GetMdiObjects().size(), 3u);
+	EXPECT_NE(sys.GetGpuObjects()[0].bucketIndex, INVALID_MDI_BUCKET);
+	EXPECT_EQ(sys.GetGpuObjects()[1].bucketIndex, INVALID_MDI_BUCKET);
+	EXPECT_EQ(sys.GetGpuObjects()[2].bucketIndex, INVALID_MDI_BUCKET);
+
+	settings.enableGPUCulling = prevGpuCull;
+	settings.enableTessellation = prevTess;
+}
