@@ -33,7 +33,7 @@
 #include <Math/Matrix4.hpp>
 #include <Math/Vector2.hpp>
 #include <Math/Vector3.hpp>
-#include <Terrain/TerrainSystem.hpp>
+#include <Terrain/TerrainBuilder.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -182,13 +182,13 @@ namespace BetterThanNothing
 			modelPreload = rm->StartPreloadModelsAsync(startupModels);
 		}
 
-		TerrainSystem terrainSystem;
-		terrainSystem.BuildTerrainAndWater(scene);
+		TerrainBuilder terrainBuilder;
+		terrainBuilder.BuildTerrainAndWater(scene);
 
 		if (rm && modelPreload)
 			rm->FinishPreloadModelsAsync(std::move(modelPreload));
 
-		terrainSystem.ScatterTrees(scene);
+		terrainBuilder.ScatterTrees(scene);
 
 		scene->LoadModel(".assets/main_sponza/NewSponza_Main_glTF_003.gltf", true);
 		scene->LoadModel(".assets/main_sponza/NewSponza_Curtains_glTF.gltf", true);

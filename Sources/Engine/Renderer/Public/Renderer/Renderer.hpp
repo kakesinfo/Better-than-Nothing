@@ -43,8 +43,10 @@ namespace BetterThanNothing
 	class StartupProgressTracker;
 	class Scene;
 	class Editor;
+	class GrassSystem;
 	class LightSystem;
 	class RenderSystem;
+	class WaterSystem;
 	struct GlobalUniformData;
 	struct TlasInstanceDesc;
 
@@ -129,8 +131,6 @@ namespace BetterThanNothing
 		{
 			bool	 valid = false;
 			bool	 tlasInstancesCollected = false;
-			bool	 waterReflectionEnabled = false;
-			bool	 waterRefractionEnabled = false;
 			uint32_t width = 0;
 			uint32_t height = 0;
 			uint32_t frameIndex = 0;
@@ -138,21 +138,12 @@ namespace BetterThanNothing
 			float	 deltaTime = 1.0f / 60.0f;
 			float	 taaJitterOffsetUvX = 0.0f;
 			float	 taaJitterOffsetUvY = 0.0f;
-			float	 waterCameraCoverage = 0.0f;
-			int32_t	 waterCameraBodyIndex = -1;
-			float	 waterCameraStaticDepth = 0.0f;
-			float	 waterCameraSurfaceY = 0.0f;
 			Matrix4	 viewMatrix = Matrix4::Identity;
 			Matrix4	 projMatrix = Matrix4::Identity;
 			Matrix4	 unjitteredViewProj = Matrix4::Identity;
 			Matrix4	 jitteredProj = Matrix4::Identity;
 			Matrix4	 viewProj = Matrix4::Identity;
-			Matrix4	 reflectedView = Matrix4::Identity;
-			Matrix4	 waterReflectionProj = Matrix4::Identity;
-			Matrix4	 waterReflectionViewProj = Matrix4::Identity;
-			Matrix4	 waterReflectionCullViewProj = Matrix4::Identity;
 			Vector3	 cameraPosition = Vector3::Zero;
-			Vector3	 waterReflectionCameraPosition = Vector3::Zero;
 		};
 
 		PreparedCpuFrame PrepareCpuFrame(const RenderFrameSnapshot& snapshot, uint32_t renderWidth, uint32_t renderHeight, uint32_t frameIndex);
@@ -165,6 +156,8 @@ namespace BetterThanNothing
 		std::atomic<bool>			  m_initialized{false};
 		std::unique_ptr<RenderSystem> m_renderSystem;
 		std::unique_ptr<LightSystem>  m_lightSystem;
+		std::unique_ptr<WaterSystem>  m_waterSystem;
+		std::unique_ptr<GrassSystem>  m_grassSystem;
 
 		std::vector<std::unique_ptr<IRenderPass>> m_passes;
 
@@ -264,17 +257,7 @@ namespace BetterThanNothing
 		Vector3					  m_denoiserCameraPosition{};
 		bool					  m_resetShadowHistory = true;
 		uint32_t				  m_frameIndex = 0;
-		Matrix4					  m_waterReflectionViewProj = Matrix4::Identity;
-		Matrix4					  m_waterReflectionProjection = Matrix4::Identity;
-		Matrix4					  m_waterReflectionInverseProjection = Matrix4::Identity;
-		Matrix4					  m_waterReflectionInverseViewProj = Matrix4::Identity;
-		Vector3					  m_waterReflectionCameraPosition{};
-		bool					  m_waterReflectionEnabled = false;
-		bool					  m_waterRefractionEnabled = false;
 		bool					  m_waterFoamTargetsNeedClear = true;
-		bool					  m_waterFoamHistoryValid = false;
-		bool					  m_hasPreviousCameraPosition = false;
-		Vector3					  m_previousCameraPosition{};
 
 		std::vector<Handle>				   m_globalUniformBuffer;
 		std::vector<Handle>				   m_globalDescriptorSets;

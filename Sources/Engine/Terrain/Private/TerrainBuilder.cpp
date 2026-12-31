@@ -26,29 +26,29 @@
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
 #include <Terrain/Noise.hpp>
-#include <Terrain/TerrainSystem.hpp>
+#include <Terrain/TerrainBuilder.hpp>
 #include <algorithm>
 #include <filesystem>
 
 namespace BetterThanNothing
 {
-	std::array<std::string, 8> TerrainSystem::s_textureOverrides{};
+	std::array<std::string, 8> TerrainBuilder::s_textureOverrides{};
 
-	TerrainSystem::TerrainSystem(const TerrainConfig& config) : m_config(config), m_generator(config) {}
+	TerrainBuilder::TerrainBuilder(const TerrainConfig& config) : m_config(config), m_generator(config) {}
 
-	void TerrainSystem::mapTexture(const TerrainTextureType type, const std::string& texturePath)
+	void TerrainBuilder::mapTexture(const TerrainTextureType type, const std::string& texturePath)
 	{
 		const auto idx = static_cast<size_t>(type);
 		if (idx < s_textureOverrides.size())
 			s_textureOverrides[idx] = texturePath;
 	}
 
-	const std::array<std::string, 8>& TerrainSystem::GetTextureOverrides()
+	const std::array<std::string, 8>& TerrainBuilder::GetTextureOverrides()
 	{
 		return s_textureOverrides;
 	}
 
-	std::vector<Vector3> TerrainSystem::ComputeTreePositions(const TreeScatterConfig& config) const
+	std::vector<Vector3> TerrainBuilder::ComputeTreePositions(const TreeScatterConfig& config) const
 	{
 		std::vector<Vector3> positions;
 		positions.reserve(config.targetCount);
@@ -98,7 +98,7 @@ namespace BetterThanNothing
 		return positions;
 	}
 
-	void TerrainSystem::BuildTerrainAndWater(Scene* scene)
+	void TerrainBuilder::BuildTerrainAndWater(Scene* scene)
 	{
 		if (!scene || !scene->GetResourceManager())
 			return;
@@ -114,7 +114,7 @@ namespace BetterThanNothing
 		WaterSystemComponent& waterSystem = waterSystemObject.AddComponent<WaterSystemComponent>();
 		constexpr std::size_t maxWaterBodies = MAX_WATER_BODIES;
 		if (m_config.waterBasins.size() > maxWaterBodies)
-			Logger::Log<WARNING>("TerrainSystem: {} water basins supplied; only the first {} are uploaded", m_config.waterBasins.size(), maxWaterBodies);
+			Logger::Log<WARNING>("TerrainBuilder: {} water basins supplied; only the first {} are uploaded", m_config.waterBasins.size(), maxWaterBodies);
 		waterSystem.bodies.reserve(std::min(m_config.waterBasins.size(), maxWaterBodies));
 		for (const TerrainWaterBasin& basin : m_config.waterBasins)
 		{
@@ -297,17 +297,17 @@ namespace BetterThanNothing
 			}
 		}
 
-		Logger::Log<INFO>("TerrainSystem: built terrain, grass, and water chunks");
+		Logger::Log<INFO>("TerrainBuilder: built terrain, grass, and water chunks");
 	}
 
-	void TerrainSystem::ScatterTrees(Scene* scene, const TreeScatterConfig& config)
+	void TerrainBuilder::ScatterTrees(Scene* scene, const TreeScatterConfig& config)
 	{
 		if (!scene || config.modelPath.empty())
 			return;
 
 		if (!std::filesystem::exists(AssetPath::Resolve(config.modelPath)))
 		{
-			Logger::Log<WARNING>("TerrainSystem: tree model '{}' not found; skipping tree scatter", config.modelPath);
+			Logger::Log<WARNING>("TerrainBuilder: tree model '{}' not found; skipping tree scatter", config.modelPath);
 			return;
 		}
 
@@ -332,6 +332,6 @@ namespace BetterThanNothing
 			tree.GetTransform().SetScale(Vector3(scale, scale, scale));
 		}
 
-		Logger::Log<INFO>("TerrainSystem: scattered {} trees under '{}'", positions.size(), groupName);
+		Logger::Log<INFO>("TerrainBuilder: scattered {} trees under '{}'", positions.size(), groupName);
 	}
 }
