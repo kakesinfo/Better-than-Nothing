@@ -198,7 +198,7 @@ namespace BetterThanNothing
 
 			const std::array<Handle, 2> compositeSets = {ctx.globalDescriptorSet, ctx.waterUnderwaterCompositeDescriptorSet};
 			renderingDevice->BeginRenderPass(compositeDesc);
-			renderingDevice->DrawFullscreenTriangle(compositePipe->pipeline, "Water::UnderwaterComposite", compositeSets);
+			renderingDevice->DrawFullscreenTriangle(compositePipe->pipeline, "Water::UnderwaterComposite", compositeSets, ctx.GetGlobalDynamicOffsets());
 			renderingDevice->EndRenderPass();
 		}
 

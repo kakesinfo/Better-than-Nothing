@@ -26,6 +26,7 @@
 #include <RenderingDevice/DrawStream.hpp>
 #include <RenderingDevice/Handle.hpp>
 
+#include <array>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -61,10 +62,12 @@ namespace BetterThanNothing
 		Vector3 reflectionCameraPosition = Vector3::Zero;
 		float	waterCameraCoverage = 0.0f;
 
-		Handle globalDescriptorSet{};
-		Handle reflectionGlobalDescriptorSet{};
-		Handle refractionGlobalDescriptorSet{};
-		Handle pointLightDescriptorSet{};
+		Handle									globalDescriptorSet{};
+		Handle									reflectionGlobalDescriptorSet{};
+		Handle									refractionGlobalDescriptorSet{};
+		std::array<uint32_t, DrawPacket::MaxDynamicOffsets> globalDynamicOffsets{};
+		uint32_t								globalDynamicOffsetCount = 0;
+		Handle									pointLightDescriptorSet{};
 		Handle waterDescriptorSet{};
 		Handle forwardIblDescriptorSet{};
 	};

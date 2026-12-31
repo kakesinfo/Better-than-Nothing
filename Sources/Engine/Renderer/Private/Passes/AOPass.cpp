@@ -97,7 +97,7 @@ namespace BetterThanNothing
 			const PipelineResourceCache* pipeline = ctx.resourceManager->GetPipelineData("AO::RTAO");
 			renderingDevice->BindComputePipeline(pipeline->pipeline);
 			const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.rtaoDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("AO::RTAO", 0, sets);
+			renderingDevice->BindComputeDescriptorSets("AO::RTAO", 0, sets, ctx.GetGlobalDynamicOffsets());
 			renderingDevice->PushComputeConstants("AO::RTAO", &pc, sizeof(pc));
 		}
 		else
@@ -105,7 +105,7 @@ namespace BetterThanNothing
 			const PipelineResourceCache* pipeline = ctx.resourceManager->GetPipelineData("AO::GTAO");
 			renderingDevice->BindComputePipeline(pipeline->pipeline);
 			const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.gtaoDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("AO::GTAO", 0, sets);
+			renderingDevice->BindComputeDescriptorSets("AO::GTAO", 0, sets, ctx.GetGlobalDynamicOffsets());
 			renderingDevice->PushComputeConstants("AO::GTAO", &pc, sizeof(pc));
 		}
 
@@ -132,7 +132,7 @@ namespace BetterThanNothing
 		renderingDevice->TransitionTexture(ctx.aoDenoiser.scratch[0], ImageLayout::General);
 		{
 			const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.aoDenoiser.temporalDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("AO::Denoise", 0, sets);
+			renderingDevice->BindComputeDescriptorSets("AO::Denoise", 0, sets, ctx.GetGlobalDynamicOffsets());
 
 			AODenoisePushConstants denoisePc{};
 			denoisePc.stepSize = 0;
@@ -154,7 +154,7 @@ namespace BetterThanNothing
 			renderingDevice->TransitionTexture(dstTargets[passIdx], ImageLayout::General);
 
 			const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.aoDenoiser.filterDescriptorSets[passIdx]};
-			renderingDevice->BindComputeDescriptorSets("AO::Denoise", 0, sets);
+			renderingDevice->BindComputeDescriptorSets("AO::Denoise", 0, sets, ctx.GetGlobalDynamicOffsets());
 
 			AODenoisePushConstants denoisePc{};
 			denoisePc.stepSize = kStepSizes[passIdx];

@@ -49,6 +49,7 @@ namespace BetterThanNothing
 	struct DrawPacket
 	{
 		static constexpr uint32_t MaxDescriptorSets = 4;
+		static constexpr uint32_t MaxDynamicOffsets = 4;
 		static constexpr uint32_t MaxPushConstantSize = 128;
 
 		Handle									   pipeline{};
@@ -60,6 +61,8 @@ namespace BetterThanNothing
 		uint32_t								   indirectCommandIndex = UINT32_MAX;
 		std::array<Handle, MaxDescriptorSets>	   descriptorSets{};
 		uint32_t								   descriptorSetCount = 0;
+		std::array<uint32_t, MaxDynamicOffsets>	   dynamicOffsets{};
+		uint32_t								   dynamicOffsetCount = 0;
 		std::array<std::byte, MaxPushConstantSize> pushConstantData{};
 		uint32_t								   pushConstantSize = 0;
 		ShaderStageFlags						   pushConstantStages = ShaderStageFlags::Vertex;

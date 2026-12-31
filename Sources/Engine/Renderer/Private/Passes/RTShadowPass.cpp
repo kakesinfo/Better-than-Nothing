@@ -54,7 +54,7 @@ namespace BetterThanNothing
 		const PipelineResourceCache* tracePipeline = ctx.resourceManager->GetPipelineData("RTShadow::Trace");
 		device->BindComputePipeline(tracePipeline->pipeline);
 		const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.rtShadowTraceDescriptorSet};
-		device->BindComputeDescriptorSets("RTShadow::Trace", 0, sets);
+		device->BindComputeDescriptorSets("RTShadow::Trace", 0, sets, ctx.GetGlobalDynamicOffsets());
 
 		RTShadowPushConstants pc{};
 		pc.sunAngularRadius = settings.sunAngularRadius;

@@ -33,6 +33,7 @@ namespace BetterThanNothing
 	{
 		auto builder = RenderingApi::DescriptorPool::Builder(m_device)
 						   .AddPoolSize(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, m_setsPerPool)
+						   .AddPoolSize(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, m_setsPerPool)
 						   .AddPoolSize(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_setsPerPool)
 						   .AddPoolSize(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, m_setsPerPool * 2)
 						   .AddPoolSize(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, m_setsPerPool / 2);

@@ -62,7 +62,7 @@ namespace BetterThanNothing
 
 		renderingDevice->BindComputePipeline(pipeline->pipeline);
 		const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.cloudCompositeDescriptorSet};
-		renderingDevice->BindComputeDescriptorSets("Clouds::Composite", 0, sets);
+		renderingDevice->BindComputeDescriptorSets("Clouds::Composite", 0, sets, ctx.GetGlobalDynamicOffsets());
 
 		const uint32_t groupX = (ctx.viewportWidth + 7u) / 8u;
 		const uint32_t groupY = (ctx.viewportHeight + 7u) / 8u;

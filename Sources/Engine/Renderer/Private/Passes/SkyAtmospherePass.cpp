@@ -100,7 +100,7 @@ namespace BetterThanNothing
 			const PipelineResourceCache* transPipe = ctx.resourceManager->GetPipelineData("Sky::TransmittanceLUT");
 			renderingDevice->BindComputePipeline(transPipe->pipeline);
 			const std::array<Handle, 2> transSets = {ctx.globalDescriptorSet, ctx.skyTransmittanceDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("Sky::TransmittanceLUT", 0, transSets);
+			renderingDevice->BindComputeDescriptorSets("Sky::TransmittanceLUT", 0, transSets, ctx.GetGlobalDynamicOffsets());
 			renderingDevice->Dispatch(256u / 8u, 64u / 8u, 1u);
 			renderingDevice->ComputeBarrier();
 			renderingDevice->TransitionTexture(ctx.transmittanceLUT, ImageLayout::ShaderReadOnly);
@@ -115,7 +115,7 @@ namespace BetterThanNothing
 				const PipelineResourceCache* groundIrrPipe = ctx.resourceManager->GetPipelineData("Sky::GroundIrradianceLUT");
 				renderingDevice->BindComputePipeline(groundIrrPipe->pipeline);
 				const std::array<Handle, 2> groundIrrSets = {ctx.globalDescriptorSet, ctx.skyGroundIrradianceDescriptorSet};
-				renderingDevice->BindComputeDescriptorSets("Sky::GroundIrradianceLUT", 0, groundIrrSets);
+				renderingDevice->BindComputeDescriptorSets("Sky::GroundIrradianceLUT", 0, groundIrrSets, ctx.GetGlobalDynamicOffsets());
 				renderingDevice->Dispatch(1u, 1u, 1u);
 				renderingDevice->ComputeBarrier();
 				renderingDevice->TransitionTexture(ctx.groundIrradianceLUT, ImageLayout::ShaderReadOnly);
@@ -125,7 +125,7 @@ namespace BetterThanNothing
 			const PipelineResourceCache* msPipe = ctx.resourceManager->GetPipelineData("Sky::MultiScatteringLUT");
 			renderingDevice->BindComputePipeline(msPipe->pipeline);
 			const std::array<Handle, 2> msSets = {ctx.globalDescriptorSet, ctx.skyMultiScatteringDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("Sky::MultiScatteringLUT", 0, msSets);
+			renderingDevice->BindComputeDescriptorSets("Sky::MultiScatteringLUT", 0, msSets, ctx.GetGlobalDynamicOffsets());
 			renderingDevice->Dispatch(32u / 8u, 32u / 8u, 1u);
 			renderingDevice->ComputeBarrier();
 			renderingDevice->TransitionTexture(ctx.multiScatteringLUT, ImageLayout::ShaderReadOnly);
@@ -139,7 +139,7 @@ namespace BetterThanNothing
 			const PipelineResourceCache* skyViewPipe = ctx.resourceManager->GetPipelineData("Sky::SkyViewLUT");
 			renderingDevice->BindComputePipeline(skyViewPipe->pipeline);
 			const std::array<Handle, 2> skyViewSets = {ctx.globalDescriptorSet, ctx.skyViewDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("Sky::SkyViewLUT", 0, skyViewSets);
+			renderingDevice->BindComputeDescriptorSets("Sky::SkyViewLUT", 0, skyViewSets, ctx.GetGlobalDynamicOffsets());
 			renderingDevice->Dispatch((192u + 7u) / 8u, (108u + 7u) / 8u, 1u);
 			renderingDevice->ComputeBarrier();
 			renderingDevice->TransitionTexture(ctx.skyViewLUT, ImageLayout::ShaderReadOnly);
@@ -148,7 +148,7 @@ namespace BetterThanNothing
 			const PipelineResourceCache* irrPipe = ctx.resourceManager->GetPipelineData("Sky::IrradianceConvolve");
 			renderingDevice->BindComputePipeline(irrPipe->pipeline);
 			const std::array<Handle, 2> irrSets = {ctx.globalDescriptorSet, ctx.skyIrradianceDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("Sky::IrradianceConvolve", 0, irrSets);
+			renderingDevice->BindComputeDescriptorSets("Sky::IrradianceConvolve", 0, irrSets, ctx.GetGlobalDynamicOffsets());
 			renderingDevice->Dispatch(64u / 8u, 32u / 8u, 1u);
 			renderingDevice->ComputeBarrier();
 			renderingDevice->TransitionTexture(ctx.irradianceLUT, ImageLayout::ShaderReadOnly);
@@ -157,7 +157,7 @@ namespace BetterThanNothing
 			const PipelineResourceCache* prefPipe = ctx.resourceManager->GetPipelineData("Sky::PrefilterEnv");
 			renderingDevice->BindComputePipeline(prefPipe->pipeline);
 			const std::array<Handle, 2> prefSets = {ctx.globalDescriptorSet, ctx.skyPrefilterDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("Sky::PrefilterEnv", 0, prefSets);
+			renderingDevice->BindComputeDescriptorSets("Sky::PrefilterEnv", 0, prefSets, ctx.GetGlobalDynamicOffsets());
 			renderingDevice->Dispatch(128u / 8u, 320u / 8u, 1u);
 			renderingDevice->ComputeBarrier();
 			renderingDevice->TransitionTexture(ctx.prefilteredEnvLUT, ImageLayout::ShaderReadOnly);
@@ -179,7 +179,7 @@ namespace BetterThanNothing
 			const PipelineResourceCache* renderPipe = ctx.resourceManager->GetPipelineData("Sky::Render");
 			renderingDevice->BindComputePipeline(renderPipe->pipeline);
 			const std::array<Handle, 2> renderSets = {ctx.globalDescriptorSet, ctx.skyRenderDescriptorSet};
-			renderingDevice->BindComputeDescriptorSets("Sky::Render", 0, renderSets);
+			renderingDevice->BindComputeDescriptorSets("Sky::Render", 0, renderSets, ctx.GetGlobalDynamicOffsets());
 
 			renderingDevice->Dispatch(groupX, groupY, 1u);
 			renderingDevice->ComputeBarrier();
@@ -203,7 +203,7 @@ namespace BetterThanNothing
 				renderingDevice->TransitionTexture(ctx.cloudShadowMap, ImageLayout::General);
 				renderingDevice->BindComputePipeline(shadowPipe->pipeline);
 				const std::array<Handle, 2> shadowSets = {ctx.globalDescriptorSet, ctx.cloudShadowMapDescriptorSet};
-				renderingDevice->BindComputeDescriptorSets("Clouds::ShadowMap", 0, shadowSets);
+				renderingDevice->BindComputeDescriptorSets("Clouds::ShadowMap", 0, shadowSets, ctx.GetGlobalDynamicOffsets());
 
 				const uint32_t stride = ctx.cloudShadowFullUpdate ? 1u : 4u;
 				const uint32_t offset = ctx.cloudShadowFullUpdate ? 0u : (ctx.frameIndex & 3u);
@@ -265,7 +265,7 @@ namespace BetterThanNothing
 
 				renderingDevice->BindComputePipeline(froxelPipe->pipeline);
 				const std::array<Handle, 2> froxelSets = {ctx.globalDescriptorSet, ctx.apFroxelDescriptorSet};
-				renderingDevice->BindComputeDescriptorSets("Sky::AerialPerspectiveFroxels", 0, froxelSets);
+				renderingDevice->BindComputeDescriptorSets("Sky::AerialPerspectiveFroxels", 0, froxelSets, ctx.GetGlobalDynamicOffsets());
 				renderingDevice->Dispatch((160u + 7u) / 8u, (90u + 7u) / 8u, 1u);
 				renderingDevice->ComputeBarrier();
 				renderingDevice->TransitionTexture(ctx.apFroxelWrite, ImageLayout::ShaderReadOnly);
@@ -300,7 +300,7 @@ namespace BetterThanNothing
 			{
 				renderingDevice->BindComputePipeline(cloudPipe->pipeline);
 				const std::array<Handle, 2> cloudSets = {ctx.globalDescriptorSet, ctx.cloudRaymarchDescriptorSet};
-				renderingDevice->BindComputeDescriptorSets("Clouds::Raymarch", 0, cloudSets);
+				renderingDevice->BindComputeDescriptorSets("Clouds::Raymarch", 0, cloudSets, ctx.GetGlobalDynamicOffsets());
 				renderingDevice->Dispatch(halfGroupX, halfGroupY, 1u);
 				renderingDevice->ComputeBarrier();
 			}
@@ -321,7 +321,7 @@ namespace BetterThanNothing
 
 				renderingDevice->BindComputePipeline(reprojectPipe->pipeline);
 				const std::array<Handle, 2> reprojSets = {ctx.globalDescriptorSet, ctx.cloudReprojectDescriptorSet};
-				renderingDevice->BindComputeDescriptorSets("Clouds::Reproject", 0, reprojSets);
+				renderingDevice->BindComputeDescriptorSets("Clouds::Reproject", 0, reprojSets, ctx.GetGlobalDynamicOffsets());
 				renderingDevice->Dispatch(halfGroupX, halfGroupY, 1u);
 				renderingDevice->ComputeBarrier();
 			}

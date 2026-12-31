@@ -47,7 +47,7 @@ namespace BetterThanNothing
 		renderingDevice->BindComputePipeline(taaPipeline->pipeline);
 
 		const std::array<Handle, 2> taaSets = {ctx.globalDescriptorSet, ctx.taaDescriptorSet};
-		renderingDevice->BindComputeDescriptorSets("PostProcess::TAA", 0, taaSets);
+		renderingDevice->BindComputeDescriptorSets("PostProcess::TAA", 0, taaSets, ctx.GetGlobalDynamicOffsets());
 
 		TaaPushConstants taaPush{};
 		taaPush.jitterOffsetUvX = ctx.taaJitterOffsetUvX;
@@ -188,7 +188,7 @@ namespace BetterThanNothing
 		const std::array<Handle, 2>	 tonemapSets = {ctx.globalDescriptorSet, ctx.tonemapDescriptorSet};
 
 		renderingDevice->BeginRenderPass(passDesc);
-		renderingDevice->DrawFullscreenTriangle(tonemapPipeline->pipeline, "PostProcess::ToneMap", tonemapSets);
+		renderingDevice->DrawFullscreenTriangle(tonemapPipeline->pipeline, "PostProcess::ToneMap", tonemapSets, ctx.GetGlobalDynamicOffsets());
 		renderingDevice->EndRenderPass();
 
 		// Transition the viewport target to shader-read for ImGui sampling

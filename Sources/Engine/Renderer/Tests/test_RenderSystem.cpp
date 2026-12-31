@@ -222,6 +222,9 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
 	ctx.reflectionGlobalDescriptorSet = Handle(101u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
 	ctx.refractionGlobalDescriptorSet = Handle(102u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.globalDynamicOffsets[0] = 256u;
+	ctx.globalDynamicOffsets[1] = 192u;
+	ctx.globalDynamicOffsetCount = 2u;
 	ctx.pointLightDescriptorSet = Handle(103u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
 	ctx.waterDescriptorSet = Handle(104u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
 	ctx.forwardIblDescriptorSet = Handle(105u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
@@ -264,9 +267,28 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 		EXPECT_EQ(pIt->pipelineLayout, sIt->pipelineLayout);
 		EXPECT_EQ(pIt->descriptorSetCount, sIt->descriptorSetCount);
 		EXPECT_EQ(pIt->indirectCommandIndex, sIt->indirectCommandIndex);
+		EXPECT_EQ(pIt->dynamicOffsetCount, 2u);
+		EXPECT_EQ(pIt->dynamicOffsets[0], 256u);
+		EXPECT_EQ(pIt->dynamicOffsets[1], 192u);
+		EXPECT_EQ(sIt->dynamicOffsetCount, 2u);
+		EXPECT_EQ(sIt->dynamicOffsets[0], 256u);
+		EXPECT_EQ(sIt->dynamicOffsets[1], 192u);
 	}
 	EXPECT_EQ(sIt, seqOpaque.end());
 	EXPECT_EQ(pIt, parOpaque.end());
+
+	for (const DrawPacket& p : seqSys.GetWaterReflectionStream()->Build())
+	{
+		EXPECT_EQ(p.dynamicOffsetCount, 2u);
+		EXPECT_EQ(p.dynamicOffsets[0], 256u);
+		EXPECT_EQ(p.dynamicOffsets[1], 192u);
+	}
+	for (const DrawPacket& p : seqSys.GetWaterRefractionStream()->Build())
+	{
+		EXPECT_EQ(p.dynamicOffsetCount, 2u);
+		EXPECT_EQ(p.dynamicOffsets[0], 256u);
+		EXPECT_EQ(p.dynamicOffsets[1], 192u);
+	}
 
 	settings.enableGPUCulling = prevGpuCull;
 	settings.enableProceduralGrass = prevGrass;
