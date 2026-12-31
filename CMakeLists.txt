@@ -55,7 +55,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
 # ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
-add_subdirectory("ThirdParty/sdl")
+include(ThirdParty/sdl.cmake)
 include(ThirdParty/vulkan.cmake)
 add_subdirectory("ThirdParty/vma")
 include(ThirdParty/glm.cmake)
