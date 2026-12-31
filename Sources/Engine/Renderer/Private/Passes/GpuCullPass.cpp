@@ -54,6 +54,8 @@ namespace BetterThanNothing
 
 			device->FillBuffer(v.countBuffer, 0, static_cast<uint64_t>(MAX_MDI_BUCKETS) * sizeof(uint32_t), 0u);
 			device->FillBuffer(v.statsBuffer, 0, sizeof(GpuCullStats), 0u);
+			if (v.instancedIndirectBuffer.IsValid() && ctx.instancedBatchCount > 0u)
+				device->FillBuffer(v.instancedIndirectBuffer, 0, static_cast<uint64_t>(ctx.instancedBatchCount) * sizeof(DrawIndexedIndirectCommand), 0u);
 			anyDispatched = true;
 		}
 

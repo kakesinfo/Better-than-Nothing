@@ -28,6 +28,9 @@ namespace BetterThanNothing
 	inline constexpr uint32_t MAX_GPU_CULL_OBJECTS = 65536u;
 	inline constexpr uint32_t MAX_MDI_BUCKETS = 1024u;
 	inline constexpr uint32_t INVALID_MDI_BUCKET = 0xFFFFFFFFu;
+	inline constexpr uint32_t MAX_INSTANCE_BATCHES = 1024u;
+	inline constexpr uint32_t INVALID_INSTANCE_BATCH = 0xFFFFFFFFu;
+	inline constexpr uint32_t MAX_INSTANCED_OBJECTS = 65536u;
 	inline constexpr uint32_t MAX_BINDLESS_TEXTURES = 4096u;
 	inline constexpr uint32_t MAX_BINDLESS_MATERIALS = 4096u;
 
@@ -59,7 +62,11 @@ namespace BetterThanNothing
 		int32_t	 vertexOffset = 0;
 		uint32_t bucketIndex = INVALID_MDI_BUCKET;
 		uint32_t bucketFirstCommand = 0;
-		uint32_t _pad2 = 0;
+		uint32_t instanceBatchIndex = INVALID_INSTANCE_BATCH;
+		uint32_t instanceBatchFirstInstance = 0u;
+		uint32_t instanceSourceIndex = 0u;
+		uint32_t _pad2 = 0u;
+		uint32_t _pad3 = 0u;
 	};
 	static_assert(offsetof(GpuCullObjectData, worldMatrix) == 0);
 	static_assert(offsetof(GpuCullObjectData, boundsMin) == 64);
@@ -71,8 +78,22 @@ namespace BetterThanNothing
 	static_assert(offsetof(GpuCullObjectData, vertexOffset) == 112);
 	static_assert(offsetof(GpuCullObjectData, bucketIndex) == 116);
 	static_assert(offsetof(GpuCullObjectData, bucketFirstCommand) == 120);
-	static_assert(offsetof(GpuCullObjectData, _pad2) == 124);
-	static_assert(sizeof(GpuCullObjectData) == 128);
+	static_assert(offsetof(GpuCullObjectData, instanceBatchIndex) == 124);
+	static_assert(offsetof(GpuCullObjectData, instanceBatchFirstInstance) == 128);
+	static_assert(offsetof(GpuCullObjectData, instanceSourceIndex) == 132);
+	static_assert(offsetof(GpuCullObjectData, _pad2) == 136);
+	static_assert(offsetof(GpuCullObjectData, _pad3) == 140);
+	static_assert(sizeof(GpuCullObjectData) == 144);
+
+	// std430-aligned per-instance transform entry indexed by gl_InstanceIndex in instanced G-Buffer shaders.
+	struct InstanceData
+	{
+		alignas(16) Matrix4 model = Matrix4::Identity;
+		alignas(16) Matrix4 prevModel = Matrix4::Identity;
+	};
+	static_assert(offsetof(InstanceData, model) == 0);
+	static_assert(offsetof(InstanceData, prevModel) == 64);
+	static_assert(sizeof(InstanceData) == 128);
 
 	// std430-aligned per-object entry indexed by gl_BaseInstance in MDI vertex shaders.
 	struct MdiObjectData

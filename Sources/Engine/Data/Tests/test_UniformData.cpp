@@ -93,7 +93,7 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 
 TEST(UniformDataTest, GpuCullDataMatchesStd430AndStd140Layout)
 {
-	static_assert(sizeof(GpuCullObjectData) == 128);
+	static_assert(sizeof(GpuCullObjectData) == 144);
 	static_assert(offsetof(GpuCullObjectData, worldMatrix) == 0);
 	static_assert(offsetof(GpuCullObjectData, boundsMin) == 64);
 	static_assert(offsetof(GpuCullObjectData, boundsMax) == 80);
@@ -104,7 +104,15 @@ TEST(UniformDataTest, GpuCullDataMatchesStd430AndStd140Layout)
 	static_assert(offsetof(GpuCullObjectData, vertexOffset) == 112);
 	static_assert(offsetof(GpuCullObjectData, bucketIndex) == 116);
 	static_assert(offsetof(GpuCullObjectData, bucketFirstCommand) == 120);
-	static_assert(offsetof(GpuCullObjectData, _pad2) == 124);
+	static_assert(offsetof(GpuCullObjectData, instanceBatchIndex) == 124);
+	static_assert(offsetof(GpuCullObjectData, instanceBatchFirstInstance) == 128);
+	static_assert(offsetof(GpuCullObjectData, instanceSourceIndex) == 132);
+	static_assert(offsetof(GpuCullObjectData, _pad2) == 136);
+	static_assert(offsetof(GpuCullObjectData, _pad3) == 140);
+
+	static_assert(sizeof(InstanceData) == 128);
+	static_assert(offsetof(InstanceData, model) == 0);
+	static_assert(offsetof(InstanceData, prevModel) == 64);
 
 	static_assert(sizeof(MdiObjectData) == 144);
 	static_assert(offsetof(MdiObjectData, model) == 0);

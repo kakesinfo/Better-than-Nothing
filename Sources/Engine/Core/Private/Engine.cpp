@@ -131,6 +131,8 @@ namespace BetterThanNothing
 			settings.enableUberGeometryBuffers = false;
 		if (cmdLine.HasFlag("no-mdi"))
 			settings.enableMultiDrawIndirect = false;
+		if (cmdLine.HasFlag("no-instancing"))
+			settings.enableInstancedRendering = false;
 
 		if (const auto targetFps = cmdLine.GetInt("target-fps"))
 		{

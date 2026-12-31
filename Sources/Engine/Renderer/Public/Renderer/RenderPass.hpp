@@ -88,6 +88,7 @@ namespace BetterThanNothing
 		Handle descriptorSet{};
 		Handle countBuffer{};
 		Handle statsBuffer{};
+		Handle instancedIndirectBuffer{};
 		bool   enabled = false;
 	};
 
@@ -273,6 +274,7 @@ namespace BetterThanNothing
 		bool							   gpuCullEnabled = false;
 		bool							   freezeCulling = false;
 		uint32_t						   gpuCullObjectCount = 0;
+		uint32_t						   instancedBatchCount = 0;
 		std::array<GpuCullViewHandles, 3>  gpuCullViews{}; // 0 = main, 1 = water reflection, 2 = water refraction
 
 		// GPU-driven instanced & responsive grass (issue #57).

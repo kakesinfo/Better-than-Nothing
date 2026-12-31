@@ -49,11 +49,12 @@ namespace BetterThanNothing
 		m_mdiBuckets = std::move(buckets);
 	}
 
-	void DrawStream::SetIndirectBuffers(const Handle perObjectIndirectBuffer, const Handle compactedIndirectBuffer, const Handle countBuffer)
+	void DrawStream::SetIndirectBuffers(const Handle perObjectIndirectBuffer, const Handle compactedIndirectBuffer, const Handle countBuffer, const Handle instancedIndirectBuffer)
 	{
 		m_indirectBuffer = perObjectIndirectBuffer;
 		m_compactedIndirectBuffer = compactedIndirectBuffer;
 		m_countBuffer = countBuffer;
+		m_instancedIndirectBuffer = instancedIndirectBuffer;
 	}
 
 	void DrawStream::ClearIndirectBuffers()
@@ -61,6 +62,7 @@ namespace BetterThanNothing
 		m_indirectBuffer = {};
 		m_compactedIndirectBuffer = {};
 		m_countBuffer = {};
+		m_instancedIndirectBuffer = {};
 	}
 
 	void DrawStream::Draw(const DrawPacket& drawPacket)
@@ -151,7 +153,7 @@ namespace BetterThanNothing
 			std::sort(m_sortKeys.begin(), m_sortKeys.end());
 		}
 
-		return DrawStreamView{m_packets.data(), m_sortKeys.data(), m_packets.size(), m_indirectBuffer, m_compactedIndirectBuffer, m_countBuffer, m_mdiBuckets};
+		return DrawStreamView{m_packets.data(), m_sortKeys.data(), m_packets.size(), m_indirectBuffer, m_compactedIndirectBuffer, m_countBuffer, m_mdiBuckets, m_instancedIndirectBuffer};
 	}
 
 	DrawStreamView::Iterator DrawStreamView::begin() const

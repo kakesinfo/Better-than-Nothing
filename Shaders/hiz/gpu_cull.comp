@@ -7,6 +7,7 @@ const uint FLAG_ENABLE_HIZ           = 1u << 1;
 const uint FLAG_INVERT_FOR_DEBUG     = 1u << 2;
 const uint FLAG_RECORD_VISIBILITY    = 1u << 3;
 const uint INVALID_MDI_BUCKET        = 0xFFFFFFFFu;
+const uint INVALID_INSTANCE_BATCH    = 0xFFFFFFFFu;
 
 struct GpuCullObjectData {
     mat4 worldMatrix;
@@ -19,7 +20,16 @@ struct GpuCullObjectData {
     int  vertexOffset;
     uint bucketIndex;
     uint bucketFirstCommand;
+    uint instanceBatchIndex;
+    uint instanceBatchFirstInstance;
+    uint instanceSourceIndex;
     uint _pad2;
+    uint _pad3;
+};
+
+struct InstanceData {
+    mat4 model;
+    mat4 prevModel;
 };
 
 struct DrawIndexedIndirectCommand {
@@ -72,8 +82,43 @@ layout(std430, set = 0, binding = 7) writeonly buffer VisibilityBuffer {
     uint visible[];
 } visibilityBuf;
 
-void EmitDebugCulled(uint idx, uint indexCount, uint firstIndex, int vertexOffset, uint bucketIndex, uint bucketFirstCommand)
+layout(std430, set = 0, binding = 8) buffer InstancedIndirectBuffer {
+    DrawIndexedIndirectCommand cmds[];
+} instancedCmds;
+
+layout(std430, set = 0, binding = 9) readonly buffer SourceInstanceBuffer {
+    InstanceData instances[];
+} srcInstances;
+
+layout(std430, set = 0, binding = 10) writeonly buffer VisibleInstanceBuffer {
+    InstanceData instances[];
+} visibleInstances;
+
+void EmitObject(
+    uint idx,
+    uint indexCount,
+    uint firstIndex,
+    int  vertexOffset,
+    uint bucketIndex,
+    uint bucketFirstCommand,
+    uint instanceBatchIndex,
+    uint instanceBatchFirstInstance,
+    uint instanceSourceIndex)
 {
+    if (instanceBatchIndex != INVALID_INSTANCE_BATCH)
+    {
+        uint slot = atomicAdd(instancedCmds.cmds[instanceBatchIndex].instanceCount, 1u);
+        if (slot == 0u)
+        {
+            instancedCmds.cmds[instanceBatchIndex].indexCount = indexCount;
+            instancedCmds.cmds[instanceBatchIndex].firstIndex = firstIndex;
+            instancedCmds.cmds[instanceBatchIndex].vertexOffset = vertexOffset;
+            instancedCmds.cmds[instanceBatchIndex].firstInstance = instanceBatchFirstInstance;
+        }
+        visibleInstances.instances[instanceBatchFirstInstance + slot] = srcInstances.instances[instanceSourceIndex];
+        return;
+    }
+
     DrawIndexedIndirectCommand cmd;
     cmd.indexCount = indexCount;
     cmd.instanceCount = 1u;
@@ -157,7 +202,16 @@ void main()
             if (recordVis)
                 visibilityBuf.visible[idx] = 0u;
             if (invertForDebug)
-                EmitDebugCulled(idx, obj.indexCount, obj.firstIndex, obj.vertexOffset, obj.bucketIndex, obj.bucketFirstCommand);
+                EmitObject(
+                    idx,
+                    obj.indexCount,
+                    obj.firstIndex,
+                    obj.vertexOffset,
+                    obj.bucketIndex,
+                    obj.bucketFirstCommand,
+                    obj.instanceBatchIndex,
+                    obj.instanceBatchFirstInstance,
+                    obj.instanceSourceIndex);
             return;
         }
     }
@@ -223,7 +277,16 @@ void main()
                 if (recordVis)
                     visibilityBuf.visible[idx] = 0u;
                 if (invertForDebug)
-                    EmitDebugCulled(idx, obj.indexCount, obj.firstIndex, obj.vertexOffset, obj.bucketIndex, obj.bucketFirstCommand);
+                    EmitObject(
+                        idx,
+                        obj.indexCount,
+                        obj.firstIndex,
+                        obj.vertexOffset,
+                        obj.bucketIndex,
+                        obj.bucketFirstCommand,
+                        obj.instanceBatchIndex,
+                        obj.instanceBatchFirstInstance,
+                        obj.instanceSourceIndex);
                 return;
             }
         }
@@ -236,18 +299,15 @@ void main()
 
     if (!invertForDebug)
     {
-        DrawIndexedIndirectCommand visCmd;
-        visCmd.indexCount = obj.indexCount;
-        visCmd.instanceCount = 1u;
-        visCmd.firstIndex = obj.firstIndex;
-        visCmd.vertexOffset = obj.vertexOffset;
-        visCmd.firstInstance = idx;
-        perObjectCmds.cmds[idx] = visCmd;
-
-        if (obj.bucketIndex != INVALID_MDI_BUCKET)
-        {
-            uint localDst = atomicAdd(countBuf.drawCounts[obj.bucketIndex], 1u);
-            compactedCmds.cmds[obj.bucketFirstCommand + localDst] = visCmd;
-        }
+        EmitObject(
+            idx,
+            obj.indexCount,
+            obj.firstIndex,
+            obj.vertexOffset,
+            obj.bucketIndex,
+            obj.bucketFirstCommand,
+            obj.instanceBatchIndex,
+            obj.instanceBatchFirstInstance,
+            obj.instanceSourceIndex);
     }
 }

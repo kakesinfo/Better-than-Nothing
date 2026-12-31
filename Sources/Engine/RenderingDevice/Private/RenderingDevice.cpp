@@ -829,6 +829,7 @@ namespace BetterThanNothing
 		const RenderingApi::Buffer* indirectBuf = drawStream.GetIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetIndirectBuffer()) : nullptr;
 		const RenderingApi::Buffer* compactedBuf = drawStream.GetCompactedIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetCompactedIndirectBuffer()) : nullptr;
 		const RenderingApi::Buffer* countBuf = drawStream.GetCountBuffer().IsValid() ? GetBuffer(drawStream.GetCountBuffer()) : nullptr;
+		const RenderingApi::Buffer* instancedIndirectBuf = drawStream.GetInstancedIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetInstancedIndirectBuffer()) : nullptr;
 
 		Handle					   lastPipeline{};
 		VkPipelineLayout		   currentVkLayout = VK_NULL_HANDLE;
@@ -888,14 +889,19 @@ namespace BetterThanNothing
 				++indexBufferBinds;
 			}
 
-			if (indirectBuf != nullptr && packet.indirectCommandIndex != UINT32_MAX)
+			if (packet.useInstancedIndirectBuffer && instancedIndirectBuf != nullptr && packet.indirectCommandIndex != UINT32_MAX)
+			{
+				const VkDeviceSize offset = static_cast<VkDeviceSize>(packet.indirectCommandIndex) * sizeof(VkDrawIndexedIndirectCommand);
+				cmd->DrawIndexedIndirect(instancedIndirectBuf->value, offset, 1, sizeof(VkDrawIndexedIndirectCommand));
+			}
+			else if (indirectBuf != nullptr && packet.indirectCommandIndex != UINT32_MAX)
 			{
 				const VkDeviceSize offset = static_cast<VkDeviceSize>(packet.indirectCommandIndex) * sizeof(VkDrawIndexedIndirectCommand);
 				cmd->DrawIndexedIndirect(indirectBuf->value, offset, 1, sizeof(VkDrawIndexedIndirectCommand));
 			}
 			else
 			{
-				cmd->DrawIndexed(packet.indexCount, packet.instanceCount, packet.firstIndex, packet.vertexOffset, 0);
+				cmd->DrawIndexed(packet.indexCount, packet.instanceCount, packet.firstIndex, packet.vertexOffset, packet.firstInstance);
 			}
 		}
 
@@ -1146,6 +1152,11 @@ namespace BetterThanNothing
 	bool RenderingDevice::IsDrawIndirectCountSupported() const
 	{
 		return m_self->device->IsDrawIndirectCountSupported();
+	}
+
+	bool RenderingDevice::IsDrawIndirectFirstInstanceSupported() const
+	{
+		return m_self->device->IsDrawIndirectFirstInstanceSupported();
 	}
 
 	bool RenderingDevice::IsMultiDrawIndirectSupported() const

@@ -112,6 +112,7 @@ namespace BetterThanNothing
 		bool enableUberGeometryBuffers = true;
 		bool multiDrawIndirectSupported = false;
 		bool enableMultiDrawIndirect = true;
+		bool enableInstancedRendering = true;
 		// Max point lights uploaded per frame (nearest-to-camera selection).
 		// GPU buffers are allocated up to 8192; raise this to trade FPS for light count.
 		int maxPointLights = 1000;
