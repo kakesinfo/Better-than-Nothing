@@ -908,6 +908,41 @@ namespace BetterThanNothing
 		m_self->commandBuffers[m_currentFrameIndex]->ComputeBarrier();
 	}
 
+	void RenderingDevice::DrawMeshIndexedIndirect(
+		const Handle&			  pipeline,
+		const std::string_view	  layoutName,
+		const std::span<const Handle> descriptorSets,
+		const Handle&			  vertexBuffer,
+		const Handle&			  indexBuffer,
+		const Handle&			  indirectBuffer,
+		const uint64_t			  offset,
+		const uint32_t			  drawCount,
+		const uint32_t			  stride)
+	{
+		const auto			   cmd = m_self->commandBuffers[m_currentFrameIndex].get();
+		const auto*			   p = GetPipeline(pipeline);
+		const VkPipelineLayout vkLayout = GetPipelineLayout(layoutName)->Handle();
+		const auto*			   vb = GetBuffer(vertexBuffer);
+		const auto*			   ib = GetBuffer(indexBuffer);
+		const auto*			   ind = GetBuffer(indirectBuffer);
+		if (!p || !vb || !ib || !ind)
+			return;
+
+		cmd->BindPipeline(p->pipeline, VK_PIPELINE_BIND_POINT_GRAPHICS);
+		for (uint32_t i = 0; i < static_cast<uint32_t>(descriptorSets.size()); ++i)
+		{
+			if (!descriptorSets[i].IsValid())
+				continue;
+			const auto* descSet = GetDescriptorSet(descriptorSets[i]);
+			cmd->BindDescriptorSets(vkLayout, i, 1, &descSet->value, 0, nullptr);
+		}
+		const VkBuffer		   vbufs[] = {vb->value};
+		constexpr VkDeviceSize offsets[] = {0};
+		cmd->BindVertexBuffers(0, 1, vbufs, offsets);
+		cmd->BindIndexBuffer(ib->value, 0, VK_INDEX_TYPE_UINT32);
+		cmd->DrawIndexedIndirect(ind->value, offset, drawCount, stride);
+	}
+
 	void RenderingDevice::DrawIndexedIndirect(const Handle& indirectBuffer, const uint64_t offset, const uint32_t drawCount, const uint32_t stride)
 	{
 		const auto* buffer = GetBuffer(indirectBuffer);

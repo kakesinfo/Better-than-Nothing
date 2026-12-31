@@ -184,6 +184,12 @@ namespace BetterThanNothing
 		float tessMaxDistance = 320.0f;
 		float tessMaxFactor = 8.0f;
 		float waterTessMaxFactor = 4.0f;
+
+		// Procedural grass shading & far-field parameters (issue #57).
+		float grassTranslucency = 0.65f;
+		float grassShadowMaskStrength = 0.70f;
+		float grassFarParallaxStrength = 0.75f;
+		float _grassPad0 = 0.0f;
 	};
 
 	static_assert(offsetof(GlobalUniformData, projection) == 0);
@@ -283,5 +289,9 @@ namespace BetterThanNothing
 	static_assert(offsetof(GlobalUniformData, tessMaxDistance) == 820);
 	static_assert(offsetof(GlobalUniformData, tessMaxFactor) == 824);
 	static_assert(offsetof(GlobalUniformData, waterTessMaxFactor) == 828);
-	static_assert(sizeof(GlobalUniformData) == 832);
+	static_assert(offsetof(GlobalUniformData, grassTranslucency) == 832);
+	static_assert(offsetof(GlobalUniformData, grassShadowMaskStrength) == 836);
+	static_assert(offsetof(GlobalUniformData, grassFarParallaxStrength) == 840);
+	static_assert(offsetof(GlobalUniformData, _grassPad0) == 844);
+	static_assert(sizeof(GlobalUniformData) == 848);
 }

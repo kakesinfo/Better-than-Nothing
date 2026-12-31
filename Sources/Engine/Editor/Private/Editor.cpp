@@ -250,6 +250,7 @@ namespace BetterThanNothing
 		const float	   savedTerrainHfExtentX = settings.terrainHeightfieldExtentX;
 		const float	   savedTerrainHfExtentZ = settings.terrainHeightfieldExtentZ;
 		const ResourceId savedTerrainHfTexId = settings.terrainHeightfieldTextureId;
+		const ResourceId savedGrassDensityTexId = settings.grassDensityMapTextureId;
 		const bool	   savedRtSupported = settings.rtSupported;
 		const bool	   savedTessSupported = settings.tessellationSupported;
 
@@ -289,6 +290,7 @@ namespace BetterThanNothing
 		settings.terrainHeightfieldExtentX = savedTerrainHfExtentX;
 		settings.terrainHeightfieldExtentZ = savedTerrainHfExtentZ;
 		settings.terrainHeightfieldTextureId = savedTerrainHfTexId;
+		settings.grassDensityMapTextureId = savedGrassDensityTexId;
 		settings.rtSupported = savedRtSupported;
 		settings.tessellationSupported = savedTessSupported;
 

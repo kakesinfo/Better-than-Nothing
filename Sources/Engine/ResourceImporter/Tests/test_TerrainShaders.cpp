@@ -84,3 +84,19 @@ TEST(TerrainShadersTest, CompileWaterTessellationShaders)
 	EXPECT_EQ(tese.type, EShaderType::TessellationEvaluation);
 	EXPECT_FALSE(tese.spirv.empty());
 }
+
+TEST(TerrainShadersTest, CompileGpuGrassShaders)
+{
+	ResourceImporter	 importer;
+	const ImportedShader sim = importer.ImportShader(AssetPath::Resolve("Shaders/grass/grass_simulate.comp"));
+	EXPECT_EQ(sim.type, EShaderType::Compute);
+	EXPECT_FALSE(sim.spirv.empty());
+
+	const ImportedShader cull = importer.ImportShader(AssetPath::Resolve("Shaders/grass/grass_cull.comp"));
+	EXPECT_EQ(cull.type, EShaderType::Compute);
+	EXPECT_FALSE(cull.spirv.empty());
+
+	const ImportedShader vert = importer.ImportShader(AssetPath::Resolve("Shaders/grass/grass_instanced.vert"));
+	EXPECT_EQ(vert.type, EShaderType::Vertex);
+	EXPECT_FALSE(vert.spirv.empty());
+}

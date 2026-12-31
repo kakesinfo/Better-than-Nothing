@@ -55,6 +55,9 @@ namespace BetterThanNothing
 		uint32_t tessTerrainChunks = 0;
 		uint32_t tessWaterChunks = 0;
 
+		uint32_t grassVisibleBlades = 0;
+		uint32_t grassTotalCandidates = 0;
+
 		float cameraX = 0.0f;
 		float cameraY = 0.0f;
 		float cameraZ = 0.0f;
@@ -142,6 +145,13 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.tessWaterChunks = waterChunks;
 		}
 
+		static void SetGrassStats(const uint32_t visibleBlades, const uint32_t totalCandidates)
+		{
+			std::lock_guard lock(s_mutex);
+			s_currentFrameMetrics.grassVisibleBlades = visibleBlades;
+			s_currentFrameMetrics.grassTotalCandidates = totalCandidates;
+		}
+
 		static void SetFrameTime(const float frameTime)
 		{
 			std::lock_guard lock(s_mutex);
@@ -186,6 +196,8 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.tessSubdividedTriangles = 0;
 			s_currentFrameMetrics.tessTerrainChunks = 0;
 			s_currentFrameMetrics.tessWaterChunks = 0;
+			s_currentFrameMetrics.grassVisibleBlades = 0;
+			s_currentFrameMetrics.grassTotalCandidates = 0;
 		}
 
 		static void EndRecording()

@@ -114,6 +114,16 @@ namespace BetterThanNothing
 		return CreateBuffer(desc);
 	}
 
+	Handle RenderingDevice::CreateDeviceStorageBuffer(const size_t size)
+	{
+		BufferDescription desc{};
+		desc.size = size;
+		desc.bufferUsage = BufferUsageFlags::Storage | BufferUsageFlags::TransferDst;
+		desc.memoryUsage = BufferMemoryUsage::GpuOnly;
+
+		return CreateBuffer(desc);
+	}
+
 	Handle RenderingDevice::CreateIndirectBuffer(const size_t size)
 	{
 		BufferDescription desc{};

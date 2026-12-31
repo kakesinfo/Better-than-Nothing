@@ -163,6 +163,7 @@ namespace BetterThanNothing
 		}
 
 		TerrainHeightfieldData	 heightfield{};
+		GrassDensityMapData		 grassDensityMap{};
 		std::vector<ChunkMeshes> generatedChunks(chunkCoords.size());
 		JobSystem*				 jobSystem = rm->GetJobSystem();
 		JobCounter				 terrainGenCounter;
@@ -199,6 +200,7 @@ namespace BetterThanNothing
 			asyncTerrainGenStarted = true;
 			terrainGenGuard.active = true;
 			jobSystem->Submit([&]() { heightfield = m_generator.BakeHeightfield(jobSystem); }, &terrainGenCounter);
+			jobSystem->Submit([&]() { grassDensityMap = m_generator.BakeGrassDensityMap(512u, jobSystem); }, &terrainGenCounter);
 			jobSystem->Dispatch(static_cast<uint32_t>(chunkCoords.size()), [&](const uint32_t i) { generateChunkAt(i); }, &terrainGenCounter);
 		}
 
@@ -231,6 +233,7 @@ namespace BetterThanNothing
 		else
 		{
 			heightfield = m_generator.BakeHeightfield(jobSystem);
+			grassDensityMap = m_generator.BakeGrassDensityMap(512u, jobSystem);
 			for (size_t i = 0; i < chunkCoords.size(); ++i)
 				generateChunkAt(i);
 		}
@@ -244,6 +247,9 @@ namespace BetterThanNothing
 		RenderSettings::Get().terrainHeightfieldExtentZ = heightfield.extentZ;
 		const ResourceId heightfieldTexId = rm->CreateFloatTexture("TerrainHeightfield", heightfield.heights.data(), heightfield.width, heightfield.height);
 		RenderSettings::Get().terrainHeightfieldTextureId = heightfieldTexId;
+
+		const ResourceId grassDensityTexId = rm->CreateFloatTexture("GrassDensityMap", grassDensityMap.densities.data(), grassDensityMap.width, grassDensityMap.height);
+		RenderSettings::Get().grassDensityMapTextureId = grassDensityTexId;
 
 		TerrainMaterialCreateInfo matInfo{};
 		matInfo.name = "SponzaTerrainMaterial";

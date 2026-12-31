@@ -208,6 +208,13 @@ namespace BetterThanNothing
 		int32_t chunkZ = 0;
 	};
 
+	// Sphere collider that pushes nearby procedural grass blades aside (issue #57, D2).
+	struct GrassColliderComponent : Component
+	{
+		Vector3 offset = Vector3::Zero;
+		float	radius = 1.0f;
+	};
+
 	struct WaterChunkComponent : Component
 	{
 		int32_t chunkX = 0;

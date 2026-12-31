@@ -56,6 +56,7 @@ namespace BetterThanNothing
 		bool	reflectionEnabled = false;
 		bool	refractionEnabled = false;
 		bool	grassEnabled = true;
+		bool	gpuGrassActive = false;
 		Vector3 cameraPosition = Vector3::Zero;
 		Vector3 reflectionCameraPosition = Vector3::Zero;
 		float	waterCameraCoverage = 0.0f;
@@ -97,6 +98,14 @@ namespace BetterThanNothing
 		[[nodiscard]] Matrix4 ResolvePrevRenderWorldMatrix(const RenderableSnapshot& item, const Matrix4& currentRenderWorld) const noexcept;
 
 		[[nodiscard]] static bool	  ShouldIncludeInAccelerationStructure(const bool isGrassChunk) noexcept { return !isGrassChunk; }
+		[[nodiscard]] static bool	  ShouldIncludeInAccelerationStructure(const bool isGrassChunk, const float distanceSq, const bool grassCastRTShadows, const float rtShadowRadius) noexcept
+		{
+			if (!isGrassChunk)
+				return true;
+			if (!grassCastRTShadows || rtShadowRadius <= 0.0f)
+				return false;
+			return distanceSq <= rtShadowRadius * rtShadowRadius;
+		}
 		[[nodiscard]] static uint32_t CompareCpuVsGpuVisibility(std::span<const uint8_t> cpuVisible, std::span<const uint32_t> gpuVisible, bool hiZEnabled) noexcept;
 		[[nodiscard]] static float	  ComputeTessellationFactor(float distance, float minDistance, float maxDistance, float maxFactor) noexcept;
 		[[nodiscard]] static uint32_t EstimateTessellatedTriangles(uint32_t baseTriangles, float tessFactor) noexcept;

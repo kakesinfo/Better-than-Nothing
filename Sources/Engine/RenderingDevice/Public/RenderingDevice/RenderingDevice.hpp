@@ -173,6 +173,7 @@ namespace BetterThanNothing
 		Handle				  CreateBuffer(const BufferDescription& desc);
 		Handle				  CreateUniformBuffer(size_t size);
 		Handle				  CreateStorageBuffer(size_t size);
+		Handle				  CreateDeviceStorageBuffer(size_t size);
 		Handle				  CreateIndirectBuffer(size_t size);
 		Handle				  CreateReadbackBuffer(size_t size);
 		Handle				  CreateVertexBuffer(const void* data, size_t size);
@@ -260,6 +261,7 @@ namespace BetterThanNothing
 		void EndRenderPass();
 		void ExecuteDrawStream(const DrawStreamView& drawStream);
 		void DrawFullscreenTriangle(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets);
+		void DrawMeshIndexedIndirect(const Handle& pipeline, std::string_view layoutName, std::span<const Handle> descriptorSets, const Handle& vertexBuffer, const Handle& indexBuffer, const Handle& indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride);
 		void DrawIndexedIndirect(const Handle& indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride);
 		void DrawIndexedIndirectCount(const Handle& indirectBuffer, uint64_t offset, const Handle& countBuffer, uint64_t countOffset, uint32_t maxDrawCount, uint32_t stride);
 		void FillBuffer(const Handle& dstBuffer, uint64_t offset, uint64_t size, uint32_t value);
