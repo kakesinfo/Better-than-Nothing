@@ -65,7 +65,7 @@ add_subdirectory("ThirdParty/stb")
 add_subdirectory("ThirdParty/imgui")
 add_subdirectory("ThirdParty/entt")
 include(ThirdParty/meshoptimizer.cmake)
-add_subdirectory("ThirdParty/tinygltf")
+include(ThirdParty/tinygltf.cmake)
 add_subdirectory("ThirdParty/bc7enc")
 
 # ==================================================================================================
