@@ -31,6 +31,7 @@
 #include <Scene/SceneObject_Components.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <string_view>
@@ -618,12 +619,15 @@ namespace BetterThanNothing
 						packet.indirectCommandIndex = objId;
 					}
 
-					const std::string_view		 mdiPipeName = (!isTerrainChunk && useBindlessMdi && objId != UINT32_MAX) ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
-					const PipelineResourceCache* mdiPipe = (!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
-					const bool					 canTerrainMdi = isTerrainChunk && useMdi && objId != UINT32_MAX &&
-													   material->descriptorSetHandle.IsValid() &&
-													   worldMatrix == Matrix4::Identity &&
-													   prevRenderWorld == Matrix4::Identity;
+					const std::string_view mdiPipeName =
+						(!isTerrainChunk && useBindlessMdi && objId != UINT32_MAX) ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
+					const PipelineResourceCache* mdiPipe =
+						(!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
+					const bool canTerrainMdi = isTerrainChunk && useMdi && objId != UINT32_MAX &&
+											   material->pipelineName == "GBuffer::Terrain" &&
+											   material->descriptorSetHandle.IsValid() &&
+											   worldMatrix == Matrix4::Identity &&
+											   prevRenderWorld == Matrix4::Identity;
 					const PipelineResourceCache* terrainMdiTargetPipe = canTerrainMdi ? (useTess ? terrainTessMdiPipe : terrainMdiPipe) : nullptr;
 
 					const bool canInstanceMain = (instPipe != nullptr) && (!useGpuCull || (useGpuInstancing && objId != UINT32_MAX));
@@ -867,8 +871,11 @@ namespace BetterThanNothing
 						GpuCullObjectData obj = chunk.gpuObjects[i];
 						obj.objectId = baseObjId + static_cast<uint32_t>(i);
 						m_gpuObjects.push_back(obj);
-						if (useBindlessMdi && i < chunk.mdiObjects.size())
+						if (useBindlessMdi)
+						{
+							assert(i < chunk.mdiObjects.size());
 							m_mdiObjects.push_back(chunk.mdiObjects[i]);
+						}
 					}
 					if (useMdi)
 					{
@@ -882,6 +889,12 @@ namespace BetterThanNothing
 								if (remappedEntry.fallbackPacket.indirectCommandIndex != UINT32_MAX)
 									remappedEntry.fallbackPacket.indirectCommandIndex = static_cast<uint32_t>(remapped);
 								m_pendingMdi.push_back(remappedEntry);
+							}
+							else
+							{
+								DrawPacket fallbackPacket = entry.fallbackPacket;
+								fallbackPacket.indirectCommandIndex = UINT32_MAX;
+								m_opaqueDrawStream->Draw(fallbackPacket);
 							}
 						}
 					}
@@ -1162,32 +1175,32 @@ namespace BetterThanNothing
 		{
 			struct BucketKey
 			{
-				uint32_t pipelineId = 0u;
-				uint32_t set1DescriptorSetId = 0u;
-				uint32_t vertexBufferId = 0u;
-				uint32_t indexBufferId = 0u;
+				Handle pipeline{};
+				Handle set1DescriptorSet{};
+				Handle vertexBuffer{};
+				Handle indexBuffer{};
 
 				bool operator<(const BucketKey& other) const noexcept
 				{
-					if (pipelineId != other.pipelineId)
-						return pipelineId < other.pipelineId;
-					if (set1DescriptorSetId != other.set1DescriptorSetId)
-						return set1DescriptorSetId < other.set1DescriptorSetId;
-					if (vertexBufferId != other.vertexBufferId)
-						return vertexBufferId < other.vertexBufferId;
-					return indexBufferId < other.indexBufferId;
+					if (pipeline != other.pipeline)
+						return pipeline < other.pipeline;
+					if (set1DescriptorSet != other.set1DescriptorSet)
+						return set1DescriptorSet < other.set1DescriptorSet;
+					if (vertexBuffer != other.vertexBuffer)
+						return vertexBuffer < other.vertexBuffer;
+					return indexBuffer < other.indexBuffer;
 				}
 				bool operator==(const BucketKey& other) const noexcept
 				{
-					return pipelineId == other.pipelineId && set1DescriptorSetId == other.set1DescriptorSetId &&
-						   vertexBufferId == other.vertexBufferId && indexBufferId == other.indexBufferId;
+					return pipeline == other.pipeline && set1DescriptorSet == other.set1DescriptorSet &&
+						   vertexBuffer == other.vertexBuffer && indexBuffer == other.indexBuffer;
 				}
 			};
 
 			// Sort entries deterministically by (pipeline, set1DescriptorSet, vertexBuffer, indexBuffer, objectId).
 			std::sort(m_pendingMdi.begin(), m_pendingMdi.end(), [](const PendingMdiEntry& a, const PendingMdiEntry& b) {
-				const BucketKey ka{a.pipeline.GetId(), a.set1DescriptorSet.GetId(), a.vertexBuffer.GetId(), a.indexBuffer.GetId()};
-				const BucketKey kb{b.pipeline.GetId(), b.set1DescriptorSet.GetId(), b.vertexBuffer.GetId(), b.indexBuffer.GetId()};
+				const BucketKey ka{a.pipeline, a.set1DescriptorSet, a.vertexBuffer, a.indexBuffer};
+				const BucketKey kb{b.pipeline, b.set1DescriptorSet, b.vertexBuffer, b.indexBuffer};
 				if (ka != kb)
 					return ka < kb;
 				return a.objectId < b.objectId;
@@ -1198,11 +1211,21 @@ namespace BetterThanNothing
 			size_t								 idx = 0u;
 			while (idx < m_pendingMdi.size() && buckets.size() < MAX_MDI_BUCKETS)
 			{
-				const BucketKey key{m_pendingMdi[idx].pipeline.GetId(), m_pendingMdi[idx].set1DescriptorSet.GetId(), m_pendingMdi[idx].vertexBuffer.GetId(), m_pendingMdi[idx].indexBuffer.GetId()};
-				size_t			endIdx = idx + 1u;
+				const BucketKey key{
+					m_pendingMdi[idx].pipeline,
+					m_pendingMdi[idx].set1DescriptorSet,
+					m_pendingMdi[idx].vertexBuffer,
+					m_pendingMdi[idx].indexBuffer,
+				};
+				size_t endIdx = idx + 1u;
 				while (endIdx < m_pendingMdi.size())
 				{
-					const BucketKey nextKey{m_pendingMdi[endIdx].pipeline.GetId(), m_pendingMdi[endIdx].set1DescriptorSet.GetId(), m_pendingMdi[endIdx].vertexBuffer.GetId(), m_pendingMdi[endIdx].indexBuffer.GetId()};
+					const BucketKey nextKey{
+						m_pendingMdi[endIdx].pipeline,
+						m_pendingMdi[endIdx].set1DescriptorSet,
+						m_pendingMdi[endIdx].vertexBuffer,
+						m_pendingMdi[endIdx].indexBuffer,
+					};
 					if (nextKey != key)
 						break;
 					++endIdx;

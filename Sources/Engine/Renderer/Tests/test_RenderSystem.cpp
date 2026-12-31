@@ -534,7 +534,7 @@ TEST(RenderSystemParallelTest, MdiBucketOverflowFallsBackToPerPacketDraws)
 	settings.enableGPUCulling = prevGpuCull;
 }
 
-TEST(RenderSystemParallelTest, MdiSkipsUnregisteredMaterialsAndTerrain)
+TEST(RenderSystemParallelTest, MdiSkipsMaterialsWithoutValidSetOrPipeline)
 {
 	ResourceManager rm(nullptr);
 
@@ -1246,7 +1246,22 @@ TEST(RenderSystemParallelTest, TerrainChunksBatchIntoSingleMdiBucketAndMatchPara
 	EXPECT_EQ(mixedBuckets[1].set1DescriptorSet, terrainSet);
 	EXPECT_EQ(mixedBuckets[1].maxDrawCount, kTerrainChunks);
 
-	// 4. --no-mdi fallback produces 0 buckets and emits all terrain + opaque draws as DrawPackets.
+	// 4. Terrain MDI works even when bindlessSceneDescriptorSet is unavailable (useMdi && !useBindlessMdi).
+	ctx.bindlessSceneDescriptorSet = {};
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+	ASSERT_EQ(seqSys.GetMdiBucketCount(), 1u);
+	ASSERT_EQ(parSys.GetMdiBucketCount(), 1u);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->GetMdiBuckets()[0].pipeline.GetId(), 6u);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->GetMdiBuckets()[0].set1DescriptorSet, terrainSet);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->GetMdiBuckets()[0].maxDrawCount, kTerrainChunks);
+	EXPECT_EQ(parSys.GetOpaqueStream()->GetMdiBuckets()[0].maxDrawCount, kTerrainChunks);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), 2u); // opaqueItem + movedTerrain fall back to DrawPackets
+	EXPECT_EQ(parSys.GetOpaqueStream()->Size(), 2u);
+	EXPECT_TRUE(seqSys.GetMdiObjects().empty());
+	EXPECT_TRUE(parSys.GetMdiObjects().empty());
+
+	// 5. --no-mdi fallback produces 0 buckets and emits all terrain + opaque draws as DrawPackets.
 	ctx.useMultiDrawIndirect = false;
 	ctx.bindlessSceneDescriptorSet = {};
 	seqSys.BuildDrawStreams(snapshot, ctx);
@@ -1257,4 +1272,96 @@ TEST(RenderSystemParallelTest, TerrainChunksBatchIntoSingleMdiBucketAndMatchPara
 	settings.enableGPUCulling = prevGpuCull;
 	settings.enableTessellation = prevTess;
 	settings.tessellationSupported = prevTessSupported;
+}
+
+TEST(RenderSystemParallelTest, TerrainMdiParallelOverflowBeyondMaxGpuCullObjectsMatchesSequential)
+{
+	ResourceManager rm(nullptr);
+
+	const Handle uberVb(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	const Handle uberIb(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	const Handle terrainSet(50u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	MeshResourceCache chunkMesh{};
+	chunkMesh.vertexBuffer = uberVb;
+	chunkMesh.indexBuffer = uberIb;
+	chunkMesh.vertexCount = 81u;
+	chunkMesh.indexCount = 384u;
+	chunkMesh.boundsMin = Vector3(-1.0f);
+	chunkMesh.boundsMax = Vector3(1.0f);
+	const ResourceId chunkMeshId = rm.RegisterMeshCacheForTest(chunkMesh);
+
+	MaterialResourceCache terrainMat{};
+	terrainMat.pipelineName = "GBuffer::Terrain";
+	terrainMat.alphaMode = EAlphaMode::Opaque;
+	terrainMat.descriptorSetHandle = terrainSet;
+	const ResourceId terrainMatId = rm.RegisterMaterialCacheForTest(terrainMat);
+
+	auto regPipe = [&](const char* name, const char* layoutName, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = layoutName;
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Terrain", "GBuffer::Terrain", 3u);
+	regPipe("GBuffer::TerrainMDI", "GBuffer::TerrainMDI", 5u);
+
+	constexpr size_t	kExtra = 16u;
+	constexpr size_t	kTotal = MAX_GPU_CULL_OBJECTS + kExtra;
+	RenderFrameSnapshot snapshot{};
+	snapshot.renderables.reserve(kTotal);
+	for (size_t i = 0; i < kTotal; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = static_cast<uint32_t>(i + 1u);
+		item.meshId = chunkMeshId;
+		item.materialId = terrainMatId;
+		item.flags = RenderableFlags::TerrainChunk;
+		item.worldMatrix = Matrix4::Identity;
+		item.prevWorldMatrix = Matrix4::Identity;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto& settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	const bool prevTess = settings.enableTessellation;
+	settings.enableGPUCulling = true;
+	settings.enableTessellation = false;
+
+	JobSystem	 parJobs(4u);
+	RenderSystem seqSys(&rm, nullptr);
+	RenderSystem parSys(&rm, &parJobs);
+
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.gpuCullActive = true;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+
+	EXPECT_EQ(seqSys.GetGpuObjects().size(), MAX_GPU_CULL_OBJECTS);
+	EXPECT_EQ(parSys.GetGpuObjects().size(), MAX_GPU_CULL_OBJECTS);
+	ASSERT_EQ(seqSys.GetMdiBucketCount(), 1u);
+	ASSERT_EQ(parSys.GetMdiBucketCount(), 1u);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->GetMdiBuckets()[0].maxDrawCount, MAX_GPU_CULL_OBJECTS);
+	EXPECT_EQ(parSys.GetOpaqueStream()->GetMdiBuckets()[0].maxDrawCount, MAX_GPU_CULL_OBJECTS);
+	// kExtra overflow chunks must fall back to direct draws in BOTH sequential and parallel (zero dropped geometry).
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), kExtra);
+	EXPECT_EQ(parSys.GetOpaqueStream()->Size(), kExtra);
+
+	const auto seqView = seqSys.GetOpaqueStream()->Build();
+	for (const DrawPacket& packet : seqView)
+		EXPECT_EQ(packet.indirectCommandIndex, UINT32_MAX);
+
+	const auto parView = parSys.GetOpaqueStream()->Build();
+	for (const DrawPacket& packet : parView)
+		EXPECT_EQ(packet.indirectCommandIndex, UINT32_MAX);
+
+	settings.enableGPUCulling = prevGpuCull;
+	settings.enableTessellation = prevTess;
 }

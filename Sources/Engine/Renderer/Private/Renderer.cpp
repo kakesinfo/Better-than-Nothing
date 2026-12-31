@@ -3774,10 +3774,11 @@ namespace BetterThanNothing
 									 settings.grassDensityMapTextureId != InvalidResourceId;
 		const bool gpuCullActive = IsGpuCullActive(frameIndex);
 		viewContext.gpuCullActive = gpuCullActive;
-		viewContext.useMultiDrawIndirect = m_mdiSupported && settings.enableMultiDrawIndirect &&
-										   gpuCullActive &&
-										   m_bindlessDescriptorSets.size() > frameIndex && m_bindlessDescriptorSets[frameIndex].IsValid();
-		viewContext.bindlessSceneDescriptorSet = viewContext.useMultiDrawIndirect ? m_bindlessDescriptorSets[frameIndex] : Handle{};
+		viewContext.useMultiDrawIndirect = m_mdiSupported && settings.enableMultiDrawIndirect && gpuCullActive;
+		viewContext.bindlessSceneDescriptorSet =
+			(viewContext.useMultiDrawIndirect && m_bindlessDescriptorSets.size() > frameIndex && m_bindlessDescriptorSets[frameIndex].IsValid())
+				? m_bindlessDescriptorSets[frameIndex]
+				: Handle{};
 		viewContext.enableInstancing = settings.enableInstancedRendering &&
 									   m_cpuInstanceDescriptorSets.size() > frameIndex && m_cpuInstanceDescriptorSets[frameIndex].IsValid();
 		viewContext.cpuInstanceDescriptorSet = viewContext.enableInstancing ? m_cpuInstanceDescriptorSets[frameIndex] : Handle{};
