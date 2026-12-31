@@ -143,6 +143,37 @@ namespace BetterThanNothing
 		return std::make_unique<ResourceManager>(renderingDevice, jobSystem);
 	}
 
+	namespace
+	{
+		void PopulateMeshCache(const GeometryBufferAllocation& alloc, MeshResourceCache& outMesh) noexcept
+		{
+			outMesh.vertexBuffer = alloc.vertexBuffer;
+			outMesh.vertexCount = alloc.vertexCount;
+			outMesh.vertexOffset = alloc.vertexOffset;
+			outMesh.vertexByteOffset = alloc.vertexByteOffset;
+			outMesh.indexBuffer = alloc.indexBuffer;
+			outMesh.indexCount = alloc.indexCount;
+			outMesh.firstIndex = alloc.firstIndex;
+			outMesh.indexByteOffset = alloc.indexByteOffset;
+			outMesh.usesUberBuffer = alloc.usesUberBuffer;
+		}
+
+		GeometryBufferAllocation ToGeometryBufferAllocation(const MeshResourceCache& mesh) noexcept
+		{
+			return GeometryBufferAllocation{
+				.vertexBuffer = mesh.vertexBuffer,
+				.vertexCount = mesh.vertexCount,
+				.vertexOffset = mesh.vertexOffset,
+				.vertexByteOffset = mesh.vertexByteOffset,
+				.indexBuffer = mesh.indexBuffer,
+				.indexCount = mesh.indexCount,
+				.firstIndex = mesh.firstIndex,
+				.indexByteOffset = mesh.indexByteOffset,
+				.usesUberBuffer = mesh.usesUberBuffer,
+			};
+		}
+	}
+
 	ResourceId ResourceManager::GenerateUniqueResourceId()
 	{
 		if (!m_freeIds.empty())
@@ -184,12 +215,10 @@ namespace BetterThanNothing
 		{
 			if (!mesh)
 				continue;
-			if (mesh->vertexBuffer.IsValid())
-				m_renderingDevice->DestroyBuffer(mesh->vertexBuffer);
-			if (mesh->indexBuffer.IsValid())
-				m_renderingDevice->DestroyBuffer(mesh->indexBuffer);
+			m_renderingDevice->DestroyGeometryBuffers(ToGeometryBufferAllocation(*mesh));
 		}
 		m_meshes.clear();
+		m_renderingDevice->ResetUberGeometryBuffers();
 
 		for (const auto& material : m_materials)
 		{
@@ -485,14 +514,14 @@ namespace BetterThanNothing
 			throw std::runtime_error("Cannot create GPU mesh from empty MeshData");
 
 		auto meshGpuData = std::make_unique<MeshResourceCache>();
-
-		const size_t vertexBufferSize = sizeof(meshData.vertices[0]) * meshData.vertices.size();
-		meshGpuData->vertexBuffer = m_renderingDevice->CreateVertexBuffer(meshData.vertices.data(), vertexBufferSize);
-		meshGpuData->vertexCount = static_cast<uint32_t>(meshData.vertices.size());
-
-		const size_t indexBufferSize = sizeof(meshData.indices[0]) * meshData.indices.size();
-		meshGpuData->indexBuffer = m_renderingDevice->CreateIndexBuffer(meshData.indices.data(), indexBufferSize);
-		meshGpuData->indexCount = static_cast<uint32_t>(meshData.indices.size());
+		PopulateMeshCache(
+			m_renderingDevice->AllocateGeometryBuffers(
+				meshData.vertices.data(),
+				static_cast<uint32_t>(meshData.vertices.size()),
+				sizeof(VertexData),
+				meshData.indices.data(),
+				static_cast<uint32_t>(meshData.indices.size())),
+			*meshGpuData);
 
 		Vector3 minBounds(std::numeric_limits<float>::max());
 		Vector3 maxBounds(std::numeric_limits<float>::lowest());
@@ -571,14 +600,14 @@ namespace BetterThanNothing
 			if (!mesh.vertices.empty() && !mesh.indices.empty())
 			{
 				auto meshGpuData = std::make_unique<MeshResourceCache>();
-
-				const size_t vertexBufferSize = sizeof(mesh.vertices[0]) * mesh.vertices.size();
-				meshGpuData->vertexBuffer = m_renderingDevice->CreateVertexBuffer(mesh.vertices.data(), vertexBufferSize);
-				meshGpuData->vertexCount = static_cast<uint32_t>(mesh.vertices.size());
-
-				const size_t indexBufferSize = sizeof(mesh.indices[0]) * mesh.indices.size();
-				meshGpuData->indexBuffer = m_renderingDevice->CreateIndexBuffer(mesh.indices.data(), indexBufferSize);
-				meshGpuData->indexCount = static_cast<uint32_t>(mesh.indices.size());
+				PopulateMeshCache(
+					m_renderingDevice->AllocateGeometryBuffers(
+						mesh.vertices.data(),
+						static_cast<uint32_t>(mesh.vertices.size()),
+						sizeof(VertexData),
+						mesh.indices.data(),
+						static_cast<uint32_t>(mesh.indices.size())),
+					*meshGpuData);
 				meshGpuData->boundsMin = mesh.min;
 				meshGpuData->boundsMax = mesh.max;
 

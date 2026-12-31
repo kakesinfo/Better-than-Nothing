@@ -24,6 +24,8 @@ namespace BetterThanNothing
 	std::atomic<uint32_t> Metrics::s_culledDrawCalls{0u};
 	std::atomic<uint32_t> Metrics::s_culledLights{0u};
 	std::atomic<uint32_t> Metrics::s_verticesRendered{0u};
+	std::atomic<uint32_t> Metrics::s_vertexBufferBinds{0u};
+	std::atomic<uint32_t> Metrics::s_indexBufferBinds{0u};
 	RenderMetricsData	  Metrics::s_currentFrameMetrics = {};
 	RenderMetricsData	  Metrics::s_lastFrameMetrics = {};
 	std::mutex			  Metrics::s_mutex = {};

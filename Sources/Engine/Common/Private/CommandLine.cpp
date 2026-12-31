@@ -64,6 +64,7 @@ namespace BetterThanNothing
 			{"no-water-refraction", false},
 			{"no-sss", false},
 			{"no-light-tiling", false},
+			{"no-uber-buffers", false},
 			// Benchmark
 			{"frames", true},
 			{"target-fps", true},
@@ -338,6 +339,7 @@ namespace BetterThanNothing
 			"  --no-water-refraction         Disable water refraction\n"
 			"  --no-sss                      Disable screen-space shadows\n"
 			"  --no-light-tiling             Disable light tiling\n"
+			"  --no-uber-buffers             Disable uber vertex/index buffers (use per-mesh buffers)\n"
 			"\n"
 			"Benchmark:\n"
 			"  --frames <N>                  Render N frames then exit (N > 0)\n"

@@ -25,6 +25,7 @@
 #include "SamplerDescription.hpp"
 #include "TextureDescription.hpp"
 #include "Types.hpp"
+#include "UberBufferAllocator.hpp"
 
 #include <Common/EBufferingMode.hpp>
 #include <atomic>
@@ -115,6 +116,29 @@ namespace BetterThanNothing
 		uint32_t vertexStride = 0;
 		Handle	 indexBuffer{};
 		uint32_t indexCount = 0;
+		uint64_t vertexByteOffset = 0;
+		uint64_t indexByteOffset = 0;
+	};
+
+	struct GeometryBufferAllocation
+	{
+		Handle	 vertexBuffer{};
+		uint32_t vertexCount = 0u;
+		int32_t	 vertexOffset = 0;
+		uint64_t vertexByteOffset = 0u;
+		Handle	 indexBuffer{};
+		uint32_t indexCount = 0u;
+		uint32_t firstIndex = 0u;
+		uint64_t indexByteOffset = 0u;
+		bool	 usesUberBuffer = false;
+	};
+
+	struct UberGeometryStats
+	{
+		UberBufferAllocator::Stats vertex{};
+		UberBufferAllocator::Stats index{};
+		uint32_t				   standaloneMeshCount = 0u;
+		double					   totalBufferCreateMs = 0.0;
 	};
 
 	class RenderingDevice
@@ -176,9 +200,18 @@ namespace BetterThanNothing
 		Handle				  CreateDeviceStorageBuffer(size_t size);
 		Handle				  CreateIndirectBuffer(size_t size);
 		Handle				  CreateReadbackBuffer(size_t size);
+		Handle				  CreateEmptyVertexBuffer(size_t size);
+		Handle				  CreateEmptyIndexBuffer(size_t size);
 		Handle				  CreateVertexBuffer(const void* data, size_t size);
 		Handle				  CreateIndexBuffer(const void* data, size_t size);
-		bool				  StageDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size);
+		// Allocates vertex/index storage in the uber pools (or standalone buffers when
+		// --no-uber-buffers is set). Thread-safe via internal mutex, but callers must
+		// invoke in a deterministic order for same-seed repeatability.
+		GeometryBufferAllocation AllocateGeometryBuffers(const void* vertexData, uint32_t vertexCount, uint32_t vertexStride, const uint32_t* indexData, uint32_t indexCount);
+		void				  DestroyGeometryBuffers(const GeometryBufferAllocation& allocation);
+		void				  ResetUberGeometryBuffers();
+		[[nodiscard]] UberGeometryStats GetUberGeometryStats() const;
+		bool				  StageDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size, uint64_t dstBaseOffset = 0);
 		bool				  CopyDataToBuffer(const Handle& dstBufferHandle, const void* data, size_t size);
 		bool				  FlushBuffer(const Handle& bufferHandle, size_t offset, size_t size);
 		bool				  InvalidateBuffer(const Handle& bufferHandle, size_t offset, size_t size);

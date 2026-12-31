@@ -58,6 +58,8 @@ namespace BetterThanNothing
 		Handle									   vertexBuffer{};
 		Handle									   indexBuffer{};
 		uint32_t								   indexCount = 0;
+		uint32_t								   firstIndex = 0;
+		int32_t									   vertexOffset = 0;
 		uint32_t								   instanceCount = 1;
 		uint32_t								   indirectCommandIndex = UINT32_MAX;
 		std::array<Handle, MaxDescriptorSets>	   descriptorSets{};

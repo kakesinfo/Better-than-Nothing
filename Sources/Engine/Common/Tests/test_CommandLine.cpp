@@ -106,12 +106,14 @@ TEST(CommandLineTest, ParsesNegativeFloats)
 
 TEST(CommandLineTest, ParsesBoolValues)
 {
-	FakeArgv args{"--vsync", "off"};
+	FakeArgv args{"--vsync", "off", "--no-uber-buffers"};
 	CommandLine cmd(args.argc(), args.data());
 
 	const auto vsync = cmd.GetBool("vsync");
 	ASSERT_TRUE(vsync.has_value());
 	EXPECT_FALSE(*vsync);
+	EXPECT_TRUE(cmd.HasFlag("no-uber-buffers"));
+	EXPECT_TRUE(cmd.GetUnknownArguments().empty());
 }
 
 TEST(CommandLineTest, BoolAcceptsMultipleFormats)

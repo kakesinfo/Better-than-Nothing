@@ -32,6 +32,8 @@
 
 #include <Common/CacheManager.hpp>
 #include <Common/Logger.hpp>
+#include <Common/Metrics.hpp>
+#include <Common/RenderSettings.hpp>
 #include <RenderingApi.hpp>
 #include <array>
 #include <cassert>
@@ -132,6 +134,7 @@ namespace BetterThanNothing
 		const auto [windowWidth, windowHeight] = m_createInfo.platform->GetWindowSize();
 
 		m_self = std::make_unique<RenderingDeviceInternals>();
+		m_self->enableUberGeometryBuffers = RenderSettings::Get().enableUberGeometryBuffers;
 
 		m_self->instance = RenderingApi::Instance::Create({.enableValidation = m_createInfo.enableValidation});
 		m_self->surface = RenderingApi::Surface::Create({m_createInfo.platform->GetWindow(), m_self->instance.get()});
@@ -225,6 +228,8 @@ namespace BetterThanNothing
 			Internal_FlushUploadBuffer();
 
 		m_self->device->WaitIdle();
+
+		ResetUberGeometryBuffers();
 
 		// Drain all deferred frame deletion queues first
 		for (auto& queue : m_self->frameDeletionQueues)
@@ -803,6 +808,8 @@ namespace BetterThanNothing
 		DrawStreamDescriptorBindCache bindCache{};
 		Handle					   lastVertexBuffer{};
 		Handle					   lastIndexBuffer{};
+		uint32_t				   vertexBufferBinds = 0u;
+		uint32_t				   indexBufferBinds = 0u;
 
 		for (const DrawPacket& packet : drawStream)
 		{
@@ -843,6 +850,7 @@ namespace BetterThanNothing
 				constexpr VkDeviceSize offsets[] = {0};
 				cmd->BindVertexBuffers(0, 1, vertexBuffers, offsets);
 				lastVertexBuffer = packet.vertexBuffer;
+				++vertexBufferBinds;
 			}
 
 			if (lastIndexBuffer != packet.indexBuffer)
@@ -850,6 +858,7 @@ namespace BetterThanNothing
 				const auto* indexBuffer = GetBuffer(packet.indexBuffer);
 				cmd->BindIndexBuffer(indexBuffer->value, 0, VK_INDEX_TYPE_UINT32);
 				lastIndexBuffer = packet.indexBuffer;
+				++indexBufferBinds;
 			}
 
 			if (indirectBuf != nullptr && packet.indirectCommandIndex != UINT32_MAX)
@@ -859,9 +868,11 @@ namespace BetterThanNothing
 			}
 			else
 			{
-				cmd->DrawIndexed(packet.indexCount, packet.instanceCount, 0, 0, 0);
+				cmd->DrawIndexed(packet.indexCount, packet.instanceCount, packet.firstIndex, packet.vertexOffset, 0);
 			}
 		}
+
+		Metrics::AddBufferBinds(vertexBufferBinds, indexBufferBinds);
 	}
 
 	void RenderingDevice::DrawFullscreenTriangle(const Handle& pipeline, const std::string_view layoutName, const std::span<const Handle> descriptorSets, const std::span<const uint32_t> set0DynamicOffsets)

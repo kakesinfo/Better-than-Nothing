@@ -1,5 +1,6 @@
 #include <Common/JobSystem.hpp>
 #include <Common/RenderSettings.hpp>
+#include <Data/Graphics/VertexData.hpp>
 #include <Renderer/RenderFrameSnapshot.hpp>
 #include <Renderer/System/RenderSystem.hpp>
 #include <ResourceManager/ResourceManager.hpp>
@@ -147,7 +148,12 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
 	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
 	mesh.vertexCount = 24u;
+	mesh.vertexOffset = 1234;
+	mesh.vertexByteOffset = static_cast<uint64_t>(1234u) * sizeof(VertexData);
 	mesh.indexCount = 36u;
+	mesh.firstIndex = 5678u;
+	mesh.indexByteOffset = static_cast<uint64_t>(5678u) * 4u;
+	mesh.usesUberBuffer = true;
 	mesh.boundsMin = Vector3(-0.5f);
 	mesh.boundsMax = Vector3(0.5f);
 	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
@@ -254,7 +260,13 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 	EXPECT_EQ(parSys.GetCpuFrustumCulledOpaque(), seqSys.GetCpuFrustumCulledOpaque());
 
 	for (size_t i = 0; i < seqSys.GetGpuObjects().size(); ++i)
+	{
 		EXPECT_EQ(parSys.GetGpuObjects()[i].objectId, seqSys.GetGpuObjects()[i].objectId);
+		EXPECT_EQ(parSys.GetGpuObjects()[i].firstIndex, 5678u);
+		EXPECT_EQ(parSys.GetGpuObjects()[i].vertexOffset, 1234);
+		EXPECT_EQ(seqSys.GetGpuObjects()[i].firstIndex, 5678u);
+		EXPECT_EQ(seqSys.GetGpuObjects()[i].vertexOffset, 1234);
+	}
 
 	// Verify parallel vs sequential Build() produces identical DrawPacket order
 	const auto seqOpaque = seqSys.GetOpaqueStream()->Build();
@@ -269,6 +281,10 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 		EXPECT_EQ(pIt->descriptorSets[0], ctx.globalDescriptorSet);
 		EXPECT_EQ(sIt->descriptorSets[0], ctx.globalDescriptorSet);
 		EXPECT_EQ(pIt->indirectCommandIndex, sIt->indirectCommandIndex);
+		EXPECT_EQ(pIt->firstIndex, 5678u);
+		EXPECT_EQ(pIt->vertexOffset, 1234);
+		EXPECT_EQ(sIt->firstIndex, 5678u);
+		EXPECT_EQ(sIt->vertexOffset, 1234);
 		EXPECT_EQ(pIt->dynamicOffsetCount, 2u);
 		EXPECT_EQ(pIt->dynamicOffsets[0], 256u);
 		EXPECT_EQ(pIt->dynamicOffsets[1], 192u);
@@ -288,6 +304,10 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 		{
 			EXPECT_EQ(sv->descriptorSets[0], expectedSet0);
 			EXPECT_EQ(pv->descriptorSets[0], expectedSet0);
+			EXPECT_EQ(sv->firstIndex, 5678u);
+			EXPECT_EQ(sv->vertexOffset, 1234);
+			EXPECT_EQ(pv->firstIndex, 5678u);
+			EXPECT_EQ(pv->vertexOffset, 1234);
 			EXPECT_EQ(sv->dynamicOffsetCount, 2u);
 			EXPECT_EQ(sv->dynamicOffsets[0], 256u);
 			EXPECT_EQ(sv->dynamicOffsets[1], 192u);
