@@ -53,10 +53,20 @@ FetchContent_MakeAvailable(ktx-software)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
 
 # ==================================================================================================
+# Vulkan-Headers
+# ==================================================================================================
+FetchContent_Declare(
+    vulkan-headers
+    GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+    GIT_TAG v1.4.337
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(vulkan-headers)
+
+# ==================================================================================================
 # Engine Dependencies
 # ==================================================================================================
 add_subdirectory("ThirdParty/sdl")
-add_subdirectory("ThirdParty/vulkan")
 add_subdirectory("ThirdParty/vma")
 add_subdirectory("ThirdParty/glm")
 add_subdirectory("ThirdParty/glslang")
