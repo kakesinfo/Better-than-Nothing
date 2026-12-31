@@ -26,7 +26,6 @@
 #include <Common/CacheManager.hpp>
 #include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
-#include <Common/RenderSettings.hpp>
 #include <Common/StartupProgress.hpp>
 #include <Data/Graphics/MaterialUniformData.hpp>
 #include <Data/Graphics/MeshData.hpp>
@@ -37,7 +36,6 @@
 #include <ResourceImporter/ResourceImporter.hpp>
 #include <ResourceManager/ResourceManager_Types.hpp>
 #include <array>
-#include <chrono>
 #include <filesystem>
 #include <limits>
 #include <mutex>
@@ -129,24 +127,7 @@ namespace BetterThanNothing
 		JobCounter					counter;
 	};
 
-	static constexpr uint32_t kDefaultVertexChunkVertices = static_cast<uint32_t>((64u * 1024u * 1024u) / sizeof(VertexData));
-	static constexpr uint32_t kDefaultIndexChunkIndices = static_cast<uint32_t>((32u * 1024u * 1024u) / sizeof(uint32_t));
-
-	struct ResourceManager::UberGeometryState
-	{
-		mutable std::mutex	mutex;
-		UberBufferAllocator vertexAllocator{sizeof(VertexData), kDefaultVertexChunkVertices, static_cast<uint32_t>(std::numeric_limits<int32_t>::max())};
-		UberBufferAllocator indexAllocator{sizeof(uint32_t), kDefaultIndexChunkIndices};
-		std::vector<Handle> vertexChunks;
-		std::vector<Handle> indexChunks;
-		uint32_t			standaloneMeshCount = 0u;
-		double				totalBufferCreateMs = 0.0;
-	};
-
-	ResourceManager::ResourceManager(RenderingDevice* renderingDevice, JobSystem* jobSystem)
-		: m_renderingDevice(renderingDevice),
-		  m_jobSystem(jobSystem),
-		  m_uberGeometry(std::make_unique<UberGeometryState>())
+	ResourceManager::ResourceManager(RenderingDevice* renderingDevice, JobSystem* jobSystem) : m_renderingDevice(renderingDevice), m_jobSystem(jobSystem)
 	{
 		m_importer = std::make_unique<ResourceImporter>();
 	}
@@ -201,35 +182,22 @@ namespace BetterThanNothing
 
 		for (const auto& mesh : m_meshes)
 		{
-			if (!mesh || mesh->usesUberBuffer)
+			if (!mesh)
 				continue;
-			if (mesh->vertexBuffer.IsValid())
-				m_renderingDevice->DestroyBuffer(mesh->vertexBuffer);
-			if (mesh->indexBuffer.IsValid())
-				m_renderingDevice->DestroyBuffer(mesh->indexBuffer);
+			m_renderingDevice->DestroyGeometryBuffers(GeometryBufferAllocation{
+				.vertexBuffer = mesh->vertexBuffer,
+				.vertexCount = mesh->vertexCount,
+				.vertexOffset = mesh->vertexOffset,
+				.vertexByteOffset = mesh->vertexByteOffset,
+				.indexBuffer = mesh->indexBuffer,
+				.indexCount = mesh->indexCount,
+				.firstIndex = mesh->firstIndex,
+				.indexByteOffset = mesh->indexByteOffset,
+				.usesUberBuffer = mesh->usesUberBuffer,
+			});
 		}
 		m_meshes.clear();
-
-		if (m_uberGeometry)
-		{
-			std::lock_guard uberLock(m_uberGeometry->mutex);
-			for (const Handle& vb : m_uberGeometry->vertexChunks)
-			{
-				if (vb.IsValid())
-					m_renderingDevice->DestroyBuffer(vb);
-			}
-			for (const Handle& ib : m_uberGeometry->indexChunks)
-			{
-				if (ib.IsValid())
-					m_renderingDevice->DestroyBuffer(ib);
-			}
-			m_uberGeometry->vertexChunks.clear();
-			m_uberGeometry->indexChunks.clear();
-			m_uberGeometry->vertexAllocator.Reset();
-			m_uberGeometry->indexAllocator.Reset();
-			m_uberGeometry->standaloneMeshCount = 0u;
-			m_uberGeometry->totalBufferCreateMs = 0.0;
-		}
+		m_renderingDevice->ResetUberGeometryBuffers();
 
 		for (const auto& material : m_materials)
 		{
@@ -519,124 +487,20 @@ namespace BetterThanNothing
 		return materialId;
 	}
 
-	void ResourceManager::AllocateMeshGeometry(
-		const std::span<const VertexData> vertices,
-		const std::span<const uint32_t>	  indices,
-		MeshResourceCache&				  outMesh)
+	namespace
 	{
-		const auto startTime = std::chrono::steady_clock::now();
-
-		if (RenderSettings::Get().enableUberGeometryBuffers)
+		void PopulateMeshCache(const GeometryBufferAllocation& alloc, MeshResourceCache& outMesh) noexcept
 		{
-			std::lock_guard lock(m_uberGeometry->mutex);
-
-			const auto vAlloc = m_uberGeometry->vertexAllocator.Allocate(static_cast<uint32_t>(vertices.size()));
-			bool	   createdVbChunk = false;
-			if (vAlloc.createdNewChunk)
-			{
-				try
-				{
-					m_uberGeometry->vertexChunks.push_back(m_renderingDevice->CreateEmptyVertexBuffer(vAlloc.newChunkByteSize));
-					createdVbChunk = true;
-				}
-				catch (...)
-				{
-					m_uberGeometry->vertexAllocator.RollbackLastChunk();
-					throw;
-				}
-			}
-
-			UberBufferAllocator::Allocation iAlloc{};
-			bool							hasIAlloc = false;
-			bool							createdIbChunk = false;
-			try
-			{
-				iAlloc = m_uberGeometry->indexAllocator.Allocate(static_cast<uint32_t>(indices.size()));
-				hasIAlloc = true;
-				if (iAlloc.createdNewChunk)
-				{
-					m_uberGeometry->indexChunks.push_back(m_renderingDevice->CreateEmptyIndexBuffer(iAlloc.newChunkByteSize));
-					createdIbChunk = true;
-				}
-			}
-			catch (...)
-			{
-				if (hasIAlloc)
-					m_uberGeometry->indexAllocator.RollbackAllocation(iAlloc);
-				if (createdVbChunk)
-				{
-					m_renderingDevice->DestroyBuffer(m_uberGeometry->vertexChunks.back());
-					m_uberGeometry->vertexChunks.pop_back();
-				}
-				m_uberGeometry->vertexAllocator.RollbackAllocation(vAlloc);
-				throw;
-			}
-
-			const Handle vbHandle = m_uberGeometry->vertexChunks[vAlloc.chunkIndex];
-			const Handle ibHandle = m_uberGeometry->indexChunks[iAlloc.chunkIndex];
-
-			if (!m_renderingDevice->StageDataToBuffer(vbHandle, vertices.data(), vAlloc.byteSize, vAlloc.byteOffset) ||
-				!m_renderingDevice->StageDataToBuffer(ibHandle, indices.data(), iAlloc.byteSize, iAlloc.byteOffset))
-			{
-				if (createdIbChunk)
-				{
-					m_renderingDevice->DestroyBuffer(m_uberGeometry->indexChunks.back());
-					m_uberGeometry->indexChunks.pop_back();
-				}
-				m_uberGeometry->indexAllocator.RollbackAllocation(iAlloc);
-				if (createdVbChunk)
-				{
-					m_renderingDevice->DestroyBuffer(m_uberGeometry->vertexChunks.back());
-					m_uberGeometry->vertexChunks.pop_back();
-				}
-				m_uberGeometry->vertexAllocator.RollbackAllocation(vAlloc);
-				throw std::runtime_error("Failed to stage mesh geometry into uber buffers!");
-			}
-
-			outMesh.vertexBuffer = vbHandle;
-			outMesh.vertexCount = vAlloc.elementCount;
-			outMesh.vertexOffset = static_cast<int32_t>(vAlloc.elementOffset);
-			outMesh.vertexByteOffset = vAlloc.byteOffset;
-			outMesh.indexBuffer = ibHandle;
-			outMesh.indexCount = iAlloc.elementCount;
-			outMesh.firstIndex = iAlloc.elementOffset;
-			outMesh.indexByteOffset = iAlloc.byteOffset;
-			outMesh.usesUberBuffer = true;
-
-			const auto endTime = std::chrono::steady_clock::now();
-			m_uberGeometry->totalBufferCreateMs += std::chrono::duration<double, std::milli>(endTime - startTime).count();
-			return;
+			outMesh.vertexBuffer = alloc.vertexBuffer;
+			outMesh.vertexCount = alloc.vertexCount;
+			outMesh.vertexOffset = alloc.vertexOffset;
+			outMesh.vertexByteOffset = alloc.vertexByteOffset;
+			outMesh.indexBuffer = alloc.indexBuffer;
+			outMesh.indexCount = alloc.indexCount;
+			outMesh.firstIndex = alloc.firstIndex;
+			outMesh.indexByteOffset = alloc.indexByteOffset;
+			outMesh.usesUberBuffer = alloc.usesUberBuffer;
 		}
-
-		const size_t vertexBufferSize = sizeof(VertexData) * vertices.size();
-		const size_t indexBufferSize = sizeof(uint32_t) * indices.size();
-		outMesh.vertexBuffer = m_renderingDevice->CreateVertexBuffer(vertices.data(), vertexBufferSize);
-		outMesh.vertexCount = static_cast<uint32_t>(vertices.size());
-		outMesh.vertexOffset = 0;
-		outMesh.vertexByteOffset = 0u;
-		outMesh.indexBuffer = m_renderingDevice->CreateIndexBuffer(indices.data(), indexBufferSize);
-		outMesh.indexCount = static_cast<uint32_t>(indices.size());
-		outMesh.firstIndex = 0u;
-		outMesh.indexByteOffset = 0u;
-		outMesh.usesUberBuffer = false;
-
-		const auto endTime = std::chrono::steady_clock::now();
-		std::lock_guard lock(m_uberGeometry->mutex);
-		++m_uberGeometry->standaloneMeshCount;
-		m_uberGeometry->totalBufferCreateMs += std::chrono::duration<double, std::milli>(endTime - startTime).count();
-	}
-
-	UberGeometryStats ResourceManager::GetUberGeometryStats() const
-	{
-		UberGeometryStats stats{};
-		if (!m_uberGeometry)
-			return stats;
-		std::lock_guard lock(m_uberGeometry->mutex);
-		stats.vertex = m_uberGeometry->vertexAllocator.GetStats();
-		stats.index = m_uberGeometry->indexAllocator.GetStats();
-		stats.standaloneMeshCount = m_uberGeometry->standaloneMeshCount;
-		stats.totalBufferCreateMs = m_uberGeometry->totalBufferCreateMs;
-		return stats;
 	}
 
 	ResourceId ResourceManager::CreateMesh(const MeshData& meshData)
@@ -645,7 +509,14 @@ namespace BetterThanNothing
 			throw std::runtime_error("Cannot create GPU mesh from empty MeshData");
 
 		auto meshGpuData = std::make_unique<MeshResourceCache>();
-		AllocateMeshGeometry(meshData.vertices, meshData.indices, *meshGpuData);
+		PopulateMeshCache(
+			m_renderingDevice->AllocateGeometryBuffers(
+				meshData.vertices.data(),
+				static_cast<uint32_t>(meshData.vertices.size()),
+				sizeof(VertexData),
+				meshData.indices.data(),
+				static_cast<uint32_t>(meshData.indices.size())),
+			*meshGpuData);
 
 		Vector3 minBounds(std::numeric_limits<float>::max());
 		Vector3 maxBounds(std::numeric_limits<float>::lowest());
@@ -724,7 +595,14 @@ namespace BetterThanNothing
 			if (!mesh.vertices.empty() && !mesh.indices.empty())
 			{
 				auto meshGpuData = std::make_unique<MeshResourceCache>();
-				AllocateMeshGeometry(mesh.vertices, mesh.indices, *meshGpuData);
+				PopulateMeshCache(
+					m_renderingDevice->AllocateGeometryBuffers(
+						mesh.vertices.data(),
+						static_cast<uint32_t>(mesh.vertices.size()),
+						sizeof(VertexData),
+						mesh.indices.data(),
+						static_cast<uint32_t>(mesh.indices.size())),
+					*meshGpuData);
 				meshGpuData->boundsMin = mesh.min;
 				meshGpuData->boundsMax = mesh.max;
 

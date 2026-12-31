@@ -25,9 +25,12 @@
 #include "StagingBuffer.hpp"
 
 #include <Common/Logger.hpp>
+#include <Common/RenderSettings.hpp>
 #include <RenderingApi.hpp>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace BetterThanNothing
 {
@@ -193,6 +196,196 @@ namespace BetterThanNothing
 		}
 
 		return handle;
+	}
+
+	GeometryBufferAllocation RenderingDevice::AllocateGeometryBuffers(
+		const void*		vertexData,
+		const uint32_t	vertexCount,
+		const uint32_t	vertexStride,
+		const uint32_t* indexData,
+		const uint32_t	indexCount)
+	{
+		if (vertexData == nullptr || vertexCount == 0u || vertexStride == 0u || indexData == nullptr || indexCount == 0u)
+			throw std::invalid_argument("AllocateGeometryBuffers requires non-empty vertex and index data");
+
+		const auto				 startTime = std::chrono::steady_clock::now();
+		GeometryBufferAllocation out{};
+
+		if (RenderSettings::Get().enableUberGeometryBuffers)
+		{
+			std::lock_guard lock(m_self->uberGeometryMutex);
+
+			UberVertexPool* vertexPool = nullptr;
+			for (UberVertexPool& pool : m_self->uberVertexPools)
+			{
+				if (pool.stride == vertexStride)
+				{
+					vertexPool = &pool;
+					break;
+				}
+			}
+			if (!vertexPool)
+			{
+				const uint32_t defaultVerts = static_cast<uint32_t>(std::max<uint64_t>(1u, RenderingDeviceInternals::kDefaultUberVertexChunkBytes / vertexStride));
+				m_self->uberVertexPools.push_back(UberVertexPool{
+					.stride = vertexStride,
+					.allocator = UberBufferAllocator(vertexStride, defaultVerts, static_cast<uint32_t>(std::numeric_limits<int32_t>::max())),
+					.chunks = {},
+				});
+				vertexPool = &m_self->uberVertexPools.back();
+			}
+
+			const auto vAlloc = vertexPool->allocator.Allocate(vertexCount);
+			bool	   createdVbChunk = false;
+			if (vAlloc.createdNewChunk)
+			{
+				try
+				{
+					vertexPool->chunks.push_back(CreateEmptyVertexBuffer(vAlloc.newChunkByteSize));
+					createdVbChunk = true;
+				}
+				catch (...)
+				{
+					vertexPool->allocator.RollbackLastChunk();
+					throw;
+				}
+			}
+
+			UberBufferAllocator::Allocation iAlloc{};
+			bool							hasIAlloc = false;
+			bool							createdIbChunk = false;
+			try
+			{
+				iAlloc = m_self->uberIndexAllocator.Allocate(indexCount);
+				hasIAlloc = true;
+				if (iAlloc.createdNewChunk)
+				{
+					m_self->uberIndexChunks.push_back(CreateEmptyIndexBuffer(iAlloc.newChunkByteSize));
+					createdIbChunk = true;
+				}
+			}
+			catch (...)
+			{
+				if (hasIAlloc)
+					m_self->uberIndexAllocator.RollbackAllocation(iAlloc);
+				if (createdVbChunk)
+				{
+					DestroyBuffer(vertexPool->chunks.back());
+					vertexPool->chunks.pop_back();
+				}
+				vertexPool->allocator.RollbackAllocation(vAlloc);
+				throw;
+			}
+
+			const Handle vbHandle = vertexPool->chunks[vAlloc.chunkIndex];
+			const Handle ibHandle = m_self->uberIndexChunks[iAlloc.chunkIndex];
+
+			if (!StageDataToBuffer(vbHandle, vertexData, vAlloc.byteSize, vAlloc.byteOffset) ||
+				!StageDataToBuffer(ibHandle, indexData, iAlloc.byteSize, iAlloc.byteOffset))
+			{
+				if (createdIbChunk)
+				{
+					DestroyBuffer(m_self->uberIndexChunks.back());
+					m_self->uberIndexChunks.pop_back();
+				}
+				m_self->uberIndexAllocator.RollbackAllocation(iAlloc);
+				if (createdVbChunk)
+				{
+					DestroyBuffer(vertexPool->chunks.back());
+					vertexPool->chunks.pop_back();
+				}
+				vertexPool->allocator.RollbackAllocation(vAlloc);
+				throw std::runtime_error("Failed to stage mesh geometry into uber buffers!");
+			}
+
+			out.vertexBuffer = vbHandle;
+			out.vertexCount = vAlloc.elementCount;
+			out.vertexOffset = static_cast<int32_t>(vAlloc.elementOffset);
+			out.vertexByteOffset = vAlloc.byteOffset;
+			out.indexBuffer = ibHandle;
+			out.indexCount = iAlloc.elementCount;
+			out.firstIndex = iAlloc.elementOffset;
+			out.indexByteOffset = iAlloc.byteOffset;
+			out.usesUberBuffer = true;
+
+			const auto endTime = std::chrono::steady_clock::now();
+			m_self->meshBufferCreateMs += std::chrono::duration<double, std::milli>(endTime - startTime).count();
+			return out;
+		}
+
+		const size_t vertexBufferSize = static_cast<size_t>(vertexCount) * vertexStride;
+		const size_t indexBufferSize = static_cast<size_t>(indexCount) * sizeof(uint32_t);
+		out.vertexBuffer = CreateVertexBuffer(vertexData, vertexBufferSize);
+		out.vertexCount = vertexCount;
+		out.vertexOffset = 0;
+		out.vertexByteOffset = 0u;
+		out.indexBuffer = CreateIndexBuffer(indexData, indexBufferSize);
+		out.indexCount = indexCount;
+		out.firstIndex = 0u;
+		out.indexByteOffset = 0u;
+		out.usesUberBuffer = false;
+
+		const auto		endTime = std::chrono::steady_clock::now();
+		std::lock_guard lock(m_self->uberGeometryMutex);
+		++m_self->standaloneMeshCount;
+		m_self->meshBufferCreateMs += std::chrono::duration<double, std::milli>(endTime - startTime).count();
+		return out;
+	}
+
+	void RenderingDevice::DestroyGeometryBuffers(const GeometryBufferAllocation& allocation)
+	{
+		if (allocation.usesUberBuffer)
+			return;
+		if (allocation.vertexBuffer.IsValid() && m_self->buffers.Has(allocation.vertexBuffer))
+			DestroyBuffer(allocation.vertexBuffer);
+		if (allocation.indexBuffer.IsValid() && m_self->buffers.Has(allocation.indexBuffer))
+			DestroyBuffer(allocation.indexBuffer);
+	}
+
+	void RenderingDevice::ResetUberGeometryBuffers()
+	{
+		std::lock_guard lock(m_self->uberGeometryMutex);
+		for (UberVertexPool& pool : m_self->uberVertexPools)
+		{
+			for (const Handle& vb : pool.chunks)
+			{
+				if (vb.IsValid() && m_self->buffers.Has(vb))
+					DestroyBuffer(vb);
+			}
+			pool.chunks.clear();
+			pool.allocator.Reset();
+		}
+		m_self->uberVertexPools.clear();
+
+		for (const Handle& ib : m_self->uberIndexChunks)
+		{
+			if (ib.IsValid() && m_self->buffers.Has(ib))
+				DestroyBuffer(ib);
+		}
+		m_self->uberIndexChunks.clear();
+		m_self->uberIndexAllocator.Reset();
+		m_self->standaloneMeshCount = 0u;
+		m_self->meshBufferCreateMs = 0.0;
+	}
+
+	UberGeometryStats RenderingDevice::GetUberGeometryStats() const
+	{
+		std::lock_guard	  lock(m_self->uberGeometryMutex);
+		UberGeometryStats stats{};
+		for (const UberVertexPool& pool : m_self->uberVertexPools)
+		{
+			const UberBufferAllocator::Stats s = pool.allocator.GetStats();
+			stats.vertex.chunkCount += s.chunkCount;
+			stats.vertex.allocationCount += s.allocationCount;
+			stats.vertex.usedElements += s.usedElements;
+			stats.vertex.capacityElements += s.capacityElements;
+			stats.vertex.usedBytes += s.usedBytes;
+			stats.vertex.capacityBytes += s.capacityBytes;
+		}
+		stats.index = m_self->uberIndexAllocator.GetStats();
+		stats.standaloneMeshCount = m_self->standaloneMeshCount;
+		stats.totalBufferCreateMs = m_self->meshBufferCreateMs;
+		return stats;
 	}
 
 	bool RenderingDevice::StageDataToBuffer(const Handle& dstBufferHandle, const void* data, const size_t size, const uint64_t dstBaseOffset)

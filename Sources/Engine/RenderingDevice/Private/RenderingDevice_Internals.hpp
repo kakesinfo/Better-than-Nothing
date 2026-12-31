@@ -45,6 +45,7 @@
 #include <RenderingDevice/DescriptorSetUpdateRequest.hpp>
 #include <RenderingDevice/HandleRegistry.hpp>
 #include <RenderingDevice/SamplerDescription.hpp>
+#include <RenderingDevice/UberBufferAllocator.hpp>
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -81,10 +82,19 @@ namespace BetterThanNothing
 		bool										 recording = false;
 	};
 
+	struct UberVertexPool
+	{
+		uint32_t			stride = 0u;
+		UberBufferAllocator allocator;
+		std::vector<Handle> chunks;
+	};
+
 	struct RenderingDeviceInternals
 	{
 		static constexpr uint32_t kUploadRingSliceCount = 2;
 		static constexpr uint64_t kUploadRingSliceSizeBytes = 32ull * 1024ull * 1024ull; // 32 MiB/slice = 64 MiB total
+		static constexpr uint64_t kDefaultUberVertexChunkBytes = 64ull * 1024ull * 1024ull;
+		static constexpr uint32_t kDefaultUberIndexChunkIndices = static_cast<uint32_t>((32u * 1024u * 1024u) / sizeof(uint32_t));
 
 		std::unique_ptr<RenderingApi::Instance>		   instance;
 		std::unique_ptr<RenderingApi::Surface>		   surface;
@@ -117,6 +127,13 @@ namespace BetterThanNothing
 		uint32_t				 activeUploadSlice = 0;
 		uint32_t				 uploadBatchDepth = 0;
 		bool					 shuttingDown = false;
+
+		mutable std::mutex			uberGeometryMutex;
+		std::vector<UberVertexPool> uberVertexPools;
+		UberBufferAllocator			uberIndexAllocator{sizeof(uint32_t), kDefaultUberIndexChunkIndices};
+		std::vector<Handle>			uberIndexChunks;
+		uint32_t					standaloneMeshCount = 0u;
+		double						meshBufferCreateMs = 0.0;
 
 		HandleRegistry<RenderingApi::Buffer, HandleType::Buffer>			   buffers;
 		HandleRegistry<RenderingApi::Texture, HandleType::Texture>			   textures;

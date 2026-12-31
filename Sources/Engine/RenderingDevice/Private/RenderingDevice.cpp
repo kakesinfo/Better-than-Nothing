@@ -227,6 +227,8 @@ namespace BetterThanNothing
 
 		m_self->device->WaitIdle();
 
+		ResetUberGeometryBuffers();
+
 		// Drain all deferred frame deletion queues first
 		for (auto& queue : m_self->frameDeletionQueues)
 			queue.Flush();

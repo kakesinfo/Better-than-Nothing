@@ -1,5 +1,4 @@
-#include <Data/Graphics/VertexData.hpp>
-#include <ResourceManager/UberBufferAllocator.hpp>
+#include <RenderingDevice/UberBufferAllocator.hpp>
 #include <gtest/gtest.h>
 #include <limits>
 #include <stdexcept>
@@ -7,9 +6,14 @@
 
 using namespace BetterThanNothing;
 
+namespace
+{
+	constexpr uint64_t kVertexStride = 44u;
+}
+
 TEST(UberBufferAllocatorTest, SequentialVertexAndIndexOffsetsMatchStrides)
 {
-	UberBufferAllocator vbAlloc(sizeof(VertexData), 1024u, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
+	UberBufferAllocator vbAlloc(kVertexStride, 1024u, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
 	UberBufferAllocator ibAlloc(sizeof(uint32_t), 2048u);
 
 	const auto v0 = vbAlloc.Allocate(100u);
@@ -17,15 +21,15 @@ TEST(UberBufferAllocatorTest, SequentialVertexAndIndexOffsetsMatchStrides)
 	EXPECT_EQ(v0.chunkIndex, 0u);
 	EXPECT_EQ(v0.elementOffset, 0u);
 	EXPECT_EQ(v0.byteOffset, 0u);
-	EXPECT_EQ(v0.byteSize, 100u * sizeof(VertexData));
-	EXPECT_EQ(v0.newChunkByteSize, 1024u * sizeof(VertexData));
+	EXPECT_EQ(v0.byteSize, 100u * kVertexStride);
+	EXPECT_EQ(v0.newChunkByteSize, 1024u * kVertexStride);
 
 	const auto v1 = vbAlloc.Allocate(250u);
 	EXPECT_FALSE(v1.createdNewChunk);
 	EXPECT_EQ(v1.chunkIndex, 0u);
 	EXPECT_EQ(v1.elementOffset, 100u);
-	EXPECT_EQ(v1.byteOffset, 100u * sizeof(VertexData));
-	EXPECT_EQ(v1.byteSize, 250u * sizeof(VertexData));
+	EXPECT_EQ(v1.byteOffset, 100u * kVertexStride);
+	EXPECT_EQ(v1.byteSize, 250u * kVertexStride);
 
 	const auto i0 = ibAlloc.Allocate(300u);
 	const auto i1 = ibAlloc.Allocate(600u);
@@ -68,7 +72,7 @@ TEST(UberBufferAllocatorTest, OverflowCreatesNewChunkAndFirstFitReusesEarlierSpa
 
 TEST(UberBufferAllocatorTest, OversizedMeshGetsDedicatedChunk)
 {
-	UberBufferAllocator alloc(sizeof(VertexData), 64u);
+	UberBufferAllocator alloc(kVertexStride, 64u);
 
 	const auto small = alloc.Allocate(10u);
 	const auto huge = alloc.Allocate(512u);
@@ -77,14 +81,14 @@ TEST(UberBufferAllocatorTest, OversizedMeshGetsDedicatedChunk)
 	EXPECT_TRUE(huge.createdNewChunk);
 	EXPECT_EQ(huge.chunkIndex, 1u);
 	EXPECT_EQ(huge.elementOffset, 0u);
-	EXPECT_EQ(huge.newChunkByteSize, 512u * sizeof(VertexData));
+	EXPECT_EQ(huge.newChunkByteSize, 512u * kVertexStride);
 }
 
 TEST(UberBufferAllocatorTest, ResetAndRepeatedSequenceAreDeterministic)
 {
 	const std::vector<uint32_t> pattern = {17u, 64u, 3u, 128u, 50u, 99u, 1u, 42u};
 
-	UberBufferAllocator alloc(sizeof(VertexData), 128u);
+	UberBufferAllocator alloc(kVertexStride, 128u);
 	std::vector<UberBufferAllocator::Allocation> run1;
 	std::vector<UberBufferAllocator::Allocation> run2;
 
@@ -132,7 +136,7 @@ TEST(UberBufferAllocatorTest, ZeroCountThrowsAndRollbackRestoresState)
 
 TEST(UberBufferAllocatorTest, RespectsMaxElementOffset)
 {
-	UberBufferAllocator alloc(sizeof(VertexData), 100u, 120u);
+	UberBufferAllocator alloc(kVertexStride, 100u, 120u);
 	EXPECT_THROW((void)alloc.Allocate(121u), std::overflow_error);
 
 	const auto a = alloc.Allocate(80u);
