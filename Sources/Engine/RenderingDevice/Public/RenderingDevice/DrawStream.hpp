@@ -95,7 +95,7 @@ namespace BetterThanNothing
 		Handle												vertexBuffer{};
 		Handle												indexBuffer{};
 		Handle												globalDescriptorSet{};
-		Handle												bindlessDescriptorSet{};
+		Handle												set1DescriptorSet{};
 		std::array<uint32_t, DrawPacket::MaxDynamicOffsets> dynamicOffsets{};
 		uint32_t											dynamicOffsetCount = 0u;
 		uint32_t											bucketIndex = 0u;

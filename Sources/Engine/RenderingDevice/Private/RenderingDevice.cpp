@@ -934,9 +934,9 @@ namespace BetterThanNothing
 					cmd->BindDescriptorSets(currentVkLayout, 0u, 1, &descSet->value, dynCount, dynPtr);
 				}
 
-				if (bindCache.ShouldBindDescriptorSet(1u, bucket.bindlessDescriptorSet, bucket.dynamicOffsets, 0u))
+				if (bindCache.ShouldBindDescriptorSet(1u, bucket.set1DescriptorSet, bucket.dynamicOffsets, 0u))
 				{
-					const auto* descSet = GetDescriptorSet(bucket.bindlessDescriptorSet);
+					const auto* descSet = GetDescriptorSet(bucket.set1DescriptorSet);
 					cmd->BindDescriptorSets(currentVkLayout, 1u, 1, &descSet->value, 0u, nullptr);
 				}
 

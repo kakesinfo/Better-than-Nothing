@@ -100,3 +100,15 @@ TEST(TerrainShadersTest, CompileGpuGrassShaders)
 	EXPECT_EQ(vert.type, EShaderType::Vertex);
 	EXPECT_FALSE(vert.spirv.empty());
 }
+
+TEST(TerrainShadersTest, CompileTerrainMdiShaders)
+{
+	ResourceImporter	 importer;
+	const ImportedShader vert = importer.ImportShader(AssetPath::Resolve("Shaders/gbuffer/terrain_mdi.vert"));
+	EXPECT_EQ(vert.type, EShaderType::Vertex);
+	EXPECT_FALSE(vert.spirv.empty());
+
+	const ImportedShader tessVert = importer.ImportShader(AssetPath::Resolve("Shaders/gbuffer/terrain_tess_mdi.vert"));
+	EXPECT_EQ(tessVert.type, EShaderType::Vertex);
+	EXPECT_FALSE(tessVert.spirv.empty());
+}

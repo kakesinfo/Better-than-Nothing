@@ -149,6 +149,7 @@ namespace BetterThanNothing
 			uint32_t   objectId = 0u;
 			Handle	   pipeline{};
 			Handle	   pipelineLayout{};
+			Handle	   set1DescriptorSet{};
 			Handle	   vertexBuffer{};
 			Handle	   indexBuffer{};
 			DrawPacket fallbackPacket{};

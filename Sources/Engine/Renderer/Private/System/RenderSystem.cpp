@@ -31,6 +31,7 @@
 #include <Scene/SceneObject_Components.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <string_view>
@@ -289,7 +290,8 @@ namespace BetterThanNothing
 		m_waterFoamDrawStream->Reset(estimatedCount / 8);
 
 		const bool useGpuCull = settings.enableGPUCulling && context.gpuCullActive;
-		const bool useMdi = useGpuCull && context.useMultiDrawIndirect && context.bindlessSceneDescriptorSet.IsValid();
+		const bool useMdi = useGpuCull && context.useMultiDrawIndirect;
+		const bool useBindlessMdi = useMdi && context.bindlessSceneDescriptorSet.IsValid();
 		const bool useInstancing = context.enableInstancing && context.cpuInstanceDescriptorSet.IsValid();
 		const bool useGpuInstancing = useInstancing && useGpuCull && context.gpuInstanceDescriptorSet.IsValid();
 		m_gpuObjects.clear();
@@ -308,11 +310,10 @@ namespace BetterThanNothing
 		if (useGpuCull)
 		{
 			m_gpuObjects.reserve(estimatedCount);
-			if (useMdi)
-			{
+			if (useBindlessMdi)
 				m_mdiObjects.reserve(estimatedCount);
+			if (useMdi)
 				m_pendingMdi.reserve(estimatedCount);
-			}
 			if (settings.validateGPUCulling)
 				m_cpuFrustumVisible.reserve(estimatedCount);
 		}
@@ -353,6 +354,8 @@ namespace BetterThanNothing
 		const PipelineResourceCache* foamPipe = readView.FindPipeline(useTess ? "Water::FoamTess" : "Water::Foam");
 		const PipelineResourceCache* grassPipe = readView.FindPipeline("GBuffer::Grass");
 		const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
+		const PipelineResourceCache* terrainMdiPipe = useMdi ? readView.FindPipeline("GBuffer::TerrainMDI") : nullptr;
+		const PipelineResourceCache* terrainTessMdiPipe = (useMdi && useTess) ? readView.FindPipeline("GBuffer::TerrainTessMDI") : nullptr;
 
 		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, std::vector<MdiObjectData>& mdiObjects, std::vector<PendingMdiEntry>& pendingMdi, std::vector<PendingInstanceEntry>& pendingMainInstances, std::vector<PendingInstanceEntry>& pendingReflectionInstances, std::vector<PendingInstanceEntry>& pendingRefractionInstances, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
 			if (item.meshId == InvalidResourceId)
@@ -466,7 +469,7 @@ namespace BetterThanNothing
 						gpuObj.firstIndex = meshData->firstIndex;
 						gpuObj.vertexOffset = meshData->vertexOffset;
 						gpuObjects.push_back(gpuObj);
-						if (useMdi)
+						if (useBindlessMdi)
 							mdiObjects.push_back(MdiObjectData{});
 						packet.indirectCommandIndex = objId;
 					}
@@ -616,13 +619,21 @@ namespace BetterThanNothing
 						packet.indirectCommandIndex = objId;
 					}
 
-					const std::string_view		 mdiPipeName = (!isTerrainChunk && useMdi && objId != UINT32_MAX) ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
-					const PipelineResourceCache* mdiPipe = (!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
+					const std::string_view mdiPipeName =
+						(!isTerrainChunk && useBindlessMdi && objId != UINT32_MAX) ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
+					const PipelineResourceCache* mdiPipe =
+						(!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
+					const bool canTerrainMdi = isTerrainChunk && useMdi && objId != UINT32_MAX &&
+											   material->pipelineName == "GBuffer::Terrain" &&
+											   material->descriptorSetHandle.IsValid() &&
+											   worldMatrix == Matrix4::Identity &&
+											   prevRenderWorld == Matrix4::Identity;
+					const PipelineResourceCache* terrainMdiTargetPipe = canTerrainMdi ? (useTess ? terrainTessMdiPipe : terrainMdiPipe) : nullptr;
 
 					const bool canInstanceMain = (instPipe != nullptr) && (!useGpuCull || (useGpuInstancing && objId != UINT32_MAX));
 					if (canInstanceMain)
 					{
-						if (useMdi && objId != UINT32_MAX)
+						if (useBindlessMdi && objId != UINT32_MAX)
 							mdiObjects.push_back(MdiObjectData{});
 
 						PendingInstanceEntry entry{};
@@ -655,7 +666,22 @@ namespace BetterThanNothing
 					}
 					else if (useMdi && objId != UINT32_MAX)
 					{
-						if (mdiPipe)
+						if (terrainMdiTargetPipe)
+						{
+							if (useBindlessMdi)
+								mdiObjects.push_back(MdiObjectData{});
+							pendingMdi.push_back(PendingMdiEntry{
+								.objectId = objId,
+								.pipeline = terrainMdiTargetPipe->pipeline,
+								.pipelineLayout = terrainMdiTargetPipe->pipelineLayout,
+								.set1DescriptorSet = material->descriptorSetHandle,
+								.vertexBuffer = meshData->vertexBuffer,
+								.indexBuffer = meshData->indexBuffer,
+								.fallbackPacket = packet,
+							});
+							emittedAsMdi = true;
+						}
+						else if (mdiPipe)
 						{
 							MdiObjectData mdiObj{};
 							mdiObj.model = worldMatrix;
@@ -666,13 +692,14 @@ namespace BetterThanNothing
 								.objectId = objId,
 								.pipeline = mdiPipe->pipeline,
 								.pipelineLayout = mdiPipe->pipelineLayout,
+								.set1DescriptorSet = context.bindlessSceneDescriptorSet,
 								.vertexBuffer = meshData->vertexBuffer,
 								.indexBuffer = meshData->indexBuffer,
 								.fallbackPacket = packet,
 							});
 							emittedAsMdi = true;
 						}
-						else
+						else if (useBindlessMdi)
 						{
 							mdiObjects.push_back(MdiObjectData{});
 						}
@@ -844,8 +871,11 @@ namespace BetterThanNothing
 						GpuCullObjectData obj = chunk.gpuObjects[i];
 						obj.objectId = baseObjId + static_cast<uint32_t>(i);
 						m_gpuObjects.push_back(obj);
-						if (useMdi && i < chunk.mdiObjects.size())
+						if (useBindlessMdi)
+						{
+							assert(i < chunk.mdiObjects.size());
 							m_mdiObjects.push_back(chunk.mdiObjects[i]);
+						}
 					}
 					if (useMdi)
 					{
@@ -859,6 +889,12 @@ namespace BetterThanNothing
 								if (remappedEntry.fallbackPacket.indirectCommandIndex != UINT32_MAX)
 									remappedEntry.fallbackPacket.indirectCommandIndex = static_cast<uint32_t>(remapped);
 								m_pendingMdi.push_back(remappedEntry);
+							}
+							else
+							{
+								DrawPacket fallbackPacket = entry.fallbackPacket;
+								fallbackPacket.indirectCommandIndex = UINT32_MAX;
+								m_opaqueDrawStream->Draw(fallbackPacket);
 							}
 						}
 					}
@@ -1097,7 +1133,7 @@ namespace BetterThanNothing
 						for (size_t e = idx; e < endIdx; ++e)
 						{
 							const PendingInstanceEntry& entry = pending[e];
-							if (isMainView && useMdi && entry.canUseMdiFallback && entry.gpuObjectId < m_mdiObjects.size())
+							if (isMainView && useBindlessMdi && entry.canUseMdiFallback && entry.gpuObjectId < m_mdiObjects.size())
 							{
 								MdiObjectData mdiObj{};
 								mdiObj.model = entry.worldMatrix;
@@ -1108,6 +1144,7 @@ namespace BetterThanNothing
 									.objectId = entry.gpuObjectId,
 									.pipeline = entry.mdiPipeline,
 									.pipelineLayout = entry.mdiPipelineLayout,
+									.set1DescriptorSet = context.bindlessSceneDescriptorSet,
 									.vertexBuffer = entry.vertexBuffer,
 									.indexBuffer = entry.indexBuffer,
 									.fallbackPacket = entry.fallbackPacket,
@@ -1138,28 +1175,32 @@ namespace BetterThanNothing
 		{
 			struct BucketKey
 			{
-				uint32_t pipelineId = 0u;
-				uint32_t vertexBufferId = 0u;
-				uint32_t indexBufferId = 0u;
+				Handle pipeline{};
+				Handle set1DescriptorSet{};
+				Handle vertexBuffer{};
+				Handle indexBuffer{};
 
 				bool operator<(const BucketKey& other) const noexcept
 				{
-					if (pipelineId != other.pipelineId)
-						return pipelineId < other.pipelineId;
-					if (vertexBufferId != other.vertexBufferId)
-						return vertexBufferId < other.vertexBufferId;
-					return indexBufferId < other.indexBufferId;
+					if (pipeline != other.pipeline)
+						return pipeline < other.pipeline;
+					if (set1DescriptorSet != other.set1DescriptorSet)
+						return set1DescriptorSet < other.set1DescriptorSet;
+					if (vertexBuffer != other.vertexBuffer)
+						return vertexBuffer < other.vertexBuffer;
+					return indexBuffer < other.indexBuffer;
 				}
 				bool operator==(const BucketKey& other) const noexcept
 				{
-					return pipelineId == other.pipelineId && vertexBufferId == other.vertexBufferId && indexBufferId == other.indexBufferId;
+					return pipeline == other.pipeline && set1DescriptorSet == other.set1DescriptorSet &&
+						   vertexBuffer == other.vertexBuffer && indexBuffer == other.indexBuffer;
 				}
 			};
 
-			// Sort entries deterministically by (pipeline, vertexBuffer, indexBuffer, objectId).
+			// Sort entries deterministically by (pipeline, set1DescriptorSet, vertexBuffer, indexBuffer, objectId).
 			std::sort(m_pendingMdi.begin(), m_pendingMdi.end(), [](const PendingMdiEntry& a, const PendingMdiEntry& b) {
-				const BucketKey ka{a.pipeline.GetId(), a.vertexBuffer.GetId(), a.indexBuffer.GetId()};
-				const BucketKey kb{b.pipeline.GetId(), b.vertexBuffer.GetId(), b.indexBuffer.GetId()};
+				const BucketKey ka{a.pipeline, a.set1DescriptorSet, a.vertexBuffer, a.indexBuffer};
+				const BucketKey kb{b.pipeline, b.set1DescriptorSet, b.vertexBuffer, b.indexBuffer};
 				if (ka != kb)
 					return ka < kb;
 				return a.objectId < b.objectId;
@@ -1170,11 +1211,21 @@ namespace BetterThanNothing
 			size_t								 idx = 0u;
 			while (idx < m_pendingMdi.size() && buckets.size() < MAX_MDI_BUCKETS)
 			{
-				const BucketKey key{m_pendingMdi[idx].pipeline.GetId(), m_pendingMdi[idx].vertexBuffer.GetId(), m_pendingMdi[idx].indexBuffer.GetId()};
-				size_t			endIdx = idx + 1u;
+				const BucketKey key{
+					m_pendingMdi[idx].pipeline,
+					m_pendingMdi[idx].set1DescriptorSet,
+					m_pendingMdi[idx].vertexBuffer,
+					m_pendingMdi[idx].indexBuffer,
+				};
+				size_t endIdx = idx + 1u;
 				while (endIdx < m_pendingMdi.size())
 				{
-					const BucketKey nextKey{m_pendingMdi[endIdx].pipeline.GetId(), m_pendingMdi[endIdx].vertexBuffer.GetId(), m_pendingMdi[endIdx].indexBuffer.GetId()};
+					const BucketKey nextKey{
+						m_pendingMdi[endIdx].pipeline,
+						m_pendingMdi[endIdx].set1DescriptorSet,
+						m_pendingMdi[endIdx].vertexBuffer,
+						m_pendingMdi[endIdx].indexBuffer,
+					};
 					if (nextKey != key)
 						break;
 					++endIdx;
@@ -1189,7 +1240,7 @@ namespace BetterThanNothing
 				bucket.vertexBuffer = m_pendingMdi[idx].vertexBuffer;
 				bucket.indexBuffer = m_pendingMdi[idx].indexBuffer;
 				bucket.globalDescriptorSet = context.globalDescriptorSet;
-				bucket.bindlessDescriptorSet = context.bindlessSceneDescriptorSet;
+				bucket.set1DescriptorSet = m_pendingMdi[idx].set1DescriptorSet;
 				bucket.dynamicOffsets = context.globalDynamicOffsets;
 				bucket.dynamicOffsetCount = context.globalDynamicOffsetCount;
 				bucket.bucketIndex = bucketIndex;
@@ -1240,7 +1291,7 @@ namespace BetterThanNothing
 				m_gpuObjectsDirty = true;
 			}
 
-			if (useMdi)
+			if (useBindlessMdi)
 			{
 				const bool mdiChanged = (m_mdiObjects.size() != m_prevMdiObjects.size()) ||
 										(!m_mdiObjects.empty() && std::memcmp(m_mdiObjects.data(), m_prevMdiObjects.data(), m_mdiObjects.size() * sizeof(MdiObjectData)) != 0);
