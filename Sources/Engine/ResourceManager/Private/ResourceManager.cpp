@@ -47,7 +47,7 @@ namespace BetterThanNothing
 {
 	static EPipelineLayoutBindingKind ClassifyPipelineLayoutBindingKind(const std::string_view layoutName) noexcept
 	{
-		if (layoutName == "GBuffer::Terrain")
+		if (layoutName == "GBuffer::Terrain" || layoutName == "GBuffer::TerrainMDI")
 			return EPipelineLayoutBindingKind::Terrain2Set;
 		if (layoutName == "Forward::PBR")
 			return EPipelineLayoutBindingKind::ForwardPBR4Set;

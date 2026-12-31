@@ -429,7 +429,7 @@ TEST(RenderSystemParallelTest, MdiBucketingMatchesBetweenSequentialAndParallel)
 		EXPECT_EQ(parBuckets[b].bucketIndex, seqBuckets[b].bucketIndex);
 		EXPECT_EQ(parBuckets[b].firstCommand, seqBuckets[b].firstCommand);
 		EXPECT_EQ(parBuckets[b].maxDrawCount, seqBuckets[b].maxDrawCount);
-		EXPECT_EQ(parBuckets[b].bindlessDescriptorSet, ctx.bindlessSceneDescriptorSet);
+		EXPECT_EQ(parBuckets[b].set1DescriptorSet, ctx.bindlessSceneDescriptorSet);
 	}
 
 	for (size_t i = 0; i < kCount; ++i)
@@ -1080,4 +1080,181 @@ TEST(RenderSystemParallelTest, InstancedParallelOverflowBeyondMaxGpuCullObjectsM
 	EXPECT_EQ(parSys.GetInstanceData().size(), MAX_GPU_CULL_OBJECTS);
 
 	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, TerrainChunksBatchIntoSingleMdiBucketAndMatchParallel)
+{
+	ResourceManager rm(nullptr);
+
+	const Handle uberVb(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	const Handle uberIb(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	const Handle terrainSet(50u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	MaterialResourceCache terrainMat{};
+	terrainMat.pipelineName = "GBuffer::Terrain";
+	terrainMat.alphaMode = EAlphaMode::Opaque;
+	terrainMat.descriptorSetHandle = terrainSet;
+	const ResourceId terrainMatId = rm.RegisterMaterialCacheForTest(terrainMat);
+
+	MaterialResourceCache opaqueMat{};
+	opaqueMat.pipelineName = "GBuffer::Opaque";
+	opaqueMat.alphaMode = EAlphaMode::Opaque;
+	opaqueMat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	opaqueMat.bindlessIndex = 1u;
+	const ResourceId opaqueMatId = rm.RegisterMaterialCacheForTest(opaqueMat);
+
+	auto regPipe = [&](const char* name, const char* layoutName, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = layoutName;
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", "GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueMDI", "GBuffer::MDI", 2u);
+	regPipe("GBuffer::Terrain", "GBuffer::Terrain", 3u);
+	regPipe("GBuffer::TerrainTess", "GBuffer::Terrain", 4u);
+	regPipe("GBuffer::TerrainMDI", "GBuffer::TerrainMDI", 5u);
+	regPipe("GBuffer::TerrainTessMDI", "GBuffer::TerrainMDI", 6u);
+
+	constexpr size_t	kTerrainChunks = 1024u; // Hits kParallelThreshold
+	RenderFrameSnapshot snapshot{};
+	snapshot.renderables.reserve(kTerrainChunks + 2u);
+
+	for (size_t i = 0; i < kTerrainChunks; ++i)
+	{
+		MeshResourceCache chunkMesh{};
+		chunkMesh.vertexBuffer = uberVb;
+		chunkMesh.indexBuffer = uberIb;
+		chunkMesh.vertexCount = 81u;
+		chunkMesh.indexCount = 384u;
+		chunkMesh.firstIndex = static_cast<uint32_t>(i * 384u);
+		chunkMesh.vertexOffset = static_cast<int32_t>(i * 81u);
+		chunkMesh.boundsMin = Vector3(-1.0f);
+		chunkMesh.boundsMax = Vector3(1.0f);
+		const ResourceId chunkMeshId = rm.RegisterMeshCacheForTest(chunkMesh);
+
+		RenderableSnapshot item{};
+		item.entityId = static_cast<uint32_t>(i + 1u);
+		item.meshId = chunkMeshId;
+		item.materialId = terrainMatId;
+		item.flags = RenderableFlags::TerrainChunk;
+		item.worldMatrix = Matrix4::Identity;
+		item.prevWorldMatrix = Matrix4::Identity;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto& settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	const bool prevTess = settings.enableTessellation;
+	const bool prevTessSupported = settings.tessellationSupported;
+	settings.enableGPUCulling = true;
+	settings.tessellationSupported = true;
+
+	JobSystem	 parJobs(4u);
+	RenderSystem seqSys(&rm, nullptr);
+	RenderSystem parSys(&rm, &parJobs);
+
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.globalDynamicOffsets = {256u, 192u, 0u, 0u};
+	ctx.globalDynamicOffsetCount = 2u;
+
+	// 1. Without tessellation -> single GBuffer::TerrainMDI bucket, seq == par.
+	settings.enableTessellation = false;
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), 0u);
+	EXPECT_EQ(parSys.GetOpaqueStream()->Size(), 0u);
+	ASSERT_EQ(seqSys.GetMdiBucketCount(), 1u);
+	ASSERT_EQ(parSys.GetMdiBucketCount(), 1u);
+	const auto& seqNoTess = seqSys.GetOpaqueStream()->GetMdiBuckets()[0];
+	const auto& parNoTess = parSys.GetOpaqueStream()->GetMdiBuckets()[0];
+	EXPECT_EQ(seqNoTess.pipeline.GetId(), 5u);
+	EXPECT_EQ(seqNoTess.set1DescriptorSet, terrainSet);
+	EXPECT_EQ(seqNoTess.maxDrawCount, kTerrainChunks);
+	EXPECT_EQ(parNoTess.pipeline, seqNoTess.pipeline);
+	EXPECT_EQ(parNoTess.set1DescriptorSet, seqNoTess.set1DescriptorSet);
+	EXPECT_EQ(parNoTess.vertexBuffer, seqNoTess.vertexBuffer);
+	EXPECT_EQ(parNoTess.indexBuffer, seqNoTess.indexBuffer);
+	EXPECT_EQ(parNoTess.firstCommand, seqNoTess.firstCommand);
+	EXPECT_EQ(parNoTess.maxDrawCount, seqNoTess.maxDrawCount);
+	EXPECT_EQ(seqSys.GetMdiObjects().size(), seqSys.GetGpuObjects().size());
+	EXPECT_EQ(parSys.GetMdiObjects().size(), parSys.GetGpuObjects().size());
+
+	// 2. With tessellation -> single GBuffer::TerrainTessMDI bucket, seq == par.
+	settings.enableTessellation = true;
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), 0u);
+	EXPECT_EQ(parSys.GetOpaqueStream()->Size(), 0u);
+	ASSERT_EQ(seqSys.GetMdiBucketCount(), 1u);
+	ASSERT_EQ(parSys.GetMdiBucketCount(), 1u);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->GetMdiBuckets()[0].pipeline.GetId(), 6u);
+	EXPECT_EQ(parSys.GetOpaqueStream()->GetMdiBuckets()[0].pipeline.GetId(), 6u);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->GetMdiBuckets()[0].set1DescriptorSet, terrainSet);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->GetMdiBuckets()[0].maxDrawCount, kTerrainChunks);
+
+	// 3. Coexistence with BindlessScene opaque item + non-identity terrain fallback.
+	MeshResourceCache opaqueMesh{};
+	opaqueMesh.vertexBuffer = uberVb;
+	opaqueMesh.indexBuffer = uberIb;
+	opaqueMesh.vertexCount = 3u;
+	opaqueMesh.indexCount = 3u;
+	opaqueMesh.boundsMin = Vector3(-0.5f);
+	opaqueMesh.boundsMax = Vector3(0.5f);
+	const ResourceId opaqueMeshId = rm.RegisterMeshCacheForTest(opaqueMesh);
+
+	RenderableSnapshot opaqueItem{};
+	opaqueItem.entityId = static_cast<uint32_t>(kTerrainChunks + 1u);
+	opaqueItem.meshId = opaqueMeshId;
+	opaqueItem.materialId = opaqueMatId;
+	opaqueItem.worldMatrix = Matrix4::Identity;
+	opaqueItem.prevWorldMatrix = Matrix4::Identity;
+	snapshot.renderables.push_back(opaqueItem);
+
+	RenderableSnapshot movedTerrain{};
+	movedTerrain.entityId = static_cast<uint32_t>(kTerrainChunks + 2u);
+	movedTerrain.meshId = opaqueMeshId;
+	movedTerrain.materialId = terrainMatId;
+	movedTerrain.flags = RenderableFlags::TerrainChunk;
+	movedTerrain.worldMatrix = Matrix4::TRS(Vector3(1.0f, 0.0f, 0.0f), Quaternion::Identity, Vector3::One);
+	movedTerrain.prevWorldMatrix = movedTerrain.worldMatrix;
+	snapshot.renderables.push_back(movedTerrain);
+
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+
+	ASSERT_EQ(seqSys.GetMdiBucketCount(), 2u);
+	ASSERT_EQ(parSys.GetMdiBucketCount(), 2u);
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), 1u); // movedTerrain falls back to per-packet draw
+	EXPECT_EQ(parSys.GetOpaqueStream()->Size(), 1u);
+	EXPECT_EQ(seqSys.GetMdiObjects().size(), seqSys.GetGpuObjects().size());
+	EXPECT_EQ(parSys.GetMdiObjects().size(), parSys.GetGpuObjects().size());
+
+	const auto& mixedBuckets = seqSys.GetOpaqueStream()->GetMdiBuckets();
+	EXPECT_EQ(mixedBuckets[0].pipeline.GetId(), 2u);
+	EXPECT_EQ(mixedBuckets[0].set1DescriptorSet, ctx.bindlessSceneDescriptorSet);
+	EXPECT_EQ(mixedBuckets[0].maxDrawCount, 1u);
+	EXPECT_EQ(mixedBuckets[1].pipeline.GetId(), 6u);
+	EXPECT_EQ(mixedBuckets[1].set1DescriptorSet, terrainSet);
+	EXPECT_EQ(mixedBuckets[1].maxDrawCount, kTerrainChunks);
+
+	// 4. --no-mdi fallback produces 0 buckets and emits all terrain + opaque draws as DrawPackets.
+	ctx.useMultiDrawIndirect = false;
+	ctx.bindlessSceneDescriptorSet = {};
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	EXPECT_EQ(seqSys.GetMdiBucketCount(), 0u);
+	EXPECT_TRUE(seqSys.GetOpaqueStream()->GetMdiBuckets().empty());
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), kTerrainChunks + 2u);
+
+	settings.enableGPUCulling = prevGpuCull;
+	settings.enableTessellation = prevTess;
+	settings.tessellationSupported = prevTessSupported;
 }

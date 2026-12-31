@@ -244,6 +244,9 @@ namespace BetterThanNothing
 			{
 				shaderPaths.push_back("Shaders/gbuffer/gbuffer_mdi.vert");
 				shaderPaths.push_back("Shaders/gbuffer/gbuffer_mdi.frag");
+				shaderPaths.push_back("Shaders/gbuffer/terrain_mdi.vert");
+				if (m_tessellationSupported)
+					shaderPaths.push_back("Shaders/gbuffer/terrain_tess_mdi.vert");
 			}
 			shaderPaths.push_back("Shaders/gbuffer/gbuffer_instanced.vert");
 			m_resourceManager->PreloadShadersParallel(shaderPaths);
@@ -506,6 +509,28 @@ namespace BetterThanNothing
 				->SetDepthWrite(true)
 				->SetCullMode(CullMode::Back);
 		});
+		if (m_mdiSupported)
+		{
+			m_renderingDevice->CreatePipelineLayout("GBuffer::TerrainMDI", [&](PipelineLayoutBlueprint* blueprint) {
+				blueprint->AddDescriptorSetLayout("GlobalUniforms");
+				blueprint->AddDescriptorSetLayout("TerrainMaterial");
+			});
+			const auto terrainMdiVert = m_resourceManager->LoadShader("Shaders/gbuffer/terrain_mdi.vert");
+			m_resourceManager->CreatePipeline("GBuffer::TerrainMDI", [&](PipelineBlueprint* blueprint) {
+				blueprint->SetVertexLayout(vertexLayout)
+					->AddShader(terrainMdiVert)
+					->AddShader(terrainFrag)
+					->SetPipelineLayout("GBuffer::TerrainMDI")
+					->SetColorFormats(gbufferFormats)
+					->SetDepthFormat(TextureFormat::D32_SFLOAT)
+					->SetUseMsaa(false)
+					->SetBlendEnable(false)
+					->SetAlphaToCoverage(false)
+					->SetDepthTest(true)
+					->SetDepthWrite(true)
+					->SetCullMode(CullMode::Back);
+			});
+		}
 		if (m_tessellationSupported)
 		{
 			const auto terrainTessVert = m_resourceManager->LoadShader("Shaders/gbuffer/terrain_tess.vert");
@@ -529,6 +554,28 @@ namespace BetterThanNothing
 					->SetTopology(PrimitiveTopology::PatchList)
 					->SetPatchControlPoints(3u);
 			});
+			if (m_mdiSupported)
+			{
+				const auto terrainTessMdiVert = m_resourceManager->LoadShader("Shaders/gbuffer/terrain_tess_mdi.vert");
+				m_resourceManager->CreatePipeline("GBuffer::TerrainTessMDI", [&](PipelineBlueprint* blueprint) {
+					blueprint->SetVertexLayout(vertexLayout)
+						->AddShader(terrainTessMdiVert)
+						->AddShader(terrainTessCtrl)
+						->AddShader(terrainTessEval)
+						->AddShader(terrainFrag)
+						->SetPipelineLayout("GBuffer::TerrainMDI")
+						->SetColorFormats(gbufferFormats)
+						->SetDepthFormat(TextureFormat::D32_SFLOAT)
+						->SetUseMsaa(false)
+						->SetBlendEnable(false)
+						->SetAlphaToCoverage(false)
+						->SetDepthTest(true)
+						->SetDepthWrite(true)
+						->SetCullMode(CullMode::Back)
+						->SetTopology(PrimitiveTopology::PatchList)
+						->SetPatchControlPoints(3u);
+				});
+			}
 		}
 
 		m_renderingDevice->CreatePipelineLayout("GBuffer::Grass", [&](PipelineLayoutBlueprint* blueprint) {
