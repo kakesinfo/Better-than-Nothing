@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -83,6 +84,23 @@ namespace BetterThanNothing
 		}
 	};
 	static_assert(std::is_trivially_copyable_v<DrawPacket>, "DrawPacket must be trivially copyable (no heap allocations)");
+
+	// Bucket of GPU-culled draws executed by a single vkCmdDrawIndexedIndirectCount call.
+	struct MultiDrawIndirectBucket
+	{
+		Handle												pipeline{};
+		Handle												pipelineLayout{};
+		Handle												vertexBuffer{};
+		Handle												indexBuffer{};
+		Handle												globalDescriptorSet{};
+		Handle												bindlessDescriptorSet{};
+		std::array<uint32_t, DrawPacket::MaxDynamicOffsets> dynamicOffsets{};
+		uint32_t											dynamicOffsetCount = 0u;
+		uint32_t											bucketIndex = 0u;
+		uint32_t											firstCommand = 0u;
+		uint32_t											maxDrawCount = 0u;
+	};
+	static_assert(std::is_trivially_copyable_v<MultiDrawIndirectBucket>, "MultiDrawIndirectBucket must be trivially copyable");
 
 	// Tracks last-bound descriptor sets and set-0 dynamic offsets within a single
 	// ExecuteDrawStream call so redundant binds are skipped while offset or layout
@@ -169,18 +187,21 @@ namespace BetterThanNothing
 		[[nodiscard]] Handle		 GetCompactedIndirectBuffer() const { return m_compactedIndirectBuffer; }
 		[[nodiscard]] Handle		 GetCountBuffer() const { return m_countBuffer; }
 		[[nodiscard]] bool			 IsIndirectEnabled() const { return m_indirectBuffer.IsValid(); }
-		[[nodiscard]] DrawStreamView Build(JobSystem* jobSystem = nullptr);
-		[[nodiscard]] bool			 Empty() const { return m_packets.empty(); }
-		[[nodiscard]] size_t		 Size() const { return m_packets.size(); }
+		void										SetMdiBuckets(std::vector<MultiDrawIndirectBucket> buckets);
+		[[nodiscard]] const std::vector<MultiDrawIndirectBucket>& GetMdiBuckets() const noexcept { return m_mdiBuckets; }
+		[[nodiscard]] DrawStreamView				Build(JobSystem* jobSystem = nullptr);
+		[[nodiscard]] bool							Empty() const { return m_packets.empty() && m_mdiBuckets.empty(); }
+		[[nodiscard]] size_t						Size() const { return m_packets.size(); }
 
 	private:
-		JobSystem*					   m_jobSystem = nullptr;
-		std::vector<DrawPacket>		   m_packets;
-		std::vector<DrawPacketSortKey> m_sortKeys;
-		std::vector<DrawPacketSortKey> m_sortScratch;
-		Handle						   m_indirectBuffer{};
-		Handle						   m_compactedIndirectBuffer{};
-		Handle						   m_countBuffer{};
+		JobSystem*							 m_jobSystem = nullptr;
+		std::vector<DrawPacket>				 m_packets;
+		std::vector<DrawPacketSortKey>		 m_sortKeys;
+		std::vector<DrawPacketSortKey>		 m_sortScratch;
+		std::vector<MultiDrawIndirectBucket> m_mdiBuckets;
+		Handle								 m_indirectBuffer{};
+		Handle								 m_compactedIndirectBuffer{};
+		Handle								 m_countBuffer{};
 	};
 
 	class DrawStreamView
@@ -188,24 +209,26 @@ namespace BetterThanNothing
 	public:
 		using Iterator = DrawStreamViewIterator;
 
-		DrawStreamView(DrawPacket* packets, DrawPacketSortKey* keys, size_t count, Handle indirectBuffer = {}, Handle compactedIndirectBuffer = {}, Handle countBuffer = {})
-			: m_packets(packets), m_keys(keys), m_count(count), m_indirectBuffer(indirectBuffer), m_compactedIndirectBuffer(compactedIndirectBuffer), m_countBuffer(countBuffer) {}
+		DrawStreamView(DrawPacket* packets, DrawPacketSortKey* keys, size_t count, Handle indirectBuffer = {}, Handle compactedIndirectBuffer = {}, Handle countBuffer = {}, std::span<const MultiDrawIndirectBucket> mdiBuckets = {})
+			: m_packets(packets), m_keys(keys), m_count(count), m_indirectBuffer(indirectBuffer), m_compactedIndirectBuffer(compactedIndirectBuffer), m_countBuffer(countBuffer), m_mdiBuckets(mdiBuckets) {}
 		~DrawStreamView() = default;
 
-		[[nodiscard]] Iterator begin() const;
-		[[nodiscard]] Iterator end() const;
-		[[nodiscard]] Handle   GetIndirectBuffer() const { return m_indirectBuffer; }
-		[[nodiscard]] Handle   GetCompactedIndirectBuffer() const { return m_compactedIndirectBuffer; }
-		[[nodiscard]] Handle   GetCountBuffer() const { return m_countBuffer; }
-		[[nodiscard]] bool	   IsIndirectEnabled() const { return m_indirectBuffer.IsValid(); }
+		[[nodiscard]] Iterator								   begin() const;
+		[[nodiscard]] Iterator								   end() const;
+		[[nodiscard]] Handle								   GetIndirectBuffer() const { return m_indirectBuffer; }
+		[[nodiscard]] Handle								   GetCompactedIndirectBuffer() const { return m_compactedIndirectBuffer; }
+		[[nodiscard]] Handle								   GetCountBuffer() const { return m_countBuffer; }
+		[[nodiscard]] bool									   IsIndirectEnabled() const { return m_indirectBuffer.IsValid(); }
+		[[nodiscard]] std::span<const MultiDrawIndirectBucket> GetMdiBuckets() const noexcept { return m_mdiBuckets; }
 
 	private:
-		DrawPacket*		   m_packets;
-		DrawPacketSortKey* m_keys;
-		size_t			   m_count;
-		Handle			   m_indirectBuffer{};
-		Handle			   m_compactedIndirectBuffer{};
-		Handle			   m_countBuffer{};
+		DrawPacket*								 m_packets;
+		DrawPacketSortKey*						 m_keys;
+		size_t									 m_count;
+		Handle									 m_indirectBuffer{};
+		Handle									 m_compactedIndirectBuffer{};
+		Handle									 m_countBuffer{};
+		std::span<const MultiDrawIndirectBucket> m_mdiBuckets{};
 	};
 
 	class DrawStreamViewIterator

@@ -40,7 +40,13 @@ namespace BetterThanNothing
 		if (newSize > m_sortKeys.capacity())
 			m_sortKeys.reserve(newSize);
 
+		m_mdiBuckets.clear();
 		ClearIndirectBuffers();
+	}
+
+	void DrawStream::SetMdiBuckets(std::vector<MultiDrawIndirectBucket> buckets)
+	{
+		m_mdiBuckets = std::move(buckets);
 	}
 
 	void DrawStream::SetIndirectBuffers(const Handle perObjectIndirectBuffer, const Handle compactedIndirectBuffer, const Handle countBuffer)
@@ -145,7 +151,7 @@ namespace BetterThanNothing
 			std::sort(m_sortKeys.begin(), m_sortKeys.end());
 		}
 
-		return DrawStreamView{m_packets.data(), m_sortKeys.data(), m_packets.size(), m_indirectBuffer, m_compactedIndirectBuffer, m_countBuffer};
+		return DrawStreamView{m_packets.data(), m_sortKeys.data(), m_packets.size(), m_indirectBuffer, m_compactedIndirectBuffer, m_countBuffer, m_mdiBuckets};
 	}
 
 	DrawStreamView::Iterator DrawStreamView::begin() const

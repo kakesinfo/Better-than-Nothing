@@ -34,6 +34,7 @@ namespace BetterThanNothing::RenderingApi
 		Device*							  device;
 		std::vector<VkDescriptorPoolSize> poolSizes;
 		uint32_t						  maxSets;
+		VkDescriptorPoolCreateFlags		  flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
 	};
 
 	class DescriptorPool
@@ -62,11 +63,13 @@ namespace BetterThanNothing::RenderingApi
 		explicit DescriptorPoolBuilder(Device* device);
 
 		[[nodiscard]] DescriptorPoolBuilder&		  AddPoolSize(VkDescriptorType type, uint32_t count);
+		[[nodiscard]] DescriptorPoolBuilder&		  SetFlags(VkDescriptorPoolCreateFlags flags);
 		[[nodiscard]] std::unique_ptr<DescriptorPool> Build() const;
 
 	private:
 		Device*							  m_device = nullptr;
 		std::vector<VkDescriptorPoolSize> m_poolSizes;
 		uint32_t						  m_maxSets = 0;
+		VkDescriptorPoolCreateFlags		  m_flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
 	};
 } // BetterThanNothing

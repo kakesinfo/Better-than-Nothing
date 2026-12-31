@@ -54,12 +54,31 @@ namespace BetterThanNothing
 		return (static_cast<uint32_t>(a) & static_cast<uint32_t>(b)) != 0;
 	}
 
+	enum class DescriptorBindingFlags : uint32_t
+	{
+		None = 0,
+		PartiallyBound = 1u << 0,
+		UpdateAfterBind = 1u << 1,
+		UpdateUnusedWhilePending = 1u << 2
+	};
+
+	inline DescriptorBindingFlags operator|(DescriptorBindingFlags a, DescriptorBindingFlags b)
+	{
+		return static_cast<DescriptorBindingFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+	}
+
+	inline bool operator&(DescriptorBindingFlags a, DescriptorBindingFlags b)
+	{
+		return (static_cast<uint32_t>(a) & static_cast<uint32_t>(b)) != 0u;
+	}
+
 	struct DescriptorBindingDesc
 	{
-		uint32_t		 binding = 0;
-		DescriptorType	 type = DescriptorType::UniformBuffer;
-		uint32_t		 count = 1;
-		ShaderStageFlags stages = ShaderStageFlags::AllGraphics;
+		uint32_t			   binding = 0;
+		DescriptorType		   type = DescriptorType::UniformBuffer;
+		uint32_t			   count = 1;
+		ShaderStageFlags	   stages = ShaderStageFlags::AllGraphics;
+		DescriptorBindingFlags bindingFlags = DescriptorBindingFlags::None;
 	};
 
 	enum class PrimitiveTopology : uint8_t

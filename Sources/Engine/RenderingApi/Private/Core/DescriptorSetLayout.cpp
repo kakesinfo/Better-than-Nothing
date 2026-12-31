@@ -33,10 +33,19 @@ namespace BetterThanNothing::RenderingApi
 			bindings.push_back(defaultBinding);
 		}
 
-		VkDescriptorSetLayoutCreateInfo layoutInfo{};
+		VkDescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsInfo{};
+		VkDescriptorSetLayoutCreateInfo				layoutInfo{};
 		layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+		layoutInfo.flags = createInfo.layoutFlags;
 		layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
 		layoutInfo.pBindings = bindings.data();
+		if (!createInfo.bindingFlags.empty())
+		{
+			bindingFlagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+			bindingFlagsInfo.bindingCount = static_cast<uint32_t>(createInfo.bindingFlags.size());
+			bindingFlagsInfo.pBindingFlags = createInfo.bindingFlags.data();
+			layoutInfo.pNext = &bindingFlagsInfo;
+		}
 
 		if (vkCreateDescriptorSetLayout(createInfo.device->Handle(), &layoutInfo, nullptr, &m_layout) != VK_SUCCESS)
 			throw std::runtime_error("Failed to create descriptor set layout!");

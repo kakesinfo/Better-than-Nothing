@@ -49,6 +49,8 @@ namespace BetterThanNothing
 	class WaterSystem;
 	struct GlobalUniformData;
 	struct TlasInstanceDesc;
+	struct BindlessTextureEntry;
+	struct BindlessMaterialData;
 
 	struct AtmosphereLutSpec
 	{
@@ -107,6 +109,10 @@ namespace BetterThanNothing
 		void CreatePointLightDescriptorSets();
 		void CreateGpuCullBuffers();
 		void DestroyGpuCullBuffers();
+		void CreateBindlessResources();
+		void DestroyBindlessResources();
+		void SyncBindlessResources(uint32_t frameIndex);
+		[[nodiscard]] bool IsGpuCullActive(uint32_t frameIndex) const noexcept;
 		void CreateGrassGpuResources();
 		void DestroyGrassGpuResources();
 		void CreateLightTileBuffers();
@@ -332,6 +338,7 @@ namespace BetterThanNothing
 
 		bool								   m_rtSupported = false;
 		bool								   m_tessellationSupported = false;
+		bool								   m_mdiSupported = false;
 		ResourceId							   m_boundWaterHeightfieldId = InvalidResourceId;
 		std::unordered_map<ResourceId, Handle> m_blasCache;
 		std::vector<Handle>					   m_tlasHandles;
@@ -368,6 +375,21 @@ namespace BetterThanNothing
 		Vector3							  m_gpuCullPrevMainPos{};
 		bool							  m_hasGpuCullPrevCamera = false;
 		float							  m_lastGpuCullCpuTimeMs = 0.0f;
+
+		// Multi-Draw Indirect & bindless materials (issue #97).
+		std::vector<Handle>					   m_mdiObjectBuffers;
+		std::vector<bool>					   m_mdiObjectBufferDirty;
+		std::vector<Handle>					   m_bindlessMaterialBuffers;
+		std::vector<uint64_t>				   m_syncedBindlessMaterialVersion;
+		std::vector<uint32_t>				   m_syncedBindlessMaterialCount;
+		std::vector<uint64_t>				   m_syncedBindlessMaterialEpoch;
+		std::vector<Handle>					   m_bindlessDescriptorSets;
+		std::vector<uint32_t>				   m_syncedBindlessTextureCount;
+		std::vector<uint64_t>				   m_syncedBindlessTextureVersion;
+		std::vector<uint64_t>				   m_syncedBindlessTextureEpoch;
+		std::vector<BindlessTextureEntry>	   m_bindlessTextureScratch;
+		std::vector<std::pair<Handle, Handle>> m_bindlessTexturePairsScratch;
+		std::vector<BindlessMaterialData>	   m_bindlessMaterialScratch;
 
 		// GPU-driven instanced & responsive grass resources (issue #57).
 		Handle								  m_grassPatchBuffer{};

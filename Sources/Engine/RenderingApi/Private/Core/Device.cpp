@@ -76,10 +76,12 @@ namespace BetterThanNothing::RenderingApi
 		m_maxTexture3DSize = deviceProperties.limits.maxImageDimension3D;
 		m_maxTextureCubeSize = deviceProperties.limits.maxImageDimensionCube;
 		m_maxTessellationGenerationLevel = deviceProperties.limits.maxTessellationGenerationLevel;
+		m_maxDrawIndirectCount = std::max(1u, deviceProperties.limits.maxDrawIndirectCount);
 
 		VkPhysicalDeviceFeatures supportedFeatures{};
 		vkGetPhysicalDeviceFeatures(m_physicalDevice, &supportedFeatures);
 		m_tessellationSupported = (supportedFeatures.tessellationShader == VK_TRUE);
+		m_multiDrawIndirectSupported = (supportedFeatures.multiDrawIndirect == VK_TRUE);
 
 		const VkSampleCountFlags counts = deviceProperties.limits.framebufferColorSampleCounts & deviceProperties.limits.framebufferDepthSampleCounts;
 
@@ -140,8 +142,12 @@ namespace BetterThanNothing::RenderingApi
 		}
 
 		{
+			VkPhysicalDeviceVulkan11Features vulkan11Features{};
+			vulkan11Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+
 			VkPhysicalDeviceVulkan12Features vulkan12Features{};
 			vulkan12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+			vulkan12Features.pNext = &vulkan11Features;
 
 			VkPhysicalDeviceFeatures2 features2{};
 			features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -149,6 +155,30 @@ namespace BetterThanNothing::RenderingApi
 			vkGetPhysicalDeviceFeatures2(m_physicalDevice, &features2);
 
 			m_drawIndirectCountSupported = (vulkan12Features.drawIndirectCount == VK_TRUE);
+			m_shaderDrawParametersSupported = (vulkan11Features.shaderDrawParameters == VK_TRUE);
+
+			VkPhysicalDeviceVulkan12Properties vulkan12Props{};
+			vulkan12Props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+			VkPhysicalDeviceProperties2 props2{};
+			props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+			props2.pNext = &vulkan12Props;
+			vkGetPhysicalDeviceProperties2(m_physicalDevice, &props2);
+
+			const bool hasIndexing =
+				vulkan12Features.descriptorIndexing == VK_TRUE &&
+				vulkan12Features.shaderSampledImageArrayNonUniformIndexing == VK_TRUE &&
+				vulkan12Features.descriptorBindingPartiallyBound == VK_TRUE &&
+				vulkan12Features.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE &&
+				vulkan12Features.descriptorBindingUpdateUnusedWhilePending == VK_TRUE &&
+				vulkan12Features.runtimeDescriptorArray == VK_TRUE;
+			const uint32_t maxSampled = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSampledImages;
+			const uint32_t maxSamplers = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSamplers;
+			const uint32_t maxCombined = std::min({4096u, maxSampled, maxSamplers});
+			if (hasIndexing && maxCombined >= 1024u)
+			{
+				m_bindlessTexturesSupported = true;
+				m_maxBindlessTextures = maxCombined;
+			}
 		}
 	}
 
@@ -181,15 +211,29 @@ namespace BetterThanNothing::RenderingApi
 		deviceFeatures.shaderStorageImageExtendedFormats = VK_TRUE;
 		deviceFeatures.shaderClipDistance = VK_TRUE; // Offscreen water reflection/refraction clip planes
 		deviceFeatures.tessellationShader = m_tessellationSupported ? VK_TRUE : VK_FALSE;
+		deviceFeatures.multiDrawIndirect = m_multiDrawIndirectSupported ? VK_TRUE : VK_FALSE;
+
+		VkPhysicalDeviceVulkan11Features vulkan11Features{};
+		vulkan11Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+		vulkan11Features.shaderDrawParameters = m_shaderDrawParametersSupported ? VK_TRUE : VK_FALSE;
 
 		// Vulkan forbids chaining VkPhysicalDeviceVulkan12Features alongside individual
 		// 1.2 feature structs (VUID-VkDeviceCreateInfo-pNext-02830), so consolidate
-		// shaderFloat16, bufferDeviceAddress, and drawIndirectCount here.
+		// shaderFloat16, bufferDeviceAddress, drawIndirectCount, and descriptor indexing here.
 		VkPhysicalDeviceVulkan12Features vulkan12Features{};
 		vulkan12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
 		vulkan12Features.shaderFloat16 = VK_TRUE;
 		vulkan12Features.bufferDeviceAddress = m_rayQuerySupported ? VK_TRUE : VK_FALSE;
 		vulkan12Features.drawIndirectCount = m_drawIndirectCountSupported ? VK_TRUE : VK_FALSE;
+		if (m_bindlessTexturesSupported)
+		{
+			vulkan12Features.descriptorIndexing = VK_TRUE;
+			vulkan12Features.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+			vulkan12Features.descriptorBindingPartiallyBound = VK_TRUE;
+			vulkan12Features.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+			vulkan12Features.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+			vulkan12Features.runtimeDescriptorArray = VK_TRUE;
+		}
 
 		VkPhysicalDeviceSynchronization2Features sync2Features{};
 		sync2Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
@@ -230,7 +274,8 @@ namespace BetterThanNothing::RenderingApi
 		VkPhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures{};
 		dynamicRenderingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
 		dynamicRenderingFeatures.dynamicRendering = VK_TRUE;
-		dynamicRenderingFeatures.pNext = &vulkan12Features;
+		dynamicRenderingFeatures.pNext = &vulkan11Features;
+		vulkan11Features.pNext = &vulkan12Features;
 		vulkan12Features.pNext = &sync2Features;
 
 		VkDeviceCreateInfo createInfo{};
@@ -656,6 +701,11 @@ namespace BetterThanNothing::RenderingApi
 	bool Device::IsDrawIndirectCountSupported() const
 	{
 		return m_drawIndirectCountSupported;
+	}
+
+	bool Device::IsMultiDrawIndirectSupported() const noexcept
+	{
+		return m_multiDrawIndirectSupported && m_drawIndirectCountSupported && m_shaderDrawParametersSupported && m_bindlessTexturesSupported;
 	}
 
 	bool Device::IsTessellationSupported() const

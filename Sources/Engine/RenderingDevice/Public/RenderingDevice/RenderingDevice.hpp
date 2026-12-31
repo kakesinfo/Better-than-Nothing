@@ -248,6 +248,7 @@ namespace BetterThanNothing
 	public:
 		// Descriptor Sets
 		[[nodiscard]] Handle		 CreateDescriptorSet(std::string_view layoutType);
+		[[nodiscard]] Handle		 CreateBindlessDescriptorSet(std::string_view layoutType);
 		[[nodiscard]] Handle		 CreateUniformBufferDescriptorSet(const Handle& uniformBufferHandle, size_t size, std::string_view layoutType);
 		[[nodiscard]] Handle		 CreateDynamicUniformBufferDescriptorSet(const Handle& uniformBufferHandle, size_t range, std::string_view layoutType);
 		[[nodiscard]] Handle		 CreateStorageBufferDescriptorSet(const Handle& storageBufferHandle, size_t size, std::string_view layoutType);
@@ -256,6 +257,7 @@ namespace BetterThanNothing
 		[[nodiscard]] Handle		 CreateMaterialDescriptorSet(std::span<const TextureBindingUpdate> textureBindings, uint32_t uboBinding, const Handle& uboHandle, size_t uboSize, std::string_view layoutType);
 		void						 RequestDescriptorSetUpdate(const DescriptorSetUpdateRequest& request);
 		void						 UpdateDescriptorCombinedImage(const Handle& setHandle, uint32_t binding, const Handle& textureHandle, const Handle& samplerHandle);
+		void						 UpdateDescriptorCombinedImageArray(const Handle& setHandle, uint32_t binding, uint32_t startArrayElement, std::span<const std::pair<Handle, Handle>> textureSamplerPairs);
 		void						 UpdateDescriptorCombinedImageMip(const Handle& setHandle, uint32_t binding, const Handle& textureHandle, const Handle& samplerHandle, uint32_t mipLevel);
 		void						 UpdateDescriptorStorageImage(const Handle& setHandle, uint32_t binding, const Handle& textureHandle);
 		void						 UpdateDescriptorStorageImageMip(const Handle& setHandle, uint32_t binding, const Handle& textureHandle, uint32_t mipLevel);
@@ -322,6 +324,9 @@ namespace BetterThanNothing
 		[[nodiscard]] bool						  IsMsaaEnabled() const;
 		[[nodiscard]] bool						  IsRayQuerySupported() const;
 		[[nodiscard]] bool						  IsDrawIndirectCountSupported() const;
+		[[nodiscard]] bool						  IsMultiDrawIndirectSupported() const;
+		[[nodiscard]] uint32_t					  GetMaxBindlessTextures() const;
+		[[nodiscard]] uint32_t					  GetMaxDrawIndirectCount() const;
 		[[nodiscard]] bool						  IsTessellationSupported() const;
 		[[nodiscard]] uint32_t					  GetMaxTessellationGenerationLevel() const;
 		[[nodiscard]] uint32_t					  GetMinUniformBufferOffsetAlignment() const;

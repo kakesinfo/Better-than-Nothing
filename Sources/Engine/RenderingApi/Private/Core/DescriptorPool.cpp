@@ -31,7 +31,7 @@ namespace BetterThanNothing::RenderingApi
 		poolInfo.poolSizeCount = static_cast<uint32_t>(m_createInfo.poolSizes.size());
 		poolInfo.pPoolSizes = m_createInfo.poolSizes.data();
 		poolInfo.maxSets = m_createInfo.maxSets;
-		poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+		poolInfo.flags = m_createInfo.flags;
 
 		if (vkCreateDescriptorPool(m_createInfo.device->Handle(), &poolInfo, nullptr, &m_descriptorPool) != VK_SUCCESS)
 			throw std::runtime_error("Failed to create descriptor pool");
@@ -64,12 +64,19 @@ namespace BetterThanNothing::RenderingApi
 		return *this;
 	}
 
+	DescriptorPoolBuilder& DescriptorPoolBuilder::SetFlags(VkDescriptorPoolCreateFlags flags)
+	{
+		m_flags = flags;
+		return *this;
+	}
+
 	std::unique_ptr<DescriptorPool> DescriptorPoolBuilder::Build() const
 	{
 		DescriptorPoolCreateInfo createInfo{};
 		createInfo.device = m_device;
 		createInfo.poolSizes = m_poolSizes;
 		createInfo.maxSets = m_maxSets;
+		createInfo.flags = m_flags;
 
 		return std::make_unique<DescriptorPool>(createInfo);
 	}

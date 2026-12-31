@@ -102,9 +102,25 @@ TEST(UniformDataTest, GpuCullDataMatchesStd430AndStd140Layout)
 	static_assert(offsetof(GpuCullObjectData, viewMask) == 104);
 	static_assert(offsetof(GpuCullObjectData, firstIndex) == 108);
 	static_assert(offsetof(GpuCullObjectData, vertexOffset) == 112);
-	static_assert(offsetof(GpuCullObjectData, _pad0) == 116);
-	static_assert(offsetof(GpuCullObjectData, _pad1) == 120);
+	static_assert(offsetof(GpuCullObjectData, bucketIndex) == 116);
+	static_assert(offsetof(GpuCullObjectData, bucketFirstCommand) == 120);
 	static_assert(offsetof(GpuCullObjectData, _pad2) == 124);
+
+	static_assert(sizeof(MdiObjectData) == 144);
+	static_assert(offsetof(MdiObjectData, model) == 0);
+	static_assert(offsetof(MdiObjectData, prevModel) == 64);
+	static_assert(offsetof(MdiObjectData, materialIndex) == 128);
+
+	static_assert(sizeof(BindlessMaterialData) == 64);
+	static_assert(offsetof(BindlessMaterialData, baseColorFactor) == 0);
+	static_assert(offsetof(BindlessMaterialData, emissiveFactor) == 16);
+	static_assert(offsetof(BindlessMaterialData, metallicFactor) == 28);
+	static_assert(offsetof(BindlessMaterialData, roughnessFactor) == 32);
+	static_assert(offsetof(BindlessMaterialData, alphaCutoff) == 36);
+	static_assert(offsetof(BindlessMaterialData, albedoTexIndex) == 40);
+	static_assert(offsetof(BindlessMaterialData, normalTexIndex) == 44);
+	static_assert(offsetof(BindlessMaterialData, metallicRoughnessTexIndex) == 48);
+	static_assert(offsetof(BindlessMaterialData, aoTexIndex) == 52);
 
 	static_assert(sizeof(GpuCullUniformData) == 160);
 	static_assert(offsetof(GpuCullUniformData, viewProj) == 0);

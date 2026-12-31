@@ -453,6 +453,8 @@ namespace BetterThanNothing
 		RenderingApi::DescriptorSetLayoutCreateInfo info{};
 		info.device = m_self->device.get();
 		info.bindings.reserve(bindings.size());
+		bool hasBindingFlags = false;
+		bool hasUpdateAfterBind = false;
 		for (const auto& b : bindings)
 		{
 			VkDescriptorSetLayoutBinding vkBinding{};
@@ -461,6 +463,29 @@ namespace BetterThanNothing
 			vkBinding.descriptorCount = b.count;
 			vkBinding.stageFlags = ToVkShaderStageFlags(b.stages);
 			info.bindings.push_back(vkBinding);
+
+			if (b.bindingFlags != DescriptorBindingFlags::None)
+				hasBindingFlags = true;
+			if (b.bindingFlags & DescriptorBindingFlags::UpdateAfterBind)
+				hasUpdateAfterBind = true;
+		}
+
+		if (hasBindingFlags)
+		{
+			info.bindingFlags.reserve(bindings.size());
+			for (const auto& b : bindings)
+			{
+				VkDescriptorBindingFlags flags = 0;
+				if (b.bindingFlags & DescriptorBindingFlags::PartiallyBound)
+					flags |= VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+				if (b.bindingFlags & DescriptorBindingFlags::UpdateAfterBind)
+					flags |= VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+				if (b.bindingFlags & DescriptorBindingFlags::UpdateUnusedWhilePending)
+					flags |= VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+				info.bindingFlags.push_back(flags);
+			}
+			if (hasUpdateAfterBind)
+				info.layoutFlags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
 		}
 
 		m_self->descriptorLayouts[name] = RenderingApi::DescriptorSetLayout::Create(info);
@@ -802,6 +827,8 @@ namespace BetterThanNothing
 	{
 		const auto cmd = m_self->commandBuffers[m_currentFrameIndex].get();
 		const RenderingApi::Buffer* indirectBuf = drawStream.GetIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetIndirectBuffer()) : nullptr;
+		const RenderingApi::Buffer* compactedBuf = drawStream.GetCompactedIndirectBuffer().IsValid() ? GetBuffer(drawStream.GetCompactedIndirectBuffer()) : nullptr;
+		const RenderingApi::Buffer* countBuf = drawStream.GetCountBuffer().IsValid() ? GetBuffer(drawStream.GetCountBuffer()) : nullptr;
 
 		Handle					   lastPipeline{};
 		VkPipelineLayout		   currentVkLayout = VK_NULL_HANDLE;
@@ -869,6 +896,72 @@ namespace BetterThanNothing
 			else
 			{
 				cmd->DrawIndexed(packet.indexCount, packet.instanceCount, packet.firstIndex, packet.vertexOffset, 0);
+			}
+		}
+
+		const auto mdiBuckets = drawStream.GetMdiBuckets();
+		if (compactedBuf != nullptr && countBuf != nullptr)
+		{
+			for (const MultiDrawIndirectBucket& bucket : mdiBuckets)
+			{
+				if (bucket.maxDrawCount == 0u)
+					continue;
+
+				if (lastPipeline != bucket.pipeline)
+				{
+					const auto* pipeline = GetPipeline(bucket.pipeline);
+					cmd->BindPipeline(pipeline->pipeline, VK_PIPELINE_BIND_POINT_GRAPHICS);
+					lastPipeline = bucket.pipeline;
+				}
+
+				if (bindCache.OnPipelineLayout(bucket.pipelineLayout))
+				{
+					currentVkLayout = GetPipelineLayout(bucket.pipelineLayout)->Handle();
+				}
+
+				assert(bucket.dynamicOffsetCount <= DrawPacket::MaxDynamicOffsets);
+				if (bindCache.ShouldBindDescriptorSet(0u, bucket.globalDescriptorSet, bucket.dynamicOffsets, bucket.dynamicOffsetCount))
+				{
+					const auto*		descSet = GetDescriptorSet(bucket.globalDescriptorSet);
+					const uint32_t	dynCount = bucket.dynamicOffsetCount;
+					const uint32_t* dynPtr = (dynCount > 0u) ? bucket.dynamicOffsets.data() : nullptr;
+					cmd->BindDescriptorSets(currentVkLayout, 0u, 1, &descSet->value, dynCount, dynPtr);
+				}
+
+				if (bindCache.ShouldBindDescriptorSet(1u, bucket.bindlessDescriptorSet, bucket.dynamicOffsets, 0u))
+				{
+					const auto* descSet = GetDescriptorSet(bucket.bindlessDescriptorSet);
+					cmd->BindDescriptorSets(currentVkLayout, 1u, 1, &descSet->value, 0u, nullptr);
+				}
+
+				if (lastVertexBuffer != bucket.vertexBuffer)
+				{
+					const auto*			   vertexBuffer = GetBuffer(bucket.vertexBuffer);
+					const VkBuffer		   vertexBuffers[] = {vertexBuffer->value};
+					constexpr VkDeviceSize offsets[] = {0};
+					cmd->BindVertexBuffers(0, 1, vertexBuffers, offsets);
+					lastVertexBuffer = bucket.vertexBuffer;
+					++vertexBufferBinds;
+				}
+
+				if (lastIndexBuffer != bucket.indexBuffer)
+				{
+					const auto* indexBuffer = GetBuffer(bucket.indexBuffer);
+					cmd->BindIndexBuffer(indexBuffer->value, 0, VK_INDEX_TYPE_UINT32);
+					lastIndexBuffer = bucket.indexBuffer;
+					++indexBufferBinds;
+				}
+
+				const VkDeviceSize indirectOffset = static_cast<VkDeviceSize>(bucket.firstCommand) * sizeof(VkDrawIndexedIndirectCommand);
+				const VkDeviceSize countOffset = static_cast<VkDeviceSize>(bucket.bucketIndex) * sizeof(uint32_t);
+				const uint32_t	   clampedMaxDrawCount = std::min(bucket.maxDrawCount, std::max(1u, m_self->device->GetMaxDrawIndirectCount()));
+				cmd->DrawIndexedIndirectCount(
+					compactedBuf->value,
+					indirectOffset,
+					countBuf->value,
+					countOffset,
+					clampedMaxDrawCount,
+					sizeof(VkDrawIndexedIndirectCommand));
 			}
 		}
 
@@ -1053,6 +1146,21 @@ namespace BetterThanNothing
 	bool RenderingDevice::IsDrawIndirectCountSupported() const
 	{
 		return m_self->device->IsDrawIndirectCountSupported();
+	}
+
+	bool RenderingDevice::IsMultiDrawIndirectSupported() const
+	{
+		return m_self->device->IsMultiDrawIndirectSupported();
+	}
+
+	uint32_t RenderingDevice::GetMaxBindlessTextures() const
+	{
+		return m_self->device->GetMaxBindlessTextures();
+	}
+
+	uint32_t RenderingDevice::GetMaxDrawIndirectCount() const
+	{
+		return m_self->device->GetMaxDrawIndirectCount();
 	}
 
 	bool RenderingDevice::IsTessellationSupported() const

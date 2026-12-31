@@ -33,6 +33,8 @@ namespace BetterThanNothing::RenderingApi
 		uint32_t								  descriptorCount = 1;
 		VkShaderStageFlags						  stageFlags = 0;
 		std::vector<VkDescriptorSetLayoutBinding> bindings;
+		std::vector<VkDescriptorBindingFlags>	  bindingFlags;
+		VkDescriptorSetLayoutCreateFlags		  layoutFlags = 0;
 	};
 
 	class DescriptorSetLayout
