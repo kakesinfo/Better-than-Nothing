@@ -177,6 +177,7 @@ namespace BetterThanNothing
 
 	ResourceId ResourceManager::GenerateUniqueResourceId()
 	{
+		++m_resourceGeneration;
 		if (!m_freeIds.empty())
 		{
 			const auto resourceId = m_freeIds.back();
@@ -251,6 +252,7 @@ namespace BetterThanNothing
 		++m_bindlessEpoch;
 		++m_bindlessTextureVersion;
 		++m_bindlessMaterialVersion;
+		++m_resourceGeneration;
 		m_freeIds.clear();
 		m_nextResourceId = 0;
 	}
@@ -283,6 +285,12 @@ namespace BetterThanNothing
 	{
 		std::shared_lock lock(m_resourceMutex);
 		return m_bindlessMaterialVersion;
+	}
+
+	uint64_t ResourceManager::GetResourceGeneration() const
+	{
+		std::shared_lock lock(m_resourceMutex);
+		return m_resourceGeneration;
 	}
 
 	void ResourceManager::CopyBindlessTextures(std::vector<BindlessTextureEntry>& out) const
@@ -1587,6 +1595,7 @@ namespace BetterThanNothing
 			if (!copy->layoutName.empty())
 				copy->bindingKind = ClassifyPipelineLayoutBindingKind(copy->layoutName);
 			StoreDense(m_pipelines, it->second, std::move(copy));
+			++m_resourceGeneration;
 			return it->second;
 		}
 		const ResourceId id = GenerateUniqueResourceId();

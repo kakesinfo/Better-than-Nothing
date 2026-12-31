@@ -3108,6 +3108,7 @@ namespace BetterThanNothing
 
 		SyncInstanceDataBuffer(frameIndex);
 
+		const WaterFrameData& waterFrame = m_waterSystem->GetFrameData();
 		if (gpuCullActive)
 		{
 			if (m_renderSystem->ConsumeGpuObjectsDirty())
@@ -3124,18 +3125,24 @@ namespace BetterThanNothing
 				if (stats != nullptr)
 				{
 					uint32_t mismatches = 0u;
-					if (settings.validateGPUCulling && objectCount > 0u &&
+					if (settings.validateGPUCulling &&
+						frameIndex < m_gpuCullValidationSlots.size() &&
+						!m_gpuCullValidationSlots[frameIndex].cpuVisible.empty() &&
 						m_gpuCullViews[0].visibilityBuffers.size() > frameIndex && m_gpuCullViews[0].visibilityBuffers[frameIndex].IsValid())
 					{
-						m_renderingDevice->InvalidateBuffer(m_gpuCullViews[0].visibilityBuffers[frameIndex], 0, static_cast<size_t>(objectCount) * sizeof(uint32_t));
-						const auto* vis = static_cast<const uint32_t*>(m_renderingDevice->GetBufferData(m_gpuCullViews[0].visibilityBuffers[frameIndex]));
-						if (vis != nullptr)
+						const GpuCullValidationSlot& slot = m_gpuCullValidationSlots[frameIndex];
+						if (slot.objectCount > 0u)
 						{
-							mismatches = RenderSystem::CompareCpuVsGpuVisibility(
-								m_renderSystem->GetCpuFrustumVisible(),
-								std::span<const uint32_t>(vis, objectCount),
-								settings.enableHiZOcclusion && m_hiZValid
-							);
+							m_renderingDevice->InvalidateBuffer(m_gpuCullViews[0].visibilityBuffers[frameIndex], 0, static_cast<size_t>(slot.objectCount) * sizeof(uint32_t));
+							const auto* vis = static_cast<const uint32_t*>(m_renderingDevice->GetBufferData(m_gpuCullViews[0].visibilityBuffers[frameIndex]));
+							if (vis != nullptr)
+							{
+								mismatches = RenderSystem::CompareCpuVsGpuVisibility(
+									slot.cpuVisible,
+									std::span<const uint32_t>(vis, slot.objectCount),
+									slot.hiZUsed
+								);
+							}
 						}
 					}
 					const uint32_t cpuFrustumCulled = m_renderSystem->GetCpuFrustumCulledOpaque();
@@ -3171,6 +3178,24 @@ namespace BetterThanNothing
 			const bool cameraCut = !m_hasGpuCullPrevCamera ||
 								   HiZPass::IsCameraCut(m_gpuCullPrevMainPos, m_denoiserCameraPosition, m_gpuCullPrevMainView, currentGlobal->view);
 			const bool allowHiZ = settings.enableHiZOcclusion && m_hiZValid && !m_resetShadowHistory && (!cameraCut || preserveHiZ);
+
+			if (frameIndex < m_gpuCullValidationSlots.size())
+			{
+				GpuCullValidationSlot& slot = m_gpuCullValidationSlots[frameIndex];
+				if (settings.validateGPUCulling)
+				{
+					const auto& cpuVis = m_renderSystem->GetCpuFrustumVisible();
+					slot.cpuVisible.assign(cpuVis.begin(), cpuVis.end());
+					slot.hiZUsed = allowHiZ;
+					slot.objectCount = objectCount;
+				}
+				else
+				{
+					slot.cpuVisible.clear();
+					slot.hiZUsed = false;
+					slot.objectCount = 0u;
+				}
+			}
 
 			if (preserveHiZ && !m_gpuCullFrozen)
 			{
@@ -3212,15 +3237,36 @@ namespace BetterThanNothing
 			};
 
 			writeCullUbo(0u, mainCullVP, mainPrevVP, GpuCullViewBits::Main, mainFlags);
+			// Hi-Z pyramid belongs to the main view only; water reflection and refraction run frustum culling only.
+			if (waterFrame.reflectionEnabled)
+				writeCullUbo(1u, waterFrame.reflectionCullViewProj, waterFrame.reflectionCullViewProj, GpuCullViewBits::WaterReflection, GpuCullFlags::EnableFrustum);
+			if (waterFrame.refractionEnabled)
+				writeCullUbo(2u, mainCullVP, mainCullVP, GpuCullViewBits::WaterRefraction, GpuCullFlags::EnableFrustum);
 
-			// Attach per-object indirect buffers to the main opaque stream only.
-			// Secondary water reflection/refraction views use CPU frustum culling.
-			if (auto* opaqueStream = m_renderSystem->GetOpaqueStream())
-				opaqueStream->SetIndirectBuffers(
-					m_gpuCullViews[0].perObjectIndirectBuffers[frameIndex],
-					m_gpuCullViews[0].compactedIndirectBuffers[frameIndex],
-					m_gpuCullViews[0].countBuffers[frameIndex],
-					m_gpuCullViews[0].instancedIndirectBuffers[frameIndex]);
+			// Attach per-view indirect buffers to main, water reflection, and water refraction streams.
+			auto attachIndirectBuffers = [&](DrawStream* stream, const uint32_t viewIdx) {
+				if (!stream)
+					return;
+				const auto& vb = m_gpuCullViews[viewIdx];
+				if (frameIndex >= vb.perObjectIndirectBuffers.size() ||
+					frameIndex >= vb.compactedIndirectBuffers.size() ||
+					frameIndex >= vb.countBuffers.size() ||
+					frameIndex >= vb.instancedIndirectBuffers.size())
+				{
+					return;
+				}
+				stream->SetIndirectBuffers(
+					vb.perObjectIndirectBuffers[frameIndex],
+					vb.compactedIndirectBuffers[frameIndex],
+					vb.countBuffers[frameIndex],
+					vb.instancedIndirectBuffers[frameIndex]);
+			};
+
+			attachIndirectBuffers(m_renderSystem->GetOpaqueStream(), 0u);
+			if (waterFrame.reflectionEnabled)
+				attachIndirectBuffers(m_renderSystem->GetWaterReflectionStream(), 1u);
+			if (waterFrame.refractionEnabled)
+				attachIndirectBuffers(m_renderSystem->GetWaterRefractionStream(), 2u);
 
 			// Propagate flat-color culled debug flag & Hi-Z debug mip to global uniforms.
 			auto* mutableGlobal = GetGlobalUniformBuffer(frameIndex);
@@ -3244,7 +3290,6 @@ namespace BetterThanNothing
 			m_gpuCullFrozen = false;
 		}
 
-		const WaterFrameData& waterFrame = m_waterSystem->GetFrameData();
 		const size_t		  globalFlushOffset = static_cast<size_t>(frameIndex) * m_globalUniformAlignedStride;
 		const size_t		  clipFlushOffset = static_cast<size_t>(frameIndex) * m_waterClipAlignedStride;
 		if (m_globalUniformBuffer.IsValid() && m_globalUniformAlignedStride > 0u)
@@ -3442,13 +3487,27 @@ namespace BetterThanNothing
 		ctx.instancedBatchCount = gpuCullActive ? m_renderSystem->GetInstancedBatchCount() : 0u;
 		if (gpuCullActive)
 		{
-			ctx.gpuCullViews[0].descriptorSet = m_gpuCullViews[0].descriptorSets[frameIndex];
-			ctx.gpuCullViews[0].countBuffer = m_gpuCullViews[0].countBuffers[frameIndex];
-			ctx.gpuCullViews[0].statsBuffer = m_gpuCullViews[0].statsBuffers[frameIndex];
-			ctx.gpuCullViews[0].instancedIndirectBuffer = m_gpuCullViews[0].instancedIndirectBuffers[frameIndex];
-			ctx.gpuCullViews[0].enabled = true;
-			ctx.gpuCullViews[1].enabled = false;
-			ctx.gpuCullViews[2].enabled = false;
+			auto setPassGpuCullView = [&](const uint32_t viewIdx, const bool enabled) {
+				const auto& vb = m_gpuCullViews[viewIdx];
+				if (!enabled ||
+					frameIndex >= vb.descriptorSets.size() ||
+					frameIndex >= vb.countBuffers.size() ||
+					frameIndex >= vb.statsBuffers.size() ||
+					frameIndex >= vb.instancedIndirectBuffers.size())
+				{
+					ctx.gpuCullViews[viewIdx].enabled = false;
+					return;
+				}
+				ctx.gpuCullViews[viewIdx].descriptorSet = vb.descriptorSets[frameIndex];
+				ctx.gpuCullViews[viewIdx].countBuffer = vb.countBuffers[frameIndex];
+				ctx.gpuCullViews[viewIdx].statsBuffer = vb.statsBuffers[frameIndex];
+				ctx.gpuCullViews[viewIdx].instancedIndirectBuffer = vb.instancedIndirectBuffers[frameIndex];
+				ctx.gpuCullViews[viewIdx].enabled = true;
+			};
+
+			setPassGpuCullView(0u, true);
+			setPassGpuCullView(1u, waterFrame.reflectionEnabled && ctx.gpuCullObjectCount > 0u);
+			setPassGpuCullView(2u, waterFrame.refractionEnabled && ctx.gpuCullObjectCount > 0u);
 		}
 
 		// GPU-driven instanced & responsive grass (issue #57).
@@ -3782,7 +3841,9 @@ namespace BetterThanNothing
 		viewContext.enableInstancing = settings.enableInstancedRendering &&
 									   m_cpuInstanceDescriptorSets.size() > frameIndex && m_cpuInstanceDescriptorSets[frameIndex].IsValid();
 		viewContext.cpuInstanceDescriptorSet = viewContext.enableInstancing ? m_cpuInstanceDescriptorSets[frameIndex] : Handle{};
-		viewContext.gpuInstanceDescriptorSet = (viewContext.enableInstancing && m_drawIndirectFirstInstanceSupported && gpuCullActive && m_gpuInstanceDescriptorSets.size() > frameIndex) ? m_gpuInstanceDescriptorSets[frameIndex] : Handle{};
+		viewContext.gpuInstanceDescriptorSet = (viewContext.enableInstancing && m_drawIndirectFirstInstanceSupported && gpuCullActive && frameIndex < m_gpuCullViews[0].gpuInstanceDescriptorSets.size()) ? m_gpuCullViews[0].gpuInstanceDescriptorSets[frameIndex] : Handle{};
+		viewContext.reflectionGpuInstanceDescriptorSet = (viewContext.enableInstancing && m_drawIndirectFirstInstanceSupported && gpuCullActive && frameIndex < m_gpuCullViews[1].gpuInstanceDescriptorSets.size()) ? m_gpuCullViews[1].gpuInstanceDescriptorSets[frameIndex] : Handle{};
+		viewContext.refractionGpuInstanceDescriptorSet = (viewContext.enableInstancing && m_drawIndirectFirstInstanceSupported && gpuCullActive && frameIndex < m_gpuCullViews[2].gpuInstanceDescriptorSets.size()) ? m_gpuCullViews[2].gpuInstanceDescriptorSets[frameIndex] : Handle{};
 		viewContext.cameraPosition = out.cameraPosition;
 		viewContext.reflectionCameraPosition = waterFrame.reflectionCameraPosition;
 		viewContext.waterCameraCoverage = waterFrame.camera.coverage;
@@ -4355,20 +4416,14 @@ namespace BetterThanNothing
 
 		m_instanceDataBuffers.resize(frameCount);
 		m_instanceDataBufferDirty.assign(frameCount, true);
-		m_gpuVisibleInstanceBuffers.resize(frameCount);
 		m_cpuInstanceDescriptorSets.resize(frameCount);
-		m_gpuInstanceDescriptorSets.resize(frameCount);
 
 		for (uint32_t i = 0; i < frameCount; ++i)
 		{
 			m_instanceDataBuffers[i] = m_renderingDevice->CreateStorageBuffer(instanceBufSize);
-			m_gpuVisibleInstanceBuffers[i] = m_renderingDevice->CreateDeviceStorageBuffer(instanceBufSize);
 
 			m_cpuInstanceDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("InstanceData");
 			m_renderingDevice->UpdateDescriptorStorageBuffer(m_cpuInstanceDescriptorSets[i], 0, m_instanceDataBuffers[i], instanceBufSize);
-
-			m_gpuInstanceDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("InstanceData");
-			m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuInstanceDescriptorSets[i], 0, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
 		}
 
 		Logger::Log<SUCCESS>("Instance buffers: ok (frames: {}, initial capacity: {}, max: {})", frameCount, m_instanceBufferCapacity, MAX_INSTANCED_OBJECTS);
@@ -4392,21 +4447,27 @@ namespace BetterThanNothing
 		{
 			if (m_instanceDataBuffers[i].IsValid())
 				m_renderingDevice->DestroyBuffer(m_instanceDataBuffers[i]);
-			if (m_gpuVisibleInstanceBuffers[i].IsValid())
-				m_renderingDevice->DestroyBuffer(m_gpuVisibleInstanceBuffers[i]);
 
 			m_instanceDataBuffers[i] = m_renderingDevice->CreateStorageBuffer(instanceBufSize);
-			m_gpuVisibleInstanceBuffers[i] = m_renderingDevice->CreateDeviceStorageBuffer(instanceBufSize);
-
 			m_renderingDevice->UpdateDescriptorStorageBuffer(m_cpuInstanceDescriptorSets[i], 0, m_instanceDataBuffers[i], instanceBufSize);
-			m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuInstanceDescriptorSets[i], 0, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
 
 			for (uint32_t v = 0; v < 3u; ++v)
 			{
-				if (i < m_gpuCullViews[v].descriptorSets.size() && m_gpuCullViews[v].descriptorSets[i].IsValid())
+				auto& vb = m_gpuCullViews[v];
+				if (i < vb.gpuVisibleInstanceBuffers.size())
 				{
-					m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuCullViews[v].descriptorSets[i], 9, m_instanceDataBuffers[i], instanceBufSize);
-					m_renderingDevice->UpdateDescriptorStorageBuffer(m_gpuCullViews[v].descriptorSets[i], 10, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
+					if (vb.gpuVisibleInstanceBuffers[i].IsValid())
+						m_renderingDevice->DestroyBuffer(vb.gpuVisibleInstanceBuffers[i]);
+					vb.gpuVisibleInstanceBuffers[i] = m_renderingDevice->CreateDeviceStorageBuffer(instanceBufSize);
+
+					if (i < vb.gpuInstanceDescriptorSets.size() && vb.gpuInstanceDescriptorSets[i].IsValid())
+						m_renderingDevice->UpdateDescriptorStorageBuffer(vb.gpuInstanceDescriptorSets[i], 0, vb.gpuVisibleInstanceBuffers[i], instanceBufSize);
+
+					if (i < vb.descriptorSets.size() && vb.descriptorSets[i].IsValid())
+					{
+						m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 9, m_instanceDataBuffers[i], instanceBufSize);
+						m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 10, vb.gpuVisibleInstanceBuffers[i], instanceBufSize);
+					}
 				}
 			}
 		}
@@ -4423,26 +4484,14 @@ namespace BetterThanNothing
 			if (h.IsValid())
 				m_renderingDevice->DestroyDescriptorSet(h);
 		}
-		for (Handle& h : m_gpuInstanceDescriptorSets)
-		{
-			if (h.IsValid())
-				m_renderingDevice->DestroyDescriptorSet(h);
-		}
 		for (Handle& h : m_instanceDataBuffers)
 		{
 			if (h.IsValid())
 				m_renderingDevice->DestroyBuffer(h);
 		}
-		for (Handle& h : m_gpuVisibleInstanceBuffers)
-		{
-			if (h.IsValid())
-				m_renderingDevice->DestroyBuffer(h);
-		}
 		m_cpuInstanceDescriptorSets.clear();
-		m_gpuInstanceDescriptorSets.clear();
 		m_instanceDataBuffers.clear();
 		m_instanceDataBufferDirty.clear();
-		m_gpuVisibleInstanceBuffers.clear();
 		m_instanceBufferCapacity = 0u;
 	}
 
@@ -4483,6 +4532,13 @@ namespace BetterThanNothing
 
 		m_gpuCullObjectBuffers.resize(frameCount);
 		m_gpuCullObjectBufferDirty.assign(frameCount, true);
+		m_gpuCullValidationSlots.resize(frameCount);
+		for (GpuCullValidationSlot& slot : m_gpuCullValidationSlots)
+		{
+			slot.cpuVisible.clear();
+			slot.hiZUsed = false;
+			slot.objectCount = 0u;
+		}
 		for (uint32_t i = 0; i < frameCount; ++i)
 			m_gpuCullObjectBuffers[i] = m_renderingDevice->CreateStorageBuffer(objectBufSize);
 
@@ -4494,6 +4550,8 @@ namespace BetterThanNothing
 			vb.compactedIndirectBuffers.resize(frameCount);
 			vb.countBuffers.resize(frameCount);
 			vb.instancedIndirectBuffers.resize(frameCount);
+			vb.gpuVisibleInstanceBuffers.resize(frameCount);
+			vb.gpuInstanceDescriptorSets.resize(frameCount);
 			vb.statsBuffers.resize(frameCount);
 			vb.visibilityBuffers.resize(frameCount);
 			vb.descriptorSets.resize(frameCount);
@@ -4505,6 +4563,9 @@ namespace BetterThanNothing
 				vb.compactedIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(indirectBufSize);
 				vb.countBuffers[i] = m_renderingDevice->CreateIndirectBuffer(static_cast<size_t>(MAX_MDI_BUCKETS) * sizeof(uint32_t));
 				vb.instancedIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(instancedIndirectBufSize);
+				vb.gpuVisibleInstanceBuffers[i] = m_renderingDevice->CreateDeviceStorageBuffer(instanceBufSize);
+				vb.gpuInstanceDescriptorSets[i] = m_renderingDevice->CreateDescriptorSet("InstanceData");
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.gpuInstanceDescriptorSets[i], 0, vb.gpuVisibleInstanceBuffers[i], instanceBufSize);
 				vb.statsBuffers[i] = m_renderingDevice->CreateReadbackBuffer(sizeof(GpuCullStats));
 				vb.visibilityBuffers[i] = m_renderingDevice->CreateReadbackBuffer(visBufSize);
 
@@ -4522,7 +4583,7 @@ namespace BetterThanNothing
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 7, vb.visibilityBuffers[i], visBufSize);
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 8, vb.instancedIndirectBuffers[i], instancedIndirectBufSize);
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 9, m_instanceDataBuffers[i], instanceBufSize);
-				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 10, m_gpuVisibleInstanceBuffers[i], instanceBufSize);
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 10, vb.gpuVisibleInstanceBuffers[i], instanceBufSize);
 			}
 		}
 
@@ -4576,6 +4637,16 @@ namespace BetterThanNothing
 				if (h.IsValid())
 					m_renderingDevice->DestroyBuffer(h);
 			}
+			for (Handle& h : vb.gpuInstanceDescriptorSets)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyDescriptorSet(h);
+			}
+			for (Handle& h : vb.gpuVisibleInstanceBuffers)
+			{
+				if (h.IsValid())
+					m_renderingDevice->DestroyBuffer(h);
+			}
 			for (Handle& h : vb.statsBuffers)
 			{
 				if (h.IsValid())
@@ -4596,6 +4667,7 @@ namespace BetterThanNothing
 		}
 		m_gpuCullObjectBuffers.clear();
 		m_gpuCullObjectBufferDirty.clear();
+		m_gpuCullValidationSlots.clear();
 	}
 
 	bool Renderer::IsGpuCullActive(const uint32_t frameIndex) const noexcept

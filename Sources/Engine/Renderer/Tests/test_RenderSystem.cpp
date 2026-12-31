@@ -717,6 +717,8 @@ TEST(RenderSystemParallelTest, InstancedBatchingGroupsRepeatedMeshesAndMatchesPa
 	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
 	ctx.cpuInstanceDescriptorSet = Handle(300u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
 	ctx.gpuInstanceDescriptorSet = Handle(301u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.reflectionGpuInstanceDescriptorSet = Handle(302u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.refractionGpuInstanceDescriptorSet = Handle(303u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
 
 	seqSys.BuildDrawStreams(snapshot, ctx);
 	parSys.BuildDrawStreams(snapshot, ctx);
@@ -731,11 +733,17 @@ TEST(RenderSystemParallelTest, InstancedBatchingGroupsRepeatedMeshesAndMatchesPa
 	EXPECT_EQ(seqSys.GetMdiBucketCount(), 1u);
 	EXPECT_EQ(parSys.GetMdiBucketCount(), 1u);
 
-	// Reflection and refraction streams each get 3 instanced packets + 1 singleton packet = 4 draws.
-	EXPECT_EQ(seqSys.GetWaterReflectionStream()->Size(), 4u);
-	EXPECT_EQ(seqSys.GetWaterRefractionStream()->Size(), 4u);
-	EXPECT_EQ(parSys.GetWaterReflectionStream()->Size(), 4u);
-	EXPECT_EQ(parSys.GetWaterRefractionStream()->Size(), 4u);
+	// Reflection and refraction reuse the same 3 GPU-instanced batches and 1 MDI bucket.
+	EXPECT_EQ(seqSys.GetWaterReflectionStream()->Size(), 3u);
+	EXPECT_EQ(seqSys.GetWaterRefractionStream()->Size(), 3u);
+	EXPECT_EQ(parSys.GetWaterReflectionStream()->Size(), 3u);
+	EXPECT_EQ(parSys.GetWaterRefractionStream()->Size(), 3u);
+	EXPECT_EQ(seqSys.GetWaterReflectionStream()->GetMdiBuckets().size(), 1u);
+	EXPECT_EQ(seqSys.GetWaterRefractionStream()->GetMdiBuckets().size(), 1u);
+	EXPECT_EQ(parSys.GetWaterReflectionStream()->GetMdiBuckets().size(), 1u);
+	EXPECT_EQ(parSys.GetWaterRefractionStream()->GetMdiBuckets().size(), 1u);
+	EXPECT_EQ(seqSys.GetInstanceData().size(), 1200u);
+	EXPECT_EQ(parSys.GetInstanceData().size(), 1200u);
 
 	auto expectStreamsEqual = [](DrawStream* seqStream, DrawStream* parStream) {
 		const auto seqView = seqStream->Build();
@@ -1364,4 +1372,844 @@ TEST(RenderSystemParallelTest, TerrainMdiParallelOverflowBeyondMaxGpuCullObjects
 
 	settings.enableGPUCulling = prevGpuCull;
 	settings.enableTessellation = prevTess;
+}
+
+TEST(RenderSystemParallelTest, FullGpuCullingSkipsCpuFrustumCullingForOpaqueObjects)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mat.bindlessIndex = 0u;
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "Test";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueMDI", 2u);
+
+	RenderFrameSnapshot snapshot{};
+	// 0: inside frustum, 1: far behind camera, 2: far to the right
+	const Vector3 positions[3] = {
+		Vector3(0.0f, 0.0f, -5.0f),
+		Vector3(0.0f, 0.0f, 50.0f),
+		Vector3(200.0f, 0.0f, -5.0f),
+	};
+	for (uint32_t i = 0u; i < 3u; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = i + 1u;
+		item.meshId = meshId;
+		item.materialId = matId;
+		item.worldMatrix = Matrix4::Identity.Translate(positions[i].GetX(), positions[i].GetY(), positions[i].GetZ());
+		item.prevWorldMatrix = item.worldMatrix;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	const bool prevValidate = settings.validateGPUCulling;
+	settings.enableGPUCulling = true;
+	settings.validateGPUCulling = true;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Perspective(60.0f, 1.0f, 0.1f, 100.0f);
+	ctx.reflectionViewProj = ctx.mainViewProj;
+	ctx.gpuCullActive = true;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	sys.BuildDrawStreams(snapshot, ctx);
+
+	EXPECT_EQ(sys.GetCpuFrustumCulledOpaque(), 0u);
+	ASSERT_EQ(sys.GetGpuObjects().size(), 3u);
+	constexpr uint32_t kAllViews = GpuCullViewBits::Main | GpuCullViewBits::WaterReflection | GpuCullViewBits::WaterRefraction;
+	for (const GpuCullObjectData& obj : sys.GetGpuObjects())
+		EXPECT_EQ(obj.viewMask, kAllViews);
+
+	ASSERT_EQ(sys.GetCpuFrustumVisible().size(), 3u);
+	EXPECT_EQ(sys.GetCpuFrustumVisible()[0], 1u);
+	EXPECT_EQ(sys.GetCpuFrustumVisible()[1], 0u);
+	EXPECT_EQ(sys.GetCpuFrustumVisible()[2], 0u);
+
+	settings.enableGPUCulling = prevGpuCull;
+	settings.validateGPUCulling = prevValidate;
+}
+
+TEST(RenderSystemParallelTest, PersistentGpuSceneZeroReuploadsDuringCameraMotion)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshA = rm.RegisterMeshCacheForTest(mesh);
+	const ResourceId meshB = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mat.bindlessIndex = 0u;
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "Test";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueMDI", 2u);
+	regPipe("GBuffer::OpaqueInstanced", 3u);
+
+	RenderFrameSnapshot snapshot{};
+	for (uint32_t i = 0u; i < 4u; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = i + 1u;
+		item.meshId = (i < 3u) ? meshA : meshB; // 3 instanced + 1 MDI singleton
+		item.materialId = matId;
+		item.worldMatrix = Matrix4::Identity.Translate(static_cast<float>(i) * 2.0f, 0.0f, -5.0f);
+		item.prevWorldMatrix = item.worldMatrix;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Perspective(60.0f, 1.0f, 0.1f, 100.0f);
+	ctx.reflectionViewProj = ctx.mainViewProj;
+	ctx.reflectionEnabled = true;
+	ctx.refractionEnabled = true;
+	ctx.gpuCullActive = true;
+	ctx.useMultiDrawIndirect = true;
+	ctx.enableInstancing = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.reflectionGlobalDescriptorSet = Handle(101u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.refractionGlobalDescriptorSet = Handle(102u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.cpuInstanceDescriptorSet = Handle(300u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.gpuInstanceDescriptorSet = Handle(301u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.reflectionGpuInstanceDescriptorSet = Handle(302u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.refractionGpuInstanceDescriptorSet = Handle(303u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	// Frame 1: cold build marks buffers dirty.
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_TRUE(sys.ConsumeGpuObjectsDirty());
+	EXPECT_TRUE(sys.ConsumeMdiObjectsDirty());
+	EXPECT_TRUE(sys.ConsumeInstanceDataDirty());
+
+	// Frames 2..5: move camera, toggle water views, rotate dynamic offsets & descriptor sets.
+	for (uint32_t f = 1u; f <= 4u; ++f)
+	{
+		ctx.cameraPosition = Vector3(static_cast<float>(f) * 10.0f, 5.0f, static_cast<float>(f) * -3.0f);
+		ctx.mainViewProj = Matrix4::Perspective(60.0f, 1.0f, 0.1f, 100.0f) * Matrix4::Identity.Translate(-ctx.cameraPosition.GetX(), 0.0f, 0.0f);
+		ctx.reflectionEnabled = (f % 2u) == 0u;
+		ctx.refractionEnabled = (f % 3u) != 0u;
+		ctx.globalDynamicOffsets[0] = f * 256u;
+		ctx.globalDynamicOffsetCount = 1u;
+		ctx.bindlessSceneDescriptorSet = Handle(200u + f, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+		ctx.gpuInstanceDescriptorSet = Handle(310u + f, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+		sys.BuildDrawStreams(snapshot, ctx);
+		sys.CommitFrameHistory(snapshot);
+
+		EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 1u);
+		EXPECT_FALSE(sys.ConsumeGpuObjectsDirty());
+		EXPECT_FALSE(sys.ConsumeMdiObjectsDirty());
+		EXPECT_FALSE(sys.ConsumeInstanceDataDirty());
+		EXPECT_EQ(sys.GetOpaqueStream()->GetMdiBuckets()[0].set1DescriptorSet, ctx.bindlessSceneDescriptorSet);
+		EXPECT_EQ(sys.GetOpaqueStream()->GetMdiBuckets()[0].dynamicOffsets[0], f * 256u);
+	}
+
+	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, PersistentGpuSceneDirtyTracksMovedAddedRemovedObjects)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mat.bindlessIndex = 0u;
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "Test";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueMDI", 2u);
+
+	RenderFrameSnapshot snapshot{};
+	RenderableSnapshot	item0{};
+	item0.entityId = 1u;
+	item0.meshId = meshId;
+	item0.materialId = matId;
+	item0.worldMatrix = Matrix4::Identity;
+	item0.prevWorldMatrix = Matrix4::Identity;
+	snapshot.renderables.push_back(item0);
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.gpuCullActive = true;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	// Cold build.
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_TRUE(sys.ConsumeGpuObjectsDirty());
+	EXPECT_TRUE(sys.ConsumeMdiObjectsDirty());
+
+	// Move object 0 -> in-place update, NO rebuild, dirty flags raised.
+	snapshot.renderables[0].worldMatrix = Matrix4::Identity.Translate(5.0f, 0.0f, 0.0f);
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_TRUE(sys.ConsumeGpuObjectsDirty());
+	EXPECT_TRUE(sys.ConsumeMdiObjectsDirty());
+	EXPECT_FLOAT_EQ(sys.GetGpuObjects()[0].worldMatrix.GetTranslation().GetX(), 5.0f);
+	EXPECT_FLOAT_EQ(sys.GetMdiObjects()[0].model.GetTranslation().GetX(), 5.0f);
+
+	// Settle prevWorldMatrix -> updates prevModel only (mdi dirty, gpuObj clean).
+	snapshot.renderables[0].prevWorldMatrix = snapshot.renderables[0].worldMatrix;
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_FALSE(sys.ConsumeGpuObjectsDirty());
+	EXPECT_TRUE(sys.ConsumeMdiObjectsDirty());
+
+	// Next static frame -> zero rebuilds, zero uploads.
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_FALSE(sys.ConsumeGpuObjectsDirty());
+	EXPECT_FALSE(sys.ConsumeMdiObjectsDirty());
+
+	// Add a new object -> clean rebuild.
+	RenderableSnapshot item1 = item0;
+	item1.entityId = 2u;
+	snapshot.renderables.push_back(item1);
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 2u);
+	EXPECT_EQ(sys.GetGpuObjects().size(), 2u);
+	EXPECT_TRUE(sys.ConsumeGpuObjectsDirty());
+	EXPECT_TRUE(sys.ConsumeMdiObjectsDirty());
+
+	// Static again -> zero uploads.
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 2u);
+	EXPECT_FALSE(sys.ConsumeGpuObjectsDirty());
+	EXPECT_FALSE(sys.ConsumeMdiObjectsDirty());
+
+	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, PersistentGpuSceneParallelMatchesSequentialAcrossStaticAndDirtyFrames)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mat.bindlessIndex = 0u;
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "Test";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueMDI", 2u);
+
+	RenderFrameSnapshot snapshot{};
+	constexpr uint32_t	kCount = 1500u;
+	for (uint32_t i = 0u; i < kCount; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = i + 1u;
+		item.meshId = meshId;
+		item.materialId = matId;
+		item.worldMatrix = Matrix4::Identity.Translate(static_cast<float>(i % 20u) - 10.0f, 0.0f, -5.0f - static_cast<float>(i / 20u));
+		item.prevWorldMatrix = item.worldMatrix;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	const bool prevValidate = settings.validateGPUCulling;
+	settings.enableGPUCulling = true;
+	settings.validateGPUCulling = true;
+
+	JobSystem	 parJobs(4u);
+	RenderSystem seqSys(&rm, nullptr);
+	RenderSystem parSys(&rm, &parJobs);
+
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Perspective(60.0f, 1.0f, 0.1f, 100.0f);
+	ctx.gpuCullActive = true;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	// Cold build.
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+	seqSys.CommitFrameHistory(snapshot);
+	parSys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(seqSys.ConsumeGpuObjectsDirty(), parSys.ConsumeGpuObjectsDirty());
+	EXPECT_EQ(seqSys.GetCpuFrustumVisible(), parSys.GetCpuFrustumVisible());
+
+	// Warm static frame.
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+	EXPECT_FALSE(seqSys.ConsumeGpuObjectsDirty());
+	EXPECT_FALSE(parSys.ConsumeGpuObjectsDirty());
+	EXPECT_EQ(seqSys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_EQ(parSys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_EQ(seqSys.GetCpuFrustumVisible(), parSys.GetCpuFrustumVisible());
+
+	// Dirty transform frame.
+	snapshot.renderables[777].worldMatrix = Matrix4::Identity.Translate(123.0f, 0.0f, -10.0f);
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+	EXPECT_TRUE(seqSys.ConsumeGpuObjectsDirty());
+	EXPECT_TRUE(parSys.ConsumeGpuObjectsDirty());
+	EXPECT_EQ(seqSys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_EQ(parSys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_EQ(seqSys.GetCpuFrustumVisible(), parSys.GetCpuFrustumVisible());
+	EXPECT_EQ(std::memcmp(seqSys.GetGpuObjects().data(), parSys.GetGpuObjects().data(), kCount * sizeof(GpuCullObjectData)), 0);
+
+	settings.enableGPUCulling = prevGpuCull;
+	settings.validateGPUCulling = prevValidate;
+}
+
+TEST(RenderSystemParallelTest, MultiViewGpuCullingPopulatesReflectionAndRefractionMdiAndInstancing)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId instMesh = rm.RegisterMeshCacheForTest(mesh);
+	const ResourceId mdiMesh = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mdiMat{};
+	mdiMat.pipelineName = "GBuffer::Opaque";
+	mdiMat.alphaMode = EAlphaMode::Opaque;
+	mdiMat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mdiMat.bindlessIndex = 0u;
+	const ResourceId mdiMatId = rm.RegisterMaterialCacheForTest(mdiMat);
+
+	MaterialResourceCache directMat{};
+	directMat.pipelineName = "Forward::PBR";
+	directMat.alphaMode = EAlphaMode::Opaque;
+	directMat.descriptorSetHandle = Handle(11u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	const ResourceId directMatId = rm.RegisterMaterialCacheForTest(directMat);
+
+	auto regPipe = [&](const char* name, const uint32_t id, const char* layoutName) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = layoutName;
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u, "GBuffer::Standard");
+	regPipe("GBuffer::OpaqueMDI", 2u, "GBuffer::Standard");
+	regPipe("GBuffer::OpaqueInstanced", 3u, "GBuffer::Standard");
+	regPipe("Forward::PBR", 4u, "Forward::PBR");
+
+	RenderFrameSnapshot snapshot{};
+	// 2 repeated -> GPU instanced, 1 singleton -> MDI, 1 Forward::PBR -> direct indirect
+	for (uint32_t i = 0u; i < 4u; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = i + 1u;
+		item.meshId = (i < 2u) ? instMesh : mdiMesh;
+		item.materialId = (i < 3u) ? mdiMatId : directMatId;
+		item.worldMatrix = Matrix4::Identity.Translate(static_cast<float>(i), 0.0f, -5.0f);
+		item.prevWorldMatrix = item.worldMatrix;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.reflectionViewProj = Matrix4::Identity;
+	ctx.reflectionEnabled = true;
+	ctx.refractionEnabled = true;
+	ctx.gpuCullActive = true;
+	ctx.useMultiDrawIndirect = true;
+	ctx.enableInstancing = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.reflectionGlobalDescriptorSet = Handle(101u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.refractionGlobalDescriptorSet = Handle(102u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.pointLightDescriptorSet = Handle(103u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.forwardIblDescriptorSet = Handle(104u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.cpuInstanceDescriptorSet = Handle(300u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.gpuInstanceDescriptorSet = Handle(301u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.reflectionGpuInstanceDescriptorSet = Handle(302u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.refractionGpuInstanceDescriptorSet = Handle(303u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	sys.BuildDrawStreams(snapshot, ctx);
+
+	ASSERT_EQ(sys.GetOpaqueStream()->GetMdiBuckets().size(), 1u);
+	ASSERT_EQ(sys.GetWaterReflectionStream()->GetMdiBuckets().size(), 1u);
+	ASSERT_EQ(sys.GetWaterRefractionStream()->GetMdiBuckets().size(), 1u);
+	EXPECT_EQ(sys.GetOpaqueStream()->GetMdiBuckets()[0].globalDescriptorSet, ctx.globalDescriptorSet);
+	EXPECT_EQ(sys.GetWaterReflectionStream()->GetMdiBuckets()[0].globalDescriptorSet, ctx.reflectionGlobalDescriptorSet);
+	EXPECT_EQ(sys.GetWaterRefractionStream()->GetMdiBuckets()[0].globalDescriptorSet, ctx.refractionGlobalDescriptorSet);
+
+	auto checkViewPackets = [&](DrawStream* stream, const Handle expectedSet0, const Handle expectedInstSet2) {
+		uint32_t instCount = 0u;
+		uint32_t directIndirectCount = 0u;
+		const auto view = stream->Build();
+		for (const DrawPacket& p : view)
+		{
+			EXPECT_EQ(p.descriptorSets[0], expectedSet0);
+			EXPECT_NE(p.indirectCommandIndex, UINT32_MAX);
+			if (p.useInstancedIndirectBuffer)
+			{
+				EXPECT_EQ(p.descriptorSets[2], expectedInstSet2);
+				++instCount;
+			}
+			else
+			{
+				EXPECT_EQ(p.descriptorSets[2], ctx.pointLightDescriptorSet);
+				EXPECT_EQ(p.descriptorSets[3], ctx.forwardIblDescriptorSet);
+				++directIndirectCount;
+			}
+		}
+		EXPECT_EQ(instCount, 1u);
+		EXPECT_EQ(directIndirectCount, 1u);
+	};
+
+	checkViewPackets(sys.GetOpaqueStream(), ctx.globalDescriptorSet, ctx.gpuInstanceDescriptorSet);
+	checkViewPackets(sys.GetWaterReflectionStream(), ctx.reflectionGlobalDescriptorSet, ctx.reflectionGpuInstanceDescriptorSet);
+	checkViewPackets(sys.GetWaterRefractionStream(), ctx.refractionGlobalDescriptorSet, ctx.refractionGpuInstanceDescriptorSet);
+
+	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, ParallelOverflowWithWaterViewsMatchesSequentialColdAndWarm)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mat.bindlessIndex = 0u;
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "GBuffer::Standard";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueMDI", 2u);
+
+	constexpr uint32_t	kExtra = 16u;
+	RenderFrameSnapshot snapshot{};
+	snapshot.renderables.reserve(MAX_GPU_CULL_OBJECTS + kExtra);
+	for (uint32_t i = 0u; i < MAX_GPU_CULL_OBJECTS + kExtra; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = i + 1u;
+		item.meshId = meshId;
+		item.materialId = matId;
+		// Put half of the overflow items far outside the frustum.
+		const bool isOutside = (i >= MAX_GPU_CULL_OBJECTS) && ((i % 2u) == 1u);
+		const float x = isOutside ? 500.0f : 0.0f;
+		item.worldMatrix = Matrix4::Identity.Translate(x, 0.0f, -5.0f);
+		item.prevWorldMatrix = item.worldMatrix;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	JobSystem	 parJobs(4u);
+	RenderSystem seqSys(&rm, nullptr);
+	RenderSystem parSys(&rm, &parJobs);
+
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Perspective(60.0f, 1.0f, 0.1f, 100.0f);
+	ctx.reflectionViewProj = ctx.mainViewProj;
+	ctx.reflectionEnabled = true;
+	ctx.refractionEnabled = true;
+	ctx.gpuCullActive = true;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.reflectionGlobalDescriptorSet = Handle(101u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.refractionGlobalDescriptorSet = Handle(102u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	// Both cold and warm frames must match identically across all 3 views.
+	for (int frame = 0; frame < 2; ++frame)
+	{
+		seqSys.BuildDrawStreams(snapshot, ctx);
+		parSys.BuildDrawStreams(snapshot, ctx);
+		seqSys.CommitFrameHistory(snapshot);
+		parSys.CommitFrameHistory(snapshot);
+
+		// Only the 8 in-frustum overflow items should be emitted on main, reflection, and refraction.
+		EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), kExtra / 2u);
+		EXPECT_EQ(parSys.GetOpaqueStream()->Size(), kExtra / 2u);
+		EXPECT_EQ(seqSys.GetWaterReflectionStream()->Size(), kExtra / 2u);
+		EXPECT_EQ(parSys.GetWaterReflectionStream()->Size(), kExtra / 2u);
+		EXPECT_EQ(seqSys.GetWaterRefractionStream()->Size(), kExtra / 2u);
+		EXPECT_EQ(parSys.GetWaterRefractionStream()->Size(), kExtra / 2u);
+	}
+
+	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, GrassChunkOverflowUsesGrassPipelineInWarmFrames)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mat.bindlessIndex = 0u;
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	PipelineResourceCache opaquePipe{};
+	opaquePipe.name = "GBuffer::Opaque";
+	opaquePipe.layoutName = "GBuffer::Standard";
+	opaquePipe.pipeline = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	opaquePipe.pipelineLayout = Handle(1u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(opaquePipe);
+
+	PipelineResourceCache grassPipe{};
+	grassPipe.name = "GBuffer::Grass";
+	grassPipe.layoutName = "GBuffer::Grass";
+	grassPipe.pipeline = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	grassPipe.pipelineLayout = Handle(2u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(grassPipe);
+
+	constexpr uint32_t	kGrassExtra = 4u;
+	RenderFrameSnapshot snapshot{};
+	snapshot.renderables.reserve(MAX_GPU_CULL_OBJECTS + kGrassExtra);
+	for (uint32_t i = 0u; i < MAX_GPU_CULL_OBJECTS + kGrassExtra; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = i + 1u;
+		item.meshId = meshId;
+		item.materialId = (i < MAX_GPU_CULL_OBJECTS) ? matId : InvalidResourceId;
+		item.flags = (i < MAX_GPU_CULL_OBJECTS) ? RenderableFlags::None : RenderableFlags::GrassChunk;
+		item.worldMatrix = Matrix4::Identity.Translate(0.0f, 0.0f, -5.0f);
+		item.prevWorldMatrix = item.worldMatrix;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	const bool prevGrass = settings.enableProceduralGrass;
+	settings.enableGPUCulling = true;
+	settings.enableProceduralGrass = true;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Perspective(60.0f, 1.0f, 0.1f, 100.0f);
+	ctx.reflectionViewProj = ctx.mainViewProj;
+	ctx.reflectionEnabled = true;
+	ctx.refractionEnabled = true;
+	ctx.grassEnabled = true;
+	ctx.gpuGrassActive = false;
+	ctx.gpuCullActive = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.reflectionGlobalDescriptorSet = Handle(101u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.refractionGlobalDescriptorSet = Handle(102u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	// Cold frame + warm frame: overflow grass chunks must use grassPipe and setCount == 1.
+	for (int frame = 0; frame < 2; ++frame)
+	{
+		sys.BuildDrawStreams(snapshot, ctx);
+		sys.CommitFrameHistory(snapshot);
+
+		auto verifyGrassOnly = [&](DrawStream* stream, const Handle expectedSet0) {
+			uint32_t grassCount = 0u;
+			for (const DrawPacket& p : stream->Build())
+			{
+				if (p.pipeline == grassPipe.pipeline)
+				{
+					EXPECT_EQ(p.descriptorSetCount, 1u);
+					EXPECT_EQ(p.descriptorSets[0], expectedSet0);
+					++grassCount;
+				}
+			}
+			EXPECT_EQ(grassCount, kGrassExtra);
+		};
+		verifyGrassOnly(sys.GetOpaqueStream(), ctx.globalDescriptorSet);
+		verifyGrassOnly(sys.GetWaterReflectionStream(), ctx.reflectionGlobalDescriptorSet);
+		verifyGrassOnly(sys.GetWaterRefractionStream(), ctx.refractionGlobalDescriptorSet);
+	}
+
+	settings.enableGPUCulling = prevGpuCull;
+	settings.enableProceduralGrass = prevGrass;
+}
+
+TEST(RenderSystemParallelTest, LateResourceRegistrationInvalidatesOpaqueSceneCache)
+{
+	ResourceManager rm(nullptr);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mat.bindlessIndex = 0u;
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	PipelineResourceCache opaquePipe{};
+	opaquePipe.name = "GBuffer::Opaque";
+	opaquePipe.layoutName = "GBuffer::Standard";
+	opaquePipe.pipeline = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+	opaquePipe.pipelineLayout = Handle(1u, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+	rm.RegisterPipelineCacheForTest(opaquePipe);
+
+	// Register mesh 1 so we know the next ResourceId will be valid once registered,
+	// or start with a missing meshId that becomes valid after RegisterMeshCacheForTest.
+	const ResourceId futureMeshId = static_cast<ResourceId>(rm.GetResourceGeneration() + 1u);
+
+	RenderFrameSnapshot snapshot{};
+	RenderableSnapshot	item{};
+	item.entityId = 1u;
+	item.meshId = futureMeshId;
+	item.materialId = matId;
+	item.worldMatrix = Matrix4::Identity;
+	item.prevWorldMatrix = Matrix4::Identity;
+	snapshot.renderables.push_back(item);
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.gpuCullActive = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	// Frame 1: mesh not registered yet -> 0 GPU objects.
+	sys.BuildDrawStreams(snapshot, ctx);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_TRUE(sys.GetGpuObjects().empty());
+
+	// Register the mesh now -> resource generation bumps -> cache must rebuild.
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId actualMeshId = rm.RegisterMeshCacheForTest(mesh);
+	snapshot.renderables[0].meshId = actualMeshId;
+
+	sys.BuildDrawStreams(snapshot, ctx);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 2u);
+	EXPECT_EQ(sys.GetGpuObjects().size(), 1u);
+
+	settings.enableGPUCulling = prevGpuCull;
+}
+
+TEST(RenderSystemParallelTest, OpaqueSceneCacheHandlesConfigTogglesResetAndTeleport)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache mesh{};
+	mesh.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	mesh.vertexCount = 3u;
+	mesh.indexCount = 3u;
+	mesh.boundsMin = Vector3(-0.5f);
+	mesh.boundsMax = Vector3(0.5f);
+	const ResourceId meshId = rm.RegisterMeshCacheForTest(mesh);
+
+	MaterialResourceCache mat{};
+	mat.pipelineName = "GBuffer::Opaque";
+	mat.alphaMode = EAlphaMode::Opaque;
+	mat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	mat.bindlessIndex = 0u;
+	const ResourceId matId = rm.RegisterMaterialCacheForTest(mat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "GBuffer::Standard";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::OpaqueMDI", 2u);
+
+	RenderFrameSnapshot snapshot{};
+	RenderableSnapshot	item{};
+	item.entityId = 1u;
+	item.meshId = meshId;
+	item.materialId = matId;
+	item.worldMatrix = Matrix4::Identity;
+	item.prevWorldMatrix = Matrix4::Identity;
+	snapshot.renderables.push_back(item);
+
+	auto&	   settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	RenderSystem	  sys(&rm, nullptr);
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.gpuCullActive = true;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 1u);
+	EXPECT_EQ(sys.GetMdiBucketCount(), 1u);
+	(void)sys.ConsumeGpuObjectsDirty();
+	(void)sys.ConsumeMdiObjectsDirty();
+
+	// Toggle MDI off -> configSig changes -> rebuilds cleanly.
+	ctx.useMultiDrawIndirect = false;
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 2u);
+	EXPECT_EQ(sys.GetMdiBucketCount(), 0u);
+
+	// Toggle MDI back on -> rebuilds cleanly.
+	ctx.useMultiDrawIndirect = true;
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 3u);
+	EXPECT_EQ(sys.GetMdiBucketCount(), 1u);
+	(void)sys.ConsumeGpuObjectsDirty();
+	(void)sys.ConsumeMdiObjectsDirty();
+
+	// Teleport in warm path -> updates transform in place with prevModel == model (no motion smear).
+	snapshot.renderables[0].worldMatrix = Matrix4::Identity.Translate(50.0f, 0.0f, 0.0f);
+	snapshot.renderables[0].prevWorldMatrix = snapshot.renderables[0].worldMatrix;
+	snapshot.renderables[0].teleportGeneration = 1u;
+	sys.BuildDrawStreams(snapshot, ctx);
+	sys.CommitFrameHistory(snapshot);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 3u);
+	EXPECT_TRUE(sys.ConsumeGpuObjectsDirty());
+	EXPECT_TRUE(sys.ConsumeMdiObjectsDirty());
+	EXPECT_FLOAT_EQ(sys.GetMdiObjects()[0].model.GetTranslation().GetX(), 50.0f);
+	EXPECT_FLOAT_EQ(sys.GetMdiObjects()[0].prevModel.GetTranslation().GetX(), 50.0f);
+
+	// ResetFrameHistory invalidates the cache -> next build rebuilds cleanly.
+	sys.ResetFrameHistory();
+	sys.BuildDrawStreams(snapshot, ctx);
+	EXPECT_EQ(sys.GetOpaqueSceneRebuildCount(), 4u);
+
+	settings.enableGPUCulling = prevGpuCull;
 }

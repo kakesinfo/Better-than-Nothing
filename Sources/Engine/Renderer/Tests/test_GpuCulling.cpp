@@ -55,3 +55,25 @@ TEST(GpuCullingTest, RenderSettingsDefaultsAreValid)
 	EXPECT_GE(s.hiZDebugMip, 0);
 	EXPECT_GT(s.hiZDepthBias, 0.0f);
 }
+
+TEST(GpuCullingTest, IntersectsClipFrustumMatchesSixPlaneOutcodes)
+{
+	const Matrix4 vp = Matrix4::Perspective(60.0f, 1.0f, 0.1f, 100.0f);
+	const Vector3 bMin(-1.0f);
+	const Vector3 bMax(1.0f);
+
+	// Inside frustum.
+	EXPECT_TRUE(RenderSystem::IntersectsClipFrustum(bMin, bMax, Matrix4::Identity.Translate(0.0f, 0.0f, -10.0f), vp));
+	// Straddling near plane (z in [-1.1, +0.9] crosses -0.1).
+	EXPECT_TRUE(RenderSystem::IntersectsClipFrustum(bMin, bMax, Matrix4::Identity.Translate(0.0f, 0.0f, -0.1f), vp));
+	// Outside each of the 6 planes.
+	EXPECT_FALSE(RenderSystem::IntersectsClipFrustum(bMin, bMax, Matrix4::Identity.Translate(-50.0f, 0.0f, -10.0f), vp));
+	EXPECT_FALSE(RenderSystem::IntersectsClipFrustum(bMin, bMax, Matrix4::Identity.Translate(50.0f, 0.0f, -10.0f), vp));
+	EXPECT_FALSE(RenderSystem::IntersectsClipFrustum(bMin, bMax, Matrix4::Identity.Translate(0.0f, -50.0f, -10.0f), vp));
+	EXPECT_FALSE(RenderSystem::IntersectsClipFrustum(bMin, bMax, Matrix4::Identity.Translate(0.0f, 50.0f, -10.0f), vp));
+	EXPECT_FALSE(RenderSystem::IntersectsClipFrustum(bMin, bMax, Matrix4::Identity.Translate(0.0f, 0.0f, 50.0f), vp));
+	EXPECT_FALSE(RenderSystem::IntersectsClipFrustum(bMin, bMax, Matrix4::Identity.Translate(0.0f, 0.0f, -200.0f), vp));
+	// Rotated OBB inside frustum.
+	const Matrix4 rotated = Matrix4::Identity.Translate(0.0f, 0.0f, -10.0f) * Matrix4::Identity.Rotate(45.0f, Vector3::Up);
+	EXPECT_TRUE(RenderSystem::IntersectsClipFrustum(bMin, bMax, rotated, vp));
+}

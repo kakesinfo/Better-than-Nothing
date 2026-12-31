@@ -191,6 +191,7 @@ namespace BetterThanNothing
 		[[nodiscard]] Handle		 GetInstancedIndirectBuffer() const { return m_instancedIndirectBuffer; }
 		[[nodiscard]] bool			 IsIndirectEnabled() const { return m_indirectBuffer.IsValid(); }
 		void										SetMdiBuckets(std::vector<MultiDrawIndirectBucket> buckets);
+		void										SetMdiBuckets(std::span<const MultiDrawIndirectBucket> buckets);
 		[[nodiscard]] const std::vector<MultiDrawIndirectBucket>& GetMdiBuckets() const noexcept { return m_mdiBuckets; }
 		[[nodiscard]] DrawStreamView				Build(JobSystem* jobSystem = nullptr);
 		[[nodiscard]] bool							Empty() const { return m_packets.empty() && m_mdiBuckets.empty(); }

@@ -133,6 +133,10 @@ namespace BetterThanNothing
 			settings.enableMultiDrawIndirect = false;
 		if (cmdLine.HasFlag("no-instancing"))
 			settings.enableInstancedRendering = false;
+		if (cmdLine.HasFlag("no-gpu-culling"))
+			settings.enableGPUCulling = false;
+		if (cmdLine.HasFlag("validate-gpu-culling"))
+			settings.validateGPUCulling = true;
 
 		if (const auto targetFps = cmdLine.GetInt("target-fps"))
 		{

@@ -256,6 +256,7 @@ namespace BetterThanNothing
 		[[nodiscard]] uint64_t GetBindlessEpoch() const;
 		[[nodiscard]] uint64_t GetBindlessTextureVersion() const;
 		[[nodiscard]] uint64_t GetBindlessMaterialVersion() const;
+		[[nodiscard]] uint64_t GetResourceGeneration() const;
 		void				   CopyBindlessTextures(std::vector<BindlessTextureEntry>& out) const;
 		void				   CopyBindlessMaterials(std::vector<BindlessMaterialData>& out) const;
 
@@ -303,6 +304,7 @@ namespace BetterThanNothing
 		std::unordered_map<std::string, ResourceId, TransparentStringHash, std::equal_to<>> m_pipelinesLUT;
 		std::vector<ResourceId>													m_freeIds;
 		ResourceId																m_nextResourceId = 0;
+		uint64_t																m_resourceGeneration = 0u;
 		size_t																	m_materialCount = 0;
 		std::vector<BindlessTextureEntry>										m_bindlessTextures;
 		std::vector<BindlessMaterialData>										m_bindlessMaterials;
