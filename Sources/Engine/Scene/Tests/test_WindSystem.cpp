@@ -1,0 +1,136 @@
+#include <Scene/Scene.hpp>
+#include <Scene/SceneObject_Components.hpp>
+#include <Scene/System/WindSystem.hpp>
+#include <gtest/gtest.h>
+
+#include <cmath>
+
+using namespace BetterThanNothing;
+
+TEST(WindSystemTest, BeaufortScaleConversionsAndMetadata)
+{
+	EXPECT_EQ(SpeedToBeaufort(0.0f), 0);
+	EXPECT_EQ(SpeedToBeaufort(-1.0f), 0);
+	EXPECT_EQ(SpeedToBeaufort(2.0f), 2);
+	EXPECT_EQ(SpeedToBeaufort(9.0f), 5);
+	EXPECT_EQ(SpeedToBeaufort(34.0f), 12);
+	EXPECT_EQ(SpeedToBeaufort(100.0f), 12);
+
+	EXPECT_FLOAT_EQ(BeaufortToSpeed(-2), 0.0f);
+	EXPECT_FLOAT_EQ(BeaufortToSpeed(0), 0.0f);
+	EXPECT_FLOAT_EQ(BeaufortToSpeed(5), kBeaufortScale[5].representativeSpeedMs);
+	EXPECT_FLOAT_EQ(BeaufortToSpeed(99), kBeaufortScale[12].representativeSpeedMs);
+
+	EXPECT_STREQ(GetBeaufortName(0), "Calm");
+	EXPECT_STREQ(GetBeaufortName(2), "Light breeze");
+	EXPECT_STREQ(GetBeaufortEffect(2), "Leaves rustle");
+	EXPECT_NE(GetBeaufortName(12), nullptr);
+}
+
+TEST(WindSystemTest, PauseResumeIsDeterministicWithNoJump)
+{
+	WindComponent wind{};
+	wind.baseSpeed = 6.0f;
+	wind.gustStrength = 0.8f;
+	wind.gustFrequency = 0.5f;
+	wind.turbulenceAmplitude = 0.4f;
+
+	WindSystem::EvaluateComponent(wind, 0.25f);
+	WindSystem::EvaluateComponent(wind, 0.25f);
+	const float	  tBeforePause = wind.windTime;
+	const float	  speedBeforePause = wind.effectiveSpeed;
+	const Vector3 dirBeforePause = wind.effectiveDirection;
+	const float	  gustBeforePause = wind.currentGustFactor;
+
+	wind.paused = true;
+	WindSystem::EvaluateComponent(wind, 5.0f);
+	WindSystem::EvaluateComponent(wind, 10.0f);
+
+	EXPECT_FLOAT_EQ(wind.windTime, tBeforePause);
+	EXPECT_FLOAT_EQ(wind.effectiveSpeed, speedBeforePause);
+	EXPECT_FLOAT_EQ(wind.effectiveDirection.GetX(), dirBeforePause.GetX());
+	EXPECT_FLOAT_EQ(wind.effectiveDirection.GetY(), dirBeforePause.GetY());
+	EXPECT_FLOAT_EQ(wind.effectiveDirection.GetZ(), dirBeforePause.GetZ());
+	EXPECT_FLOAT_EQ(wind.currentGustFactor, gustBeforePause);
+
+	wind.paused = false;
+	WindSystem::EvaluateComponent(wind, 0.25f);
+	EXPECT_NEAR(wind.windTime, tBeforePause + 0.25f, 1e-5f);
+
+	// Independent component stepped directly to same windTime must match identically.
+	WindComponent reference{};
+	reference.baseSpeed = 6.0f;
+	reference.gustStrength = 0.8f;
+	reference.gustFrequency = 0.5f;
+	reference.turbulenceAmplitude = 0.4f;
+	reference.windTime = wind.windTime;
+	WindSystem::EvaluateComponent(reference, 0.0f);
+
+	EXPECT_NEAR(wind.effectiveSpeed, reference.effectiveSpeed, 1e-5f);
+	EXPECT_NEAR(wind.currentGustFactor, reference.currentGustFactor, 1e-5f);
+	EXPECT_NEAR(wind.effectiveDirection.GetX(), reference.effectiveDirection.GetX(), 1e-5f);
+	EXPECT_NEAR(wind.effectiveDirection.GetZ(), reference.effectiveDirection.GetZ(), 1e-5f);
+}
+
+TEST(WindSystemTest, GlobalOverrideReplacesSimulation)
+{
+	WindComponent wind{};
+	wind.overrideEnabled = true;
+	wind.overrideVector = Vector3(0.0f, 3.0f, 4.0f);
+	wind.gustStrength = 2.0f;
+	wind.turbulenceAmplitude = 2.0f;
+
+	WindSystem::EvaluateComponent(wind, 1.0f);
+	EXPECT_NEAR(wind.effectiveSpeed, 5.0f, 1e-5f);
+	EXPECT_NEAR(wind.effectiveDirection.GetX(), 0.0f, 1e-5f);
+	EXPECT_NEAR(wind.effectiveDirection.GetY(), 0.6f, 1e-5f);
+	EXPECT_NEAR(wind.effectiveDirection.GetZ(), 0.8f, 1e-5f);
+	EXPECT_FLOAT_EQ(wind.currentGustFactor, 0.0f);
+	EXPECT_FLOAT_EQ(wind.cpuTurbulenceSample.Magnitude(), 0.0f);
+
+	const WindStateSnapshot snap = WindSystem::ExtractSnapshot(wind);
+	const Vector3			sampled = WindSystem::SampleWind(snap, Vector3(42.0f, 5.0f, -17.0f), Vector3(0.0f, 1.0f, 0.0f));
+	EXPECT_NEAR(sampled.GetX(), 0.0f, 1e-5f);
+	EXPECT_NEAR(sampled.GetY(), 2.0f, 1e-5f);
+	EXPECT_NEAR(sampled.GetZ(), 4.0f, 1e-5f);
+}
+
+TEST(WindSystemTest, SampleWindAppliesCounterWindAndCurlTurbulence)
+{
+	WindComponent wind{};
+	wind.baseSpeed = 8.0f;
+	wind.gustStrength = 0.0f;
+	wind.turbulenceAmplitude = 0.5f;
+	wind.turbulenceScale = 0.1f;
+	WindSystem::EvaluateComponent(wind, 1.0f);
+
+	const WindStateSnapshot snap = WindSystem::ExtractSnapshot(wind);
+	const Vector3			objVel(2.0f, 0.0f, -1.0f);
+	const Vector3			a = WindSystem::SampleWind(snap, Vector3(1.0f, 0.0f, 2.0f), Vector3::Zero);
+	const Vector3			aWithVel = WindSystem::SampleWind(snap, Vector3(1.0f, 0.0f, 2.0f), objVel);
+	EXPECT_NEAR(aWithVel.GetX(), a.GetX() - objVel.GetX(), 1e-5f);
+	EXPECT_NEAR(aWithVel.GetY(), a.GetY() - objVel.GetY(), 1e-5f);
+	EXPECT_NEAR(aWithVel.GetZ(), a.GetZ() - objVel.GetZ(), 1e-5f);
+
+	const Vector3 b = WindSystem::SampleWind(snap, Vector3(17.3f, 0.0f, -9.8f), Vector3::Zero);
+	EXPECT_GT(Vector3::Distance2(a, b), 1e-4f);
+}
+
+TEST(WindSystemTest, UpdateWindPublishesDoubleBufferedSnapshot)
+{
+	entt::registry	   registry;
+	const entt::entity e = registry.create();
+	auto&			   wind = registry.emplace<WindComponent>(e);
+	wind.baseSpeed = 11.2f;
+	wind.azimuthDegrees = 90.0f;
+	wind.directionDriftAmplitudeDeg = 0.0f;
+	wind.gustStrength = 0.0f;
+
+	WindSystem::UpdateWind(registry, 0.5f);
+	const WindStateSnapshot published = WindSystem::GetPublishedState();
+	EXPECT_TRUE(published.valid);
+	EXPECT_NEAR(published.speed, 11.2f, 1e-4f);
+	EXPECT_NEAR(published.windTime, 0.5f, 1e-5f);
+	EXPECT_NEAR(published.direction.GetX(), 0.0f, 1e-4f);
+	EXPECT_NEAR(published.direction.GetZ(), 1.0f, 1e-4f);
+}

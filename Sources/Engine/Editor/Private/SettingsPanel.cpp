@@ -81,6 +81,8 @@ namespace BetterThanNothing
 			"Cloud Shadow Map",
 			"Cloud Weather Map",
 			"Cloud Tile Cost Heatmap",
+			"Wind Field Slice (RGB)",
+			"Wind Field Magnitude",
 		};
 		int debugViewIdx = static_cast<int>(settings.debugView);
 		if (UiTheme::LabelCombo("View Mode", &debugViewIdx, kDebugViewNames, IM_ARRAYSIZE(kDebugViewNames)))

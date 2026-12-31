@@ -143,6 +143,10 @@ namespace BetterThanNothing
 
 		scene->SetDirectionalLight(directionalLight);
 
+		// Unified scene wind entity (issue #92) shared by grass, clouds, and water.
+		auto windObj = scene->CreateObject("Wind");
+		windObj.AddComponent<WindComponent>();
+
 		LightData redLight{};
 		redLight.color = Vector3(1.0f, 0.15f, 0.1f);
 		redLight.position = Vector3(15.0f, 1.5f, 5.0f);

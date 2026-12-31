@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <Data/Graphics/WaterWaveBank.hpp>
 #include <Math/Vector3.hpp>
 #include <Scene/SceneObject_Components.hpp>
 #include <cstdint>
@@ -35,5 +36,7 @@ namespace BetterThanNothing
 		float waterLevel,
 		float waveScale,
 		float submersionBlendWidth,
-		const WaterSystemComponent* waterSystem) noexcept;
+		const WaterSystemComponent* waterSystem,
+		float windDirX = WaterWaves::kDefaultDominantDirectionX,
+		float windDirZ = WaterWaves::kDefaultDominantDirectionZ) noexcept;
 }

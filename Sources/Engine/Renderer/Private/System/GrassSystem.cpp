@@ -193,8 +193,16 @@ namespace BetterThanNothing
 		GrassFrameData out{};
 		out.enabled = s.enableProceduralGrass;
 		out.enableGpuGrass = s.enableGpuGrass;
-		out.windStrength = s.grassWindStrength;
-		out.windSpeed = s.grassWindSpeed;
+		if (snapshot.wind.valid)
+		{
+			out.windStrength = snapshot.wind.grassMultiplier;
+			out.windSpeed = snapshot.wind.speed;
+		}
+		else
+		{
+			out.windStrength = s.grassWindStrength;
+			out.windSpeed = s.grassWindSpeed;
+		}
 		out.fadeDistance = s.grassFadeDistance;
 		out.translucency = s.grassTranslucency;
 		out.shadowMaskStrength = s.grassShadowMaskStrength;

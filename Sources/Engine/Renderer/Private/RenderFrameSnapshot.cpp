@@ -120,6 +120,11 @@ namespace BetterThanNothing
 			out.waterSystem = waterSystemView.get<WaterSystemComponent>(*waterSystemView.begin());
 		}
 
+		if (const auto windView = scene.GetView<WindComponent>(); windView.begin() != windView.end())
+		{
+			out.wind = WindSystem::ExtractSnapshot(windView.get<WindComponent>(*windView.begin()));
+		}
+
 		const auto grassColliderView = scene.GetView<TransformComponent, GrassColliderComponent>();
 		out.grassColliders.reserve(grassColliderView.size_hint());
 		for (auto [entity, transform, collider] : grassColliderView.each())

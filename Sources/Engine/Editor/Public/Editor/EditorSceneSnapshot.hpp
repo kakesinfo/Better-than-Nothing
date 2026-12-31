@@ -72,6 +72,15 @@ namespace BetterThanNothing
 		std::vector<entt::entity>				  rootEntities;
 		std::optional<Vector3>					  primaryDirectionalLightDirection;
 		entt::entity							  primaryDirectionalLightEntity = entt::null;
+		std::optional<WindComponent>			  wind;
+		entt::entity							  windEntity = entt::null;
+
+		bool	hasCameraMatrices = false;
+		Matrix4 cameraViewMatrix = Matrix4::Identity;
+		Vector3 cameraWorldPosition = Vector3::Zero;
+		float	cameraFov = 55.0f;
+		float	cameraNearPlane = 0.1f;
+		float	cameraFarPlane = 1000.0f;
 
 		void Clear() noexcept
 		{
@@ -80,6 +89,9 @@ namespace BetterThanNothing
 			rootEntities.clear();
 			primaryDirectionalLightDirection.reset();
 			primaryDirectionalLightEntity = entt::null;
+			wind.reset();
+			windEntity = entt::null;
+			hasCameraMatrices = false;
 		}
 
 		[[nodiscard]] const EditorEntitySnapshot* Find(const entt::entity entity) const noexcept
@@ -101,6 +113,26 @@ namespace BetterThanNothing
 			const entt::entity e = *dirView.begin();
 			out.primaryDirectionalLightEntity = e;
 			out.primaryDirectionalLightDirection = dirView.get<DirectionalLightComponent>(e).direction;
+		}
+
+		if (const auto windView = scene.GetView<WindComponent>(); windView.begin() != windView.end())
+		{
+			const entt::entity e = *windView.begin();
+			out.windEntity = e;
+			out.wind = windView.get<WindComponent>(e);
+		}
+
+		if (scene.HasCamera())
+		{
+			if (const auto* cam = registry.try_get<CameraComponent>(scene.GetCameraEntity()))
+			{
+				out.hasCameraMatrices = true;
+				out.cameraViewMatrix = cam->viewMatrix;
+				out.cameraWorldPosition = cam->worldPosition;
+				out.cameraFov = cam->fov;
+				out.cameraNearPlane = cam->nearPlane;
+				out.cameraFarPlane = cam->farPlane;
+			}
 		}
 
 		const auto nameView = scene.GetView<NameComponent>();

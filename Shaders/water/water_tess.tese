@@ -133,7 +133,19 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float tessMaxDistance;
     float tessMaxFactor;
     float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
 } globalUniforms;
+
+#include "Shaders/common/wind_common.glsl"
 
 layout(set = 1, binding = 14) uniform sampler2D terrainHeightfield;
 
@@ -180,16 +192,17 @@ void main() {
     float shoreAtten = WaveShoalingScale(depthHint, globalUniforms.waterWaveScale);
     float t = globalUniforms.time;
 
+    vec2 windDirXZ = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
     vec3 disp;
     vec3 tangent;
     vec3 bitangent;
-    EvaluateWaterWaves(baseWorld.xz, t, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, disp, tangent, bitangent);
+    EvaluateWaterWaves(baseWorld.xz, t, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, windDirXZ, disp, tangent, bitangent);
 
     vec3 prevDisp;
     vec3 prevTangent;
     vec3 prevBitangent;
     float prevT = t - globalUniforms.deltaTime;
-    EvaluateWaterWaves(prevBaseWorld.xz, prevT, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, prevDisp, prevTangent, prevBitangent);
+    EvaluateWaterWaves(prevBaseWorld.xz, prevT, shoreAtten, depthHint, 0.0, WATER_LOD_MACRO, windDirXZ, prevDisp, prevTangent, prevBitangent);
 
     vec3 worldPos = baseWorld + disp;
     vec3 prevWorldPos = prevBaseWorld + prevDisp;

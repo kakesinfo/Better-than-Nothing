@@ -109,6 +109,10 @@ namespace BetterThanNothing
 		uint32_t distanceLevels = 8u;
 		float	 cameraNearPlane = 0.1f;
 		alignas(16) Vector4 colliders[MAX_GRASS_COLLIDERS]{}; // xyz = world center, w = radius
+		// Unified wind state (issue #92).
+		alignas(16) Vector4 windDirectionAndSpeed = Vector4(0.8211f, 0.0f, 0.5708f, 4.5f); // xyz = dir, w = speed (m/s)
+		alignas(16) Vector4 windGustParams = Vector4(0.45f, 0.35f, 0.0f, 0.0f);			   // x = strength, y = freq, z = currentFactor, w = windTime
+		alignas(16) Vector4 windTurbulenceParams = Vector4(0.35f, 0.08f, 0.45f, 0.0f);	   // x = amp, y = scale, z = timeScale, w = overrideActive
 	};
 	static_assert(offsetof(GrassUniformData, viewProj) == 0);
 	static_assert(offsetof(GrassUniformData, prevViewProj) == 64);
@@ -130,7 +134,10 @@ namespace BetterThanNothing
 	static_assert(offsetof(GrassUniformData, distanceLevels) == 248);
 	static_assert(offsetof(GrassUniformData, cameraNearPlane) == 252);
 	static_assert(offsetof(GrassUniformData, colliders) == 256);
-	static_assert(sizeof(GrassUniformData) == 256 + MAX_GRASS_COLLIDERS * 16);
+	static_assert(offsetof(GrassUniformData, windDirectionAndSpeed) == 256 + MAX_GRASS_COLLIDERS * 16);
+	static_assert(offsetof(GrassUniformData, windGustParams) == 256 + MAX_GRASS_COLLIDERS * 16 + 16);
+	static_assert(offsetof(GrassUniformData, windTurbulenceParams) == 256 + MAX_GRASS_COLLIDERS * 16 + 32);
+	static_assert(sizeof(GrassUniformData) == 256 + MAX_GRASS_COLLIDERS * 16 + 48);
 
 	// Atomic counters written by grass_cull.comp for profiling / telemetry.
 	struct GrassCullStats

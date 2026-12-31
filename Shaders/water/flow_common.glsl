@@ -14,10 +14,10 @@ struct WaterFlowSample {
     float normalStrength;
 };
 
-WaterFlowSample GetWaterFlowSample(vec2 baseUV, vec2 velocity, float t, float phaseDuration) {
+WaterFlowSample GetWaterFlowSample(vec2 baseUV, vec2 velocity, float t, float phaseDuration, vec2 fallbackDir) {
     WaterFlowSample result;
     float speed = length(velocity);
-    vec2 dir = speed > 0.00001 ? velocity / speed : normalize(vec2(0.85, 0.52));
+    vec2 dir = speed > 0.00001 ? velocity / speed : fallbackDir;
     float duration = max(phaseDuration, 0.25);
     float phaseNoise = ValueNoise(baseUV * 0.17 + vec2(13.7, 7.1));
     float phase0 = fract(t / duration + phaseNoise);
@@ -37,22 +37,23 @@ vec3 BlendWaterFlowNormals(vec3 n0, vec3 n1, float blend) {
     return normalize(vec3(mix(n0.x, n1.x, blend), 1.0, mix(n0.z, n1.z, blend)));
 }
 
-float SampleWaterFlowNoise(vec2 baseUV, vec2 velocity, float t, float phaseDuration) {
-    WaterFlowSample flow = GetWaterFlowSample(baseUV, velocity, t, phaseDuration);
+float SampleWaterFlowNoise(vec2 baseUV, vec2 velocity, float t, float phaseDuration, vec2 fallbackDir) {
+    WaterFlowSample flow = GetWaterFlowSample(baseUV, velocity, t, phaseDuration, fallbackDir);
     float n0 = ValueNoise(flow.uv0);
     float n1 = ValueNoise(flow.uv1);
     return mix(n0, n1, flow.blend);
 }
 
-float SampleWaterProceduralFoam(vec2 worldXZ, vec2 flowDir, float t, float windSpeed) {
+float SampleWaterProceduralFoam(vec2 worldXZ, vec2 flowDir, float t, float windSpeed, vec2 windDirXZ) {
     float wind = max(windSpeed, 0.0);
-    vec2 velocity0 = flowDir * 1.2 + vec2(0.70, -0.44) * wind;
-    vec2 velocity1 = flowDir * 1.8 + vec2(-1.00, 0.80) * wind;
-    vec2 velocity2 = flowDir * 0.35 + vec2(1.60, 1.20) * wind;
+    vec2 crossDir = vec2(-windDirXZ.y, windDirXZ.x);
+    vec2 velocity0 = flowDir * 1.2 + (windDirXZ * 0.70 - crossDir * 0.44) * wind;
+    vec2 velocity1 = flowDir * 1.8 + (windDirXZ * -1.00 + crossDir * 0.80) * wind;
+    vec2 velocity2 = flowDir * 0.35 + (windDirXZ * 1.60 + crossDir * 1.20) * wind;
 
-    float foam = SampleWaterFlowNoise(worldXZ * 2.3, velocity0, t, 3.7) * 0.55
-               + SampleWaterFlowNoise(worldXZ * 5.1 + vec2(7.3, 2.9), velocity1, t, 2.9) * 0.30
-               + SampleWaterFlowNoise(worldXZ * 11.0 + vec2(3.1, 8.7), velocity2, t, 4.3) * 0.15;
+    float foam = SampleWaterFlowNoise(worldXZ * 2.3, velocity0, t, 3.7, windDirXZ) * 0.55
+               + SampleWaterFlowNoise(worldXZ * 5.1 + vec2(7.3, 2.9), velocity1, t, 2.9, windDirXZ) * 0.30
+               + SampleWaterFlowNoise(worldXZ * 11.0 + vec2(3.1, 8.7), velocity2, t, 4.3, windDirXZ) * 0.15;
     return foam;
 }
 
@@ -62,23 +63,27 @@ float SampleWaterPhotographicFoam(
     vec2 flowDir,
     float t,
     float viewDist,
-    float windSpeed)
+    float windSpeed,
+    vec2 windDirXZ)
 {
     float detailFade = 1.0 - smoothstep(12.0, 45.0, viewDist);
     if (detailFade <= 0.001)
         return 1.0;
 
     float wind = max(windSpeed, 0.0);
+    vec2 crossDir = vec2(-windDirXZ.y, windDirXZ.x);
     WaterFlowSample flow0 = GetWaterFlowSample(
         worldXZ * 0.55,
-        flowDir * 0.15 + vec2(0.030, -0.022) * wind,
+        flowDir * 0.15 + (windDirXZ * 0.030 - crossDir * 0.022) * wind,
         t,
-        3.9);
+        3.9,
+        windDirXZ);
     WaterFlowSample flow1 = GetWaterFlowSample(
         worldXZ * 1.37 + vec2(0.37, 0.61),
-        flowDir * -0.09 + vec2(0.022, 0.026) * wind,
+        flowDir * -0.09 + (windDirXZ * 0.022 + crossDir * 0.026) * wind,
         t,
-        4.7);
+        4.7,
+        windDirXZ);
 
     float a0 = textureLod(photographicTex, flow0.uv0, 0.0).r;
     float a1 = textureLod(photographicTex, flow0.uv1, 0.0).r;
@@ -98,10 +103,11 @@ float SampleWaterFoamDetail(
     vec2 flowDir,
     float t,
     float viewDist,
-    float windSpeed)
+    float windSpeed,
+    vec2 windDirXZ)
 {
-    float procedural = SampleWaterProceduralFoam(worldXZ, flowDir, t, windSpeed);
-    return procedural * SampleWaterPhotographicFoam(photographicTex, worldXZ, flowDir, t, viewDist, windSpeed);
+    float procedural = SampleWaterProceduralFoam(worldXZ, flowDir, t, windSpeed, windDirXZ);
+    return procedural * SampleWaterPhotographicFoam(photographicTex, worldXZ, flowDir, t, viewDist, windSpeed, windDirXZ);
 }
 
 #endif

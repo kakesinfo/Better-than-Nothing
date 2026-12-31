@@ -70,7 +70,65 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterWindSpeed;
     float waterFoamPersistence;
     float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
+
+    float terrainHeightfieldOriginX;
+    float terrainHeightfieldOriginZ;
+    float terrainHeightfieldExtentX;
+    float terrainHeightfieldExtentZ;
+    float tessMinDistance;
+    float tessMaxDistance;
+    float tessMaxFactor;
+    float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
+
+    vec4 windDirectionAndSpeed;
+    vec4 windGustParams;
+    vec4 windTurbulenceParams;
+    vec4 windMultipliersAndFlags;
 } globalUniforms;
+
+#include "Shaders/common/wind_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D depthTex;
 layout(set = 1, binding = 10) uniform sampler2D foamHistoryTex;
@@ -113,10 +171,9 @@ vec3 ReconstructWorldPos(vec2 uv, float depth) {
     return worldPos.xyz / worldPos.w;
 }
 
-float WindStreakFoam(vec2 worldXZ, float t, float windSpeed) {
-    vec2 windDir = normalize(vec2(0.85, 0.52));
-    vec2 crossDir = vec2(-windDir.y, windDir.x);
-    float along = dot(worldXZ, windDir);
+float WindStreakFoam(vec2 worldXZ, float t, float windSpeed, vec2 windDirXZ) {
+    vec2 crossDir = vec2(-windDirXZ.y, windDirXZ.x);
+    float along = dot(worldXZ, windDirXZ);
     float across = dot(worldXZ, crossDir);
     float streakNoise = ValueNoise(vec2(along * 0.18 - t * windSpeed * 0.35, across * 1.8));
     return smoothstep(0.58, 0.82, streakNoise) * smoothstep(1.5, 6.0, windSpeed) * 0.35;
@@ -148,9 +205,10 @@ void main() {
     float t = globalUniforms.time;
     vec2 flowDir = inFlowDir;
 
+    vec2 windDirXZ = WindSafeDirXZ(globalUniforms.windDirectionAndSpeed.xyz);
     float foamTex = SampleWaterFoamDetail(
         photographicFoamTex, inWorldXZ, flowDir, t, viewDist,
-        max(globalUniforms.waterWindSpeed, 0.0));
+        max(globalUniforms.waterWindSpeed, 0.0), windDirXZ);
 
     // Baked world-space depth gates the persistent foam sources. Shoreline
     // foam is computed statelessly in water.frag and is intentionally not
@@ -191,7 +249,7 @@ void main() {
     float flowSpeed = length(flowDir);
     float rapidsDepthFade = 1.0 - smoothstep(0.30, 1.10, foamDepth);
     float rapidsMask = smoothstep(1.10, 1.90, flowSpeed) * rapidsDepthFade * 0.45;
-    float windStreaks = WindStreakFoam(inWorldXZ, t, globalUniforms.waterWindSpeed);
+    float windStreaks = WindStreakFoam(inWorldXZ, t, globalUniforms.waterWindSpeed, windDirXZ);
     // Shoreline foam is deliberately not written to history. water.frag adds
     // it statelessly every frame; only these sources persist temporally.
     float persistentMask = clamp(obstacleMask + rapidsMask + windStreaks, 0.0, 1.0);

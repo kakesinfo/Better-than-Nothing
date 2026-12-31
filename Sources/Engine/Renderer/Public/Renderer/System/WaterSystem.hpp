@@ -111,7 +111,13 @@ namespace BetterThanNothing
 		void ResetHistory() noexcept;
 
 	private:
-		const WaterFrameData& UpdateInternal(const WaterSystemComponent* waterSystem, const RenderSettingsData& settings, const WaterViewContext& context);
+		const WaterFrameData& UpdateInternal(
+			const WaterSystemComponent* waterSystem,
+			const RenderSettingsData&	settings,
+			const WaterViewContext&		context,
+			float						windSpeedOverride,
+			float						windDirX,
+			float						windDirZ);
 
 		WaterFrameData m_frameData{};
 		bool		   m_foamHistoryValid = false;

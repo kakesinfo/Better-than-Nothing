@@ -101,3 +101,33 @@ TEST(WaterWaveBankTest, ShorelineAttenuationRemainsExactlyZero)
 	EXPECT_FLOAT_EQ(offset.x, 0.0f);
 	EXPECT_FLOAT_EQ(offset.z, 0.0f);
 }
+
+TEST(WaterWaveBankTest, RotateWaveDirectionAlignsDefaultDominantAndPreservesLength)
+{
+	float rx = 0.0f;
+	float rz = 0.0f;
+	WaterWaves::RotateWaveDirection(
+		WaterWaves::kDefaultDominantDirectionX,
+		WaterWaves::kDefaultDominantDirectionZ,
+		WaterWaves::kDefaultDominantDirectionX,
+		WaterWaves::kDefaultDominantDirectionZ,
+		rx,
+		rz);
+	EXPECT_NEAR(rx, WaterWaves::kDefaultDominantDirectionX, 1e-5f);
+	EXPECT_NEAR(rz, WaterWaves::kDefaultDominantDirectionZ, 1e-5f);
+
+	// Rotating default dominant direction onto +X must yield (1, 0).
+	WaterWaves::RotateWaveDirection(
+		WaterWaves::kDefaultDominantDirectionX,
+		WaterWaves::kDefaultDominantDirectionZ,
+		1.0f,
+		0.0f,
+		rx,
+		rz);
+	EXPECT_NEAR(rx, 1.0f, 1e-5f);
+	EXPECT_NEAR(rz, 0.0f, 1e-5f);
+
+	// Rotation preserves unit length for arbitrary waves.
+	WaterWaves::RotateWaveDirection(WaterWaves::kWaves[0].directionX, WaterWaves::kWaves[0].directionZ, -0.6f, 0.8f, rx, rz);
+	EXPECT_NEAR(std::hypot(rx, rz), 1.0f, 1e-5f);
+}
