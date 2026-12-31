@@ -325,3 +325,128 @@ TEST(RenderSystemParallelTest, BuildDrawStreamsParallelMatchesSequentialDetermin
 	settings.enableProceduralGrass = prevGrass;
 	settings.enableTessellation = prevTess;
 }
+
+TEST(RenderSystemParallelTest, MdiBucketingMatchesBetweenSequentialAndParallel)
+{
+	ResourceManager rm(nullptr);
+
+	MeshResourceCache meshA{};
+	meshA.vertexBuffer = Handle(1u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	meshA.indexBuffer = Handle(2u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	meshA.vertexCount = 24u;
+	meshA.indexCount = 36u;
+	meshA.firstIndex = 0u;
+	meshA.vertexOffset = 0;
+	meshA.boundsMin = Vector3(-0.5f);
+	meshA.boundsMax = Vector3(0.5f);
+	const ResourceId meshAId = rm.RegisterMeshCacheForTest(meshA);
+
+	MeshResourceCache meshB = meshA;
+	meshB.vertexBuffer = Handle(3u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	meshB.indexBuffer = Handle(4u, 1u, static_cast<uint8_t>(HandleType::Buffer));
+	meshB.firstIndex = 128u;
+	meshB.vertexOffset = 64;
+	const ResourceId meshBId = rm.RegisterMeshCacheForTest(meshB);
+
+	MaterialResourceCache opaqueMat{};
+	opaqueMat.pipelineName = "GBuffer::Opaque";
+	opaqueMat.alphaMode = EAlphaMode::Opaque;
+	opaqueMat.descriptorSetHandle = Handle(10u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	opaqueMat.bindlessIndex = 7u;
+	const ResourceId opaqueMatId = rm.RegisterMaterialCacheForTest(opaqueMat);
+
+	MaterialResourceCache maskedMat{};
+	maskedMat.pipelineName = "GBuffer::Masked";
+	maskedMat.alphaMode = EAlphaMode::Mask;
+	maskedMat.descriptorSetHandle = Handle(11u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	maskedMat.bindlessIndex = 12u;
+	const ResourceId maskedMatId = rm.RegisterMaterialCacheForTest(maskedMat);
+
+	auto regPipe = [&](const char* name, const uint32_t id) {
+		PipelineResourceCache p{};
+		p.name = name;
+		p.layoutName = "GBuffer::MDI";
+		p.pipeline = Handle(id, 1u, static_cast<uint8_t>(HandleType::Pipeline));
+		p.pipelineLayout = Handle(id, 1u, static_cast<uint8_t>(HandleType::PipelineLayout));
+		rm.RegisterPipelineCacheForTest(p);
+	};
+	regPipe("GBuffer::Opaque", 1u);
+	regPipe("GBuffer::Masked", 2u);
+	regPipe("GBuffer::OpaqueMDI", 10u);
+	regPipe("GBuffer::MaskedMDI", 11u);
+
+	RenderFrameSnapshot snapshot{};
+	constexpr size_t	kCount = 1500u; // Exceeds kParallelThreshold (1024)
+	snapshot.renderables.reserve(kCount);
+	for (size_t i = 0; i < kCount; ++i)
+	{
+		RenderableSnapshot item{};
+		item.entityId = static_cast<uint32_t>(i + 1u);
+		item.meshId = (i % 3u == 0u) ? meshBId : meshAId;
+		item.materialId = (i % 5u == 0u) ? maskedMatId : opaqueMatId;
+		item.worldMatrix = Matrix4::Identity;
+		item.prevWorldMatrix = Matrix4::Identity;
+		snapshot.renderables.push_back(item);
+	}
+
+	auto& settings = RenderSettings::Get();
+	const bool prevGpuCull = settings.enableGPUCulling;
+	settings.enableGPUCulling = true;
+
+	JobSystem	 parJobs(4u);
+	RenderSystem seqSys(&rm, nullptr);
+	RenderSystem parSys(&rm, &parJobs);
+
+	RenderViewContext ctx{};
+	ctx.mainViewProj = Matrix4::Identity;
+	ctx.useMultiDrawIndirect = true;
+	ctx.globalDescriptorSet = Handle(100u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.bindlessSceneDescriptorSet = Handle(200u, 1u, static_cast<uint8_t>(HandleType::DescriptorSet));
+	ctx.globalDynamicOffsets = {256u, 192u, 0u, 0u};
+	ctx.globalDynamicOffsetCount = 2u;
+
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	parSys.BuildDrawStreams(snapshot, ctx);
+
+	// All opaque/masked items should be routed into 4 MDI buckets (2 pipelines x 2 uber chunks).
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), 0u);
+	EXPECT_EQ(parSys.GetOpaqueStream()->Size(), 0u);
+	EXPECT_EQ(seqSys.GetMdiBucketCount(), 4u);
+	EXPECT_EQ(parSys.GetMdiBucketCount(), 4u);
+	ASSERT_EQ(seqSys.GetGpuObjects().size(), kCount);
+	ASSERT_EQ(parSys.GetGpuObjects().size(), kCount);
+	ASSERT_EQ(seqSys.GetMdiObjects().size(), kCount);
+	ASSERT_EQ(parSys.GetMdiObjects().size(), kCount);
+
+	const auto& seqBuckets = seqSys.GetOpaqueStream()->GetMdiBuckets();
+	const auto& parBuckets = parSys.GetOpaqueStream()->GetMdiBuckets();
+	ASSERT_EQ(seqBuckets.size(), parBuckets.size());
+	for (size_t b = 0; b < seqBuckets.size(); ++b)
+	{
+		EXPECT_EQ(parBuckets[b].pipeline, seqBuckets[b].pipeline);
+		EXPECT_EQ(parBuckets[b].vertexBuffer, seqBuckets[b].vertexBuffer);
+		EXPECT_EQ(parBuckets[b].indexBuffer, seqBuckets[b].indexBuffer);
+		EXPECT_EQ(parBuckets[b].bucketIndex, seqBuckets[b].bucketIndex);
+		EXPECT_EQ(parBuckets[b].firstCommand, seqBuckets[b].firstCommand);
+		EXPECT_EQ(parBuckets[b].maxDrawCount, seqBuckets[b].maxDrawCount);
+		EXPECT_EQ(parBuckets[b].bindlessDescriptorSet, ctx.bindlessSceneDescriptorSet);
+	}
+
+	for (size_t i = 0; i < kCount; ++i)
+	{
+		EXPECT_EQ(parSys.GetGpuObjects()[i].bucketIndex, seqSys.GetGpuObjects()[i].bucketIndex);
+		EXPECT_EQ(parSys.GetGpuObjects()[i].bucketFirstCommand, seqSys.GetGpuObjects()[i].bucketFirstCommand);
+		EXPECT_NE(seqSys.GetGpuObjects()[i].bucketIndex, INVALID_MDI_BUCKET);
+		EXPECT_EQ(parSys.GetMdiObjects()[i].materialIndex, seqSys.GetMdiObjects()[i].materialIndex);
+	}
+
+	// Verify A/B fallback (--no-mdi): produces 0 MDI buckets and regular DrawPackets.
+	ctx.useMultiDrawIndirect = false;
+	ctx.bindlessSceneDescriptorSet = {};
+	seqSys.BuildDrawStreams(snapshot, ctx);
+	EXPECT_EQ(seqSys.GetMdiBucketCount(), 0u);
+	EXPECT_TRUE(seqSys.GetOpaqueStream()->GetMdiBuckets().empty());
+	EXPECT_EQ(seqSys.GetOpaqueStream()->Size(), kCount);
+
+	settings.enableGPUCulling = prevGpuCull;
+}

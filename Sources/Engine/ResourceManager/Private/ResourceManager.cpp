@@ -27,6 +27,7 @@
 #include <Common/JobSystem.hpp>
 #include <Common/Logger.hpp>
 #include <Common/StartupProgress.hpp>
+#include <Data/Graphics/GpuCullData.hpp>
 #include <Data/Graphics/MaterialUniformData.hpp>
 #include <Data/Graphics/MeshData.hpp>
 #include <Data/Graphics/VertexData.hpp>
@@ -245,8 +246,48 @@ namespace BetterThanNothing
 
 		m_models.clear();
 		m_modelsLUT.clear();
+		m_bindlessTextures.clear();
+		m_bindlessMaterials.clear();
+		++m_bindlessTextureVersion;
+		++m_bindlessMaterialVersion;
 		m_freeIds.clear();
 		m_nextResourceId = 0;
+	}
+
+	void ResourceManager::RegisterBindlessTextureLocked(TextureResourceCache& tex)
+	{
+		if (tex.bindlessIndex != UINT32_MAX || !tex.textureHandle.IsValid() || !tex.samplerHandle.IsValid())
+			return;
+		if (m_bindlessTextures.size() >= MAX_BINDLESS_TEXTURES)
+			return;
+
+		tex.bindlessIndex = static_cast<uint32_t>(m_bindlessTextures.size());
+		m_bindlessTextures.push_back(BindlessTextureEntry{tex.textureHandle, tex.samplerHandle});
+		++m_bindlessTextureVersion;
+	}
+
+	uint64_t ResourceManager::GetBindlessTextureVersion() const
+	{
+		std::shared_lock lock(m_resourceMutex);
+		return m_bindlessTextureVersion;
+	}
+
+	uint64_t ResourceManager::GetBindlessMaterialVersion() const
+	{
+		std::shared_lock lock(m_resourceMutex);
+		return m_bindlessMaterialVersion;
+	}
+
+	void ResourceManager::CopyBindlessTextures(std::vector<BindlessTextureEntry>& out) const
+	{
+		std::shared_lock lock(m_resourceMutex);
+		out = m_bindlessTextures;
+	}
+
+	void ResourceManager::CopyBindlessMaterials(std::vector<BindlessMaterialData>& out) const
+	{
+		std::shared_lock lock(m_resourceMutex);
+		out = m_bindlessMaterials;
 	}
 
 	ResourceId ResourceManager::CreateSolidColorTexture(const std::string& cacheKey, const uint8_t r, const uint8_t g, const uint8_t b, const uint8_t a, const bool isSRGB)
@@ -283,6 +324,7 @@ namespace BetterThanNothing
 			m_renderingDevice->DestroyTexture(gpuData->textureHandle);
 			return it->second;
 		}
+		RegisterBindlessTextureLocked(*gpuData);
 		const ResourceId textureId = GenerateUniqueResourceId();
 		m_textures[textureId] = std::move(gpuData);
 		m_texturesLUT[cacheKey] = textureId;
@@ -394,6 +436,26 @@ namespace BetterThanNothing
 			return it->second;
 		}
 		material->name = info.name.empty() ? ("Material_" + std::to_string(m_materialCount)) : info.name;
+		if (diffuseTex->bindlessIndex != UINT32_MAX &&
+			normalTex->bindlessIndex != UINT32_MAX &&
+			mrTex->bindlessIndex != UINT32_MAX &&
+			aoTex->bindlessIndex != UINT32_MAX &&
+			m_bindlessMaterials.size() < MAX_BINDLESS_MATERIALS)
+		{
+			BindlessMaterialData bindlessMat{};
+			bindlessMat.baseColorFactor = info.baseColorFactor;
+			bindlessMat.emissiveFactor = info.emissiveFactor;
+			bindlessMat.metallicFactor = info.metallicFactor;
+			bindlessMat.roughnessFactor = info.roughnessFactor;
+			bindlessMat.alphaCutoff = (info.alphaMode == EAlphaMode::Mask) ? info.alphaCutoff : 0.0f;
+			bindlessMat.albedoTexIndex = diffuseTex->bindlessIndex;
+			bindlessMat.normalTexIndex = normalTex->bindlessIndex;
+			bindlessMat.metallicRoughnessTexIndex = mrTex->bindlessIndex;
+			bindlessMat.aoTexIndex = aoTex->bindlessIndex;
+			material->bindlessIndex = static_cast<uint32_t>(m_bindlessMaterials.size());
+			m_bindlessMaterials.push_back(bindlessMat);
+			++m_bindlessMaterialVersion;
+		}
 		const ResourceId materialId = GenerateUniqueResourceId();
 		StoreDense(m_materials, materialId, std::move(material));
 		m_materialsLUT[cacheKey] = materialId;
@@ -450,6 +512,7 @@ namespace BetterThanNothing
 			m_renderingDevice->DestroyTexture(gpuData->textureHandle);
 			return it->second;
 		}
+		RegisterBindlessTextureLocked(*gpuData);
 		const ResourceId textureId = GenerateUniqueResourceId();
 		m_textures[textureId] = std::move(gpuData);
 		m_texturesLUT[cacheKey] = textureId;
@@ -904,6 +967,7 @@ namespace BetterThanNothing
 				m_renderingDevice->DestroyTexture(gpuData->textureHandle);
 				return it->second;
 			}
+			RegisterBindlessTextureLocked(*gpuData);
 			textureId = GenerateUniqueResourceId();
 			m_textures[textureId] = std::move(gpuData);
 			m_texturesLUT[lutKey] = textureId;
@@ -1063,6 +1127,7 @@ namespace BetterThanNothing
 				m_renderingDevice->DestroyTexture(gpuData->textureHandle);
 				continue;
 			}
+			RegisterBindlessTextureLocked(*gpuData);
 			const auto textureId = GenerateUniqueResourceId();
 			m_textures[textureId] = std::move(gpuData);
 			m_texturesLUT[lutKey] = textureId;

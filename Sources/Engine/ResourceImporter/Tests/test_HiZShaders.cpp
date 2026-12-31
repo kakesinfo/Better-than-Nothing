@@ -20,3 +20,16 @@ TEST(HiZShadersTest, CopyDownsampleAndCullCompileToSpirv)
 	EXPECT_EQ(cull.type, EShaderType::Compute);
 	EXPECT_FALSE(cull.spirv.empty());
 }
+
+TEST(HiZShadersTest, MdiGBufferShadersCompileToSpirv)
+{
+	ResourceImporter importer;
+
+	const ImportedShader vert = importer.ImportShader(AssetPath::Resolve("Shaders/gbuffer/gbuffer_mdi.vert"));
+	EXPECT_EQ(vert.type, EShaderType::Vertex);
+	EXPECT_FALSE(vert.spirv.empty());
+
+	const ImportedShader frag = importer.ImportShader(AssetPath::Resolve("Shaders/gbuffer/gbuffer_mdi.frag"));
+	EXPECT_EQ(frag.type, EShaderType::Fragment);
+	EXPECT_FALSE(frag.spirv.empty());
+}

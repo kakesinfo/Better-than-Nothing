@@ -40,6 +40,8 @@ namespace BetterThanNothing
 	struct MeshResourceCache;
 	struct TextureResourceCache;
 	struct MaterialResourceCache;
+	struct BindlessTextureEntry;
+	struct BindlessMaterialData;
 	struct MeshData;
 	enum class EAlphaMode : uint8_t;
 
@@ -250,6 +252,12 @@ namespace BetterThanNothing
 		[[nodiscard]] PipelineResourceCache* GetPipelineData(ResourceId id) const;
 		[[nodiscard]] PipelineResourceCache* GetPipelineData(std::string_view name) const;
 
+		// Thread-safe bindless table snapshots for GPU upload in Renderer.
+		[[nodiscard]] uint64_t GetBindlessTextureVersion() const;
+		[[nodiscard]] uint64_t GetBindlessMaterialVersion() const;
+		void				   CopyBindlessTextures(std::vector<BindlessTextureEntry>& out) const;
+		void				   CopyBindlessMaterials(std::vector<BindlessMaterialData>& out) const;
+
 		// CPU-only registration helpers for unit tests and benchmarks without a GPU device.
 		ResourceId RegisterMeshCacheForTest(const MeshResourceCache& cache);
 		ResourceId RegisterMaterialCacheForTest(const MaterialResourceCache& cache);
@@ -274,6 +282,7 @@ namespace BetterThanNothing
 		}
 
 		ResourceId CreateSolidColorTexture(const std::string& cacheKey, uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool isSRGB = true);
+		void	   RegisterBindlessTextureLocked(TextureResourceCache& tex);
 
 		RenderingDevice*														m_renderingDevice;
 		JobSystem*																m_jobSystem = nullptr;
@@ -294,6 +303,10 @@ namespace BetterThanNothing
 		std::vector<ResourceId>													m_freeIds;
 		ResourceId																m_nextResourceId = 0;
 		size_t																	m_materialCount = 0;
+		std::vector<BindlessTextureEntry>										m_bindlessTextures;
+		std::vector<BindlessMaterialData>										m_bindlessMaterials;
+		uint64_t																m_bindlessTextureVersion = 0u;
+		uint64_t																m_bindlessMaterialVersion = 0u;
 
 		uint32_t								  m_pipelineBatchDepth = 0;
 		std::vector<ResourceId>					  m_pendingGraphicsPipelineIds;

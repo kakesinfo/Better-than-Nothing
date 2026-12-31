@@ -50,6 +50,41 @@ namespace BetterThanNothing
 		return handle;
 	}
 
+	Handle RenderingDevice::CreateBindlessDescriptorSet(const std::string_view layoutType)
+	{
+		if (!m_self->device->IsBindlessTexturesSupported())
+			throw std::runtime_error("Bindless textures are not supported on this device");
+
+		if (!m_self->bindlessDescriptorPool)
+		{
+			const uint32_t maxTextures = std::max(1u, m_self->device->GetMaxBindlessTextures());
+			m_self->bindlessDescriptorPool = RenderingApi::DescriptorPool::Builder(m_self->device.get())
+												 .SetFlags(VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT | VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT)
+												 .AddPoolSize(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, maxTextures * 4u)
+												 .AddPoolSize(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32u)
+												 .Build();
+		}
+
+		const VkDescriptorSetLayout layout = GetDescriptorSetLayout(std::string(layoutType))->Handle();
+		const Handle				handle = m_self->descriptors.Allocate();
+		auto*						newSet = m_self->descriptors.Get(handle);
+
+		VkDescriptorSetAllocateInfo allocInfo{};
+		allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+		allocInfo.descriptorPool = m_self->bindlessDescriptorPool->Handle();
+		allocInfo.descriptorSetCount = 1;
+		allocInfo.pSetLayouts = &layout;
+
+		if (vkAllocateDescriptorSets(m_self->device->Handle(), &allocInfo, &newSet->value) != VK_SUCCESS)
+		{
+			m_self->descriptors.Destroy(handle);
+			throw std::runtime_error("Failed to allocate bindless descriptor set");
+		}
+
+		newSet->ownerPool = m_self->bindlessDescriptorPool->Handle();
+		return handle;
+	}
+
 	Handle RenderingDevice::CreateTextureDescriptorSet(const Handle& textureHandle, const Handle& samplerHandle, const std::string_view layoutType)
 	{
 		const TextureBindingUpdate binding{.binding = 0, .textureHandle = textureHandle, .samplerHandle = samplerHandle};
@@ -240,6 +275,39 @@ namespace BetterThanNothing
 		write.descriptorCount = 1;
 		write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		write.pImageInfo = &imageInfo;
+
+		vkUpdateDescriptorSets(m_self->device->Handle(), 1, &write, 0, nullptr);
+	}
+
+	void RenderingDevice::UpdateDescriptorCombinedImageArray(const Handle& setHandle, const uint32_t binding, const uint32_t startArrayElement, const std::span<const std::pair<Handle, Handle>> textureSamplerPairs)
+	{
+		if (textureSamplerPairs.empty())
+			return;
+
+		const RenderingApi::DescriptorSet* descSet = GetDescriptorSet(setHandle);
+
+		std::vector<VkDescriptorImageInfo> imageInfos;
+		imageInfos.reserve(textureSamplerPairs.size());
+		for (const auto& [textureHandle, samplerHandle] : textureSamplerPairs)
+		{
+			const RenderingApi::Texture* texture = GetTexture(textureHandle);
+			const RenderingApi::Sampler* sampler = GetSampler(samplerHandle);
+
+			VkDescriptorImageInfo imageInfo{};
+			imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			imageInfo.imageView = texture->defaultView;
+			imageInfo.sampler = sampler->value;
+			imageInfos.push_back(imageInfo);
+		}
+
+		VkWriteDescriptorSet write{};
+		write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		write.dstSet = descSet->value;
+		write.dstBinding = binding;
+		write.dstArrayElement = startArrayElement;
+		write.descriptorCount = static_cast<uint32_t>(imageInfos.size());
+		write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		write.pImageInfo = imageInfos.data();
 
 		vkUpdateDescriptorSets(m_self->device->Handle(), 1, &write, 0, nullptr);
 	}

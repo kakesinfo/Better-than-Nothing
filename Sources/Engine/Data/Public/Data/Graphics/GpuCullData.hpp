@@ -26,6 +26,10 @@
 namespace BetterThanNothing
 {
 	inline constexpr uint32_t MAX_GPU_CULL_OBJECTS = 65536u;
+	inline constexpr uint32_t MAX_MDI_BUCKETS = 1024u;
+	inline constexpr uint32_t INVALID_MDI_BUCKET = 0xFFFFFFFFu;
+	inline constexpr uint32_t MAX_BINDLESS_TEXTURES = 4096u;
+	inline constexpr uint32_t MAX_BINDLESS_MATERIALS = 4096u;
 
 	namespace GpuCullFlags
 	{
@@ -53,8 +57,8 @@ namespace BetterThanNothing
 		uint32_t viewMask = 0;
 		uint32_t firstIndex = 0;
 		int32_t	 vertexOffset = 0;
-		uint32_t _pad0 = 0;
-		uint32_t _pad1 = 0;
+		uint32_t bucketIndex = INVALID_MDI_BUCKET;
+		uint32_t bucketFirstCommand = 0;
 		uint32_t _pad2 = 0;
 	};
 	static_assert(offsetof(GpuCullObjectData, worldMatrix) == 0);
@@ -65,10 +69,51 @@ namespace BetterThanNothing
 	static_assert(offsetof(GpuCullObjectData, viewMask) == 104);
 	static_assert(offsetof(GpuCullObjectData, firstIndex) == 108);
 	static_assert(offsetof(GpuCullObjectData, vertexOffset) == 112);
-	static_assert(offsetof(GpuCullObjectData, _pad0) == 116);
-	static_assert(offsetof(GpuCullObjectData, _pad1) == 120);
+	static_assert(offsetof(GpuCullObjectData, bucketIndex) == 116);
+	static_assert(offsetof(GpuCullObjectData, bucketFirstCommand) == 120);
 	static_assert(offsetof(GpuCullObjectData, _pad2) == 124);
 	static_assert(sizeof(GpuCullObjectData) == 128);
+
+	// std430-aligned per-object entry indexed by gl_BaseInstance in MDI vertex shaders.
+	struct MdiObjectData
+	{
+		alignas(16) Matrix4 model = Matrix4::Identity;
+		alignas(16) Matrix4 prevModel = Matrix4::Identity;
+		uint32_t materialIndex = 0u;
+		uint32_t _pad0 = 0u;
+		uint32_t _pad1 = 0u;
+		uint32_t _pad2 = 0u;
+	};
+	static_assert(offsetof(MdiObjectData, model) == 0);
+	static_assert(offsetof(MdiObjectData, prevModel) == 64);
+	static_assert(offsetof(MdiObjectData, materialIndex) == 128);
+	static_assert(sizeof(MdiObjectData) == 144);
+
+	// std430-aligned bindless material entry indexed by materialIndex from MdiObjectData.
+	struct BindlessMaterialData
+	{
+		alignas(16) Vector4 baseColorFactor = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+		alignas(16) Vector3 emissiveFactor = Vector3::Zero;
+		float	 metallicFactor = 0.0f;
+		float	 roughnessFactor = 1.0f;
+		float	 alphaCutoff = 0.0f;
+		uint32_t albedoTexIndex = 0u;
+		uint32_t normalTexIndex = 0u;
+		uint32_t metallicRoughnessTexIndex = 0u;
+		uint32_t aoTexIndex = 0u;
+		uint32_t _pad0 = 0u;
+		uint32_t _pad1 = 0u;
+	};
+	static_assert(offsetof(BindlessMaterialData, baseColorFactor) == 0);
+	static_assert(offsetof(BindlessMaterialData, emissiveFactor) == 16);
+	static_assert(offsetof(BindlessMaterialData, metallicFactor) == 28);
+	static_assert(offsetof(BindlessMaterialData, roughnessFactor) == 32);
+	static_assert(offsetof(BindlessMaterialData, alphaCutoff) == 36);
+	static_assert(offsetof(BindlessMaterialData, albedoTexIndex) == 40);
+	static_assert(offsetof(BindlessMaterialData, normalTexIndex) == 44);
+	static_assert(offsetof(BindlessMaterialData, metallicRoughnessTexIndex) == 48);
+	static_assert(offsetof(BindlessMaterialData, aoTexIndex) == 52);
+	static_assert(sizeof(BindlessMaterialData) == 64);
 
 	// std140-aligned per-view uniform buffer for gpu_cull.comp.
 	struct GpuCullUniformData

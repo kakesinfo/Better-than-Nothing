@@ -65,6 +65,7 @@ namespace BetterThanNothing
 			{"no-sss", false},
 			{"no-light-tiling", false},
 			{"no-uber-buffers", false},
+			{"no-mdi", false},
 			// Benchmark
 			{"frames", true},
 			{"target-fps", true},
@@ -340,6 +341,7 @@ namespace BetterThanNothing
 			"  --no-sss                      Disable screen-space shadows\n"
 			"  --no-light-tiling             Disable light tiling\n"
 			"  --no-uber-buffers             Disable uber vertex/index buffers (use per-mesh buffers)\n"
+			"  --no-mdi                      Disable multi-draw indirect (use per-packet indirect draws)\n"
 			"\n"
 			"Benchmark:\n"
 			"  --frames <N>                  Render N frames then exit (N > 0)\n"

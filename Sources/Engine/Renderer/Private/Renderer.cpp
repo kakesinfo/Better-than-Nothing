@@ -90,6 +90,8 @@ namespace BetterThanNothing
 		RenderSettings::Get().rtSupported = m_rtSupported;
 		m_tessellationSupported = m_renderingDevice->IsTessellationSupported();
 		RenderSettings::Get().tessellationSupported = m_tessellationSupported;
+		m_mdiSupported = m_renderingDevice->IsMultiDrawIndirectSupported();
+		RenderSettings::Get().multiDrawIndirectSupported = m_mdiSupported;
 		if (!m_rtSupported && RenderSettings::Get().aoMode == EAOMode::RTAO)
 			RenderSettings::Get().aoMode = EAOMode::GTAO;
 
@@ -237,6 +239,11 @@ namespace BetterThanNothing
 				shaderPaths.push_back("Shaders/water/water_tess.tesc");
 				shaderPaths.push_back("Shaders/water/water_tess.tese");
 			}
+			if (m_mdiSupported)
+			{
+				shaderPaths.push_back("Shaders/gbuffer/gbuffer_mdi.vert");
+				shaderPaths.push_back("Shaders/gbuffer/gbuffer_mdi.frag");
+			}
 			m_resourceManager->PreloadShadersParallel(shaderPaths);
 		}
 		if (isCancelled())
@@ -344,6 +351,69 @@ namespace BetterThanNothing
 				->SetDepthWrite(true)
 				->SetCullMode(CullMode::None);
 		});
+
+		if (m_mdiSupported)
+		{
+			const uint32_t maxBindlessTex = std::min(MAX_BINDLESS_TEXTURES, m_renderingDevice->GetMaxBindlessTextures());
+			const std::array<DescriptorBindingDesc, 3> bindlessSceneBindings = {{
+				{.binding = 0, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Vertex | ShaderStageFlags::Fragment},
+				{.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .stages = ShaderStageFlags::Fragment},
+				{.binding = 2, .type = DescriptorType::CombinedImageSampler, .count = maxBindlessTex, .stages = ShaderStageFlags::Fragment, .bindingFlags = DescriptorBindingFlags::PartiallyBound | DescriptorBindingFlags::UpdateAfterBind | DescriptorBindingFlags::UpdateUnusedWhilePending},
+			}};
+			m_renderingDevice->CreateDescriptorSetLayout("BindlessScene", bindlessSceneBindings);
+			m_renderingDevice->CreatePipelineLayout("GBuffer::MDI", [&](PipelineLayoutBlueprint* blueprint) {
+				blueprint->AddDescriptorSetLayout("GlobalUniforms");
+				blueprint->AddDescriptorSetLayout("BindlessScene");
+			});
+
+			const auto gbufferMdiVert = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer_mdi.vert");
+			const auto gbufferMdiFrag = m_resourceManager->LoadShader("Shaders/gbuffer/gbuffer_mdi.frag");
+
+			m_resourceManager->CreatePipeline("GBuffer::OpaqueMDI", [&](PipelineBlueprint* blueprint) {
+				blueprint->SetVertexLayout(vertexLayout)
+					->AddShader(gbufferMdiVert)
+					->AddShader(gbufferMdiFrag)
+					->SetPipelineLayout("GBuffer::MDI")
+					->SetColorFormats(gbufferFormats)
+					->SetDepthFormat(TextureFormat::D32_SFLOAT)
+					->SetUseMsaa(false)
+					->SetBlendEnable(false)
+					->SetAlphaToCoverage(false)
+					->SetDepthTest(true)
+					->SetDepthWrite(true)
+					->SetCullMode(CullMode::Back);
+			});
+
+			m_resourceManager->CreatePipeline("GBuffer::OpaqueDoubleSidedMDI", [&](PipelineBlueprint* blueprint) {
+				blueprint->SetVertexLayout(vertexLayout)
+					->AddShader(gbufferMdiVert)
+					->AddShader(gbufferMdiFrag)
+					->SetPipelineLayout("GBuffer::MDI")
+					->SetColorFormats(gbufferFormats)
+					->SetDepthFormat(TextureFormat::D32_SFLOAT)
+					->SetUseMsaa(false)
+					->SetBlendEnable(false)
+					->SetAlphaToCoverage(false)
+					->SetDepthTest(true)
+					->SetDepthWrite(true)
+					->SetCullMode(CullMode::None);
+			});
+
+			m_resourceManager->CreatePipeline("GBuffer::MaskedMDI", [&](PipelineBlueprint* blueprint) {
+				blueprint->SetVertexLayout(vertexLayout)
+					->AddShader(gbufferMdiVert)
+					->AddShader(gbufferMdiFrag)
+					->SetPipelineLayout("GBuffer::MDI")
+					->SetColorFormats(gbufferFormats)
+					->SetDepthFormat(TextureFormat::D32_SFLOAT)
+					->SetUseMsaa(false)
+					->SetBlendEnable(false)
+					->SetAlphaToCoverage(false)
+					->SetDepthTest(true)
+					->SetDepthWrite(true)
+					->SetCullMode(CullMode::None);
+			});
+		}
 
 		std::array<DescriptorBindingDesc, 25> terrainBindings{};
 		for (uint32_t b = 0; b < 24u; ++b)
@@ -1203,6 +1273,7 @@ namespace BetterThanNothing
 		CreatePointLightBuffers();
 		CreatePointLightDescriptorSets();
 		CreateGpuCullBuffers();
+		CreateBindlessResources();
 		CreateGrassGpuResources();
 		if (progress)
 		{
@@ -1302,6 +1373,7 @@ namespace BetterThanNothing
 		DestroyCloudTextures();
 		DestroyRenderTargets();
 		DestroyGrassGpuResources();
+		DestroyBindlessResources();
 		DestroyGpuCullBuffers();
 
 		if (m_globalDescriptorSet.IsValid())
@@ -2954,7 +3026,10 @@ namespace BetterThanNothing
 					const uint32_t totalSubmitted = cpuFrustumCulled + stats->totalSubmitted;
 					const uint32_t totalFrustumCulled = cpuFrustumCulled + stats->frustumCulled;
 					Metrics::SetGpuCullStats(totalSubmitted, totalFrustumCulled, stats->occlusionCulled, stats->visibleCount, m_lastGpuCullCpuTimeMs, mismatches);
-					Metrics::AddGpuCullDrawCounts(stats->visibleCount, totalFrustumCulled + stats->occlusionCulled);
+					const uint32_t submittedDrawCalls = (m_mdiSupported && settings.enableMultiDrawIndirect && m_renderSystem->GetOpaqueStream())
+															? static_cast<uint32_t>(m_renderSystem->GetOpaqueStream()->GetMdiBuckets().size() + m_renderSystem->GetOpaqueStream()->Size())
+															: stats->visibleCount;
+					Metrics::AddGpuCullDrawCounts(submittedDrawCalls, totalFrustumCulled + stats->occlusionCulled);
 				}
 			}
 
@@ -2965,6 +3040,9 @@ namespace BetterThanNothing
 				m_renderingDevice->FlushBuffer(m_gpuCullObjectBuffers[frameIndex], 0, uploadBytes);
 				m_gpuCullObjectBufferDirty[frameIndex] = false;
 			}
+
+			if (m_mdiSupported && settings.enableMultiDrawIndirect)
+				SyncBindlessResources(frameIndex);
 
 			// Detect camera cut for temporal Hi-Z safety.
 			// When Show Culled (Flat) is enabled, preserve the last valid Hi-Z
@@ -3570,6 +3648,10 @@ namespace BetterThanNothing
 		viewContext.gpuGrassActive = m_grassGpuReady && grassFrame.enabled && grassFrame.enableGpuGrass &&
 									 settings.terrainHeightfieldTextureId != InvalidResourceId &&
 									 settings.grassDensityMapTextureId != InvalidResourceId;
+		viewContext.useMultiDrawIndirect = m_mdiSupported && settings.enableMultiDrawIndirect &&
+										   settings.enableGPUCulling &&
+										   m_bindlessDescriptorSets.size() > frameIndex && m_bindlessDescriptorSets[frameIndex].IsValid();
+		viewContext.bindlessSceneDescriptorSet = viewContext.useMultiDrawIndirect ? m_bindlessDescriptorSets[frameIndex] : Handle{};
 		viewContext.cameraPosition = out.cameraPosition;
 		viewContext.reflectionCameraPosition = waterFrame.reflectionCameraPosition;
 		viewContext.waterCameraCoverage = waterFrame.camera.coverage;
@@ -4162,7 +4244,7 @@ namespace BetterThanNothing
 				vb.uniformBuffers[i] = m_renderingDevice->CreateUniformBuffer(sizeof(GpuCullUniformData));
 				vb.perObjectIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(indirectBufSize);
 				vb.compactedIndirectBuffers[i] = m_renderingDevice->CreateIndirectBuffer(indirectBufSize);
-				vb.countBuffers[i] = m_renderingDevice->CreateIndirectBuffer(sizeof(uint32_t));
+				vb.countBuffers[i] = m_renderingDevice->CreateIndirectBuffer(static_cast<size_t>(MAX_MDI_BUCKETS) * sizeof(uint32_t));
 				vb.statsBuffers[i] = m_renderingDevice->CreateReadbackBuffer(sizeof(GpuCullStats));
 				vb.visibilityBuffers[i] = m_renderingDevice->CreateReadbackBuffer(visBufSize);
 
@@ -4175,7 +4257,7 @@ namespace BetterThanNothing
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 1, m_gpuCullObjectBuffers[i], objectBufSize);
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 2, vb.perObjectIndirectBuffers[i], indirectBufSize);
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 3, vb.compactedIndirectBuffers[i], indirectBufSize);
-				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 4, vb.countBuffers[i], sizeof(uint32_t));
+				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 4, vb.countBuffers[i], static_cast<size_t>(MAX_MDI_BUCKETS) * sizeof(uint32_t));
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 5, vb.statsBuffers[i], sizeof(GpuCullStats));
 				m_renderingDevice->UpdateDescriptorStorageBuffer(vb.descriptorSets[i], 7, vb.visibilityBuffers[i], visBufSize);
 			}
@@ -4246,6 +4328,132 @@ namespace BetterThanNothing
 		}
 		m_gpuCullObjectBuffers.clear();
 		m_gpuCullObjectBufferDirty.clear();
+	}
+
+	void Renderer::CreateBindlessResources()
+	{
+		DestroyBindlessResources();
+		if (!m_mdiSupported)
+		{
+			Logger::Log<WARNING>("Multi-Draw Indirect / bindless textures not supported on this device; falling back to per-packet indirect draws.");
+			return;
+		}
+
+		const uint32_t frameCount = m_renderingDevice->GetMaxFramesInFlight();
+		const size_t   objectBufSize = static_cast<size_t>(MAX_GPU_CULL_OBJECTS) * sizeof(MdiObjectData);
+		const size_t   materialBufSize = static_cast<size_t>(MAX_BINDLESS_MATERIALS) * sizeof(BindlessMaterialData);
+
+		m_mdiObjectBuffers.resize(frameCount);
+		m_mdiObjectBufferDirty.assign(frameCount, true);
+		m_bindlessMaterialBuffers.resize(frameCount);
+		m_syncedBindlessMaterialVersion.assign(frameCount, UINT64_MAX);
+		m_bindlessDescriptorSets.resize(frameCount);
+		m_syncedBindlessTextureCount = 0u;
+		m_syncedBindlessTextureVersion = 0u;
+
+		for (uint32_t i = 0u; i < frameCount; ++i)
+		{
+			m_mdiObjectBuffers[i] = m_renderingDevice->CreateStorageBuffer(objectBufSize);
+			m_bindlessMaterialBuffers[i] = m_renderingDevice->CreateStorageBuffer(materialBufSize);
+			m_bindlessDescriptorSets[i] = m_renderingDevice->CreateBindlessDescriptorSet("BindlessScene");
+			m_renderingDevice->UpdateDescriptorStorageBuffer(m_bindlessDescriptorSets[i], 0, m_mdiObjectBuffers[i], objectBufSize);
+			m_renderingDevice->UpdateDescriptorStorageBuffer(m_bindlessDescriptorSets[i], 1, m_bindlessMaterialBuffers[i], materialBufSize);
+		}
+
+		Logger::Log<SUCCESS>("Bindless MDI resources: ok (frames: {}, max textures: {}, max materials: {})", frameCount, m_renderingDevice->GetMaxBindlessTextures(), MAX_BINDLESS_MATERIALS);
+	}
+
+	void Renderer::DestroyBindlessResources()
+	{
+		for (Handle& h : m_bindlessDescriptorSets)
+		{
+			if (h.IsValid())
+				m_renderingDevice->DestroyDescriptorSet(h);
+		}
+		for (Handle& h : m_bindlessMaterialBuffers)
+		{
+			if (h.IsValid())
+				m_renderingDevice->DestroyBuffer(h);
+		}
+		for (Handle& h : m_mdiObjectBuffers)
+		{
+			if (h.IsValid())
+				m_renderingDevice->DestroyBuffer(h);
+		}
+		m_bindlessDescriptorSets.clear();
+		m_bindlessMaterialBuffers.clear();
+		m_mdiObjectBuffers.clear();
+		m_mdiObjectBufferDirty.clear();
+		m_syncedBindlessMaterialVersion.clear();
+		m_syncedBindlessTextureCount = 0u;
+		m_syncedBindlessTextureVersion = 0u;
+	}
+
+	void Renderer::SyncBindlessResources(const uint32_t frameIndex)
+	{
+		if (!m_mdiSupported || frameIndex >= m_bindlessDescriptorSets.size() || !m_bindlessDescriptorSets[frameIndex].IsValid())
+			return;
+
+		// Sync newly registered bindless textures across all in-flight bindless sets.
+		const uint64_t texVersion = m_resourceManager->GetBindlessTextureVersion();
+		if (texVersion != m_syncedBindlessTextureVersion)
+		{
+			std::vector<BindlessTextureEntry> textures;
+			m_resourceManager->CopyBindlessTextures(textures);
+			const uint32_t maxBindlessTex = std::min(MAX_BINDLESS_TEXTURES, m_renderingDevice->GetMaxBindlessTextures());
+			const uint32_t texCount = static_cast<uint32_t>(std::min<size_t>(textures.size(), maxBindlessTex));
+
+			if (texCount < m_syncedBindlessTextureCount)
+				m_syncedBindlessTextureCount = 0u; // ResourceManager::Clear() occurred.
+
+			if (texCount > m_syncedBindlessTextureCount)
+			{
+				const uint32_t start = m_syncedBindlessTextureCount;
+				const uint32_t delta = texCount - start;
+				std::vector<std::pair<Handle, Handle>> pairs;
+				pairs.reserve(delta);
+				for (uint32_t i = start; i < texCount; ++i)
+					pairs.emplace_back(textures[i].textureHandle, textures[i].samplerHandle);
+
+				for (const Handle& ds : m_bindlessDescriptorSets)
+				{
+					if (ds.IsValid())
+						m_renderingDevice->UpdateDescriptorCombinedImageArray(ds, 2u, start, pairs);
+				}
+				m_syncedBindlessTextureCount = texCount;
+			}
+			m_syncedBindlessTextureVersion = texVersion;
+		}
+
+		// 2. Sync bindless material SSBO for the current frame slot.
+		const uint64_t matVersion = m_resourceManager->GetBindlessMaterialVersion();
+		if (matVersion != m_syncedBindlessMaterialVersion[frameIndex])
+		{
+			std::vector<BindlessMaterialData> materials;
+			m_resourceManager->CopyBindlessMaterials(materials);
+			if (!materials.empty())
+			{
+				const size_t uploadCount = std::min<size_t>(materials.size(), MAX_BINDLESS_MATERIALS);
+				const size_t uploadBytes = uploadCount * sizeof(BindlessMaterialData);
+				m_renderingDevice->CopyDataToBuffer(m_bindlessMaterialBuffers[frameIndex], materials.data(), uploadBytes);
+				m_renderingDevice->FlushBuffer(m_bindlessMaterialBuffers[frameIndex], 0, uploadBytes);
+			}
+			m_syncedBindlessMaterialVersion[frameIndex] = matVersion;
+		}
+
+		// 3. Sync per-object MDI SSBO (model, prevModel, materialIndex) for the current frame slot.
+		if (m_renderSystem->ConsumeMdiObjectsDirty())
+			std::fill(m_mdiObjectBufferDirty.begin(), m_mdiObjectBufferDirty.end(), true);
+
+		const auto& mdiObjects = m_renderSystem->GetMdiObjects();
+		if (!mdiObjects.empty() && m_mdiObjectBufferDirty[frameIndex])
+		{
+			const size_t uploadCount = std::min<size_t>(mdiObjects.size(), MAX_GPU_CULL_OBJECTS);
+			const size_t uploadBytes = uploadCount * sizeof(MdiObjectData);
+			m_renderingDevice->CopyDataToBuffer(m_mdiObjectBuffers[frameIndex], mdiObjects.data(), uploadBytes);
+			m_renderingDevice->FlushBuffer(m_mdiObjectBuffers[frameIndex], 0, uploadBytes);
+			m_mdiObjectBufferDirty[frameIndex] = false;
+		}
 	}
 
 	void Renderer::CreateGrassGpuResources()

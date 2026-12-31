@@ -19,6 +19,7 @@
 #include "Renderer/System/RenderSystem.hpp"
 
 #include <Common/JobSystem.hpp>
+#include <Common/Logger.hpp>
 #include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Data/Graphics/DynamicUniformData.hpp>
@@ -32,9 +33,23 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 namespace BetterThanNothing
 {
+	namespace
+	{
+		[[nodiscard]] std::string_view ResolveMdiPipelineName(const std::string_view pipelineName) noexcept
+		{
+			if (pipelineName == "GBuffer::Opaque")
+				return "GBuffer::OpaqueMDI";
+			if (pipelineName == "GBuffer::OpaqueDoubleSided")
+				return "GBuffer::OpaqueDoubleSidedMDI";
+			if (pipelineName == "GBuffer::Masked")
+				return "GBuffer::MaskedMDI";
+			return {};
+		}
+	}
 	float RenderSystem::ComputeTessellationFactor(const float distance, const float minDistance, const float maxDistance, const float maxFactor) noexcept
 	{
 		const float clampedMax = std::max(maxFactor, 1.0f);
@@ -83,6 +98,13 @@ namespace BetterThanNothing
 	{
 		const bool dirty = m_gpuObjectsDirty;
 		m_gpuObjectsDirty = false;
+		return dirty;
+	}
+
+	bool RenderSystem::ConsumeMdiObjectsDirty()
+	{
+		const bool dirty = m_mdiObjectsDirty;
+		m_mdiObjectsDirty = false;
 		return dirty;
 	}
 
@@ -249,13 +271,22 @@ namespace BetterThanNothing
 		m_waterFoamDrawStream->Reset(estimatedCount / 8);
 
 		const bool useGpuCull = settings.enableGPUCulling;
+		const bool useMdi = useGpuCull && context.useMultiDrawIndirect && context.bindlessSceneDescriptorSet.IsValid();
 		m_gpuObjects.clear();
+		m_mdiObjects.clear();
+		m_pendingMdi.clear();
 		m_cpuFrustumVisible.clear();
 		m_cpuFrustumCulledOpaque = 0u;
+		m_mdiBucketCount = 0u;
 
 		if (useGpuCull)
 		{
 			m_gpuObjects.reserve(estimatedCount);
+			if (useMdi)
+			{
+				m_mdiObjects.reserve(estimatedCount);
+				m_pendingMdi.reserve(estimatedCount);
+			}
 			if (settings.validateGPUCulling)
 				m_cpuFrustumVisible.reserve(estimatedCount);
 		}
@@ -288,7 +319,7 @@ namespace BetterThanNothing
 		const PipelineResourceCache* grassPipe = readView.FindPipeline("GBuffer::Grass");
 		const PipelineResourceCache* terrainTessPipe = useTess ? readView.FindPipeline("GBuffer::TerrainTess") : nullptr;
 
-		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
+		const auto processItem = [&](const size_t itemIndex, const RenderableSnapshot& item, auto&& emitOpaque, auto&& emitTransparent, auto&& emitTransparentBeforeWater, auto&& emitWater, auto&& emitUnderwater, auto&& emitFoam, auto&& emitReflection, auto&& emitReflectionTransparent, auto&& emitRefraction, auto&& emitRefractionTransparent, std::vector<GpuCullObjectData>& gpuObjects, std::vector<MdiObjectData>& mdiObjects, std::vector<PendingMdiEntry>& pendingMdi, uint32_t& cpuFrustumCulledOpaque, uint32_t& culledDrawCalls, uint32_t& drawCalls, uint32_t& verticesRendered, uint32_t& tessBaseTriangles, uint32_t& tessSubdividedTriangles, uint32_t& tessTerrainChunks, uint32_t& tessWaterChunks) {
 			if (item.meshId == InvalidResourceId)
 				return;
 
@@ -400,6 +431,8 @@ namespace BetterThanNothing
 						gpuObj.firstIndex = meshData->firstIndex;
 						gpuObj.vertexOffset = meshData->vertexOffset;
 						gpuObjects.push_back(gpuObj);
+						if (useMdi)
+							mdiObjects.push_back(MdiObjectData{});
 						packet.indirectCommandIndex = objId;
 					}
 					emitOpaque(packet);
@@ -521,6 +554,7 @@ namespace BetterThanNothing
 			{
 				if (inMainView)
 				{
+					bool emittedAsMdi = false;
 					if (useGpuCull && gpuObjects.size() < MAX_GPU_CULL_OBJECTS)
 					{
 						const uint32_t objId = static_cast<uint32_t>(gpuObjects.size());
@@ -540,8 +574,35 @@ namespace BetterThanNothing
 						gpuObj.vertexOffset = meshData->vertexOffset;
 						gpuObjects.push_back(gpuObj);
 						packet.indirectCommandIndex = objId;
+
+						if (useMdi)
+						{
+							const std::string_view		 mdiPipeName = !isTerrainChunk ? ResolveMdiPipelineName(material->pipelineName) : std::string_view{};
+							const PipelineResourceCache* mdiPipe = (!mdiPipeName.empty() && material->bindlessIndex != UINT32_MAX) ? readView.FindPipeline(mdiPipeName) : nullptr;
+							if (mdiPipe)
+							{
+								MdiObjectData mdiObj{};
+								mdiObj.model = worldMatrix;
+								mdiObj.prevModel = prevRenderWorld;
+								mdiObj.materialIndex = material->bindlessIndex;
+								mdiObjects.push_back(mdiObj);
+								pendingMdi.push_back(PendingMdiEntry{
+									.objectId = objId,
+									.pipeline = mdiPipe->pipeline,
+									.pipelineLayout = mdiPipe->pipelineLayout,
+									.vertexBuffer = meshData->vertexBuffer,
+									.indexBuffer = meshData->indexBuffer,
+								});
+								emittedAsMdi = true;
+							}
+							else
+							{
+								mdiObjects.push_back(MdiObjectData{});
+							}
+						}
 					}
-					emitOpaque(packet);
+					if (!emittedAsMdi)
+						emitOpaque(packet);
 				}
 				else if (useGpuCull)
 				{
@@ -620,6 +681,8 @@ namespace BetterThanNothing
 							[&](const DrawPacket& p) { chunk.waterRefraction.push_back(p); },
 							[&](const DrawPacket& p) { chunk.waterRefractionTransparent.push_back(p); },
 							chunk.gpuObjects,
+							chunk.mdiObjects,
+							chunk.pendingMdi,
 							chunk.cpuFrustumCulledOpaque,
 							chunk.culledDrawCalls,
 							chunk.drawCalls,
@@ -646,6 +709,21 @@ namespace BetterThanNothing
 						GpuCullObjectData obj = chunk.gpuObjects[i];
 						obj.objectId = baseObjId + static_cast<uint32_t>(i);
 						m_gpuObjects.push_back(obj);
+						if (useMdi && i < chunk.mdiObjects.size())
+							m_mdiObjects.push_back(chunk.mdiObjects[i]);
+					}
+					if (useMdi)
+					{
+						for (const PendingMdiEntry& entry : chunk.pendingMdi)
+						{
+							const uint64_t remapped = static_cast<uint64_t>(baseObjId) + static_cast<uint64_t>(entry.objectId);
+							if (remapped < MAX_GPU_CULL_OBJECTS)
+							{
+								PendingMdiEntry remappedEntry = entry;
+								remappedEntry.objectId = static_cast<uint32_t>(remapped);
+								m_pendingMdi.push_back(remappedEntry);
+							}
+						}
 					}
 					if (settings.validateGPUCulling && copyCount > 0u)
 						m_cpuFrustumVisible.insert(m_cpuFrustumVisible.end(), copyCount, 1u);
@@ -707,6 +785,8 @@ namespace BetterThanNothing
 					[&](const DrawPacket& p) { m_waterRefractionDrawStream->Draw(p); },
 					[&](const DrawPacket& p) { m_waterRefractionTransparentDrawStream->Draw(p); },
 					m_gpuObjects,
+					m_mdiObjects,
+					m_pendingMdi,
 					m_cpuFrustumCulledOpaque,
 					culledDrawCalls,
 					drawCalls,
@@ -723,6 +803,92 @@ namespace BetterThanNothing
 
 		m_hasResolvedWorldMatrices = true;
 
+		if (useMdi && !m_pendingMdi.empty())
+		{
+			struct BucketKey
+			{
+				uint32_t pipelineId = 0u;
+				uint32_t vertexBufferId = 0u;
+				uint32_t indexBufferId = 0u;
+
+				bool operator<(const BucketKey& other) const noexcept
+				{
+					if (pipelineId != other.pipelineId)
+						return pipelineId < other.pipelineId;
+					if (vertexBufferId != other.vertexBufferId)
+						return vertexBufferId < other.vertexBufferId;
+					return indexBufferId < other.indexBufferId;
+				}
+				bool operator==(const BucketKey& other) const noexcept
+				{
+					return pipelineId == other.pipelineId && vertexBufferId == other.vertexBufferId && indexBufferId == other.indexBufferId;
+				}
+			};
+
+			// Sort entries deterministically by (pipeline, vertexBuffer, indexBuffer, objectId).
+			std::sort(m_pendingMdi.begin(), m_pendingMdi.end(), [](const PendingMdiEntry& a, const PendingMdiEntry& b) {
+				const BucketKey ka{a.pipeline.GetId(), a.vertexBuffer.GetId(), a.indexBuffer.GetId()};
+				const BucketKey kb{b.pipeline.GetId(), b.vertexBuffer.GetId(), b.indexBuffer.GetId()};
+				if (ka != kb)
+					return ka < kb;
+				return a.objectId < b.objectId;
+			});
+
+			std::vector<MultiDrawIndirectBucket> buckets;
+			uint32_t							 runningFirstCommand = 0u;
+			size_t								 idx = 0u;
+			while (idx < m_pendingMdi.size() && buckets.size() < MAX_MDI_BUCKETS)
+			{
+				const BucketKey key{m_pendingMdi[idx].pipeline.GetId(), m_pendingMdi[idx].vertexBuffer.GetId(), m_pendingMdi[idx].indexBuffer.GetId()};
+				size_t			endIdx = idx + 1u;
+				while (endIdx < m_pendingMdi.size())
+				{
+					const BucketKey nextKey{m_pendingMdi[endIdx].pipeline.GetId(), m_pendingMdi[endIdx].vertexBuffer.GetId(), m_pendingMdi[endIdx].indexBuffer.GetId()};
+					if (nextKey != key)
+						break;
+					++endIdx;
+				}
+
+				const uint32_t bucketIndex = static_cast<uint32_t>(buckets.size());
+				const uint32_t count = static_cast<uint32_t>(endIdx - idx);
+
+				MultiDrawIndirectBucket bucket{};
+				bucket.pipeline = m_pendingMdi[idx].pipeline;
+				bucket.pipelineLayout = m_pendingMdi[idx].pipelineLayout;
+				bucket.vertexBuffer = m_pendingMdi[idx].vertexBuffer;
+				bucket.indexBuffer = m_pendingMdi[idx].indexBuffer;
+				bucket.globalDescriptorSet = context.globalDescriptorSet;
+				bucket.bindlessDescriptorSet = context.bindlessSceneDescriptorSet;
+				bucket.dynamicOffsets = context.globalDynamicOffsets;
+				bucket.dynamicOffsetCount = context.globalDynamicOffsetCount;
+				bucket.bucketIndex = bucketIndex;
+				bucket.firstCommand = runningFirstCommand;
+				bucket.maxDrawCount = count;
+
+				for (size_t e = idx; e < endIdx; ++e)
+				{
+					const uint32_t objId = m_pendingMdi[e].objectId;
+					if (objId < m_gpuObjects.size())
+					{
+						m_gpuObjects[objId].bucketIndex = bucketIndex;
+						m_gpuObjects[objId].bucketFirstCommand = runningFirstCommand;
+					}
+				}
+
+				buckets.push_back(bucket);
+				runningFirstCommand += count;
+				idx = endIdx;
+			}
+
+			if (idx < m_pendingMdi.size())
+			{
+				Logger::Log<WARNING>("MDI bucket limit ({}) reached; {} opaque draw(s) were not assigned a bucket.", MAX_MDI_BUCKETS, m_pendingMdi.size() - idx);
+			}
+
+			m_mdiBucketCount = static_cast<uint32_t>(buckets.size());
+			m_opaqueDrawStream->SetMdiBuckets(std::move(buckets));
+		}
+
 		Metrics::AddCulledDrawCalls(culledDrawCalls);
 		Metrics::AddDrawCalls(drawCalls, verticesRendered);
 		Metrics::SetTessellationStats(tessBaseTriangles, tessSubdividedTriangles, tessTerrainChunks, tessWaterChunks);
@@ -735,6 +901,17 @@ namespace BetterThanNothing
 			{
 				m_prevGpuObjects = m_gpuObjects;
 				m_gpuObjectsDirty = true;
+			}
+
+			if (useMdi)
+			{
+				const bool mdiChanged = (m_mdiObjects.size() != m_prevMdiObjects.size()) ||
+										(!m_mdiObjects.empty() && std::memcmp(m_mdiObjects.data(), m_prevMdiObjects.data(), m_mdiObjects.size() * sizeof(MdiObjectData)) != 0);
+				if (mdiChanged)
+				{
+					m_prevMdiObjects = m_mdiObjects;
+					m_mdiObjectsDirty = true;
+				}
 			}
 		}
 	}

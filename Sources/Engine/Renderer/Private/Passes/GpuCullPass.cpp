@@ -52,7 +52,7 @@ namespace BetterThanNothing
 			if (!v.enabled || !v.descriptorSet.IsValid() || !v.countBuffer.IsValid() || !v.statsBuffer.IsValid())
 				continue;
 
-			device->FillBuffer(v.countBuffer, 0, sizeof(uint32_t), 0u);
+			device->FillBuffer(v.countBuffer, 0, static_cast<uint64_t>(MAX_MDI_BUCKETS) * sizeof(uint32_t), 0u);
 			device->FillBuffer(v.statsBuffer, 0, sizeof(GpuCullStats), 0u);
 			anyDispatched = true;
 		}

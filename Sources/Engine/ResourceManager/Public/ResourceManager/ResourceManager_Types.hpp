@@ -49,15 +49,22 @@ namespace BetterThanNothing
 		Vector3	 boundsMax = Vector3(0.5f);
 	};
 
+	struct BindlessTextureEntry
+	{
+		Handle textureHandle{};
+		Handle samplerHandle{};
+	};
+
 	struct TextureResourceCache
 	{
-		int32_t width{};
-		int32_t height{};
-		int32_t channels{};
-		int32_t size{};
-		Handle	textureHandle;
-		Handle	samplerHandle;
-		Handle	descriptorSetHandle;
+		int32_t	 width{};
+		int32_t	 height{};
+		int32_t	 channels{};
+		int32_t	 size{};
+		Handle	 textureHandle;
+		Handle	 samplerHandle;
+		Handle	 descriptorSetHandle;
+		uint32_t bindlessIndex = UINT32_MAX;
 	};
 
 	struct MaterialResourceCache
@@ -72,6 +79,7 @@ namespace BetterThanNothing
 		std::string pipelineName = "Forward::Opaque";
 		Handle		descriptorSetHandle;
 		Handle		uniformBufferHandle;
+		uint32_t	bindlessIndex = UINT32_MAX;
 	};
 
 	struct ShaderResourceCache

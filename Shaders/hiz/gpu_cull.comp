@@ -6,6 +6,7 @@ const uint FLAG_ENABLE_FRUSTUM       = 1u << 0;
 const uint FLAG_ENABLE_HIZ           = 1u << 1;
 const uint FLAG_INVERT_FOR_DEBUG     = 1u << 2;
 const uint FLAG_RECORD_VISIBILITY    = 1u << 3;
+const uint INVALID_MDI_BUCKET        = 0xFFFFFFFFu;
 
 struct GpuCullObjectData {
     mat4 worldMatrix;
@@ -16,8 +17,8 @@ struct GpuCullObjectData {
     uint viewMask;
     uint firstIndex;
     int  vertexOffset;
-    uint _pad0;
-    uint _pad1;
+    uint bucketIndex;
+    uint bucketFirstCommand;
     uint _pad2;
 };
 
@@ -55,7 +56,7 @@ layout(std430, set = 0, binding = 3) writeonly buffer CompactedIndirectBuffer {
 } compactedCmds;
 
 layout(std430, set = 0, binding = 4) buffer DrawCountBuffer {
-    uint drawCount;
+    uint drawCounts[];
 } countBuf;
 
 layout(std430, set = 0, binding = 5) buffer StatsBuffer {
@@ -71,7 +72,7 @@ layout(std430, set = 0, binding = 7) writeonly buffer VisibilityBuffer {
     uint visible[];
 } visibilityBuf;
 
-void EmitDebugCulled(uint idx, uint indexCount, uint firstIndex, int vertexOffset)
+void EmitDebugCulled(uint idx, uint indexCount, uint firstIndex, int vertexOffset, uint bucketIndex, uint bucketFirstCommand)
 {
     DrawIndexedIndirectCommand cmd;
     cmd.indexCount = indexCount;
@@ -81,8 +82,11 @@ void EmitDebugCulled(uint idx, uint indexCount, uint firstIndex, int vertexOffse
     cmd.firstInstance = idx;
     perObjectCmds.cmds[idx] = cmd;
 
-    uint dst = atomicAdd(countBuf.drawCount, 1u);
-    compactedCmds.cmds[dst] = cmd;
+    if (bucketIndex != INVALID_MDI_BUCKET)
+    {
+        uint localDst = atomicAdd(countBuf.drawCounts[bucketIndex], 1u);
+        compactedCmds.cmds[bucketFirstCommand + localDst] = cmd;
+    }
 }
 
 void main()
@@ -153,7 +157,7 @@ void main()
             if (recordVis)
                 visibilityBuf.visible[idx] = 0u;
             if (invertForDebug)
-                EmitDebugCulled(idx, obj.indexCount, obj.firstIndex, obj.vertexOffset);
+                EmitDebugCulled(idx, obj.indexCount, obj.firstIndex, obj.vertexOffset, obj.bucketIndex, obj.bucketFirstCommand);
             return;
         }
     }
@@ -219,7 +223,7 @@ void main()
                 if (recordVis)
                     visibilityBuf.visible[idx] = 0u;
                 if (invertForDebug)
-                    EmitDebugCulled(idx, obj.indexCount, obj.firstIndex, obj.vertexOffset);
+                    EmitDebugCulled(idx, obj.indexCount, obj.firstIndex, obj.vertexOffset, obj.bucketIndex, obj.bucketFirstCommand);
                 return;
             }
         }
@@ -240,7 +244,10 @@ void main()
         visCmd.firstInstance = idx;
         perObjectCmds.cmds[idx] = visCmd;
 
-        uint dst = atomicAdd(countBuf.drawCount, 1u);
-        compactedCmds.cmds[dst] = visCmd;
+        if (obj.bucketIndex != INVALID_MDI_BUCKET)
+        {
+            uint localDst = atomicAdd(countBuf.drawCounts[obj.bucketIndex], 1u);
+            compactedCmds.cmds[obj.bucketFirstCommand + localDst] = visCmd;
+        }
     }
 }

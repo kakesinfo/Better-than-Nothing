@@ -123,6 +123,9 @@ namespace BetterThanNothing::RenderingApi
 		[[nodiscard]] bool					  IsRayQuerySupported() const;
 		[[nodiscard]] bool					  IsNullDescriptorSupported() const;
 		[[nodiscard]] bool					  IsDrawIndirectCountSupported() const;
+		[[nodiscard]] bool					  IsMultiDrawIndirectSupported() const noexcept;
+		[[nodiscard]] bool					  IsBindlessTexturesSupported() const noexcept { return m_bindlessTexturesSupported; }
+		[[nodiscard]] uint32_t				  GetMaxBindlessTextures() const noexcept { return m_maxBindlessTextures; }
 		[[nodiscard]] bool					  IsTessellationSupported() const;
 		[[nodiscard]] uint32_t				  GetMaxTessellationGenerationLevel() const;
 		[[nodiscard]] uint32_t				  GetMinAccelerationStructureScratchOffsetAlignment() const;
@@ -157,6 +160,10 @@ namespace BetterThanNothing::RenderingApi
 		bool				  m_rayQuerySupported = false;
 		bool				  m_nullDescriptorSupported = false;
 		bool				  m_drawIndirectCountSupported = false;
+		bool				  m_multiDrawIndirectSupported = false;
+		bool				  m_shaderDrawParametersSupported = false;
+		bool				  m_bindlessTexturesSupported = false;
+		uint32_t			  m_maxBindlessTextures = 0u;
 		bool				  m_tessellationSupported = false;
 		uint32_t			  m_maxTessellationGenerationLevel = 0;
 		uint32_t			  m_minAccelerationStructureScratchOffsetAlignment = 256;

@@ -54,13 +54,14 @@ namespace BetterThanNothing
 	{
 		Matrix4 mainViewProj = Matrix4::Identity;		// TAA-jittered, mesh culling
 		Matrix4 reflectionViewProj = Matrix4::Identity; // mirrored water view
-		bool	reflectionEnabled = false;
-		bool	refractionEnabled = false;
-		bool	grassEnabled = true;
-		bool	gpuGrassActive = false;
-		Vector3 cameraPosition = Vector3::Zero;
-		Vector3 reflectionCameraPosition = Vector3::Zero;
-		float	waterCameraCoverage = 0.0f;
+		bool												reflectionEnabled = false;
+		bool												refractionEnabled = false;
+		bool												grassEnabled = true;
+		bool												gpuGrassActive = false;
+		bool												useMultiDrawIndirect = false;
+		Vector3												cameraPosition = Vector3::Zero;
+		Vector3												reflectionCameraPosition = Vector3::Zero;
+		float												waterCameraCoverage = 0.0f;
 
 		Handle												globalDescriptorSet{};
 		Handle												reflectionGlobalDescriptorSet{};
@@ -70,6 +71,7 @@ namespace BetterThanNothing
 		Handle												pointLightDescriptorSet{};
 		Handle												waterDescriptorSet{};
 		Handle												forwardIblDescriptorSet{};
+		Handle												bindlessSceneDescriptorSet{};
 	};
 
 	// Mesh/draw-stream collection system: iterates the TransformComponent +
@@ -115,6 +117,9 @@ namespace BetterThanNothing
 
 		[[nodiscard]] const std::vector<GpuCullObjectData>& GetGpuObjects() const { return m_gpuObjects; }
 		[[nodiscard]] bool									ConsumeGpuObjectsDirty();
+		[[nodiscard]] const std::vector<MdiObjectData>&		GetMdiObjects() const { return m_mdiObjects; }
+		[[nodiscard]] bool									ConsumeMdiObjectsDirty();
+		[[nodiscard]] uint32_t								GetMdiBucketCount() const { return m_mdiBucketCount; }
 		[[nodiscard]] const std::vector<uint8_t>&			GetCpuFrustumVisible() const { return m_cpuFrustumVisible; }
 		[[nodiscard]] uint32_t								GetCpuFrustumCulledOpaque() const { return m_cpuFrustumCulledOpaque; }
 
@@ -130,6 +135,15 @@ namespace BetterThanNothing
 		[[nodiscard]] DrawStream* GetWaterFoamStream() const { return m_waterFoamDrawStream.get(); }
 
 	private:
+		struct PendingMdiEntry
+		{
+			uint32_t objectId = 0u;
+			Handle	 pipeline{};
+			Handle	 pipelineLayout{};
+			Handle	 vertexBuffer{};
+			Handle	 indexBuffer{};
+		};
+
 		struct ChunkOutput
 		{
 			std::vector<DrawPacket>		   opaque;
@@ -143,6 +157,8 @@ namespace BetterThanNothing
 			std::vector<DrawPacket>		   waterRefractionTransparent;
 			std::vector<DrawPacket>		   waterFoam;
 			std::vector<GpuCullObjectData> gpuObjects;
+			std::vector<MdiObjectData>	   mdiObjects;
+			std::vector<PendingMdiEntry>   pendingMdi;
 			uint32_t					   cpuFrustumCulledOpaque = 0u;
 			uint32_t					   culledDrawCalls = 0u;
 			uint32_t					   drawCalls = 0u;
@@ -165,6 +181,8 @@ namespace BetterThanNothing
 				waterRefractionTransparent.clear();
 				waterFoam.clear();
 				gpuObjects.clear();
+				mdiObjects.clear();
+				pendingMdi.clear();
 				cpuFrustumCulledOpaque = 0u;
 				culledDrawCalls = 0u;
 				drawCalls = 0u;
@@ -199,6 +217,9 @@ namespace BetterThanNothing
 		std::vector<TlasInstanceInput>			  m_tlasInstancesScratch;
 		std::vector<GpuCullObjectData>			  m_gpuObjects;
 		std::vector<GpuCullObjectData>			  m_prevGpuObjects;
+		std::vector<MdiObjectData>				  m_mdiObjects;
+		std::vector<MdiObjectData>				  m_prevMdiObjects;
+		std::vector<PendingMdiEntry>			  m_pendingMdi;
 		std::vector<uint8_t>					  m_cpuFrustumVisible;
 		std::vector<ChunkOutput>				  m_chunkScratch;
 		std::unordered_map<ResourceId, ResourceId> m_fallbackMaterialsScratch;
@@ -209,6 +230,8 @@ namespace BetterThanNothing
 		bool													  m_hasResolvedWorldMatrices = false;
 		RenderFrameSnapshot						  m_snapshotScratch;
 		bool									  m_gpuObjectsDirty = true;
+		bool									  m_mdiObjectsDirty = true;
+		uint32_t								  m_mdiBucketCount = 0u;
 		uint32_t								  m_cpuFrustumCulledOpaque = 0u;
 	};
 }

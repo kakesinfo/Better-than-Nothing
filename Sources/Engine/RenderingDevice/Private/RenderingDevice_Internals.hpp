@@ -106,6 +106,7 @@ namespace BetterThanNothing
 		std::unique_ptr<RenderingApi::CommandPool>	   uploadCommandPool;
 		std::unique_ptr<RenderingApi::SwapChain>	   swapChain;
 		std::unique_ptr<DescriptorAllocator>		   descriptorAllocator;
+		std::unique_ptr<RenderingApi::DescriptorPool>  bindlessDescriptorPool;
 		mutable std::mutex							   queueSubmitMutex;
 		mutable std::mutex							   deletionQueueMutex;
 		mutable std::mutex							   descriptorsUpdateMutex;
