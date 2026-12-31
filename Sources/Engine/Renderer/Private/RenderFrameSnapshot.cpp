@@ -120,6 +120,17 @@ namespace BetterThanNothing
 			out.waterSystem = waterSystemView.get<WaterSystemComponent>(*waterSystemView.begin());
 		}
 
+		const auto grassColliderView = scene.GetView<TransformComponent, GrassColliderComponent>();
+		out.grassColliders.reserve(grassColliderView.size_hint());
+		for (auto [entity, transform, collider] : grassColliderView.each())
+		{
+			if (collider.radius <= 0.0f)
+				continue;
+			const Vector3 worldCenter = transform.worldMatrix.TransformPoint(collider.offset);
+			const float	  maxScale = std::max({std::abs(transform.scale.GetX()), std::abs(transform.scale.GetY()), std::abs(transform.scale.GetZ())});
+			out.grassColliders.emplace_back(worldCenter.GetX(), worldCenter.GetY(), worldCenter.GetZ(), collider.radius * maxScale);
+		}
+
 		const auto meshView = scene.GetView<TransformComponent, MeshComponent>();
 		out.renderables.reserve(meshView.size_hint());
 		for (auto [entity, transform, meshComp] : meshView.each())

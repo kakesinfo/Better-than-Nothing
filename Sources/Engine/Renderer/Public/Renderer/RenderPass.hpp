@@ -265,6 +265,17 @@ namespace BetterThanNothing
 		bool							   freezeCulling = false;
 		uint32_t						   gpuCullObjectCount = 0;
 		std::array<GpuCullViewHandles, 3>  gpuCullViews{}; // 0 = main, 1 = water reflection, 2 = water refraction
+
+		// GPU-driven instanced & responsive grass (issue #57).
+		bool	 grassIndirectEnabled = false;
+		Handle	 grassComputeDescriptorSet{};
+		Handle	 grassRenderDescriptorSet{};
+		Handle	 grassIndirectBuffer{};
+		Handle	 grassStatsBuffer{};
+		Handle	 grassBladeVertexBuffer{};
+		Handle	 grassBladeIndexBuffer{};
+		uint32_t grassBladeIndexCount = 0u;
+		uint32_t grassTotalCandidateBlades = 0u;
 	};
 
 	[[nodiscard]] inline bool ShouldExecuteWaterOffscreenView(const bool enabled, const DrawStream* mainWaterStream, const DrawStream* offscreenStream) noexcept

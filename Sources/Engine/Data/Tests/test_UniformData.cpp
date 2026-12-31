@@ -1,6 +1,7 @@
 #include <Data/Graphics/DynamicUniformData.hpp>
 #include <Data/Graphics/GlobalUniformData.hpp>
 #include <Data/Graphics/GpuCullData.hpp>
+#include <Data/Graphics/GrassGpuData.hpp>
 #include <gtest/gtest.h>
 
 using namespace BetterThanNothing;
@@ -11,7 +12,11 @@ TEST(UniformDataTest, DynamicAndGlobalUniformDataMatchStd140Layout)
 	static_assert(offsetof(DynamicUniformData, model) == 0);
 	static_assert(offsetof(DynamicUniformData, prevModel) == 64);
 
-	static_assert(sizeof(GlobalUniformData) == 832);
+	static_assert(sizeof(GlobalUniformData) == 848);
+	static_assert(offsetof(GlobalUniformData, grassTranslucency) == 832);
+	static_assert(offsetof(GlobalUniformData, grassShadowMaskStrength) == 836);
+	static_assert(offsetof(GlobalUniformData, grassFarParallaxStrength) == 840);
+	static_assert(offsetof(GlobalUniformData, _grassPad0) == 844);
 	static_assert(offsetof(GlobalUniformData, terrainHeightfieldOriginX) == 800);
 	static_assert(offsetof(GlobalUniformData, terrainHeightfieldOriginZ) == 804);
 	static_assert(offsetof(GlobalUniformData, terrainHeightfieldExtentX) == 808);
@@ -104,6 +109,18 @@ TEST(UniformDataTest, GpuCullDataMatchesStd430AndStd140Layout)
 	static_assert(offsetof(GpuCullUniformData, nearPlane) == 156);
 
 	static_assert(sizeof(GpuCullStats) == 16);
+
+	SUCCEED();
+}
+
+TEST(UniformDataTest, GrassGpuDataMatchesStd430AndStd140Layout)
+{
+	static_assert(sizeof(GrassPatchBlade) == 32);
+	static_assert(sizeof(GrassBladeSimState) == 32);
+	static_assert(sizeof(GrassVisibleBlade) == 64);
+	static_assert(sizeof(GrassCullStats) == 32);
+	static_assert(offsetof(GrassUniformData, colliders) == 256);
+	static_assert(sizeof(GrassUniformData) == 256 + MAX_GRASS_COLLIDERS * 16);
 
 	SUCCEED();
 }

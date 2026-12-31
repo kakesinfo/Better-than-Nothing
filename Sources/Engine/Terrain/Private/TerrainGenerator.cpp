@@ -367,7 +367,8 @@ namespace BetterThanNothing
 				const float width = rng.NextRange(0.025f, 0.045f);
 				const float bend = rng.NextRange(0.06f, 0.18f);
 				const float phase = rng.NextFloat();
-				const float tint = rng.NextRange(0.75f, 1.15f);
+				const float hueVar = rng.NextFloat();
+				const float stiffness = rng.NextRange(0.25f, 0.95f);
 
 				const float cosA = std::cos(angle);
 				const float sinA = std::sin(angle);
@@ -383,7 +384,9 @@ namespace BetterThanNothing
 					vert.position = Vector3(px, py, pz);
 					vert.normal = normal;
 					vert.uv = Vector2(u, v);
-					vert.color = Vector3(phase, tint, height);
+					// Matches grass_gbuffer.vert / grass_gbuffer.frag contract:
+					// r = hue variation [0..1], g = stiffness [0.25..0.95], b = random phase [0..1]
+					vert.color = Vector3(hueVar, stiffness, phase);
 					mesh.vertices.push_back(vert);
 				};
 
@@ -441,5 +444,127 @@ namespace BetterThanNothing
 				bakeRow(z);
 
 		return hf;
+	}
+
+	float GrassDensityMapData::Sample(const float worldX, const float worldZ) const noexcept
+	{
+		if (width < 2u || height < 2u || extentX <= 0.0f || extentZ <= 0.0f || densities.size() < static_cast<size_t>(width) * height)
+			return 0.0f;
+
+		const float u = std::clamp((worldX - originX) / extentX, 0.0f, 1.0f);
+		const float v = std::clamp((worldZ - originZ) / extentZ, 0.0f, 1.0f);
+		const float fx = u * static_cast<float>(width - 1u);
+		const float fz = v * static_cast<float>(height - 1u);
+		const uint32_t x0 = static_cast<uint32_t>(std::floor(fx));
+		const uint32_t z0 = static_cast<uint32_t>(std::floor(fz));
+		const uint32_t x1 = std::min(x0 + 1u, width - 1u);
+		const uint32_t z1 = std::min(z0 + 1u, height - 1u);
+		const float	   tx = fx - static_cast<float>(x0);
+		const float	   tz = fz - static_cast<float>(z0);
+
+		const float d00 = densities[static_cast<size_t>(z0) * width + x0];
+		const float d10 = densities[static_cast<size_t>(z0) * width + x1];
+		const float d01 = densities[static_cast<size_t>(z1) * width + x0];
+		const float d11 = densities[static_cast<size_t>(z1) * width + x1];
+		const float top = d00 + (d10 - d00) * tx;
+		const float bot = d01 + (d11 - d01) * tx;
+		return std::clamp(top + (bot - top) * tz, 0.0f, 1.0f);
+	}
+
+	void GrassDensityMapData::PaintCircle(const float worldX, const float worldZ, const float radius, const float targetDensity, const float falloff) noexcept
+	{
+		if (width < 2u || height < 2u || extentX <= 0.0f || extentZ <= 0.0f || radius <= 0.0f || densities.size() < static_cast<size_t>(width) * height)
+			return;
+
+		const float clampedTarget = std::clamp(targetDensity, 0.0f, 1.0f);
+		const float clampedFalloff = std::clamp(falloff, 0.01f, 1.0f);
+		const float innerRadius = radius * (1.0f - clampedFalloff);
+		const float stepX = extentX / static_cast<float>(width - 1u);
+		const float stepZ = extentZ / static_cast<float>(height - 1u);
+
+		const int32_t minX = std::clamp(static_cast<int32_t>(std::floor((worldX - radius - originX) / stepX)), 0, static_cast<int32_t>(width - 1u));
+		const int32_t maxX = std::clamp(static_cast<int32_t>(std::ceil((worldX + radius - originX) / stepX)), 0, static_cast<int32_t>(width - 1u));
+		const int32_t minZ = std::clamp(static_cast<int32_t>(std::floor((worldZ - radius - originZ) / stepZ)), 0, static_cast<int32_t>(height - 1u));
+		const int32_t maxZ = std::clamp(static_cast<int32_t>(std::ceil((worldZ + radius - originZ) / stepZ)), 0, static_cast<int32_t>(height - 1u));
+
+		for (int32_t z = minZ; z <= maxZ; ++z)
+		{
+			const float wz = originZ + static_cast<float>(z) * stepZ;
+			for (int32_t x = minX; x <= maxX; ++x)
+			{
+				const float wx = originX + static_cast<float>(x) * stepX;
+				const float dx = wx - worldX;
+				const float dz = wz - worldZ;
+				const float dist = std::sqrt(dx * dx + dz * dz);
+				if (dist > radius)
+					continue;
+				float weight = 1.0f;
+				if (dist > innerRadius)
+				{
+					const float t = std::clamp((dist - innerRadius) / std::max(radius - innerRadius, 1e-4f), 0.0f, 1.0f);
+					weight = 1.0f - QuinticSmoothstep(t);
+				}
+				float& cell = densities[static_cast<size_t>(z) * width + static_cast<size_t>(x)];
+				cell = std::clamp(cell + (clampedTarget - cell) * weight, 0.0f, 1.0f);
+			}
+		}
+	}
+
+	GrassDensityMapData TerrainGenerator::BakeGrassDensityMap(const uint32_t resolution, JobSystem* jobSystem) const
+	{
+		GrassDensityMapData dm{};
+		const uint32_t		res = std::max(resolution, 2u);
+		dm.width = res;
+		dm.height = res;
+		dm.originX = static_cast<float>(m_config.chunkMinX) * m_config.chunkSize;
+		dm.originZ = static_cast<float>(m_config.chunkMinZ) * m_config.chunkSize;
+		dm.extentX = static_cast<float>(m_config.chunkMaxX - m_config.chunkMinX + 1) * m_config.chunkSize;
+		dm.extentZ = static_cast<float>(m_config.chunkMaxZ - m_config.chunkMinZ + 1) * m_config.chunkSize;
+		dm.densities.resize(static_cast<size_t>(res) * static_cast<size_t>(res), 0.0f);
+
+		const TerrainFlattenZone& sponza = m_config.sponzaPlateau;
+		const float				  invRes = 1.0f / static_cast<float>(res - 1u);
+
+		auto bakeRow = [&](const uint32_t z) {
+			const float wz = dm.originZ + static_cast<float>(z) * invRes * dm.extentZ;
+			for (uint32_t x = 0; x < res; ++x)
+			{
+				const float wx = dm.originX + static_cast<float>(x) * invRes * dm.extentX;
+				if (wx >= sponza.minX && wx <= sponza.maxX && wz >= sponza.minZ && wz <= sponza.maxZ)
+				{
+					dm.densities[static_cast<size_t>(z) * res + x] = 0.0f;
+					continue;
+				}
+
+				const float h = SampleHeight(wx, wz);
+				if (h < m_config.waterLevel + 0.22f)
+				{
+					dm.densities[static_cast<size_t>(z) * res + x] = 0.0f;
+					continue;
+				}
+
+				const float slope = SampleSlope(wx, wz);
+				if (slope > 0.28f)
+				{
+					dm.densities[static_cast<size_t>(z) * res + x] = 0.0f;
+					continue;
+				}
+
+				const auto	splat = ComputeSplatWeights(wx, wz, h, slope);
+				const float grassWeight = splat[1];
+				const float shoreFade = QuinticSmoothstep(std::clamp((h - (m_config.waterLevel + 0.22f)) / 0.85f, 0.0f, 1.0f));
+				const float slopeFade = 1.0f - QuinticSmoothstep(std::clamp((slope - 0.14f) / 0.14f, 0.0f, 1.0f));
+				const float meadowNoise = 0.55f + 0.45f * std::clamp(FBM2D(wx * 0.035f, wz * 0.035f, 3, 2.0f, 0.5f, m_config.seed + 1103u) * 0.5f + 0.5f, 0.0f, 1.0f);
+				dm.densities[static_cast<size_t>(z) * res + x] = std::clamp(grassWeight * shoreFade * slopeFade * meadowNoise, 0.0f, 1.0f);
+			}
+		};
+
+		if (jobSystem && res > 1u)
+			jobSystem->ParallelFor(res, bakeRow);
+		else
+			for (uint32_t z = 0; z < res; ++z)
+				bakeRow(z);
+
+		return dm;
 	}
 }

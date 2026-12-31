@@ -1,0 +1,230 @@
+#version 450
+
+// GPU-Driven Responsive Grass Physics Simulation (issue #57: D1, D2, D3)
+// Implements Jahrmann & Wimmer (I3D 2017) §5:
+//   - Quadratic Bézier blade (v0 root, v1 mid, v2 tip) with persistent state
+//   - Hooke recovery suppressed by decaying collision crippling eta (eq. 2-3)
+//   - Environmental + frontal elasticity gravity (eq. 4-6)
+//   - Travelling multi-frequency wind gusts with blade alignment factor (eq. 7-8)
+//   - Sphere collision response at tip v2 and midpoint m (eq. 14-16)
+//   - State validation & Gravesen Bézier length preservation (eq. 9-13)
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+const uint MAX_GRASS_COLLIDERS = 64u;
+const uint GRASS_PATCH_COUNT   = 16384u;
+
+const uint FLAG_ENABLE_SIMULATION = 1u << 4;
+const uint FLAG_ENABLE_COLLISIONS = 1u << 5;
+const uint FLAG_RESET_ALL_TILES   = 1u << 6;
+
+struct GrassPatchBlade {
+    vec4 posAngleThreshold; // x=localX[0..1], y=localZ[0..1], z=angle, w=densityThreshold
+    vec4 shapeColor;        // x=height, y=width, z=stiffness, w=hueVar
+};
+
+struct GrassBladeSimState {
+    vec4 tipOffsetAndEta;          // xyz = (v2 - v0), w = collision crippling eta [0..1]
+    vec4 prevTipOffsetAndTileHash; // xyz = prev (v2 - v0), w = packed tile hash
+};
+
+layout(std140, set = 0, binding = 0) uniform GrassUniforms {
+    mat4 viewProj;
+    mat4 prevViewProj;
+    vec4 cameraPosAndFadeDist;
+    vec4 heightfieldBounds;
+    vec4 windParams;           // x=time, y=deltaTime, z=windStrength, w=windSpeed
+    vec4 cullParams;           // x=orientThresh, y=hiZBias, z=densityScale, w=collisionDecayRate
+    vec4 screenAndTileParams;  // x=screenW, y=screenH, z=tileSizeM, w=waterLevel
+    ivec2 tileOrigin;
+    uint tileGridDim;
+    uint bladesPerTile;
+    uint hiZWidth;
+    uint hiZHeight;
+    uint hiZMipLevels;
+    uint flags;
+    uint colliderCount;
+    uint bladeIndexCount;
+    uint distanceLevels;
+    uint _pad0;
+    vec4 colliders[MAX_GRASS_COLLIDERS];
+} ubo;
+
+layout(std430, set = 0, binding = 1) readonly buffer PatchBuffer {
+    GrassPatchBlade blades[];
+} patchBuf;
+
+layout(std430, set = 0, binding = 2) buffer SimStateBuffer {
+    GrassBladeSimState states[];
+} simBuf;
+
+layout(set = 0, binding = 5) uniform sampler2D heightfieldTex;
+
+uint Hash2U(ivec2 p)
+{
+    uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return h ^ (h >> 16u);
+}
+
+float SampleTerrainHeight(vec2 worldXZ)
+{
+    vec2 uv = (worldXZ - ubo.heightfieldBounds.xy) / max(ubo.heightfieldBounds.zw, vec2(1e-4));
+    return textureLod(heightfieldTex, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).r;
+}
+
+vec3 SampleTerrainNormal(vec2 worldXZ)
+{
+    const float eps = 0.5;
+    float hL = SampleTerrainHeight(worldXZ - vec2(eps, 0.0));
+    float hR = SampleTerrainHeight(worldXZ + vec2(eps, 0.0));
+    float hD = SampleTerrainHeight(worldXZ - vec2(0.0, eps));
+    float hU = SampleTerrainHeight(worldXZ + vec2(0.0, eps));
+    return normalize(vec3(hL - hR, 2.0 * eps, hD - hU));
+}
+
+vec3 EvaluateWindForce(vec2 worldXZ, float t, float speed, float strength)
+{
+    float wTime = t * max(speed, 0.0);
+    vec2 windDir = normalize(vec2(0.82, 0.57));
+    vec2 crossDir = vec2(-windDir.y, windDir.x);
+
+    float wave1 = sin(dot(worldXZ, vec2(0.18, 0.11)) + wTime * 2.1);
+    float wave2 = cos(dot(worldXZ, vec2(-0.14, 0.22)) - wTime * 1.6);
+    float gust  = smoothstep(0.15, 0.95, sin(dot(worldXZ, vec2(0.045, 0.032)) - wTime * 0.85) * 0.5 + 0.5);
+    float gustScale = mix(0.65, 1.85, gust);
+
+    vec2 w = (windDir * (wave1 * 0.65 + 0.55) + crossDir * (wave2 * 0.28)) * strength * gustScale;
+    return vec3(w.x, 0.0, w.y);
+}
+
+void main()
+{
+    uint globalIdx = gl_GlobalInvocationID.x;
+    uint totalBlades = ubo.tileGridDim * ubo.tileGridDim * ubo.bladesPerTile;
+    if (globalIdx >= totalBlades)
+        return;
+
+    uint tileSlotIdx = globalIdx / ubo.bladesPerTile;
+    uint bladeInTile = globalIdx - tileSlotIdx * ubo.bladesPerTile;
+
+    uint slotX = tileSlotIdx % ubo.tileGridDim;
+    uint slotZ = tileSlotIdx / ubo.tileGridDim;
+
+    // Toroidal mapping from slot index to world integer tile coordinates.
+    int gridDimI = int(ubo.tileGridDim);
+    int tx = ubo.tileOrigin.x + ((int(slotX) - ubo.tileOrigin.x) % gridDimI + gridDimI) % gridDimI;
+    int tz = ubo.tileOrigin.y + ((int(slotZ) - ubo.tileOrigin.y) % gridDimI + gridDimI) % gridDimI;
+    ivec2 tileCoord = ivec2(tx, tz);
+
+    uint tileHash = Hash2U(tileCoord);
+    float tileHashF = float(tileHash & 0x00FFFFFFu);
+
+    uint patchStart = tileHash % GRASS_PATCH_COUNT;
+    GrassPatchBlade blade = patchBuf.blades[(patchStart + bladeInTile) % GRASS_PATCH_COUNT];
+
+    float tileSize = ubo.screenAndTileParams.z;
+    vec2 worldXZ = (vec2(tileCoord) + blade.posAngleThreshold.xy) * tileSize;
+    float groundY = SampleTerrainHeight(worldXZ);
+    vec3 up = SampleTerrainNormal(worldXZ);
+    vec3 v0 = vec3(worldXZ.x, groundY, worldXZ.y);
+
+    float h = blade.shapeColor.x;
+    float stiffness = clamp(blade.shapeColor.z, 0.2, 1.0);
+    float angle = blade.posAngleThreshold.z;
+    vec3 widthDir = normalize(vec3(cos(angle), 0.0, sin(angle)));
+    vec3 frontDir = normalize(cross(up, widthDir) + vec3(1e-5, 0.0, 0.0));
+    vec3 iv2 = v0 + up * h;
+
+    GrassBladeSimState st = simBuf.states[globalIdx];
+    bool needsReset = ((ubo.flags & FLAG_RESET_ALL_TILES) != 0u) || (abs(st.prevTipOffsetAndTileHash.w - tileHashF) > 0.5);
+
+    vec3 prevTipOffset = needsReset ? (up * h) : st.tipOffsetAndEta.xyz;
+    float eta = needsReset ? 0.0 : clamp(st.tipOffsetAndEta.w, 0.0, 1.0);
+
+    vec3 v2 = v0 + prevTipOffset;
+    float dt = clamp(ubo.windParams.y, 0.0, 0.05);
+
+    if ((ubo.flags & FLAG_ENABLE_SIMULATION) != 0u && dt > 0.0)
+    {
+        // Eq. 2: decay collision crippling over time.
+        eta = max(eta - max(ubo.cullParams.w, 0.0) * dt, 0.0);
+
+        // Eq. 3: Hooke recovery toward rest pose iv2, suppressed by crippling eta.
+        vec3 r = (iv2 - v2) * (stiffness * 6.5) * max(1.0 - eta, 0.1);
+
+        // Eq. 4-6: environmental gravity + frontal elasticity gravity.
+        vec3 gE = vec3(0.0, -0.55, 0.0);
+        vec3 gF = 0.25 * length(gE) * frontDir;
+        vec3 g = gE + gF;
+
+        // Eq. 7-8: wind force modulated by blade directional alignment & straightness.
+        vec3 wi = EvaluateWindForce(worldXZ, ubo.windParams.x, ubo.windParams.w, ubo.windParams.z);
+        float wiLen = length(wi);
+        vec3 w = vec3(0.0);
+        if (wiLen > 1e-4)
+        {
+            vec3 bladeDir = normalize(v2 - v0 + vec3(0.0, 1e-4, 0.0));
+            float fd = 1.0 - abs(dot(wi / wiLen, bladeDir));
+            float fr = clamp(dot(v2 - v0, up) / max(h, 1e-3), 0.0, 1.0);
+            w = wi * (fd * fr) * mix(0.65, 1.35, 1.0 - stiffness);
+        }
+
+        // Eq. 14-16: sphere collision displacement at v2 and curve midpoint m.
+        vec3 d = vec3(0.0);
+        if ((ubo.flags & FLAG_ENABLE_COLLISIONS) != 0u && ubo.colliderCount > 0u)
+        {
+            float lprojPre = length((v2 - v0) - up * dot(v2 - v0, up));
+            vec3 v1Pre = v0 + up * h * max(1.0 - lprojPre / max(h, 1e-3), 0.05 * max(lprojPre / max(h, 1e-3), 1.0));
+            vec3 mid = 0.25 * v0 + 0.5 * v1Pre + 0.25 * v2;
+
+            uint count = min(ubo.colliderCount, MAX_GRASS_COLLIDERS);
+            for (uint i = 0u; i < count; ++i)
+            {
+                vec3 c = ubo.colliders[i].xyz;
+                float rad = ubo.colliders[i].w;
+
+                vec3 toC2 = c - v2;
+                float dist2 = length(toC2);
+                if (dist2 < rad && dist2 > 1e-5)
+                {
+                    vec3 push2 = (dist2 - rad) * (toC2 / dist2);
+                    d += push2;
+                    eta = clamp(eta + dot(push2, push2) * 2.5, 0.0, 1.0);
+                }
+
+                vec3 toCm = c - mid;
+                float distm = length(toCm);
+                if (distm < rad && distm > 1e-5)
+                {
+                    vec3 pushm = (distm - rad) * (toCm / distm);
+                    d += pushm * 4.0;
+                    eta = clamp(eta + dot(pushm, pushm) * 4.0, 0.0, 1.0);
+                }
+            }
+        }
+
+        // Eq. 1: integrate tip displacement.
+        v2 += (r + g + w) * dt + d;
+
+        // Eq. 9: keep tip above local ground plane.
+        v2 -= up * min(dot(up, v2 - v0), 0.0);
+
+        // Eq. 10-11: compute mid control point v1.
+        vec3 delta = v2 - v0;
+        float lproj = length(delta - up * dot(delta, up));
+        vec3 v1 = v0 + h * up * max(1.0 - lproj / max(h, 1e-3), 0.05 * max(lproj / max(h, 1e-3), 1.0));
+
+        // Eq. 12-13: Gravesen Bézier curve length preservation.
+        float L0 = length(v2 - v0);
+        float L1 = length(v1 - v0) + length(v2 - v1);
+        float L = max((2.0 * L0 + L1) / 3.0, 1e-4);
+        float corr = h / L;
+        vec3 v1Corr = v0 + corr * (v1 - v0);
+        v2 = v1Corr + corr * (v2 - v1);
+    }
+
+    st.prevTipOffsetAndTileHash = vec4(prevTipOffset, tileHashF);
+    st.tipOffsetAndEta = vec4(v2 - v0, eta);
+    simBuf.states[globalIdx] = st;
+}

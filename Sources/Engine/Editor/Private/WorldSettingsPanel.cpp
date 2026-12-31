@@ -209,9 +209,27 @@ namespace BetterThanNothing
 		UiTheme::LabelToggle("Grass", &settings.enableProceduralGrass);
 		if (settings.enableProceduralGrass)
 		{
+			UiTheme::LabelToggle("GPU Instanced Grass", &settings.enableGpuGrass);
 			UiTheme::LabelSliderFloat("Wind Strength", &settings.grassWindStrength, 0.0f, 3.0f, "%.2f");
 			UiTheme::LabelSliderFloat("Wind Speed", &settings.grassWindSpeed, 0.0f, 3.0f, "%.2f");
 			UiTheme::LabelSliderFloat("Fade Distance", &settings.grassFadeDistance, 25.0f, 220.0f, "%.0f m");
+			UiTheme::LabelSliderFloat("Density Scale", &settings.grassDensityScale, 0.0f, 2.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Translucency", &settings.grassTranslucency, 0.0f, 2.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Shadow Mask", &settings.grassShadowMaskStrength, 0.0f, 1.0f, "%.2f");
+			UiTheme::LabelSliderFloat("Far Parallax", &settings.grassFarParallaxStrength, 0.0f, 1.5f, "%.2f");
+			if (settings.enableGpuGrass)
+			{
+				UiTheme::LabelToggle("Physics Simulation", &settings.enableGrassSimulation);
+				UiTheme::LabelToggle("Object Collisions", &settings.enableGrassCollisions);
+				if (settings.enableGrassCollisions)
+				{
+					UiTheme::LabelToggle("Camera Collider", &settings.enableGrassCameraCollider);
+					UiTheme::LabelSliderFloat("Collision Decay", &settings.grassCollisionDecayRate, 0.05f, 2.0f, "%.2f");
+				}
+				UiTheme::LabelToggle("Orientation Cull", &settings.enableGrassOrientationCull);
+				UiTheme::LabelToggle("Distance Cull", &settings.enableGrassDistanceCull);
+				UiTheme::LabelToggle("Occlusion Cull", &settings.enableGrassOcclusionCull);
+			}
 		}
 
 		// --- Water ---

@@ -176,3 +176,73 @@ TEST(TerrainGeneratorTest, ParallelBakeHeightfieldMatchesSequential)
 	const TerrainHeightfieldData par = gen.BakeHeightfield(&jobSystem);
 	EXPECT_EQ(par.heights, seq.heights);
 }
+
+TEST(TerrainGeneratorTest, GrassChunkVertexColorMatchesShaderContract)
+{
+	// A1 regression test: grass_gbuffer.vert / grass_gbuffer.frag expect
+	// color = (r = hue variation [0..1], g = stiffness [0.25..0.95], b = random phase [0..1]).
+	const TerrainGenerator gen;
+	const MeshData		   grass = gen.GenerateGrassChunkMesh(0, 0);
+	ASSERT_GE(grass.vertices.size(), 50u);
+
+	float minG = 1e9f;
+	float maxG = -1e9f;
+	float minB = 1e9f;
+	float maxB = -1e9f;
+	bool  sawLowPhase = false;
+	bool  sawHighPhase = false;
+
+	for (size_t i = 0; i < grass.vertices.size(); i += 5u)
+	{
+		const Vector3& c = grass.vertices[i].color;
+		EXPECT_GE(c.GetX(), 0.0f);
+		EXPECT_LE(c.GetX(), 1.0f);
+		EXPECT_GE(c.GetY(), 0.25f);
+		EXPECT_LE(c.GetY(), 0.95f);
+		EXPECT_GE(c.GetZ(), 0.0f);
+		EXPECT_LE(c.GetZ(), 1.0f);
+
+		minG = std::min(minG, c.GetY());
+		maxG = std::max(maxG, c.GetY());
+		minB = std::min(minB, c.GetZ());
+		maxB = std::max(maxB, c.GetZ());
+		if (c.GetZ() < 0.25f)
+			sawLowPhase = true;
+		if (c.GetZ() > 0.75f)
+			sawHighPhase = true;
+	}
+
+	// Previously g was tint [0.75..1.15] and b was height [0.32..0.68].
+	EXPECT_LT(minG, 0.50f);
+	EXPECT_GT(maxG, 0.70f);
+	EXPECT_TRUE(sawLowPhase);
+	EXPECT_TRUE(sawHighPhase);
+	EXPECT_LT(minB, 0.25f);
+	EXPECT_GT(maxB, 0.75f);
+}
+
+TEST(TerrainGeneratorTest, BakeGrassDensityMapAndPaintCircle)
+{
+	const TerrainGenerator	  gen;
+	GrassDensityMapData		  dm = gen.BakeGrassDensityMap(257u);
+	ASSERT_EQ(dm.width, 257u);
+	ASSERT_EQ(dm.height, 257u);
+	ASSERT_EQ(dm.densities.size(), static_cast<size_t>(257u * 257u));
+
+	// Sponza interior must have zero grass density.
+	EXPECT_FLOAT_EQ(dm.Sample(0.0f, 0.0f), 0.0f);
+
+	// East lake basin center (48, -20) is underwater -> zero density.
+	EXPECT_FLOAT_EQ(dm.Sample(48.0f, -20.0f), 0.0f);
+
+	// All texels are normalized in [0, 1].
+	for (const float d : dm.densities)
+	{
+		EXPECT_GE(d, 0.0f);
+		EXPECT_LE(d, 1.0f);
+	}
+
+	// Artist brush painting should raise density smoothly inside radius.
+	dm.PaintCircle(100.0f, 100.0f, 80.0f, 0.9f, 0.5f);
+	EXPECT_NEAR(dm.Sample(100.0f, 100.0f), 0.9f, 0.1f);
+}

@@ -23,6 +23,7 @@
 #include <Math/Matrix4.hpp>
 #include <Math/Quaternion.hpp>
 #include <Math/Vector3.hpp>
+#include <Math/Vector4.hpp>
 #include <Scene/SceneObject_Components.hpp>
 
 #include <algorithm>
@@ -200,6 +201,7 @@ namespace BetterThanNothing
 		std::vector<PointLightSnapshot>		pointLights;
 		std::vector<SpotLightSnapshot>		spotLights;
 		std::vector<RenderableSnapshot>		renderables;
+		std::vector<Vector4>				grassColliders; // xyz = world center, w = world radius
 		std::optional<WaterSystemComponent> waterSystem;
 
 		void Clear() noexcept
@@ -209,6 +211,7 @@ namespace BetterThanNothing
 			pointLights.clear();
 			spotLights.clear();
 			renderables.clear();
+			grassColliders.clear();
 			waterSystem.reset();
 		}
 	};

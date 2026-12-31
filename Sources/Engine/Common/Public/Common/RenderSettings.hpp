@@ -186,10 +186,27 @@ namespace BetterThanNothing
 		EWeatherPreset weatherPreset = EWeatherPreset::Custom;
 		float		   weatherTransitionSpeed = 0.5f; // 1/s — higher = faster transitions
 
-		bool  enableProceduralGrass = true;
-		float grassWindStrength = 1.0f;
-		float grassWindSpeed = 1.0f;
-		float grassFadeDistance = 145.0f;
+		bool	   enableProceduralGrass = true;
+		bool	   enableGpuGrass = true;
+		float	   grassWindStrength = 1.0f;
+		float	   grassWindSpeed = 1.0f;
+		float	   grassFadeDistance = 145.0f;
+		float	   grassTranslucency = 0.65f;
+		float	   grassShadowMaskStrength = 0.70f;
+		bool	   grassCastRTShadows = false;
+		float	   grassRTShadowRadius = 35.0f;
+		bool	   enableGrassOrientationCull = true;
+		float	   grassOrientationCullThreshold = 0.90f;
+		bool	   enableGrassDistanceCull = true;
+		bool	   enableGrassOcclusionCull = true;
+		bool	   enableGrassSimulation = true;
+		bool	   enableGrassCollisions = true;
+		bool	   enableGrassCameraCollider = true;
+		float	   grassCameraColliderRadius = 1.15f;
+		float	   grassCollisionDecayRate = 0.35f;
+		float	   grassDensityScale = 1.0f;
+		float	   grassFarParallaxStrength = 0.75f;
+		ResourceId grassDensityMapTextureId = InvalidResourceId;
 
 		float waterLevel = -1.6f;
 		float waterWaveScale = 1.0f;

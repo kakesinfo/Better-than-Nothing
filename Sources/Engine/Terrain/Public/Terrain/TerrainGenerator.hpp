@@ -41,6 +41,22 @@ namespace BetterThanNothing
 		std::vector<float> heights;
 	};
 
+	// Terrain-covering grass density map (Boulanger et al. 2009, issue #57 B4).
+	// Each texel stores density in [0, 1]; supports bilinear sampling and circle brush painting.
+	struct GrassDensityMapData
+	{
+		uint32_t		   width = 0;
+		uint32_t		   height = 0;
+		float			   originX = 0.0f;
+		float			   originZ = 0.0f;
+		float			   extentX = 0.0f;
+		float			   extentZ = 0.0f;
+		std::vector<float> densities;
+
+		[[nodiscard]] float Sample(float worldX, float worldZ) const noexcept;
+		void				PaintCircle(float worldX, float worldZ, float radius, float targetDensity, float falloff = 0.5f) noexcept;
+	};
+
 	class TerrainGenerator
 	{
 	public:
@@ -62,6 +78,7 @@ namespace BetterThanNothing
 		[[nodiscard]] MeshData GenerateWaterChunkMesh(int32_t chunkX, int32_t chunkZ) const;
 		[[nodiscard]] MeshData GenerateGrassChunkMesh(int32_t chunkX, int32_t chunkZ) const;
 		[[nodiscard]] TerrainHeightfieldData BakeHeightfield(JobSystem* jobSystem = nullptr) const;
+		[[nodiscard]] GrassDensityMapData	 BakeGrassDensityMap(uint32_t resolution = 512u, JobSystem* jobSystem = nullptr) const;
 
 	private:
 		TerrainConfig m_config;

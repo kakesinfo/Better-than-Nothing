@@ -141,8 +141,14 @@ namespace BetterThanNothing
 
 			const bool isGrass = HasRenderableFlag(item.flags, RenderableFlags::GrassChunk);
 			const bool isWater = HasRenderableFlag(item.flags, RenderableFlags::WaterChunk);
-			if (!ShouldIncludeInAccelerationStructure(isGrass) || isWater)
+			if (isWater)
 				continue;
+			if (isGrass)
+			{
+				const float distSq = Vector3::Distance2(snapshot.camera.worldPosition, item.worldMatrix.GetTranslation());
+				if (!ShouldIncludeInAccelerationStructure(isGrass, distSq, settings.grassCastRTShadows, settings.grassRTShadowRadius))
+					continue;
+			}
 
 			// When hardware tessellation displaces the terrain away from the coarse 8x8
 			// base mesh, the undisplaced BLAS hovers above concave valleys/shorelines and
@@ -353,7 +359,7 @@ namespace BetterThanNothing
 
 			if (HasRenderableFlag(item.flags, RenderableFlags::GrassChunk))
 			{
-				if (!context.grassEnabled || !grassPipe)
+				if (!context.grassEnabled || context.gpuGrassActive || !grassPipe)
 					return;
 				DrawPacket packet{};
 				packet.pipeline = grassPipe->pipeline;

@@ -52,6 +52,85 @@ layout(set = 0, binding = 0) uniform GlobalUniformBuffer {
     float waterLevel;
     float waterWaveScale;
     float waterFoamIntensity;
+
+    float grassWindStrength;
+    float grassWindSpeed;
+    float grassFadeDistance;
+    float deltaTime;
+
+    float cloudCoverage;
+    float cloudDensity;
+    float cloudSpeed;
+    float cloudShadowStrength;
+
+    uint tileCountX;
+    uint tileCountY;
+    uint maxLightsPerTile;
+    uint tileSizePx;
+
+    float emissiveIntensity;
+    float bloomIntensity;
+    float waterCausticsIntensity;
+    float waterFlowStrength;
+    float waterDetailNormalStrength;
+    float waterSSRStrength;
+    float waterUnderwaterFogDensity;
+    float waterSpecularAAStrength;
+    float waterMurkiness;
+    float waterWindSpeed;
+    float waterFoamPersistence;
+    float waterFoamLifetime;
+
+    float cloudLayerBottomM;
+    float cloudLayerTopM;
+    float cloudCoverageMapScale;
+    float cloudCoverageContrast;
+    float cloudNoiseScale;
+    float cloudAmbientIntensity;
+    float cloudAmbientOcclusion;
+    float cloudDetailStrength;
+
+    float cloudPhaseG0;
+    float cloudPhaseG1;
+    float cloudPhaseBlend;
+    float cloudMultiScatterA;
+    float cloudMultiScatterB;
+    float cloudMultiScatterC;
+    float cloudShadowTapNearM;
+    float cloudShadowTapFarM;
+
+    uint hiZDebugMip;
+    uint _gpuCullPad0;
+    uint _gpuCullPad1;
+    uint _gpuCullPad2;
+
+    float cloudSilverIntensity;
+    float cloudSilverSpread;
+    float cloudWindSkew;
+    float cloudAnvilBias;
+    float cloudCirrusCoverage;
+    float cloudCirrusScale;
+    float cloudLightShaftIntensity;
+    float cloudTemporalBlend;
+    uint cloudMaxSteps;
+    uint cloudQualityPreset;
+    float cloudShadowMapWorldSizeM;
+    float apFroxelMaxDistM;
+    mat4 cloudShadowViewProj;
+
+    float terrainHeightfieldOriginX;
+    float terrainHeightfieldOriginZ;
+    float terrainHeightfieldExtentX;
+    float terrainHeightfieldExtentZ;
+    float tessMinDistance;
+    float tessMaxDistance;
+    float tessMaxFactor;
+    float waterTessMaxFactor;
+
+    float grassTranslucency;
+    float grassShadowMaskStrength;
+    float grassFarParallaxStrength;
+    float _grassPad0;
 } globalUniforms;
 
 layout(set = 1, binding = 0)  uniform sampler2D sandAlbedo;
@@ -273,6 +352,36 @@ void main() {
     // Gentle large-scale meadow/soil color variation so open plains feel natural
     float macroVar = ValueNoise(inWorldPos.xz * 0.03);
     albedo *= mix(0.90, 1.12, macroVar);
+
+    // View-dependent far-field grass appearance (issue #57, C2):
+    // Boulanger et al. (2009) LOD 2 multi-slice parallax + Shah et al. (2005)
+    // view-dependent luminance/chroma modulation synchronized with wind waves.
+    float farGrassStart = max(globalUniforms.grassFadeDistance * 0.60, 15.0);
+    float farGrassMask = smoothstep(farGrassStart, farGrassStart * 1.45, distToCam) * smoothstep(0.05, 0.45, wGrass) * clamp(globalUniforms.grassFarParallaxStrength, 0.0, 1.5);
+    if (farGrassMask > 0.005)
+    {
+        vec3 Vdir = normalize(globalUniforms.cameraPosition - inWorldPos);
+        float NdotV = clamp(dot(geomN, Vdir), 0.0, 1.0);
+        // 3 height slices along the horizontal view ray give subtle canopy parallax.
+        vec2 parallaxDir = Vdir.xz * (1.0 - NdotV) * 0.12;
+        vec2 windDir = normalize(vec2(0.82, 0.57));
+        float wTime = globalUniforms.time * max(globalUniforms.grassWindSpeed, 0.0);
+        float gustWave = sin(dot(inWorldPos.xz, vec2(0.09, 0.06)) + wTime * 1.65) * 0.5 + 0.5;
+        vec3 sliceAccum = vec3(0.0);
+        for (int s = 0; s < 3; ++s)
+        {
+            float sliceH = float(s + 1) / 3.0;
+            vec2 sliceUV = inWorldPos.xz * 0.28 - parallaxDir * sliceH + windDir * (gustWave * 0.06 * sliceH * globalUniforms.grassWindStrength);
+            float clump = ValueNoise(sliceUV);
+            vec3 sliceTint = mix(vec3(0.030, 0.062, 0.014), vec3(0.110, 0.165, 0.038), sliceH);
+            sliceAccum += sliceTint * mix(0.65, 1.25, clump) * (0.45 + 0.55 * sliceH);
+        }
+        vec3 farGrassColor = sliceAccum / 3.0;
+        // Grazing angles expose sunlit blade tips (brighter/warmer); top-down sees darker roots.
+        float tipSheen = mix(0.78, 1.22, (1.0 - NdotV) * (0.65 + 0.35 * gustWave));
+        vec3 btfBlended = mix(albedo, farGrassColor * tipSheen, 0.38);
+        albedo = mix(albedo, btfBlended, clamp(farGrassMask, 0.0, 1.0));
+    }
 
     // Wet-sand states near the waterline: dry (1.0), damp (0.70) and soaked
     // (0.40) albedo. Restrict the effect to the normalized sand layer so grass,

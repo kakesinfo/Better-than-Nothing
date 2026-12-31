@@ -20,6 +20,10 @@
 
 #include <RenderingDevice/RenderPassDescription.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
+#include <ResourceManager/ResourceManager.hpp>
+#include <ResourceManager/ResourceManager_Types.hpp>
+
+#include <array>
 
 namespace BetterThanNothing
 {
@@ -77,6 +81,27 @@ namespace BetterThanNothing
 
 		renderingDevice->BeginRenderPass(passDesc);
 		renderingDevice->ExecuteDrawStream(drawView);
+
+		if (ctx.grassIndirectEnabled && ctx.grassIndirectBuffer.IsValid() && ctx.grassBladeVertexBuffer.IsValid() &&
+			ctx.grassBladeIndexBuffer.IsValid() && ctx.grassRenderDescriptorSet.IsValid() && ctx.globalDescriptorSet.IsValid())
+		{
+			const PipelineResourceCache* grassInstPipe = ctx.resourceManager ? ctx.resourceManager->GetPipelineData("GBuffer::GrassInstanced") : nullptr;
+			if (grassInstPipe)
+			{
+				const std::array<Handle, 2> sets = {ctx.globalDescriptorSet, ctx.grassRenderDescriptorSet};
+				renderingDevice->DrawMeshIndexedIndirect(
+					grassInstPipe->pipeline,
+					"GBuffer::GrassInstanced",
+					sets,
+					ctx.grassBladeVertexBuffer,
+					ctx.grassBladeIndexBuffer,
+					ctx.grassIndirectBuffer,
+					0u,
+					1u,
+					sizeof(DrawIndexedIndirectCommand));
+			}
+		}
+
 		renderingDevice->EndRenderPass();
 	}
 }
