@@ -25,17 +25,16 @@ namespace BetterThanNothing
 	enum class EWorldSettingsSection : int
 	{
 		Sun = 0,
-		Wind,
 		Atmosphere,
 		WeatherPresets,
 		VolumetricClouds,
 		ProceduralGrass,
-		WaterSurface,
 		Count
 	};
 
 	// World/environment settings panel (issue #60 split from DebugPanel):
-	// sky, atmosphere, clouds, grass, water.
+	// sky, atmosphere, clouds, grass. Wind and Water are edited contextually
+	// in the Scene Panel inspector when selecting WindSystem/WaterSystem entities.
 	// Uses two-column layout (label left, control right).
 	class WorldSettingsPanel final : public Panel
 	{
