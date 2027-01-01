@@ -30,7 +30,6 @@ namespace BetterThanNothing
 	class SceneObject;
 	struct EditorEntitySnapshot;
 	struct WindComponent;
-	struct WaterSystemComponent;
 
 	class ScenePanel final : public Panel
 	{
@@ -45,7 +44,7 @@ namespace BetterThanNothing
 		bool DrawEntityTreeNode(entt::entity entity, const std::string& name, bool hasChildren, UiTheme::EntityIcon icon, const ImVec4& iconColor);
 		void DrawInspector(Scene* scene);
 		void DrawWindInspector(WindComponent& wind, entt::entity entity, bool enqueueCommands);
-		void DrawWaterInspector(WaterSystemComponent& water, entt::entity entity, bool enqueueCommands);
+		void DrawWaterInspector();
 
 		// Returns icon type and color for an entity based on its components (issue #121)
 		static UiTheme::EntityIcon GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, bool hasChildren, ImVec4& outColor);

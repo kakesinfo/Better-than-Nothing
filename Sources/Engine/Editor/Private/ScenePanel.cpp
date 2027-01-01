@@ -256,42 +256,39 @@ namespace BetterThanNothing
 
 		if (windChanged && enqueueCommands && m_ownerEditor)
 		{
-			m_ownerEditor->EnqueueSceneCommand([updated = wind](Scene& s) {
-				if (auto windView = s.GetView<WindComponent>(); windView.begin() != windView.end())
+			m_ownerEditor->EnqueueSceneCommand([updated = wind, entity](Scene& s) {
+				if (!s.GetRegistry().valid(entity))
+					return;
+				if (auto* w = s.GetRegistry().try_get<WindComponent>(entity))
 				{
-					auto& w = windView.get<WindComponent>(*windView.begin());
-					w.azimuthDegrees = updated.azimuthDegrees;
-					w.elevationDegrees = updated.elevationDegrees;
-					w.baseSpeed = updated.baseSpeed;
-					w.gustStrength = updated.gustStrength;
-					w.gustFrequency = updated.gustFrequency;
-					w.turbulenceAmplitude = updated.turbulenceAmplitude;
-					w.turbulenceScale = updated.turbulenceScale;
-					w.turbulenceTimeScale = updated.turbulenceTimeScale;
-					w.directionDriftAmplitudeDeg = updated.directionDriftAmplitudeDeg;
-					w.directionDriftFrequency = updated.directionDriftFrequency;
-					w.paused = updated.paused;
-					w.grassMultiplier = updated.grassMultiplier;
-					w.cloudMultiplier = updated.cloudMultiplier;
-					w.waterMultiplier = updated.waterMultiplier;
-					w.altitudeIndependent = updated.altitudeIndependent;
-					w.altitudeAzimuthOffsetDeg = updated.altitudeAzimuthOffsetDeg;
-					w.altitudeSpeedScale = updated.altitudeSpeedScale;
-					w.altitudeAzimuthDegrees = updated.altitudeAzimuthDegrees;
-					w.altitudeSpeed = updated.altitudeSpeed;
-					w.overrideEnabled = updated.overrideEnabled;
-					w.overrideVector = updated.overrideVector;
+					w->azimuthDegrees = updated.azimuthDegrees;
+					w->elevationDegrees = updated.elevationDegrees;
+					w->baseSpeed = updated.baseSpeed;
+					w->gustStrength = updated.gustStrength;
+					w->gustFrequency = updated.gustFrequency;
+					w->turbulenceAmplitude = updated.turbulenceAmplitude;
+					w->turbulenceScale = updated.turbulenceScale;
+					w->turbulenceTimeScale = updated.turbulenceTimeScale;
+					w->directionDriftAmplitudeDeg = updated.directionDriftAmplitudeDeg;
+					w->directionDriftFrequency = updated.directionDriftFrequency;
+					w->paused = updated.paused;
+					w->grassMultiplier = updated.grassMultiplier;
+					w->cloudMultiplier = updated.cloudMultiplier;
+					w->waterMultiplier = updated.waterMultiplier;
+					w->altitudeIndependent = updated.altitudeIndependent;
+					w->altitudeAzimuthOffsetDeg = updated.altitudeAzimuthOffsetDeg;
+					w->altitudeSpeedScale = updated.altitudeSpeedScale;
+					w->altitudeAzimuthDegrees = updated.altitudeAzimuthDegrees;
+					w->altitudeSpeed = updated.altitudeSpeed;
+					w->overrideEnabled = updated.overrideEnabled;
+					w->overrideVector = updated.overrideVector;
 				}
 			});
 		}
 	}
 
-	void ScenePanel::DrawWaterInspector(WaterSystemComponent& water, const entt::entity entity, const bool enqueueCommands)
+	void ScenePanel::DrawWaterInspector()
 	{
-		(void)water;
-		(void)entity;
-		(void)enqueueCommands;
-
 		UiTheme::SectionHeader("WATER SURFACE");
 		auto& settings = RenderSettings::Get();
 
@@ -532,10 +529,9 @@ namespace BetterThanNothing
 			}
 
 			// --- Water System inspector (issue #121) ---
-			if (entity == snapshot->waterSystemEntity && snapshot->waterSystem.has_value())
+			if (node->hasWaterSystem)
 			{
-				WaterSystemComponent waterCopy = *snapshot->waterSystem;
-				DrawWaterInspector(waterCopy, entity, true);
+				DrawWaterInspector();
 			}
 			return;
 		}
@@ -660,9 +656,9 @@ namespace BetterThanNothing
 		}
 
 		// --- Water System inspector (issue #121) ---
-		if (auto* water = obj.TryGetComponent<WaterSystemComponent>())
+		if (obj.TryGetComponent<WaterSystemComponent>())
 		{
-			DrawWaterInspector(*water, m_selectedEntity, false);
+			DrawWaterInspector();
 		}
 	}
 

@@ -83,7 +83,6 @@ namespace BetterThanNothing
 		entt::entity							  primaryDirectionalLightEntity = entt::null;
 		std::optional<WindComponent>			  wind;
 		entt::entity							  windEntity = entt::null;
-		std::optional<WaterSystemComponent>		  waterSystem;
 		entt::entity							  waterSystemEntity = entt::null;
 
 		bool	hasCameraMatrices = false;
@@ -102,7 +101,6 @@ namespace BetterThanNothing
 			primaryDirectionalLightEntity = entt::null;
 			wind.reset();
 			windEntity = entt::null;
-			waterSystem.reset();
 			waterSystemEntity = entt::null;
 			hasCameraMatrices = false;
 		}
@@ -137,14 +135,9 @@ namespace BetterThanNothing
 
 		if (const auto waterView = scene.GetView<WaterSystemComponent>(); waterView.begin() != waterView.end())
 		{
-			const entt::entity e = *waterView.begin();
-			out.waterSystemEntity = e;
-			// Only copy the bodies count — the std::function samplers are not
-			// safely copyable across threads. The inspector reads water surface
-			// parameters from RenderSettings instead.
-			WaterSystemComponent wsCopy{};
-			wsCopy.bodies = waterView.get<WaterSystemComponent>(e).bodies;
-			out.waterSystem = std::move(wsCopy);
+			// Only record the entity ID — the inspector reads water surface
+			// parameters from RenderSettings, not from the component data.
+			out.waterSystemEntity = *waterView.begin();
 		}
 
 		if (scene.HasCamera())

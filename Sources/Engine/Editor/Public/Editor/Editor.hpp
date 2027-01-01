@@ -225,6 +225,7 @@ namespace BetterThanNothing
 		// Shared FPS history (issue #121): ViewportPanel overlay + PerfPanel
 		std::array<float, kFpsHistorySize> m_fpsHistory{};
 		int								   m_fpsHistoryOffset = 0;
+		float							   m_fpsSampleTimer = 0.0f;
 
 		// Viewport maximization (issue #121)
 		bool			   m_viewportMaximized = false;

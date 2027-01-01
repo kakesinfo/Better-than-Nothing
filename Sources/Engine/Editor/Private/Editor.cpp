@@ -548,8 +548,14 @@ namespace BetterThanNothing
 
 		RenderMainMenuBar();
 
-		// Push FPS sample to shared history (issue #121)
+		// Push FPS sample to shared history (issue #121).
+		// Throttled to ~10 Hz: BuildUiFrame is called on every SDL event,
+		// not once per rendered frame, so unthrottled sampling would fill
+		// the ring buffer with duplicate values during mouse movement.
+		m_fpsSampleTimer += ImGui::GetIO().DeltaTime;
+		if (m_fpsSampleTimer >= 0.1f)
 		{
+			m_fpsSampleTimer = 0.0f;
 			const auto& metrics = Metrics::GetLastFrameMetrics();
 			PushFpsSample(static_cast<float>(metrics.fps));
 		}

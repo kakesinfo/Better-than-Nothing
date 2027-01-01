@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 
 namespace BetterThanNothing
@@ -44,7 +43,7 @@ namespace BetterThanNothing
 	class SettingsPanel
 	{
 	public:
-		SettingsPanel();
+		SettingsPanel() = default;
 		~SettingsPanel() = default;
 
 		// Renders the content of a single section (no header, no selector).
@@ -55,9 +54,5 @@ namespace BetterThanNothing
 
 		// Returns the total number of sections.
 		static constexpr int GetSectionCount() { return static_cast<int>(ESettingsSection::Count); }
-
-	private:
-		float			  m_updateTimer = 0.0f;
-		RenderMetricsData m_cachedMetrics{};
 	};
 }

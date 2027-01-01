@@ -168,17 +168,15 @@ namespace BetterThanNothing
 					const float maxFps = 120.0f;
 					const int	  count = Editor::kFpsHistorySize;
 
-					// Draw FPS line
-					for (int i = 1; i < count; ++i)
+					// Draw FPS line as a single polyline (one draw call instead of 119)
+					ImVec2 points[Editor::kFpsHistorySize];
+					for (int i = 0; i < count; ++i)
 					{
-						const float fps0 = history[(offset + i - 1) % count];
-						const float fps1 = history[(offset + i) % count];
-						const float x0 = plotMin.x + (static_cast<float>(i - 1) / static_cast<float>(count - 1)) * plotWidth;
-						const float x1 = plotMin.x + (static_cast<float>(i) / static_cast<float>(count - 1)) * plotWidth;
-						const float y0 = plotMax.y - (std::clamp(fps0, 0.0f, maxFps) / maxFps) * plotHeight;
-						const float y1 = plotMax.y - (std::clamp(fps1, 0.0f, maxFps) / maxFps) * plotHeight;
-						drawList->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), ImGui::ColorConvertFloat4ToU32(palette.Accent), 1.0f);
+						const float fps = history[(offset + i) % count];
+						points[i].x = plotMin.x + (static_cast<float>(i) / static_cast<float>(count - 1)) * plotWidth;
+						points[i].y = plotMax.y - (std::clamp(fps, 0.0f, maxFps) / maxFps) * plotHeight;
 					}
+					drawList->AddPolyline(points, count, ImGui::ColorConvertFloat4ToU32(palette.Accent), ImDrawFlags_None, 1.0f);
 
 					// 60 FPS reference line
 					const float refY = plotMax.y - (60.0f / maxFps) * plotHeight;

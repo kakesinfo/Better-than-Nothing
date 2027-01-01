@@ -18,19 +18,15 @@
 
 #define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
 
-#include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Editor/SettingsPanel.hpp>
 #include <Editor/UiTheme.hpp>
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <imgui.h>
 
 namespace BetterThanNothing
 {
-	SettingsPanel::SettingsPanel() = default;
-
 	const char* SettingsPanel::GetSectionName(const ESettingsSection section)
 	{
 		static constexpr const char* kSectionNames[] = {
@@ -53,13 +49,6 @@ namespace BetterThanNothing
 
 	void SettingsPanel::RenderSectionContent(const ESettingsSection section, RenderSettingsData& settings)
 	{
-		m_updateTimer += ImGui::GetIO().DeltaTime;
-		if (m_updateTimer > 0.1f)
-		{
-			m_cachedMetrics = Metrics::GetLastFrameMetrics();
-			m_updateTimer = 0.0f;
-		}
-
 		switch (section)
 		{
 			case ESettingsSection::DebugView:
