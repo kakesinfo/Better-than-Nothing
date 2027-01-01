@@ -19,8 +19,10 @@
 #pragma once
 
 #include "Panel.hpp"
+#include <Editor/UiTheme.hpp>
 #include <entt/entt.hpp>
 #include <imgui.h>
+#include <string>
 
 namespace BetterThanNothing
 {
@@ -38,10 +40,11 @@ namespace BetterThanNothing
 
 	private:
 		void DrawEntityNode(Scene* scene, entt::entity entity);
+		bool DrawEntityTreeNode(entt::entity entity, const std::string& name, bool hasChildren, UiTheme::EntityIcon icon, const ImVec4& iconColor);
 		void DrawInspector(Scene* scene);
 
-		// Returns icon label and color for an entity based on its components (issue #121)
-		static const char* GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, bool hasChildren, ImVec4& outColor);
+		// Returns icon type and color for an entity based on its components (issue #121)
+		static UiTheme::EntityIcon GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, bool hasChildren, ImVec4& outColor);
 
 		entt::entity m_selectedEntity = entt::null;
 	};

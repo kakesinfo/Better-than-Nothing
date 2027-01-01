@@ -31,46 +31,81 @@ namespace BetterThanNothing
 {
 	ScenePanel::ScenePanel() : Panel("Scene Panel") {}
 
-	const char* ScenePanel::GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, const bool hasChildren, ImVec4& outColor)
+	UiTheme::EntityIcon ScenePanel::GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, const bool hasChildren, ImVec4& outColor)
 	{
 		const auto& palette = UiTheme::GetPalette();
 
 		// Snapshot path
 		if (snapshot)
 		{
-			if (snapshot->hasCamera)																		 { outColor = palette.Accent;		 return "[CAM]"; }
-			if (snapshot->hasDirectionalLight)															 { outColor = palette.Amber;		 return "[SUN]"; }
-			if (snapshot->hasPointLight)																 { outColor = palette.Amber;		 return "[LGT]"; }
-			if (snapshot->hasSpotLight)																	 { outColor = palette.Amber;		 return "[SPT]"; }
-			if (snapshot->hasWind)																		 { outColor = palette.TextSecondary; return "[WND]"; }
-			if (snapshot->hasWaterSystem)																 { outColor = palette.Accent;		 return "[WTR]"; }
-			if (snapshot->hasTerrainChunk)																 { outColor = palette.TextMuted;	 return "[TER]"; }
-			if (snapshot->hasGrassChunk)																 { outColor = palette.Success;		 return "[GRS]"; }
-			if (snapshot->hasWaterChunk)																 { outColor = palette.Accent;		 return "[WCH]"; }
-			if (snapshot->hasMesh || snapshot->hasModel)												 { outColor = palette.Success;		 return "[MSH]"; }
-			if (hasChildren)																			 { outColor = palette.TextMuted;	 return "[DIR]"; }
+			if (snapshot->hasCamera)												 { outColor = palette.Accent;		 return UiTheme::EntityIcon::Camera; }
+			if (snapshot->hasDirectionalLight)										 { outColor = palette.Amber;		 return UiTheme::EntityIcon::DirectionalLight; }
+			if (snapshot->hasPointLight)											 { outColor = palette.Amber;		 return UiTheme::EntityIcon::PointLight; }
+			if (snapshot->hasSpotLight)												 { outColor = palette.Amber;		 return UiTheme::EntityIcon::SpotLight; }
+			if (snapshot->hasWind)													 { outColor = palette.TextSecondary; return UiTheme::EntityIcon::Wind; }
+			if (snapshot->hasWaterSystem)											 { outColor = palette.Accent;		 return UiTheme::EntityIcon::WaterSystem; }
+			if (snapshot->hasTerrainChunk)											 { outColor = palette.TextMuted;	 return UiTheme::EntityIcon::TerrainChunk; }
+			if (snapshot->hasGrassChunk)											 { outColor = palette.Success;		 return UiTheme::EntityIcon::GrassChunk; }
+			if (snapshot->hasWaterChunk)											 { outColor = palette.Accent;		 return UiTheme::EntityIcon::WaterChunk; }
+			if (snapshot->hasMesh || snapshot->hasModel)							 { outColor = palette.Success;		 return UiTheme::EntityIcon::Mesh; }
+			if (hasChildren)														 { outColor = palette.TextMuted;	 return UiTheme::EntityIcon::Folder; }
 			outColor = palette.TextPrimary;
-			return "[ENT]";
+			return UiTheme::EntityIcon::Entity;
 		}
 
 		// Direct scene path
 		if (obj)
 		{
-			if (obj->TryGetComponent<CameraComponent>())												 { outColor = palette.Accent;		 return "[CAM]"; }
-			if (obj->TryGetComponent<DirectionalLightComponent>())									 { outColor = palette.Amber;		 return "[SUN]"; }
-			if (obj->TryGetComponent<PointLightComponent>())											 { outColor = palette.Amber;		 return "[LGT]"; }
-			if (obj->TryGetComponent<SpotLightComponent>())											 { outColor = palette.Amber;		 return "[SPT]"; }
-			if (obj->TryGetComponent<WindComponent>())												 { outColor = palette.TextSecondary; return "[WND]"; }
-			if (obj->TryGetComponent<WaterSystemComponent>())										 { outColor = palette.Accent;		 return "[WTR]"; }
-			if (obj->TryGetComponent<TerrainChunkComponent>())										 { outColor = palette.TextMuted;	 return "[TER]"; }
-			if (obj->TryGetComponent<GrassChunkComponent>())											 { outColor = palette.Success;		 return "[GRS]"; }
-			if (obj->TryGetComponent<WaterChunkComponent>())											 { outColor = palette.Accent;		 return "[WCH]"; }
-			if (obj->TryGetComponent<MeshComponent>() || obj->TryGetComponent<ModelComponent>())	 { outColor = palette.Success;		 return "[MSH]"; }
-			if (hasChildren)																			 { outColor = palette.TextMuted;	 return "[DIR]"; }
+			if (obj->TryGetComponent<CameraComponent>())											 { outColor = palette.Accent;		 return UiTheme::EntityIcon::Camera; }
+			if (obj->TryGetComponent<DirectionalLightComponent>())									 { outColor = palette.Amber;		 return UiTheme::EntityIcon::DirectionalLight; }
+			if (obj->TryGetComponent<PointLightComponent>())										 { outColor = palette.Amber;		 return UiTheme::EntityIcon::PointLight; }
+			if (obj->TryGetComponent<SpotLightComponent>())											 { outColor = palette.Amber;		 return UiTheme::EntityIcon::SpotLight; }
+			if (obj->TryGetComponent<WindComponent>())												 { outColor = palette.TextSecondary; return UiTheme::EntityIcon::Wind; }
+			if (obj->TryGetComponent<WaterSystemComponent>())										 { outColor = palette.Accent;		 return UiTheme::EntityIcon::WaterSystem; }
+			if (obj->TryGetComponent<TerrainChunkComponent>())										 { outColor = palette.TextMuted;	 return UiTheme::EntityIcon::TerrainChunk; }
+			if (obj->TryGetComponent<GrassChunkComponent>())										 { outColor = palette.Success;		 return UiTheme::EntityIcon::GrassChunk; }
+			if (obj->TryGetComponent<WaterChunkComponent>())										 { outColor = palette.Accent;		 return UiTheme::EntityIcon::WaterChunk; }
+			if (obj->TryGetComponent<MeshComponent>() || obj->TryGetComponent<ModelComponent>())	 { outColor = palette.Success;		 return UiTheme::EntityIcon::Mesh; }
+			if (hasChildren)																		 { outColor = palette.TextMuted;	 return UiTheme::EntityIcon::Folder; }
 		}
 
 		outColor = palette.TextPrimary;
-		return "[ENT]";
+		return UiTheme::EntityIcon::Entity;
+	}
+
+	bool ScenePanel::DrawEntityTreeNode(const entt::entity entity, const std::string& name, const bool hasChildren, const UiTheme::EntityIcon icon, const ImVec4& iconColor)
+	{
+		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+		if (m_selectedEntity == entity)
+			flags |= ImGuiTreeNodeFlags_Selected;
+		if (!hasChildren)
+			flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+
+		const bool opened = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<uintptr_t>(entity)), flags, "");
+
+		if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+			m_selectedEntity = entity;
+
+		if (ImGui::IsItemVisible())
+		{
+			ImDrawList*	 drawList = ImGui::GetWindowDrawList();
+			const ImVec2 itemMin = ImGui::GetItemRectMin();
+			const ImVec2 itemMax = ImGui::GetItemRectMax();
+			const float	 rowHeight = itemMax.y - itemMin.y;
+			const float	 fontSize = ImGui::GetFontSize();
+			const float	 paddingX = ImGui::GetStyle().FramePadding.x;
+
+			const float iconSize = fontSize * 0.90f;
+			const float iconX = itemMin.x + fontSize + paddingX * 2.0f;
+			const float iconY = itemMin.y + (rowHeight - iconSize) * 0.5f;
+
+			UiTheme::DrawEntityIcon(drawList, ImVec2(iconX, iconY), iconSize, icon, iconColor);
+
+			const ImVec2 textPos(iconX + iconSize + 6.0f, itemMin.y + (rowHeight - fontSize) * 0.5f);
+			drawList->AddText(textPos, ImGui::ColorConvertFloat4ToU32(UiTheme::GetPalette().TextPrimary), name.c_str());
+		}
+
+		return opened;
 	}
 
 	void ScenePanel::DrawEntityNode(Scene* scene, const entt::entity entity)
@@ -86,21 +121,10 @@ namespace BetterThanNothing
 			const std::string name = !node->name.empty() ? node->name : ("Entity_" + std::to_string(static_cast<uint32_t>(entity)));
 			const bool		  hasChildren = !node->children.empty();
 
-			ImVec4		 iconColor;
-			const char* icon = GetEntityIcon(node, nullptr, hasChildren, iconColor);
+			ImVec4					  iconColor;
+			const UiTheme::EntityIcon icon = GetEntityIcon(node, nullptr, hasChildren, iconColor);
 
-			ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
-			if (m_selectedEntity == entity)
-				flags |= ImGuiTreeNodeFlags_Selected;
-			if (!hasChildren)
-				flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-
-			ImGui::PushStyleColor(ImGuiCol_Text, iconColor);
-			const bool opened = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<uintptr_t>(entity)), flags, "%s %s", icon, name.c_str());
-			ImGui::PopStyleColor();
-
-			if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
-				m_selectedEntity = entity;
+			const bool opened = DrawEntityTreeNode(entity, name, hasChildren, icon, iconColor);
 
 			if (hasChildren && opened)
 			{
@@ -127,21 +151,10 @@ namespace BetterThanNothing
 		const auto* hierarchy = obj.TryGetComponent<HierarchyComponent>();
 		const bool	hasChildren = hierarchy && hierarchy->firstChild != entt::null;
 
-		ImVec4		 iconColor;
-		const char* icon = GetEntityIcon(nullptr, &obj, hasChildren, iconColor);
+		ImVec4					  iconColor;
+		const UiTheme::EntityIcon icon = GetEntityIcon(nullptr, &obj, hasChildren, iconColor);
 
-		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
-		if (m_selectedEntity == entity)
-			flags |= ImGuiTreeNodeFlags_Selected;
-		if (!hasChildren)
-			flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-
-		ImGui::PushStyleColor(ImGuiCol_Text, iconColor);
-		const bool opened = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<uintptr_t>(entity)), flags, "%s %s", icon, name.c_str());
-		ImGui::PopStyleColor();
-
-		if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
-			m_selectedEntity = entity;
+		const bool opened = DrawEntityTreeNode(entity, name, hasChildren, icon, iconColor);
 
 		if (hasChildren && opened)
 		{

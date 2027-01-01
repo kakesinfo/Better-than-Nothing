@@ -680,6 +680,127 @@ namespace BetterThanNothing::UiTheme
 		drawList->AddRectFilledMultiColor(ImVec2(winPos.x, winPos.y), ImVec2(winPos.x + winSize.x, winPos.y + 2.0f), ImVec4ToU32(p.AccentActive), ImVec4ToU32(p.Accent), ImVec4ToU32(p.Accent), ImVec4ToU32(p.AccentActive));
 	}
 
+	void DrawEntityIcon(ImDrawList* drawList, const ImVec2& pos, const float size, const EntityIcon icon, const ImVec4& color)
+	{
+		if (!drawList || size <= 0.0f)
+			return;
+
+		auto pt = [&](const float u, const float v) -> ImVec2 { return ImVec2(pos.x + u * size, pos.y + v * size); };
+
+		const ImU32 col = ImVec4ToU32(color);
+		const ImU32 colSoft = ImVec4ToU32(ImVec4(color.x, color.y, color.z, color.w * 0.28f));
+		const ImU32 colMid = ImVec4ToU32(ImVec4(color.x, color.y, color.z, color.w * 0.50f));
+		const float stroke = std::max(1.2f, size * 0.085f);
+
+		switch (icon)
+		{
+			case EntityIcon::Camera:
+				drawList->AddRectFilled(pt(0.08f, 0.28f), pt(0.64f, 0.76f), col, size * 0.12f);
+				drawList->AddRectFilled(pt(0.18f, 0.18f), pt(0.46f, 0.28f), col, size * 0.04f);
+				drawList->AddQuadFilled(pt(0.64f, 0.42f), pt(0.94f, 0.26f), pt(0.94f, 0.76f), pt(0.64f, 0.60f), col);
+				break;
+
+			case EntityIcon::DirectionalLight:
+			{
+				const ImVec2 center = pt(0.50f, 0.50f);
+				drawList->AddCircleFilled(center, size * 0.21f, col, 16);
+				constexpr float kPi = 3.14159265359f;
+				for (int k = 0; k < 8; ++k)
+				{
+					const float angle = static_cast<float>(k) * (kPi * 0.25f);
+					const float dx = std::cos(angle);
+					const float dy = std::sin(angle);
+					const ImVec2 p0(center.x + dx * size * 0.31f, center.y + dy * size * 0.31f);
+					const ImVec2 p1(center.x + dx * size * 0.46f, center.y + dy * size * 0.46f);
+					drawList->AddLine(p0, p1, col, stroke);
+				}
+				break;
+			}
+
+			case EntityIcon::PointLight:
+				drawList->AddCircleFilled(pt(0.50f, 0.36f), size * 0.25f, col, 16);
+				drawList->AddQuadFilled(pt(0.36f, 0.55f), pt(0.64f, 0.55f), pt(0.59f, 0.71f), pt(0.41f, 0.71f), col);
+				drawList->AddLine(pt(0.38f, 0.80f), pt(0.62f, 0.80f), col, stroke);
+				drawList->AddLine(pt(0.42f, 0.90f), pt(0.58f, 0.90f), col, stroke);
+				break;
+
+			case EntityIcon::SpotLight:
+				drawList->AddQuadFilled(pt(0.10f, 0.26f), pt(0.26f, 0.10f), pt(0.44f, 0.28f), pt(0.28f, 0.44f), col);
+				drawList->AddQuadFilled(pt(0.30f, 0.42f), pt(0.42f, 0.30f), pt(0.92f, 0.56f), pt(0.56f, 0.92f), colSoft);
+				drawList->AddLine(pt(0.30f, 0.42f), pt(0.56f, 0.92f), col, stroke);
+				drawList->AddLine(pt(0.42f, 0.30f), pt(0.92f, 0.56f), col, stroke);
+				drawList->AddLine(pt(0.56f, 0.92f), pt(0.92f, 0.56f), col, stroke);
+				break;
+
+			case EntityIcon::Wind:
+				drawList->AddBezierCubic(pt(0.10f, 0.26f), pt(0.34f, 0.14f), pt(0.56f, 0.38f), pt(0.78f, 0.24f), col, stroke);
+				drawList->AddBezierCubic(pt(0.06f, 0.52f), pt(0.34f, 0.38f), pt(0.64f, 0.66f), pt(0.94f, 0.48f), col, stroke);
+				drawList->AddBezierCubic(pt(0.16f, 0.78f), pt(0.40f, 0.68f), pt(0.60f, 0.88f), pt(0.80f, 0.74f), col, stroke);
+				break;
+
+			case EntityIcon::WaterSystem:
+				drawList->AddCircleFilled(pt(0.50f, 0.63f), size * 0.28f, col, 16);
+				drawList->AddTriangleFilled(pt(0.50f, 0.08f), pt(0.23f, 0.54f), pt(0.77f, 0.54f), col);
+				break;
+
+			case EntityIcon::TerrainChunk:
+				drawList->AddTriangleFilled(pt(0.44f, 0.86f), pt(0.72f, 0.36f), pt(0.96f, 0.86f), colSoft);
+				drawList->AddTriangle(pt(0.44f, 0.86f), pt(0.72f, 0.36f), pt(0.96f, 0.86f), col, stroke);
+				drawList->AddTriangleFilled(pt(0.06f, 0.86f), pt(0.42f, 0.18f), pt(0.76f, 0.86f), col);
+				break;
+
+			case EntityIcon::GrassChunk:
+				drawList->AddLine(pt(0.18f, 0.88f), pt(0.82f, 0.88f), col, stroke);
+				drawList->AddBezierCubic(pt(0.36f, 0.86f), pt(0.30f, 0.60f), pt(0.22f, 0.46f), pt(0.14f, 0.32f), col, stroke * 1.15f);
+				drawList->AddBezierCubic(pt(0.50f, 0.86f), pt(0.48f, 0.54f), pt(0.50f, 0.34f), pt(0.54f, 0.14f), col, stroke * 1.15f);
+				drawList->AddBezierCubic(pt(0.64f, 0.86f), pt(0.70f, 0.60f), pt(0.78f, 0.46f), pt(0.86f, 0.34f), col, stroke * 1.15f);
+				break;
+
+			case EntityIcon::WaterChunk:
+			{
+				const float w = stroke * 1.15f;
+				drawList->AddBezierCubic(pt(0.08f, 0.35f), pt(0.20f, 0.20f), pt(0.38f, 0.20f), pt(0.50f, 0.35f), col, w);
+				drawList->AddBezierCubic(pt(0.50f, 0.35f), pt(0.62f, 0.50f), pt(0.80f, 0.50f), pt(0.92f, 0.35f), col, w);
+				drawList->AddBezierCubic(pt(0.08f, 0.68f), pt(0.20f, 0.53f), pt(0.38f, 0.53f), pt(0.50f, 0.68f), col, w);
+				drawList->AddBezierCubic(pt(0.50f, 0.68f), pt(0.62f, 0.83f), pt(0.80f, 0.83f), pt(0.92f, 0.68f), col, w);
+				break;
+			}
+
+			case EntityIcon::Mesh:
+			{
+				const ImVec2 top = pt(0.50f, 0.08f);
+				const ImVec2 tr = pt(0.88f, 0.29f);
+				const ImVec2 br = pt(0.88f, 0.71f);
+				const ImVec2 bot = pt(0.50f, 0.92f);
+				const ImVec2 bl = pt(0.12f, 0.71f);
+				const ImVec2 tl = pt(0.12f, 0.29f);
+				const ImVec2 center = pt(0.50f, 0.50f);
+
+				drawList->AddQuadFilled(top, tr, center, tl, colMid);
+				drawList->AddQuadFilled(tl, center, bot, bl, colSoft);
+
+				const ImVec2 poly[6] = {top, tr, br, bot, bl, tl};
+				drawList->AddPolyline(poly, 6, col, ImDrawFlags_Closed, stroke);
+				drawList->AddLine(center, tl, col, stroke);
+				drawList->AddLine(center, tr, col, stroke);
+				drawList->AddLine(center, bot, col, stroke);
+				break;
+			}
+
+			case EntityIcon::Folder:
+				drawList->AddRectFilled(pt(0.08f, 0.18f), pt(0.44f, 0.34f), col, size * 0.06f);
+				drawList->AddRectFilled(pt(0.08f, 0.28f), pt(0.92f, 0.84f), colSoft, size * 0.08f);
+				drawList->AddRect(pt(0.08f, 0.28f), pt(0.92f, 0.84f), col, size * 0.08f, 0, stroke);
+				drawList->AddLine(pt(0.08f, 0.34f), pt(0.92f, 0.34f), col, stroke);
+				break;
+
+			case EntityIcon::Entity:
+				drawList->AddQuad(pt(0.50f, 0.14f), pt(0.86f, 0.50f), pt(0.50f, 0.86f), pt(0.14f, 0.50f), col, stroke);
+				drawList->AddCircleFilled(pt(0.50f, 0.50f), size * 0.11f, col, 12);
+				break;
+		}
+	}
+
 	// ---------------------------------------------------------------------------
 	// Two-column layout helpers (label left, control right)
 	// ---------------------------------------------------------------------------

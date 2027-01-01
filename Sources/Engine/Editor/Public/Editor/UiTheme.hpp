@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <imgui.h>
 #include <string>
 
@@ -129,6 +130,28 @@ namespace BetterThanNothing::UiTheme
 
 	// Draws a 2px gradient accent line along the top edge of the current window.
 	void DrawWindowTopAccent();
+
+	// ---------------------------------------------------------------------------
+	// Entity hierarchy icons (vector, DPI-aware)
+	// ---------------------------------------------------------------------------
+
+	enum class EntityIcon : uint8_t
+	{
+		Camera,
+		DirectionalLight,
+		PointLight,
+		SpotLight,
+		Wind,
+		WaterSystem,
+		TerrainChunk,
+		GrassChunk,
+		WaterChunk,
+		Mesh,
+		Folder,
+		Entity,
+	};
+
+	void DrawEntityIcon(ImDrawList* drawList, const ImVec2& pos, float size, EntityIcon icon, const ImVec4& color);
 
 	// ---------------------------------------------------------------------------
 	// Two-column layout helpers (label left, control right)
