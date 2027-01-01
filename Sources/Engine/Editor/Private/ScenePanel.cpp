@@ -19,12 +19,16 @@
 #define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
 
 #include "Editor/ScenePanel.hpp"
+#include <Common/RenderSettings.hpp>
 #include <Editor/Editor.hpp>
 #include <Editor/Panel.hpp>
 #include <Editor/UiTheme.hpp>
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
+#include <Scene/System/WindSystem.hpp>
+#include <algorithm>
+#include <cmath>
 #include <imgui.h>
 
 namespace BetterThanNothing
@@ -170,6 +174,159 @@ namespace BetterThanNothing
 			}
 			ImGui::TreePop();
 		}
+	}
+
+	void ScenePanel::DrawWindInspector(WindComponent& wind, const entt::entity entity, const bool enqueueCommands)
+	{
+		UiTheme::SectionHeader("WIND SYSTEM");
+		bool windChanged = false;
+
+		static constexpr const char* kBeaufortLabels[] = {
+			"0 - Calm", "1 - Light air", "2 - Light breeze", "3 - Gentle breeze",
+			"4 - Moderate breeze", "5 - Fresh breeze", "6 - Strong breeze", "7 - High wind",
+			"8 - Gale", "9 - Strong gale", "10 - Storm", "11 - Violent storm", "12 - Hurricane",
+		};
+		int beaufort = SpeedToBeaufort(wind.baseSpeed);
+		if (UiTheme::LabelCombo("Beaufort Scale", &beaufort, kBeaufortLabels, IM_ARRAYSIZE(kBeaufortLabels)))
+		{
+			wind.baseSpeed = BeaufortToSpeed(beaufort);
+			windChanged = true;
+		}
+		ImGui::TextDisabled("Effect: %s", GetBeaufortEffect(beaufort));
+
+		windChanged |= UiTheme::LabelSliderFloat("Base Speed", &wind.baseSpeed, 0.0f, 35.0f, "%.1f m/s");
+		windChanged |= UiTheme::LabelSliderFloat("Azimuth", &wind.azimuthDegrees, 0.0f, 360.0f, "%.1f deg");
+		windChanged |= UiTheme::LabelSliderFloat("Elevation", &wind.elevationDegrees, -45.0f, 45.0f, "%.1f deg");
+		windChanged |= UiTheme::LabelSliderFloat("Gust Strength", &wind.gustStrength, 0.0f, 2.0f, "%.2f");
+		windChanged |= UiTheme::LabelSliderFloat("Gust Frequency", &wind.gustFrequency, 0.0f, 2.0f, "%.2f Hz");
+		windChanged |= UiTheme::LabelSliderFloat("Turb Amplitude", &wind.turbulenceAmplitude, 0.0f, 2.0f, "%.2f");
+		windChanged |= UiTheme::LabelSliderFloat("Turb Scale", &wind.turbulenceScale, 0.01f, 0.50f, "%.3f");
+		windChanged |= UiTheme::LabelSliderFloat("Turb Time Scale", &wind.turbulenceTimeScale, 0.0f, 2.0f, "%.2f");
+		windChanged |= UiTheme::LabelSliderFloat("Drift Amplitude", &wind.directionDriftAmplitudeDeg, 0.0f, 45.0f, "%.1f deg");
+		windChanged |= UiTheme::LabelToggle("Pause Wind", &wind.paused);
+
+		ImGui::TextDisabled("t=%.1fs | eff=%.1f m/s", wind.windTime, wind.effectiveSpeed);
+
+		if (ImGui::TreeNode("Altitude Wind (Clouds)"))
+		{
+			windChanged |= UiTheme::LabelToggle("Independent", &wind.altitudeIndependent);
+			if (wind.altitudeIndependent)
+			{
+				windChanged |= UiTheme::LabelSliderFloat("Alt Azimuth", &wind.altitudeAzimuthDegrees, 0.0f, 360.0f, "%.1f deg");
+				windChanged |= UiTheme::LabelSliderFloat("Alt Speed", &wind.altitudeSpeed, 0.0f, 120.0f, "%.1f m/s");
+			}
+			else
+			{
+				windChanged |= UiTheme::LabelSliderFloat("Alt Azimuth Offset", &wind.altitudeAzimuthOffsetDeg, -180.0f, 180.0f, "%+.1f deg");
+				windChanged |= UiTheme::LabelSliderFloat("Alt Speed Ratio", &wind.altitudeSpeedScale, 0.0f, 15.0f, "%.2fx");
+			}
+			ImGui::TreePop();
+		}
+
+		if (ImGui::TreeNode("System Multipliers"))
+		{
+			windChanged |= UiTheme::LabelSliderFloat("Grass Mult", &wind.grassMultiplier, 0.0f, 3.0f, "%.2fx");
+			windChanged |= UiTheme::LabelSliderFloat("Cloud Mult", &wind.cloudMultiplier, 0.0f, 3.0f, "%.2fx");
+			windChanged |= UiTheme::LabelSliderFloat("Water Mult", &wind.waterMultiplier, 0.0f, 3.0f, "%.2fx");
+			ImGui::TreePop();
+		}
+
+		if (ImGui::TreeNode("Debug & Authoring"))
+		{
+			windChanged |= UiTheme::LabelToggle("Global Override", &wind.overrideEnabled);
+			if (wind.overrideEnabled)
+			{
+				float vec[3] = {wind.overrideVector.GetX(), wind.overrideVector.GetY(), wind.overrideVector.GetZ()};
+				if (ImGui::DragFloat3("Override Vec (m/s)", vec, 0.1f, -40.0f, 40.0f, "%.1f"))
+				{
+					wind.overrideVector = Vector3(vec[0], vec[1], vec[2]);
+					windChanged = true;
+				}
+			}
+			auto& settings = RenderSettings::Get();
+			UiTheme::LabelToggle("Show 3D Vectors", &settings.debugShowWindVectors);
+			if (settings.debugShowWindVectors)
+			{
+				static constexpr const char* kVecColorModes[] = {"Magnitude", "Direction RGB"};
+				UiTheme::LabelCombo("Vector Color", &settings.debugWindVectorColorMode, kVecColorModes, IM_ARRAYSIZE(kVecColorModes));
+				UiTheme::LabelSliderFloat("Grid Extent", &settings.debugWindGridExtentM, 8.0f, 64.0f, "%.0f m");
+			}
+			ImGui::TreePop();
+		}
+
+		if (windChanged && enqueueCommands && m_ownerEditor)
+		{
+			m_ownerEditor->EnqueueSceneCommand([updated = wind](Scene& s) {
+				if (auto windView = s.GetView<WindComponent>(); windView.begin() != windView.end())
+				{
+					auto& w = windView.get<WindComponent>(*windView.begin());
+					w.azimuthDegrees = updated.azimuthDegrees;
+					w.elevationDegrees = updated.elevationDegrees;
+					w.baseSpeed = updated.baseSpeed;
+					w.gustStrength = updated.gustStrength;
+					w.gustFrequency = updated.gustFrequency;
+					w.turbulenceAmplitude = updated.turbulenceAmplitude;
+					w.turbulenceScale = updated.turbulenceScale;
+					w.turbulenceTimeScale = updated.turbulenceTimeScale;
+					w.directionDriftAmplitudeDeg = updated.directionDriftAmplitudeDeg;
+					w.directionDriftFrequency = updated.directionDriftFrequency;
+					w.paused = updated.paused;
+					w.grassMultiplier = updated.grassMultiplier;
+					w.cloudMultiplier = updated.cloudMultiplier;
+					w.waterMultiplier = updated.waterMultiplier;
+					w.altitudeIndependent = updated.altitudeIndependent;
+					w.altitudeAzimuthOffsetDeg = updated.altitudeAzimuthOffsetDeg;
+					w.altitudeSpeedScale = updated.altitudeSpeedScale;
+					w.altitudeAzimuthDegrees = updated.altitudeAzimuthDegrees;
+					w.altitudeSpeed = updated.altitudeSpeed;
+					w.overrideEnabled = updated.overrideEnabled;
+					w.overrideVector = updated.overrideVector;
+				}
+			});
+		}
+	}
+
+	void ScenePanel::DrawWaterInspector(WaterSystemComponent& water, const entt::entity entity, const bool enqueueCommands)
+	{
+		(void)entity;
+		(void)enqueueCommands;
+
+		UiTheme::SectionHeader("WATER SYSTEM");
+		ImGui::Text("Water Bodies: %zu", water.bodies.size());
+		for (size_t i = 0; i < water.bodies.size(); ++i)
+		{
+			const auto& body = water.bodies[i];
+			ImGui::TextDisabled("  [%zu] center=(%.0f, %.0f) radius=(%.0f, %.0f) level=%.1f",
+				i, body.centerX, body.centerZ, body.radiusX, body.radiusZ, body.waterLevel);
+		}
+
+		ImGui::Spacing();
+		UiTheme::SectionHeader("WATER SURFACE");
+		auto& settings = RenderSettings::Get();
+
+		UiTheme::LabelSliderFloat("Wave Scale", &settings.waterWaveScale, 0.0f, 2.5f, "%.2f");
+		UiTheme::LabelSliderFloat("Foam", &settings.waterFoamIntensity, 0.0f, 2.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Caustics", &settings.waterCausticsIntensity, 0.0f, 3.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Flow Strength", &settings.waterFlowStrength, 0.0f, 3.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Detail Normals", &settings.waterDetailNormalStrength, 0.0f, 3.0f, "%.2f");
+		UiTheme::LabelSliderFloat("SSR", &settings.waterSSRStrength, 0.0f, 2.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Underwater Fog", &settings.waterUnderwaterFogDensity, 0.0f, 0.5f, "%.3f");
+		UiTheme::LabelSliderFloat("Specular AA", &settings.waterSpecularAAStrength, 0.0f, 3.0f, "%.2f");
+
+		static constexpr const char* kWaterPresetNames[] = {"Clear lake", "Jerlov I", "Jerlov IA", "Jerlov IB", "Jerlov II", "Jerlov III", "Humic lake"};
+		int waterPresetIdx = std::clamp(static_cast<int>(std::lround(settings.waterMurkiness * 6.0f)), 0, 6);
+		if (UiTheme::LabelCombo("Optical Preset", &waterPresetIdx, kWaterPresetNames, IM_ARRAYSIZE(kWaterPresetNames)))
+			settings.waterMurkiness = static_cast<float>(waterPresetIdx) / 6.0f;
+		UiTheme::LabelSliderFloat("Preset Blend", &settings.waterMurkiness, 0.0f, 1.0f, "%.3f");
+
+		UiTheme::LabelToggle("Planar Reflection", &settings.enableWaterPlanarReflection);
+		if (settings.enableWaterPlanarReflection)
+			UiTheme::LabelSliderFloat("Reflection Strength", &settings.waterPlanarReflectionStrength, 0.0f, 1.0f, "%.2f");
+		UiTheme::LabelToggle("Refraction Target", &settings.enableWaterRefractionTarget);
+		if (settings.enableWaterRefractionTarget)
+			UiTheme::LabelSliderFloat("Refraction Strength", &settings.waterRefractionTargetStrength, 0.0f, 1.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Foam Persistence", &settings.waterFoamPersistence, 0.0f, 1.0f, "%.2f");
+		UiTheme::LabelSliderFloat("Foam Lifetime", &settings.waterFoamLifetime, 0.1f, 10.0f, "%.1f s");
 	}
 
 	void ScenePanel::DrawInspector(Scene* scene)
@@ -373,6 +530,20 @@ namespace BetterThanNothing
 				ImGui::Text("Material ID: %llu", static_cast<unsigned long long>(node->materialId));
 				ImGui::Text("Texture ID: %llu", static_cast<unsigned long long>(node->textureId));
 			}
+
+			// --- Wind System inspector (issue #121) ---
+			if (entity == snapshot->windEntity && snapshot->wind.has_value())
+			{
+				WindComponent windCopy = *snapshot->wind;
+				DrawWindInspector(windCopy, entity, true);
+			}
+
+			// --- Water System inspector (issue #121) ---
+			if (entity == snapshot->waterSystemEntity && snapshot->waterSystem.has_value())
+			{
+				WaterSystemComponent waterCopy = *snapshot->waterSystem;
+				DrawWaterInspector(waterCopy, entity, true);
+			}
 			return;
 		}
 
@@ -485,6 +656,18 @@ namespace BetterThanNothing
 			ImGui::Text("Mesh ID: %llu", static_cast<unsigned long long>(meshComp->meshId));
 			ImGui::Text("Material ID: %llu", static_cast<unsigned long long>(meshComp->materialId));
 			ImGui::Text("Texture ID: %llu", static_cast<unsigned long long>(meshComp->textureId));
+		}
+
+		// --- Wind System inspector (issue #121) ---
+		if (auto* wind = obj.TryGetComponent<WindComponent>())
+		{
+			DrawWindInspector(*wind, m_selectedEntity, false);
+		}
+
+		// --- Water System inspector (issue #121) ---
+		if (auto* water = obj.TryGetComponent<WaterSystemComponent>())
+		{
+			DrawWaterInspector(*water, m_selectedEntity, false);
 		}
 	}
 
