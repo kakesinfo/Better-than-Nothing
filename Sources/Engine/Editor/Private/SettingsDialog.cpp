@@ -60,7 +60,8 @@ namespace BetterThanNothing
 		ImGui::SetNextWindowSize(ImVec2(700.0f, 500.0f), ImGuiCond_Appearing);
 
 		bool popupOpen = true;
-		if (ImGui::BeginPopupModal("Render Settings", &popupOpen, ImGuiWindowFlags_NoResize))
+		const bool beginResult = ImGui::BeginPopupModal("Render Settings", &popupOpen, ImGuiWindowFlags_NoResize);
+		if (beginResult)
 		{
 			UiTheme::DrawWindowTopAccent();
 
@@ -108,7 +109,9 @@ namespace BetterThanNothing
 			ImGui::EndPopup();
 		}
 
-		if (!popupOpen)
+		// If BeginPopupModal returned false, the popup was closed externally
+		// (not via the X button or Close button). Reset m_visible in that case.
+		if (!beginResult || !popupOpen)
 			m_visible = false;
 	}
 

@@ -83,7 +83,6 @@ namespace BetterThanNothing
 		entt::entity							  primaryDirectionalLightEntity = entt::null;
 		std::optional<WindComponent>			  wind;
 		entt::entity							  windEntity = entt::null;
-		entt::entity							  waterSystemEntity = entt::null;
 
 		bool	hasCameraMatrices = false;
 		Matrix4 cameraViewMatrix = Matrix4::Identity;
@@ -101,7 +100,6 @@ namespace BetterThanNothing
 			primaryDirectionalLightEntity = entt::null;
 			wind.reset();
 			windEntity = entt::null;
-			waterSystemEntity = entt::null;
 			hasCameraMatrices = false;
 		}
 
@@ -131,13 +129,6 @@ namespace BetterThanNothing
 			const entt::entity e = *windView.begin();
 			out.windEntity = e;
 			out.wind = windView.get<WindComponent>(e);
-		}
-
-		if (const auto waterView = scene.GetView<WaterSystemComponent>(); waterView.begin() != waterView.end())
-		{
-			// Only record the entity ID — the inspector reads water surface
-			// parameters from RenderSettings, not from the component data.
-			out.waterSystemEntity = *waterView.begin();
 		}
 
 		if (scene.HasCamera())

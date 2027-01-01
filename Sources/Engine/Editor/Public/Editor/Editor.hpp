@@ -126,7 +126,7 @@ namespace BetterThanNothing
 		// automatically exit maximized mode to avoid floating panels.
 		void OnPanelToggled(Panel* panel, bool isOpen);
 
-		// --- Shared FPS history (issue #121): used by ViewportPanel overlay + PerfPanel ---
+		// --- Shared FPS history (issue #121): used by ViewportPanel overlay ---
 		static constexpr int kFpsHistorySize = 120;
 
 		void PushFpsSample(const float fps)
@@ -208,7 +208,7 @@ namespace BetterThanNothing
 		// Shared entity selection (issue #121): ScenePanel + InspectorPanel
 		entt::entity m_selectedEntity = entt::null;
 
-		// Shared FPS history (issue #121): ViewportPanel overlay + PerfPanel
+		// Shared FPS history (issue #121): ViewportPanel overlay
 		std::array<float, kFpsHistorySize> m_fpsHistory{};
 		int								   m_fpsHistoryOffset = 0;
 		float							   m_fpsSampleTimer = 0.0f;

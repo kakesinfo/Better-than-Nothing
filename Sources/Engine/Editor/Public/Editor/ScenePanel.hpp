@@ -45,6 +45,6 @@ namespace BetterThanNothing
 	  private:
 		void				  DrawEntityNode(Scene* scene, entt::entity entity);
 		bool				  DrawEntityTreeNode(entt::entity entity, std::string_view name, bool hasChildren, UiTheme::EntityIcon icon, const ImVec4& iconColor);
-		UiTheme::EntityIcon GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, bool hasChildren, ImVec4& outColor);
+		static UiTheme::EntityIcon GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, bool hasChildren, ImVec4& outColor);
 	};
 }
