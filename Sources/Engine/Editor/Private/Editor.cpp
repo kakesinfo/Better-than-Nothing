@@ -542,7 +542,10 @@ namespace BetterThanNothing
 			PushFpsSample(static_cast<float>(metrics.smoothedFps));
 		}
 
-		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace");
+		// Bumped to v2: forces a fresh dock layout when panel names change
+		// (e.g. "Scene Panel" → "Scene"), since imgui.ini caches window
+		// positions by name and orphaned entries cause detached windows.
+		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace_v2");
 		ImGui::DockSpaceOverViewport(dockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
 		if (m_dockLayoutDirty)
