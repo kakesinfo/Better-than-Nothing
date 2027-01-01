@@ -54,14 +54,6 @@ namespace BetterThanNothing
 
 		Handle			cachedViewportTarget{};
 		VkDescriptorSet cachedDescriptorSet = VK_NULL_HANDLE;
-
-		struct RetiredDescriptorSet
-		{
-			VkDescriptorSet set;
-			uint64_t		retireFrame;
-		};
-		std::deque<RetiredDescriptorSet> retiredSets;
-		uint64_t						 frameCounter = 0;
 	};
 
 	Editor::Editor(Platform* platform, RenderingDevice* renderingDevice) : m_platform(platform), m_renderingDevice(renderingDevice)
@@ -322,7 +314,10 @@ namespace BetterThanNothing
 		{
 			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
 			{
-				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
+				// Remove immediately: the RenderingDevice's frame deletion queue
+				// already provides maxFramesInFlight frames of GPU safety delay
+				// for the underlying image view destruction.
+				ImGui_ImplVulkan_RemoveTexture(m_internals->cachedDescriptorSet);
 				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
 			}
 			m_internals->cachedViewportTarget = {};
@@ -336,7 +331,8 @@ namespace BetterThanNothing
 		{
 			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
 			{
-				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
+				// Remove immediately — see comment above.
+				ImGui_ImplVulkan_RemoveTexture(m_internals->cachedDescriptorSet);
 				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
 			}
 
@@ -355,18 +351,6 @@ namespace BetterThanNothing
 			m_viewportTextureId.store(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_internals->cachedDescriptorSet)), std::memory_order_release);
 			m_viewportTextureWidth.store(width, std::memory_order_release);
 			m_viewportTextureHeight.store(height, std::memory_order_release);
-		}
-	}
-
-	void Editor::ProcessRetiredDescriptorSets() const
-	{
-		++m_internals->frameCounter;
-		const uint64_t maxFramesInFlight = m_renderingDevice->GetMaxFramesInFlight();
-
-		while (!m_internals->retiredSets.empty() && m_internals->frameCounter > m_internals->retiredSets.front().retireFrame + maxFramesInFlight + 1)
-		{
-			ImGui_ImplVulkan_RemoveTexture(m_internals->retiredSets.front().set);
-			m_internals->retiredSets.pop_front();
 		}
 	}
 
@@ -638,7 +622,6 @@ namespace BetterThanNothing
 	void Editor::RenderDrawData() const
 	{
 		std::lock_guard lock(m_imguiContextMutex);
-		ProcessRetiredDescriptorSets();
 
 		if (!m_hasRenderedUiFrame.load(std::memory_order_acquire))
 			return;
