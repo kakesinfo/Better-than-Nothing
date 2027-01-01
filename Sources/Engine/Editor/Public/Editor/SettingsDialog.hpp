@@ -37,22 +37,35 @@ namespace BetterThanNothing
 		Count
 	};
 
-	// Render settings content renderer (issue #121).
-	// Not a docked Panel anymore: rendered inside a modal dialog (File > Settings).
-	// Exposes per-section content rendering for the dialog's right pane.
-	class SettingsPanel
+	// Modal dialog for render settings (issue #121).
+	// Opened via File > Settings. Shows a section list on the left and
+	// the selected section's content on the right. Owns all dialog state
+	// (visibility, selected section) so Editor stays lean.
+	class SettingsDialog
 	{
 	public:
-		SettingsPanel() = default;
-		~SettingsPanel() = default;
+		SettingsDialog() = default;
+		~SettingsDialog() = default;
 
-		// Renders the content of a single section (no header, no selector).
-		void RenderSectionContent(ESettingsSection section, RenderSettingsData& settings);
+		// Request the dialog to open on the next Render() call.
+		void Open() { m_openRequest = true; }
+
+		// Renders the modal dialog if visible. Call every frame within the
+		// ImGui frame scope. Settings are read/written via the parameter.
+		void Render(RenderSettingsData& settings);
 
 		// Returns the display name for a section.
 		static const char* GetSectionName(ESettingsSection section);
 
 		// Returns the total number of sections.
 		static constexpr int GetSectionCount() { return static_cast<int>(ESettingsSection::Count); }
+
+	private:
+		// Renders the content of a single section (no header, no selector).
+		void RenderSectionContent(ESettingsSection section, RenderSettingsData& settings);
+
+		bool			 m_visible = false;
+		bool			 m_openRequest = false;
+		ESettingsSection m_activeSection = ESettingsSection::PostProcessing;
 	};
 }

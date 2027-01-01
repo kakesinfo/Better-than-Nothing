@@ -19,7 +19,7 @@
 #define IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
 
 #include <Common/RenderSettings.hpp>
-#include <Editor/SettingsPanel.hpp>
+#include <Editor/SettingsDialog.hpp>
 #include <Editor/UiTheme.hpp>
 #include <algorithm>
 #include <cmath>
@@ -27,7 +27,7 @@
 
 namespace BetterThanNothing
 {
-	const char* SettingsPanel::GetSectionName(const ESettingsSection section)
+	const char* SettingsDialog::GetSectionName(const ESettingsSection section)
 	{
 		static constexpr const char* kSectionNames[] = {
 			"Debug View",
@@ -47,7 +47,80 @@ namespace BetterThanNothing
 		return "Unknown";
 	}
 
-	void SettingsPanel::RenderSectionContent(const ESettingsSection section, RenderSettingsData& settings)
+	void SettingsDialog::Render(RenderSettingsData& settings)
+	{
+		// OpenPopup must be called exactly once when the dialog is triggered,
+		// not every frame.
+		if (m_openRequest)
+		{
+			ImGui::OpenPopup("Render Settings");
+			m_openRequest = false;
+			m_visible = true;
+		}
+
+		if (!m_visible)
+			return;
+
+		const auto& palette = UiTheme::GetPalette();
+
+		const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+		ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		ImGui::SetNextWindowSize(ImVec2(700.0f, 500.0f), ImGuiCond_Appearing);
+
+		bool popupOpen = true;
+		if (ImGui::BeginPopupModal("Render Settings", &popupOpen, ImGuiWindowFlags_NoResize))
+		{
+			UiTheme::DrawWindowTopAccent();
+
+			// Reserve space at the bottom for the footer (separator + Close button).
+			const float footerHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 3.0f;
+
+			// --- Left pane: section list ---
+			constexpr float kLeftPaneWidth = 180.0f;
+			if (ImGui::BeginChild("##SectionList", ImVec2(kLeftPaneWidth, -footerHeight), ImGuiChildFlags_Borders))
+			{
+				UiTheme::SectionHeader("SECTIONS");
+				for (int i = 0; i < GetSectionCount(); ++i)
+				{
+					const auto		 section = static_cast<ESettingsSection>(i);
+					const char*		 name = GetSectionName(section);
+					const bool		 isSelected = (m_activeSection == section);
+					if (isSelected)
+						ImGui::PushStyleColor(ImGuiCol_Text, palette.Accent);
+					if (ImGui::Selectable(name, isSelected))
+						m_activeSection = section;
+					if (isSelected)
+						ImGui::PopStyleColor();
+				}
+			}
+			ImGui::EndChild();
+
+			ImGui::SameLine();
+
+			// --- Right pane: section content ---
+			if (ImGui::BeginChild("##SectionContent", ImVec2(0.0f, -footerHeight), ImGuiChildFlags_Borders))
+			{
+				UiTheme::SectionHeader(GetSectionName(m_activeSection));
+				ImGui::Spacing();
+				RenderSectionContent(m_activeSection, settings);
+			}
+			ImGui::EndChild();
+
+			ImGui::Separator();
+			if (UiTheme::PrimaryButton("Close"))
+			{
+				popupOpen = false;
+				ImGui::CloseCurrentPopup();
+			}
+
+			ImGui::EndPopup();
+		}
+
+		if (!popupOpen)
+			m_visible = false;
+	}
+
+	void SettingsDialog::RenderSectionContent(const ESettingsSection section, RenderSettingsData& settings)
 	{
 		switch (section)
 		{

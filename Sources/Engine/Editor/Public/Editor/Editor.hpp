@@ -33,7 +33,7 @@
 #include <Editor/EditorLoadingSnapshot.hpp>
 #include <Editor/EditorSceneSnapshot.hpp>
 #include <Editor/Panel.hpp>
-#include <Editor/SettingsPanel.hpp>
+#include <Editor/SettingsDialog.hpp>
 #include <RenderingDevice/Handle.hpp>
 #include <imgui.h>
 
@@ -153,7 +153,6 @@ namespace BetterThanNothing
 		void BuildDefaultDockLayout(ImGuiID dockspaceId);
 		void BuildMaximizedViewportLayout(ImGuiID dockspaceId);
 		void RenderMainMenuBar();
-		void RenderSettingsDialog();
 
 		Platform*							m_platform;
 		RenderingDevice*					m_renderingDevice;
@@ -197,10 +196,8 @@ namespace BetterThanNothing
 
 		// Render settings dialog (issue #121): File > Settings opens a modal
 		// with section list on the left, section content on the right.
-		std::unique_ptr<SettingsPanel> m_settingsPanel;
-		bool						   m_showSettingsDialog = false;
-		bool						   m_openSettingsDialogRequest = false;
-		ESettingsSection			   m_settingsDialogSection = ESettingsSection::PostProcessing;
+		// All dialog state is owned by SettingsDialog.
+		std::unique_ptr<SettingsDialog> m_settingsDialog;
 
 		// Shared FPS history (issue #121): ViewportPanel overlay + PerfPanel
 		std::array<float, kFpsHistorySize> m_fpsHistory{};

@@ -60,7 +60,7 @@ namespace BetterThanNothing
 	Editor::Editor(Platform* platform, RenderingDevice* renderingDevice) : m_platform(platform), m_renderingDevice(renderingDevice)
 	{
 		m_internals = std::make_unique<EditorInternals>();
-		m_settingsPanel = std::make_unique<SettingsPanel>();
+		m_settingsDialog = std::make_unique<SettingsDialog>();
 
 		const VkDescriptorPoolSize pool_sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLER, 1000}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1000}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1000}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1000}};
 
@@ -480,7 +480,7 @@ namespace BetterThanNothing
 		if (ImGui::BeginMenu("File"))
 		{
 			if (ImGui::MenuItem("Settings..."))
-				m_openSettingsDialogRequest = true;
+				m_settingsDialog->Open();
 			ImGui::Separator();
 			if (ImGui::MenuItem("Exit", "Esc"))
 			{
@@ -520,80 +520,6 @@ namespace BetterThanNothing
 			ImGui::PopFont();
 
 		ImGui::EndMainMenuBar();
-	}
-
-	void Editor::RenderSettingsDialog()
-	{
-		// OpenPopup must be called exactly once when the dialog is triggered,
-		// not every frame. The menu item sets m_openSettingsDialogRequest.
-		if (m_openSettingsDialogRequest)
-		{
-			ImGui::OpenPopup("Render Settings");
-			m_openSettingsDialogRequest = false;
-			m_showSettingsDialog = true;
-		}
-
-		if (!m_showSettingsDialog)
-			return;
-
-		const auto& palette = UiTheme::GetPalette();
-		auto&		settings = RenderSettings::Get();
-
-		const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-		ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-		ImGui::SetNextWindowSize(ImVec2(700.0f, 500.0f), ImGuiCond_Appearing);
-
-		bool popupOpen = true;
-		if (ImGui::BeginPopupModal("Render Settings", &popupOpen, ImGuiWindowFlags_NoResize))
-		{
-			UiTheme::DrawWindowTopAccent();
-
-			// Reserve space at the bottom for the footer (separator + Close button).
-			const float footerHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 3.0f;
-
-			// --- Left pane: section list ---
-			constexpr float kLeftPaneWidth = 180.0f;
-			if (ImGui::BeginChild("##SectionList", ImVec2(kLeftPaneWidth, -footerHeight), ImGuiChildFlags_Borders))
-			{
-				UiTheme::SectionHeader("SECTIONS");
-				for (int i = 0; i < SettingsPanel::GetSectionCount(); ++i)
-				{
-					const auto			  section = static_cast<ESettingsSection>(i);
-					const char*			  name = SettingsPanel::GetSectionName(section);
-					const bool			  isSelected = (m_settingsDialogSection == section);
-					if (isSelected)
-						ImGui::PushStyleColor(ImGuiCol_Text, palette.Accent);
-					if (ImGui::Selectable(name, isSelected))
-						m_settingsDialogSection = section;
-					if (isSelected)
-						ImGui::PopStyleColor();
-				}
-			}
-			ImGui::EndChild();
-
-			ImGui::SameLine();
-
-			// --- Right pane: section content ---
-			if (ImGui::BeginChild("##SectionContent", ImVec2(0.0f, -footerHeight), ImGuiChildFlags_Borders))
-			{
-				UiTheme::SectionHeader(SettingsPanel::GetSectionName(m_settingsDialogSection));
-				ImGui::Spacing();
-				m_settingsPanel->RenderSectionContent(m_settingsDialogSection, settings);
-			}
-			ImGui::EndChild();
-
-			ImGui::Separator();
-			if (UiTheme::PrimaryButton("Close"))
-			{
-				popupOpen = false;
-				ImGui::CloseCurrentPopup();
-			}
-
-			ImGui::EndPopup();
-		}
-
-		if (!popupOpen)
-			m_showSettingsDialog = false;
 	}
 
 	void Editor::RenderPanelsUnlocked(Scene* scene)
@@ -651,7 +577,7 @@ namespace BetterThanNothing
 			ImGui::End();
 		}
 
-		RenderSettingsDialog();
+		m_settingsDialog->Render(RenderSettings::Get());
 
 		if (scene != nullptr)
 		{
