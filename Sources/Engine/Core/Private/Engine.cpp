@@ -379,15 +379,20 @@ namespace BetterThanNothing
 
 					   if (!rendered)
 					   {
+						   // Window minimized or frame skipped — reset the FPS window
+						   // so the first frame after restore doesn't produce a spike.
+						   fpsFrameCount = 0;
+						   fpsWindowStart = std::chrono::steady_clock::now();
 						   std::this_thread::sleep_for(std::chrono::milliseconds(5));
 						   continue;
 					   }
 
 					   // Update FPS and frame time once per window elapsed.
 					   // Must be BEFORE EndRecording() so the values are copied
-					   // into s_lastFrameMetrics (BeginRecording resets frameTime).
+					   // into s_lastFrameMetrics.
 					   ++fpsFrameCount;
-					   const auto windowElapsed = std::chrono::steady_clock::now() - fpsWindowStart;
+					   const auto now = std::chrono::steady_clock::now();
+					   const auto windowElapsed = now - fpsWindowStart;
 					   if (windowElapsed >= kFpsWindow)
 					   {
 						   const float windowSeconds = std::chrono::duration<float>(windowElapsed).count();
@@ -400,7 +405,7 @@ namespace BetterThanNothing
 							   Metrics::SetFrameTime((windowSeconds * 1000.0f) / static_cast<float>(fpsFrameCount));
 						   }
 						   fpsFrameCount = 0;
-						   fpsWindowStart = std::chrono::steady_clock::now();
+						   fpsWindowStart = now;
 					   }
 
 					   Metrics::EndRecording();
