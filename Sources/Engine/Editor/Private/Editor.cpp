@@ -416,6 +416,60 @@ namespace BetterThanNothing
 		ImGui::DockBuilderFinish(dockspaceId);
 	}
 
+	void Editor::ToggleViewportMaximized()
+	{
+		m_viewportMaximized = !m_viewportMaximized;
+
+		if (m_viewportMaximized)
+		{
+			// Save current open state of all panels (keyed by pointer, not position),
+			// then close all except the Viewport.
+			m_panelsOpenBeforeMaximize.clear();
+			for (const auto& panel : m_panels)
+			{
+				m_panelsOpenBeforeMaximize[panel.get()] = panel->IsOpen();
+				if (!panel->IsViewportPanel())
+					panel->SetOpen(false);
+			}
+		}
+		else
+		{
+			// Restore panels that were open before maximizing.
+			for (const auto& panel : m_panels)
+			{
+				if (panel->IsViewportPanel())
+					continue;
+				const auto it = m_panelsOpenBeforeMaximize.find(panel.get());
+				if (it != m_panelsOpenBeforeMaximize.end())
+					panel->SetOpen(it->second);
+			}
+			m_panelsOpenBeforeMaximize.clear();
+		}
+
+		m_dockLayoutDirty = true;
+	}
+
+	void Editor::OnPanelToggled(Panel* panel, const bool isOpen)
+	{
+		// If the viewport is maximized and the user opens a non-viewport panel
+		// via the View menu, exit maximized mode so the panel docks properly
+		// instead of floating outside the dock space.
+		if (m_viewportMaximized && isOpen && panel && !panel->IsViewportPanel())
+		{
+			m_viewportMaximized = false;
+			m_panelsOpenBeforeMaximize.clear();
+			m_dockLayoutDirty = true;
+		}
+
+		// If the Viewport panel is closed, reset the requested size so the
+		// Renderer stops rendering the offscreen target for nothing.
+		if (panel && panel->IsViewportPanel() && !isOpen)
+		{
+			m_requestedViewportWidth.store(0, std::memory_order_release);
+			m_requestedViewportHeight.store(0, std::memory_order_release);
+		}
+	}
+
 	void Editor::RenderMainMenuBar()
 	{
 		if (!ImGui::BeginMainMenuBar())
@@ -440,7 +494,10 @@ namespace BetterThanNothing
 		if (ImGui::BeginMenu("View"))
 		{
 			for (const auto& panel : m_panels)
-				ImGui::MenuItem(panel->GetName().c_str(), nullptr, panel->GetOpenPtr());
+			{
+				if (ImGui::MenuItem(panel->GetName().c_str(), nullptr, panel->GetOpenPtr()))
+					OnPanelToggled(panel.get(), panel->IsOpen());
+			}
 			ImGui::EndMenu();
 		}
 
