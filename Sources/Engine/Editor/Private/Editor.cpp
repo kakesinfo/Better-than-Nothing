@@ -53,6 +53,7 @@ namespace BetterThanNothing
 		std::vector<VkFormat>			 formats;
 
 		Handle			cachedViewportTarget{};
+		Handle			cachedSamplerHandle{};
 		VkDescriptorSet cachedDescriptorSet = VK_NULL_HANDLE;
 	};
 
@@ -313,52 +314,64 @@ namespace BetterThanNothing
 		if (!textureHandle.IsValid() || !samplerHandle.IsValid())
 		{
 			m_internals->cachedViewportTarget = {};
+			m_internals->cachedSamplerHandle = {};
 			m_viewportTextureId.store(ImTextureID_Invalid, std::memory_order_release);
 			m_viewportTextureWidth.store(0, std::memory_order_release);
 			m_viewportTextureHeight.store(0, std::memory_order_release);
 			return;
 		}
 
-		if (textureHandle != m_internals->cachedViewportTarget)
+		if (textureHandle != m_internals->cachedViewportTarget || samplerHandle != m_internals->cachedSamplerHandle)
 		{
 			RenderingApi::Texture* texture = m_renderingDevice->GetTexture(textureHandle);
 			RenderingApi::Sampler* sampler = m_renderingDevice->GetSampler(samplerHandle);
 
-			if (texture && texture->defaultView != VK_NULL_HANDLE && sampler && sampler->value != VK_NULL_HANDLE)
+			// Guard: if the lookup fails, invalidate the viewport texture instead of
+			// publishing a descriptor set that may reference a destroyed image view.
+			if (!texture || texture->defaultView == VK_NULL_HANDLE || !sampler || sampler->value == VK_NULL_HANDLE)
 			{
-				if (m_internals->cachedDescriptorSet == VK_NULL_HANDLE)
-				{
-					// First time: create the descriptor set via ImGui backend.
-					m_internals->cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(sampler->value, texture->defaultView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-				}
-				else
-				{
-					// Texture changed: update the EXISTING descriptor set in place
-					// via vkUpdateDescriptorSets. This avoids the create/destroy
-					// cycle that caused VUID-vkFreeDescriptorSets and
-					// VUID-vkDestroyImageView validation errors. The descriptor
-					// set is never freed until Editor destruction.
-					// The Renderer calls WaitIdle() before destroying the old
-					// texture, so the GPU is idle when we update the descriptor.
-					VkDescriptorImageInfo descImage{};
-					descImage.sampler = sampler->value;
-					descImage.imageView = texture->defaultView;
-					descImage.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-					VkWriteDescriptorSet writeDesc{};
-					writeDesc.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-					writeDesc.dstSet = m_internals->cachedDescriptorSet;
-					writeDesc.dstBinding = 0;
-					writeDesc.dstArrayElement = 0;
-					writeDesc.descriptorCount = 1;
-					writeDesc.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-					writeDesc.pImageInfo = &descImage;
-
-					VkDevice device = m_renderingDevice->GetDevice()->Handle();
-					vkUpdateDescriptorSets(device, 1, &writeDesc, 0, nullptr);
-				}
-				m_internals->cachedViewportTarget = textureHandle;
+				m_internals->cachedViewportTarget = {};
+				m_internals->cachedSamplerHandle = {};
+				m_viewportTextureId.store(ImTextureID_Invalid, std::memory_order_release);
+				m_viewportTextureWidth.store(0, std::memory_order_release);
+				m_viewportTextureHeight.store(0, std::memory_order_release);
+				return;
 			}
+
+			if (m_internals->cachedDescriptorSet == VK_NULL_HANDLE)
+			{
+				// First time: create the descriptor set via ImGui backend.
+				m_internals->cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(sampler->value, texture->defaultView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+			}
+			else
+			{
+				// Texture or sampler changed: update the EXISTING descriptor set in
+				// place via vkUpdateDescriptorSets. This avoids the create/destroy
+				// cycle that caused VUID-vkFreeDescriptorSets and
+				// VUID-vkDestroyImageView validation errors. The descriptor set is
+				// never freed until Editor destruction (pool teardown).
+				// Precondition: the Renderer calls WaitIdle() in
+				// DestroyEditorViewportTarget() before the old texture is destroyed,
+				// so the GPU is idle when we update the descriptor.
+				VkDescriptorImageInfo descImage{};
+				descImage.sampler = sampler->value;
+				descImage.imageView = texture->defaultView;
+				descImage.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+				VkWriteDescriptorSet writeDesc{};
+				writeDesc.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				writeDesc.dstSet = m_internals->cachedDescriptorSet;
+				writeDesc.dstBinding = 0;
+				writeDesc.dstArrayElement = 0;
+				writeDesc.descriptorCount = 1;
+				writeDesc.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				writeDesc.pImageInfo = &descImage;
+
+				VkDevice device = m_renderingDevice->GetDevice()->Handle();
+				vkUpdateDescriptorSets(device, 1, &writeDesc, 0, nullptr);
+			}
+			m_internals->cachedViewportTarget = textureHandle;
+			m_internals->cachedSamplerHandle = samplerHandle;
 		}
 
 		if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
@@ -414,7 +427,7 @@ namespace BetterThanNothing
 		if (ImGui::BeginMenu("File"))
 		{
 			if (ImGui::MenuItem("Settings..."))
-				m_showSettingsDialog = true;
+				m_openSettingsDialogRequest = true;
 			ImGui::Separator();
 			if (ImGui::MenuItem("Exit", "Esc"))
 			{
@@ -455,24 +468,36 @@ namespace BetterThanNothing
 
 	void Editor::RenderSettingsDialog()
 	{
+		// OpenPopup must be called exactly once when the dialog is triggered,
+		// not every frame. The menu item sets m_openSettingsDialogRequest.
+		if (m_openSettingsDialogRequest)
+		{
+			ImGui::OpenPopup("Render Settings");
+			m_openSettingsDialogRequest = false;
+			m_showSettingsDialog = true;
+		}
+
 		if (!m_showSettingsDialog)
 			return;
 
 		const auto& palette = UiTheme::GetPalette();
 		auto&		settings = RenderSettings::Get();
 
-		ImGui::OpenPopup("Render Settings");
 		const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
 		ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 		ImGui::SetNextWindowSize(ImVec2(700.0f, 500.0f), ImGuiCond_Appearing);
 
-		if (ImGui::BeginPopupModal("Render Settings", &m_showSettingsDialog, ImGuiWindowFlags_NoResize))
+		bool popupOpen = true;
+		if (ImGui::BeginPopupModal("Render Settings", &popupOpen, ImGuiWindowFlags_NoResize))
 		{
 			UiTheme::DrawWindowTopAccent();
 
+			// Reserve space at the bottom for the footer (separator + Close button).
+			const float footerHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 3.0f;
+
 			// --- Left pane: section list ---
 			constexpr float kLeftPaneWidth = 180.0f;
-			if (ImGui::BeginChild("##SectionList", ImVec2(kLeftPaneWidth, 0.0f), ImGuiChildFlags_Borders))
+			if (ImGui::BeginChild("##SectionList", ImVec2(kLeftPaneWidth, -footerHeight), ImGuiChildFlags_Borders))
 			{
 				UiTheme::SectionHeader("SECTIONS");
 				for (int i = 0; i < SettingsPanel::GetSectionCount(); ++i)
@@ -493,7 +518,7 @@ namespace BetterThanNothing
 			ImGui::SameLine();
 
 			// --- Right pane: section content ---
-			if (ImGui::BeginChild("##SectionContent", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders))
+			if (ImGui::BeginChild("##SectionContent", ImVec2(0.0f, -footerHeight), ImGuiChildFlags_Borders))
 			{
 				UiTheme::SectionHeader(SettingsPanel::GetSectionName(m_settingsDialogSection));
 				ImGui::Spacing();
@@ -501,20 +526,18 @@ namespace BetterThanNothing
 			}
 			ImGui::EndChild();
 
-			ImGui::Spacing();
 			ImGui::Separator();
 			if (UiTheme::PrimaryButton("Close"))
 			{
-				m_showSettingsDialog = false;
+				popupOpen = false;
 				ImGui::CloseCurrentPopup();
 			}
 
 			ImGui::EndPopup();
 		}
-		else
-		{
+
+		if (!popupOpen)
 			m_showSettingsDialog = false;
-		}
 	}
 
 	void Editor::RenderPanelsUnlocked(Scene* scene)

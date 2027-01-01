@@ -219,6 +219,7 @@ namespace BetterThanNothing
 		// with section list on the left, section content on the right.
 		std::unique_ptr<SettingsPanel> m_settingsPanel;
 		bool						   m_showSettingsDialog = false;
+		bool						   m_openSettingsDialogRequest = false;
 		ESettingsSection			   m_settingsDialogSection = ESettingsSection::PostProcessing;
 
 		// Shared FPS history (issue #121): ViewportPanel overlay + PerfPanel
