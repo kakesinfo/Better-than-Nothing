@@ -381,9 +381,9 @@ namespace BetterThanNothing
 						   continue;
 					   }
 
-					   Metrics::EndRecording();
-
-					   // Update FPS and frame time once per window elapsed
+					   // Update FPS and frame time once per window elapsed.
+					   // Must be BEFORE EndRecording() so the values are copied
+					   // into s_lastFrameMetrics (BeginRecording resets frameTime).
 					   ++fpsFrameCount;
 					   const auto windowElapsed = std::chrono::steady_clock::now() - fpsWindowStart;
 					   if (windowElapsed >= kFpsWindow)
@@ -400,6 +400,8 @@ namespace BetterThanNothing
 						   fpsFrameCount = 0;
 						   fpsWindowStart = std::chrono::steady_clock::now();
 					   }
+
+					   Metrics::EndRecording();
 
 					   if (maxFrames > 0 && ++renderedFrames >= maxFrames)
 					   {

@@ -204,7 +204,9 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.verticesRendered = 0;
 			s_currentFrameMetrics.vertexBufferBinds = 0;
 			s_currentFrameMetrics.indexBufferBinds = 0;
-			s_currentFrameMetrics.frameTime = 0.0f;
+			// NOTE: frameTime and fps are NOT reset here — they are computed
+			// over a 500ms window in the Engine render loop and should persist
+			// across frames until the next window update.
 			s_currentFrameMetrics.gpuCullSubmitted = 0;
 			s_currentFrameMetrics.gpuCullFrustumCulled = 0;
 			s_currentFrameMetrics.gpuCullOcclusionCulled = 0;
