@@ -22,7 +22,7 @@
 #include <Editor/UiTheme.hpp>
 #include <entt/entt.hpp>
 #include <imgui.h>
-#include <string>
+#include <string_view>
 
 namespace BetterThanNothing
 {
@@ -41,7 +41,7 @@ namespace BetterThanNothing
 
 	private:
 		void DrawEntityNode(Scene* scene, entt::entity entity);
-		bool DrawEntityTreeNode(entt::entity entity, const std::string& name, bool hasChildren, UiTheme::EntityIcon icon, const ImVec4& iconColor);
+		bool DrawEntityTreeNode(entt::entity entity, std::string_view name, bool hasChildren, UiTheme::EntityIcon icon, const ImVec4& iconColor);
 		void DrawInspector(Scene* scene);
 		void DrawWindInspector(WindComponent& wind, entt::entity entity, bool enqueueCommands);
 		void DrawWaterInspector();
