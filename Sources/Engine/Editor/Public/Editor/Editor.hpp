@@ -174,6 +174,7 @@ namespace BetterThanNothing
 		void BuildMaximizedViewportLayout(ImGuiID dockspaceId);
 		void RenderMainMenuBar();
 		void RenderSettingsDialog();
+		void ProcessRetiredDescriptorSets() const;
 
 		Platform*							m_platform;
 		RenderingDevice*					m_renderingDevice;
