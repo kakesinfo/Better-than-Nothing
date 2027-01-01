@@ -66,7 +66,7 @@ add_subdirectory("ThirdParty/imgui")
 include(ThirdParty/entt.cmake)
 include(ThirdParty/meshoptimizer.cmake)
 include(ThirdParty/tinygltf.cmake)
-add_subdirectory("ThirdParty/bc7enc")
+include(ThirdParty/bc7enc.cmake)
 
 # ==================================================================================================
 # Engine Modules
