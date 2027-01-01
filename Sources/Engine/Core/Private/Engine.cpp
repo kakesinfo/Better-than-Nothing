@@ -33,6 +33,7 @@
 #include <Core/System/CameraControllerSystem.hpp>
 #include <Editor/Editor.hpp>
 #include <Editor/EditorLoadingSnapshot.hpp>
+#include <Editor/InspectorPanel.hpp>
 #include <Editor/LogPanel.hpp>
 #include <Editor/PerfPanel.hpp>
 #include <Editor/ScenePanel.hpp>
@@ -223,6 +224,7 @@ namespace BetterThanNothing
 		m_editor = Editor::Create(m_platform.get(), m_renderingDevice.get());
 		m_editor->AddPanel<ViewportPanel>(m_editor.get());
 		m_editor->AddPanel<ScenePanel>();
+		m_editor->AddPanel<InspectorPanel>();
 		m_editor->AddPanel<WorldSettingsPanel>();
 		m_editor->AddPanel<PerfPanel>();
 		m_editor->AddPanel<LogPanel>();

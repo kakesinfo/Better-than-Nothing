@@ -107,6 +107,12 @@ namespace BetterThanNothing
 		[[nodiscard]] bool		  HasViewportTexture() const { return m_viewportTextureId.load(std::memory_order_acquire) != ImTextureID_Invalid; }
 		[[nodiscard]] ImTextureID GetViewportTextureId() const { return m_viewportTextureId.load(std::memory_order_acquire); }
 
+		// --- Shared entity selection (issue #121) ---
+		// Shared between ScenePanel (hierarchy) and InspectorPanel.
+		// Both run on the Main thread under m_imguiContextMutex.
+		void SetSelectedEntity(const entt::entity entity) { m_selectedEntity = entity; }
+		[[nodiscard]] entt::entity GetSelectedEntity() const { return m_selectedEntity; }
+
 		// --- Viewport maximization (issue #121) ---
 		// When maximizing: close all panels except Viewport (save their state).
 		// When restoring: reopen panels that were open before maximizing.
@@ -198,6 +204,9 @@ namespace BetterThanNothing
 		// with section list on the left, section content on the right.
 		// All dialog state is owned by SettingsDialog.
 		std::unique_ptr<SettingsDialog> m_settingsDialog;
+
+		// Shared entity selection (issue #121): ScenePanel + InspectorPanel
+		entt::entity m_selectedEntity = entt::null;
 
 		// Shared FPS history (issue #121): ViewportPanel overlay + PerfPanel
 		std::array<float, kFpsHistorySize> m_fpsHistory{};

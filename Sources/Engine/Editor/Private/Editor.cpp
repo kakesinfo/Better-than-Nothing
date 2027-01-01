@@ -388,13 +388,15 @@ namespace BetterThanNothing
 		ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
 		ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->Size);
 
-		ImGuiID dockLeft = 0, dockRight = 0, dockBottom = 0, dockCenter = 0;
+		ImGuiID dockLeft = 0, dockRight = 0, dockBottom = 0, dockCenter = 0, dockLeftBottom = 0;
 		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Left, 0.22f, &dockLeft, &dockCenter);
 		ImGui::DockBuilderSplitNode(dockCenter, ImGuiDir_Right, 0.28f, &dockRight, &dockCenter);
 		ImGui::DockBuilderSplitNode(dockCenter, ImGuiDir_Down, 0.25f, &dockBottom, &dockCenter);
+		ImGui::DockBuilderSplitNode(dockLeft, ImGuiDir_Down, 0.50f, &dockLeftBottom, &dockLeft);
 
 		ImGui::DockBuilderDockWindow("Viewport", dockCenter);
 		ImGui::DockBuilderDockWindow("Scene", dockLeft);
+		ImGui::DockBuilderDockWindow("Inspector", dockLeftBottom);
 		ImGui::DockBuilderDockWindow("World Settings", dockRight);
 		ImGui::DockBuilderDockWindow("Performance Metrics", dockBottom);
 		ImGui::DockBuilderDockWindow("Log", dockBottom);
@@ -545,7 +547,7 @@ namespace BetterThanNothing
 		// Bumped to v2: forces a fresh dock layout when panel names change
 		// (e.g. "Scene Panel" → "Scene"), since imgui.ini caches window
 		// positions by name and orphaned entries cause detached windows.
-		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace_v2");
+		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace_v3");
 		ImGui::DockSpaceOverViewport(dockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
 		if (m_dockLayoutDirty)
