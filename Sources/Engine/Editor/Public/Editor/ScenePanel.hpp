@@ -20,11 +20,13 @@
 
 #include "Panel.hpp"
 #include <entt/entt.hpp>
+#include <imgui.h>
 
 namespace BetterThanNothing
 {
 	class Scene;
 	class SceneObject;
+	struct EditorEntitySnapshot;
 
 	class ScenePanel final : public Panel
 	{
@@ -37,6 +39,9 @@ namespace BetterThanNothing
 	private:
 		void DrawEntityNode(Scene* scene, entt::entity entity);
 		void DrawInspector(Scene* scene);
+
+		// Returns icon label and color for an entity based on its components (issue #121)
+		static const char* GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, bool hasChildren, ImVec4& outColor);
 
 		entt::entity m_selectedEntity = entt::null;
 	};
