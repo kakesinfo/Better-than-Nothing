@@ -16,8 +16,6 @@
  *	along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#define STB_IMAGE_IMPLEMENTATION
-
 #include <Common/AssetPath.hpp>
 #include <Common/CacheManager.hpp>
 #include <Common/Logger.hpp>
