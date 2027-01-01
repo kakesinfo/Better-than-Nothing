@@ -71,7 +71,7 @@ namespace BetterThanNothing
 		UiTheme::SectionHeader("Camera");
 
 		float shutterDenom = 1.0f / shutterSpeed;
-		bool changed = false;
+		bool  changed = false;
 		changed |= UiTheme::LabelSliderFloat("Aperture", &aperture, 1.4f, 22.0f, "f/%.1f");
 		changed |= UiTheme::LabelSliderFloat("Shutter", &shutterDenom, 1.0f, 4000.0f, "1/%.0f s", 180.0f, ImGuiSliderFlags_Logarithmic);
 		changed |= UiTheme::LabelSliderFloat("ISO", &iso, 50.0f, 6400.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
@@ -84,19 +84,28 @@ namespace BetterThanNothing
 		UiTheme::SectionHeader("Presets");
 		if (ImGui::SmallButton("Sunny 16"))
 		{
-			aperture = 16.0f; shutterSpeed = 1.0f / 125.0f; iso = 100.0f; evComp = 0.0f;
+			aperture = 16.0f;
+			shutterSpeed = 1.0f / 125.0f;
+			iso = 100.0f;
+			evComp = 0.0f;
 			changed = true;
 		}
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Courtyard"))
 		{
-			aperture = 11.0f; shutterSpeed = 1.0f / 125.0f; iso = 100.0f; evComp = 0.0f;
+			aperture = 11.0f;
+			shutterSpeed = 1.0f / 125.0f;
+			iso = 100.0f;
+			evComp = 0.0f;
 			changed = true;
 		}
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Indoor"))
 		{
-			aperture = 2.8f; shutterSpeed = 1.0f / 60.0f; iso = 400.0f; evComp = 0.0f;
+			aperture = 2.8f;
+			shutterSpeed = 1.0f / 60.0f;
+			iso = 400.0f;
+			evComp = 0.0f;
 			changed = true;
 		}
 
@@ -399,7 +408,7 @@ namespace BetterThanNothing
 			{
 				Vector3 direction = node->dirLightDirection;
 				Vector3 color = node->dirLightColor;
-				float lux = node->dirLightIlluminanceLux;
+				float	lux = node->dirLightIlluminanceLux;
 				if (DrawDirectionalLightWidgets(direction, color, lux))
 				{
 					m_ownerEditor->EnqueueSceneCommand([entity, direction, color, lux](Scene& s) {
@@ -418,8 +427,8 @@ namespace BetterThanNothing
 			if (node->hasPointLight)
 			{
 				Vector3 color = node->pointLightColor;
-				float power = node->pointLightPowerLm;
-				float radius = node->pointLightRadius;
+				float	power = node->pointLightPowerLm;
+				float	radius = node->pointLightRadius;
 				if (DrawPointLightWidgets(color, power, radius))
 				{
 					m_ownerEditor->EnqueueSceneCommand([entity, color, power, radius](Scene& s) {
@@ -496,7 +505,7 @@ namespace BetterThanNothing
 		{
 			Vector3 direction = dirLight->direction;
 			Vector3 color = dirLight->color;
-			float lux = dirLight->illuminanceLux;
+			float	lux = dirLight->illuminanceLux;
 			if (DrawDirectionalLightWidgets(direction, color, lux))
 			{
 				dirLight->direction = direction;
@@ -509,8 +518,8 @@ namespace BetterThanNothing
 		if (auto* pointLight = obj.TryGetComponent<PointLightComponent>())
 		{
 			Vector3 color = pointLight->color;
-			float power = pointLight->luminousPowerLm;
-			float radius = pointLight->radius;
+			float	power = pointLight->luminousPowerLm;
+			float	radius = pointLight->radius;
 			if (DrawPointLightWidgets(color, power, radius))
 			{
 				pointLight->color = color;

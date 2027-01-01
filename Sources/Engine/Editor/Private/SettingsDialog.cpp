@@ -59,7 +59,7 @@ namespace BetterThanNothing
 		ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 		ImGui::SetNextWindowSize(ImVec2(700.0f, 500.0f), ImGuiCond_Appearing);
 
-		bool popupOpen = true;
+		bool	   popupOpen = true;
 		const bool beginResult = ImGui::BeginPopupModal("Render Settings", &popupOpen, ImGuiWindowFlags_NoResize);
 		if (beginResult)
 		{

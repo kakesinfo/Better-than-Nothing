@@ -363,8 +363,8 @@ namespace BetterThanNothing
 				   // Acquire wait, vsync pacing, sleep). Counting frames over
 				   // 500ms gives stable values. Frame time is derived as the
 				   // average ms per frame over the same window.
-				   auto  fpsWindowStart = std::chrono::steady_clock::now();
-				   int   fpsFrameCount = 0;
+				   auto			  fpsWindowStart = std::chrono::steady_clock::now();
+				   int			  fpsFrameCount = 0;
 				   constexpr auto kFpsWindow = std::chrono::milliseconds(500);
 
 				   while (!stopRequested.load(std::memory_order_acquire))

@@ -179,7 +179,7 @@ namespace BetterThanNothing
 				const int len = std::snprintf(fallbackName, sizeof(fallbackName), "Entity_%u", static_cast<uint32_t>(entity));
 				name = std::string_view(fallbackName, static_cast<size_t>(len));
 			}
-			const bool		  hasChildren = !node->children.empty();
+			const bool hasChildren = !node->children.empty();
 
 			ImVec4					  iconColor;
 			const UiTheme::EntityIcon icon = GetEntityIcon(node, nullptr, hasChildren, iconColor);

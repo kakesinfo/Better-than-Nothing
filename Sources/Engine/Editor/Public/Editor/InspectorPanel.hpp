@@ -32,13 +32,13 @@ namespace BetterThanNothing
 	// Selection state is shared via Editor::GetSelectedEntity().
 	class InspectorPanel final : public Panel
 	{
-	  public:
+	public:
 		explicit InspectorPanel();
 		~InspectorPanel() override = default;
 
 		void OnRender(Scene* scene) override;
 
-	  private:
+	private:
 		void DrawInspector(Scene* scene);
 		void DrawWindInspector(WindComponent& wind, entt::entity entity, bool enqueueCommands);
 		void DrawWaterInspector();

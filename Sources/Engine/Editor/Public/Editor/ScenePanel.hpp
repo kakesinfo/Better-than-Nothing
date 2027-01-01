@@ -37,14 +37,14 @@ namespace BetterThanNothing
 	 */
 	class ScenePanel final : public Panel
 	{
-	  public:
+	public:
 		explicit ScenePanel();
 
 		void OnRender(Scene* scene) override;
 
-	  private:
-		void				  DrawEntityNode(Scene* scene, entt::entity entity);
-		bool				  DrawEntityTreeNode(entt::entity entity, std::string_view name, bool hasChildren, UiTheme::EntityIcon icon, const ImVec4& iconColor);
+	private:
+		void DrawEntityNode(Scene* scene, entt::entity entity);
+		bool DrawEntityTreeNode(entt::entity entity, std::string_view name, bool hasChildren, UiTheme::EntityIcon icon, const ImVec4& iconColor);
 		static UiTheme::EntityIcon GetEntityIcon(const EditorEntitySnapshot* snapshot, SceneObject* obj, bool hasChildren, ImVec4& outColor);
 	};
 }

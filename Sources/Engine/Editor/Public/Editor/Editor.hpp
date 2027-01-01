@@ -110,7 +110,7 @@ namespace BetterThanNothing
 		// --- Shared entity selection (issue #121) ---
 		// Shared between ScenePanel (hierarchy) and InspectorPanel.
 		// Both run on the Main thread under m_imguiContextMutex.
-		void SetSelectedEntity(const entt::entity entity) { m_selectedEntity = entity; }
+		void					   SetSelectedEntity(const entt::entity entity) { m_selectedEntity = entity; }
 		[[nodiscard]] entt::entity GetSelectedEntity() const { return m_selectedEntity; }
 
 		// --- Viewport maximization (issue #121) ---
