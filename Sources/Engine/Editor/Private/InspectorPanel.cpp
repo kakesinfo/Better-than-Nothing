@@ -39,6 +39,151 @@ namespace BetterThanNothing
 		DrawInspector(scene);
 	}
 
+	// --- Shared widget helpers (issue #121) ---
+	// These draw the ImGui widgets for each component type and modify the
+	// passed-by-reference values. The caller (snapshot path or direct path)
+	// decides how to apply the changes (EnqueueSceneCommand vs direct write).
+	// Returns true if any value was modified.
+
+	bool InspectorPanel::DrawTransformWidgets(Vector3& position, Vector3& scale)
+	{
+		bool changed = false;
+
+		float pos[3] = {position.GetX(), position.GetY(), position.GetZ()};
+		if (ImGui::DragFloat3("Position", pos, 0.05f))
+		{
+			position = Vector3(pos[0], pos[1], pos[2]);
+			changed = true;
+		}
+
+		float scl[3] = {scale.GetX(), scale.GetY(), scale.GetZ()};
+		if (ImGui::DragFloat3("Scale", scl, 0.01f))
+		{
+			scale = Vector3(scl[0], scl[1], scl[2]);
+			changed = true;
+		}
+
+		return changed;
+	}
+
+	bool InspectorPanel::DrawCameraWidgets(float& aperture, float& shutterSpeed, float& iso, float& evComp, const float ev100, const float exposure)
+	{
+		UiTheme::SectionHeader("Camera");
+
+		float shutterDenom = 1.0f / shutterSpeed;
+		bool changed = false;
+		changed |= UiTheme::LabelSliderFloat("Aperture", &aperture, 1.4f, 22.0f, "f/%.1f");
+		changed |= UiTheme::LabelSliderFloat("Shutter", &shutterDenom, 1.0f, 4000.0f, "1/%.0f s", 180.0f, ImGuiSliderFlags_Logarithmic);
+		changed |= UiTheme::LabelSliderFloat("ISO", &iso, 50.0f, 6400.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
+		changed |= UiTheme::LabelSliderFloat("EV Comp", &evComp, -5.0f, 5.0f, "%+.2f EV");
+		if (changed)
+			shutterSpeed = 1.0f / shutterDenom;
+
+		ImGui::TextDisabled("EV100: %.2f  (Pre-Exp: %.2e)", ev100, exposure);
+
+		UiTheme::SectionHeader("Presets");
+		if (ImGui::SmallButton("Sunny 16"))
+		{
+			aperture = 16.0f; shutterSpeed = 1.0f / 125.0f; iso = 100.0f; evComp = 0.0f;
+			changed = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Courtyard"))
+		{
+			aperture = 11.0f; shutterSpeed = 1.0f / 125.0f; iso = 100.0f; evComp = 0.0f;
+			changed = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Indoor"))
+		{
+			aperture = 2.8f; shutterSpeed = 1.0f / 60.0f; iso = 400.0f; evComp = 0.0f;
+			changed = true;
+		}
+
+		return changed;
+	}
+
+	bool InspectorPanel::DrawDirectionalLightWidgets(Vector3& direction, Vector3& color, float& illuminanceLux)
+	{
+		UiTheme::SectionHeader("Directional Light");
+		bool changed = false;
+
+		float dir[3] = {direction.GetX(), direction.GetY(), direction.GetZ()};
+		if (ImGui::DragFloat3("Direction", dir, 0.02f))
+		{
+			direction = Vector3(dir[0], dir[1], dir[2]).Normalized();
+			changed = true;
+		}
+
+		float col[3] = {color.GetX(), color.GetY(), color.GetZ()};
+		if (ImGui::ColorEdit3("Color", col))
+		{
+			color = Vector3(col[0], col[1], col[2]);
+			changed = true;
+		}
+
+		if (ImGui::DragFloat("Illuminance", &illuminanceLux, 500.0f, 0.0f, 150000.0f, "%.0f lx"))
+			changed = true;
+
+		if (ImGui::SmallButton("Sun 100k"))
+		{
+			illuminanceLux = 100000.0f;
+			changed = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Overcast 15k"))
+		{
+			illuminanceLux = 15000.0f;
+			changed = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Sunset 3k"))
+		{
+			illuminanceLux = 3000.0f;
+			changed = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Moon 0.25"))
+		{
+			illuminanceLux = 0.25f;
+			changed = true;
+		}
+
+		return changed;
+	}
+
+	bool InspectorPanel::DrawPointLightWidgets(Vector3& color, float& powerLm, float& radius)
+	{
+		UiTheme::SectionHeader("Point Light");
+		bool changed = false;
+
+		float col[3] = {color.GetX(), color.GetY(), color.GetZ()};
+		if (ImGui::ColorEdit3("Color", col))
+		{
+			color = Vector3(col[0], col[1], col[2]);
+			changed = true;
+		}
+
+		if (ImGui::DragFloat("Power", &powerLm, 100.0f, 0.0f, 500000.0f, "%.0f lm"))
+			changed = true;
+
+		if (ImGui::DragFloat("Radius", &radius, 0.5f, 0.5f, 200.0f, "%.1f m"))
+			changed = true;
+
+		const float candela = powerLm / (4.0f * 3.14159265359f);
+		ImGui::TextDisabled("Intensity: %.1f cd", candela);
+
+		return changed;
+	}
+
+	void InspectorPanel::DrawMeshInfo(const uint64_t meshId, const uint64_t materialId, const uint64_t textureId)
+	{
+		UiTheme::SectionHeader("Mesh");
+		ImGui::Text("Mesh ID: %llu", static_cast<unsigned long long>(meshId));
+		ImGui::Text("Material ID: %llu", static_cast<unsigned long long>(materialId));
+		ImGui::Text("Texture ID: %llu", static_cast<unsigned long long>(textureId));
+	}
+
 	void InspectorPanel::DrawWindInspector(WindComponent& wind, const entt::entity entity, const bool enqueueCommands)
 	{
 		UiTheme::SectionHeader("WIND SYSTEM");
@@ -214,34 +359,17 @@ namespace BetterThanNothing
 			const bool isSystemEntity = node->hasWind || node->hasWaterSystem;
 			if (node->hasTransform && !isSystemEntity)
 			{
-				float pos[3] = {node->position.GetX(), node->position.GetY(), node->position.GetZ()};
-				if (ImGui::DragFloat3("Position", pos, 0.05f))
+				Vector3 pos = node->position;
+				Vector3 scale = node->scale;
+				if (DrawTransformWidgets(pos, scale))
 				{
-					const Vector3 newPos(pos[0], pos[1], pos[2]);
-					m_ownerEditor->EnqueueSceneCommand([entity, newPos](Scene& s) {
+					m_ownerEditor->EnqueueSceneCommand([entity, pos, scale](Scene& s) {
 						if (s.GetRegistry().valid(entity))
 						{
 							if (auto* t = s.GetRegistry().try_get<TransformComponent>(entity))
 							{
-								t->SetPosition(newPos);
-								t->ResetInterpolationHistory();
-							}
-							if (auto* cam = s.GetRegistry().try_get<CameraComponent>(entity))
-								cam->ResetInterpolationHistory();
-						}
-					});
-				}
-
-				float scale[3] = {node->scale.GetX(), node->scale.GetY(), node->scale.GetZ()};
-				if (ImGui::DragFloat3("Scale", scale, 0.01f))
-				{
-					const Vector3 newScale(scale[0], scale[1], scale[2]);
-					m_ownerEditor->EnqueueSceneCommand([entity, newScale](Scene& s) {
-						if (s.GetRegistry().valid(entity))
-						{
-							if (auto* t = s.GetRegistry().try_get<TransformComponent>(entity))
-							{
-								t->SetScale(newScale);
+								t->SetPosition(pos);
+								t->SetScale(scale);
 								t->ResetInterpolationHistory();
 							}
 							if (auto* cam = s.GetRegistry().try_get<CameraComponent>(entity))
@@ -253,146 +381,62 @@ namespace BetterThanNothing
 
 			if (node->hasCamera)
 			{
-				UiTheme::SectionHeader("Camera");
 				float aperture = node->aperture;
-				float shutterDenom = 1.0f / node->shutterSpeed;
+				float shutterSpeed = node->shutterSpeed;
 				float iso = node->iso;
 				float evComp = node->evCompensation;
-
-				bool exposureChanged = false;
-				exposureChanged |= UiTheme::LabelSliderFloat("Aperture", &aperture, 1.4f, 22.0f, "f/%.1f");
-				exposureChanged |= UiTheme::LabelSliderFloat("Shutter", &shutterDenom, 1.0f, 4000.0f, "1/%.0f s", 180.0f, ImGuiSliderFlags_Logarithmic);
-				exposureChanged |= UiTheme::LabelSliderFloat("ISO", &iso, 50.0f, 6400.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
-				exposureChanged |= UiTheme::LabelSliderFloat("EV Comp", &evComp, -5.0f, 5.0f, "%+.2f EV");
-				if (exposureChanged)
+				if (DrawCameraWidgets(aperture, shutterSpeed, iso, evComp, node->ev100, node->exposure))
 				{
-					const float newShutter = 1.0f / shutterDenom;
-					m_ownerEditor->EnqueueSceneCommand([entity, aperture, newShutter, iso, evComp](Scene& s) {
+					m_ownerEditor->EnqueueSceneCommand([entity, aperture, shutterSpeed, iso, evComp](Scene& s) {
 						if (s.GetRegistry().valid(entity))
 							if (auto* cam = s.GetRegistry().try_get<CameraComponent>(entity))
-								cam->SetPhysicalExposure(aperture, newShutter, iso, evComp);
+								cam->SetPhysicalExposure(aperture, shutterSpeed, iso, evComp);
 					});
 				}
-
-				ImGui::TextDisabled("EV100: %.2f  (Pre-Exp: %.2e)", node->ev100, node->exposure);
-
-				auto enqueuePreset = [this, entity](const float a, const float sh, const float i, const float ev) {
-					m_ownerEditor->EnqueueSceneCommand([entity, a, sh, i, ev](Scene& s) {
-						if (s.GetRegistry().valid(entity))
-							if (auto* cam = s.GetRegistry().try_get<CameraComponent>(entity))
-								cam->SetPhysicalExposure(a, sh, i, ev);
-					});
-				};
-				UiTheme::SectionHeader("Presets");
-				if (ImGui::SmallButton("Sunny 16"))
-					enqueuePreset(16.0f, 1.0f / 125.0f, 100.0f, 0.0f);
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Courtyard"))
-					enqueuePreset(11.0f, 1.0f / 125.0f, 100.0f, 0.0f);
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Indoor"))
-					enqueuePreset(2.8f, 1.0f / 60.0f, 400.0f, 0.0f);
 			}
 
 			if (node->hasDirectionalLight)
 			{
-				UiTheme::SectionHeader("Directional Light");
-				float dir[3] = {node->dirLightDirection.GetX(), node->dirLightDirection.GetY(), node->dirLightDirection.GetZ()};
-				if (ImGui::DragFloat3("Direction", dir, 0.02f))
+				Vector3 direction = node->dirLightDirection;
+				Vector3 color = node->dirLightColor;
+				float lux = node->dirLightIlluminanceLux;
+				if (DrawDirectionalLightWidgets(direction, color, lux))
 				{
-					const Vector3 newDir = Vector3(dir[0], dir[1], dir[2]).Normalized();
-					m_ownerEditor->EnqueueSceneCommand([entity, newDir](Scene& s) {
+					m_ownerEditor->EnqueueSceneCommand([entity, direction, color, lux](Scene& s) {
 						if (s.GetRegistry().valid(entity))
 							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
 							{
-								l->direction = newDir;
+								l->direction = direction;
+								l->color = color;
+								l->illuminanceLux = lux;
 								l->ResetInterpolationHistory();
 							}
 					});
 				}
-
-				float color[3] = {node->dirLightColor.GetX(), node->dirLightColor.GetY(), node->dirLightColor.GetZ()};
-				if (ImGui::ColorEdit3("Color", color))
-				{
-					const Vector3 newColor(color[0], color[1], color[2]);
-					m_ownerEditor->EnqueueSceneCommand([entity, newColor](Scene& s) {
-						if (s.GetRegistry().valid(entity))
-							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
-								l->color = newColor;
-					});
-				}
-
-				float lux = node->dirLightIlluminanceLux;
-				if (ImGui::DragFloat("Illuminance", &lux, 500.0f, 0.0f, 150000.0f, "%.0f lx"))
-				{
-					m_ownerEditor->EnqueueSceneCommand([entity, lux](Scene& s) {
-						if (s.GetRegistry().valid(entity))
-							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
-								l->illuminanceLux = lux;
-					});
-				}
-				auto enqueueLux = [this, entity](const float val) {
-					m_ownerEditor->EnqueueSceneCommand([entity, val](Scene& s) {
-						if (s.GetRegistry().valid(entity))
-							if (auto* l = s.GetRegistry().try_get<DirectionalLightComponent>(entity))
-								l->illuminanceLux = val;
-					});
-				};
-				if (ImGui::SmallButton("Sun 100k"))
-					enqueueLux(100000.0f);
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Overcast 15k"))
-					enqueueLux(15000.0f);
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Sunset 3k"))
-					enqueueLux(3000.0f);
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Moon 0.25"))
-					enqueueLux(0.25f);
 			}
 
 			if (node->hasPointLight)
 			{
-				UiTheme::SectionHeader("Point Light");
-				float color[3] = {node->pointLightColor.GetX(), node->pointLightColor.GetY(), node->pointLightColor.GetZ()};
-				if (ImGui::ColorEdit3("Color", color))
-				{
-					const Vector3 newColor(color[0], color[1], color[2]);
-					m_ownerEditor->EnqueueSceneCommand([entity, newColor](Scene& s) {
-						if (s.GetRegistry().valid(entity))
-							if (auto* l = s.GetRegistry().try_get<PointLightComponent>(entity))
-								l->color = newColor;
-					});
-				}
-
+				Vector3 color = node->pointLightColor;
 				float power = node->pointLightPowerLm;
-				if (ImGui::DragFloat("Power", &power, 100.0f, 0.0f, 500000.0f, "%.0f lm"))
-				{
-					m_ownerEditor->EnqueueSceneCommand([entity, power](Scene& s) {
-						if (s.GetRegistry().valid(entity))
-							if (auto* l = s.GetRegistry().try_get<PointLightComponent>(entity))
-								l->luminousPowerLm = power;
-					});
-				}
 				float radius = node->pointLightRadius;
-				if (ImGui::DragFloat("Radius", &radius, 0.5f, 0.5f, 200.0f, "%.1f m"))
+				if (DrawPointLightWidgets(color, power, radius))
 				{
-					m_ownerEditor->EnqueueSceneCommand([entity, radius](Scene& s) {
+					m_ownerEditor->EnqueueSceneCommand([entity, color, power, radius](Scene& s) {
 						if (s.GetRegistry().valid(entity))
 							if (auto* l = s.GetRegistry().try_get<PointLightComponent>(entity))
+							{
+								l->color = color;
+								l->luminousPowerLm = power;
 								l->radius = radius;
+							}
 					});
 				}
-				const float candela = node->pointLightPowerLm / (4.0f * 3.14159265359f);
-				ImGui::TextDisabled("Intensity: %.1f cd", candela);
 			}
 
 			if (node->hasMesh)
 			{
-				UiTheme::SectionHeader("Mesh");
-				ImGui::Text("Mesh ID: %llu", static_cast<unsigned long long>(node->meshId));
-				ImGui::Text("Material ID: %llu", static_cast<unsigned long long>(node->materialId));
-				ImGui::Text("Texture ID: %llu", static_cast<unsigned long long>(node->textureId));
+				DrawMeshInfo(node->meshId, node->materialId, node->textureId);
 			}
 
 			// --- Wind System inspector (issue #121) ---
@@ -426,19 +470,12 @@ namespace BetterThanNothing
 		const bool isSystemEntity = obj.TryGetComponent<WindComponent>() != nullptr || obj.TryGetComponent<WaterSystemComponent>() != nullptr;
 		if (auto* transform = obj.TryGetComponent<TransformComponent>(); transform && !isSystemEntity)
 		{
-			float pos[3] = {transform->position.GetX(), transform->position.GetY(), transform->position.GetZ()};
-			if (ImGui::DragFloat3("Position", pos, 0.05f))
+			Vector3 pos = transform->position;
+			Vector3 scale = transform->scale;
+			if (DrawTransformWidgets(pos, scale))
 			{
-				transform->SetPosition(pos[0], pos[1], pos[2]);
-				transform->ResetInterpolationHistory();
-				if (auto* cam = obj.TryGetComponent<CameraComponent>())
-					cam->ResetInterpolationHistory();
-			}
-
-			float scale[3] = {transform->scale.GetX(), transform->scale.GetY(), transform->scale.GetZ()};
-			if (ImGui::DragFloat3("Scale", scale, 0.01f))
-			{
-				transform->SetScale(Vector3(scale[0], scale[1], scale[2]));
+				transform->SetPosition(pos);
+				transform->SetScale(scale);
 				transform->ResetInterpolationHistory();
 				if (auto* cam = obj.TryGetComponent<CameraComponent>())
 					cam->ResetInterpolationHistory();
@@ -447,80 +484,44 @@ namespace BetterThanNothing
 
 		if (auto* cam = obj.TryGetComponent<CameraComponent>())
 		{
-			UiTheme::SectionHeader("Camera");
 			float aperture = cam->aperture;
-			float shutterDenom = 1.0f / cam->shutterSpeed;
+			float shutterSpeed = cam->shutterSpeed;
 			float iso = cam->iso;
 			float evComp = cam->evCompensation;
-
-			bool exposureChanged = false;
-			exposureChanged |= UiTheme::LabelSliderFloat("Aperture", &aperture, 1.4f, 22.0f, "f/%.1f");
-			exposureChanged |= UiTheme::LabelSliderFloat("Shutter", &shutterDenom, 1.0f, 4000.0f, "1/%.0f s", 180.0f, ImGuiSliderFlags_Logarithmic);
-			exposureChanged |= UiTheme::LabelSliderFloat("ISO", &iso, 50.0f, 6400.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
-			exposureChanged |= UiTheme::LabelSliderFloat("EV Comp", &evComp, -5.0f, 5.0f, "%+.2f EV");
-			if (exposureChanged)
-				cam->SetPhysicalExposure(aperture, 1.0f / shutterDenom, iso, evComp);
-
-			ImGui::TextDisabled("EV100: %.2f  (Pre-Exp: %.2e)", cam->GetEV100(), cam->GetExposure());
-
-			UiTheme::SectionHeader("Presets");
-			if (ImGui::SmallButton("Sunny 16"))
-				cam->SetPhysicalExposure(16.0f, 1.0f / 125.0f, 100.0f, 0.0f);
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Courtyard"))
-				cam->SetPhysicalExposure(11.0f, 1.0f / 125.0f, 100.0f, 0.0f);
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Indoor"))
-				cam->SetPhysicalExposure(2.8f, 1.0f / 60.0f, 400.0f, 0.0f);
+			if (DrawCameraWidgets(aperture, shutterSpeed, iso, evComp, cam->GetEV100(), cam->GetExposure()))
+				cam->SetPhysicalExposure(aperture, shutterSpeed, iso, evComp);
 		}
 
 		if (auto* dirLight = obj.TryGetComponent<DirectionalLightComponent>())
 		{
-			UiTheme::SectionHeader("Directional Light");
-			float dir[3] = {dirLight->direction.GetX(), dirLight->direction.GetY(), dirLight->direction.GetZ()};
-			if (ImGui::DragFloat3("Direction", dir, 0.02f))
+			Vector3 direction = dirLight->direction;
+			Vector3 color = dirLight->color;
+			float lux = dirLight->illuminanceLux;
+			if (DrawDirectionalLightWidgets(direction, color, lux))
 			{
-				dirLight->direction = Vector3(dir[0], dir[1], dir[2]).Normalized();
+				dirLight->direction = direction;
+				dirLight->color = color;
+				dirLight->illuminanceLux = lux;
 				dirLight->ResetInterpolationHistory();
 			}
-
-			float color[3] = {dirLight->color.GetX(), dirLight->color.GetY(), dirLight->color.GetZ()};
-			if (ImGui::ColorEdit3("Color", color))
-				dirLight->color = Vector3(color[0], color[1], color[2]);
-
-			ImGui::DragFloat("Illuminance", &dirLight->illuminanceLux, 500.0f, 0.0f, 150000.0f, "%.0f lx");
-			if (ImGui::SmallButton("Sun 100k"))
-				dirLight->illuminanceLux = 100000.0f;
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Overcast 15k"))
-				dirLight->illuminanceLux = 15000.0f;
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Sunset 3k"))
-				dirLight->illuminanceLux = 3000.0f;
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Moon 0.25"))
-				dirLight->illuminanceLux = 0.25f;
 		}
 
 		if (auto* pointLight = obj.TryGetComponent<PointLightComponent>())
 		{
-			UiTheme::SectionHeader("Point Light");
-			float color[3] = {pointLight->color.GetX(), pointLight->color.GetY(), pointLight->color.GetZ()};
-			if (ImGui::ColorEdit3("Color", color))
-				pointLight->color = Vector3(color[0], color[1], color[2]);
-
-			ImGui::DragFloat("Power", &pointLight->luminousPowerLm, 100.0f, 0.0f, 500000.0f, "%.0f lm");
-			ImGui::DragFloat("Radius", &pointLight->radius, 0.5f, 0.5f, 200.0f, "%.1f m");
-			const float candela = pointLight->luminousPowerLm / (4.0f * 3.14159265359f);
-			ImGui::TextDisabled("Intensity: %.1f cd", candela);
+			Vector3 color = pointLight->color;
+			float power = pointLight->luminousPowerLm;
+			float radius = pointLight->radius;
+			if (DrawPointLightWidgets(color, power, radius))
+			{
+				pointLight->color = color;
+				pointLight->luminousPowerLm = power;
+				pointLight->radius = radius;
+			}
 		}
 
 		if (const auto* meshComp = obj.TryGetComponent<MeshComponent>())
 		{
-			UiTheme::SectionHeader("Mesh");
-			ImGui::Text("Mesh ID: %llu", static_cast<unsigned long long>(meshComp->meshId));
-			ImGui::Text("Material ID: %llu", static_cast<unsigned long long>(meshComp->materialId));
-			ImGui::Text("Texture ID: %llu", static_cast<unsigned long long>(meshComp->textureId));
+			DrawMeshInfo(meshComp->meshId, meshComp->materialId, meshComp->textureId);
 		}
 
 		// --- Wind System inspector (issue #121) ---

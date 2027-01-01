@@ -25,21 +25,30 @@ namespace BetterThanNothing
 {
 	class Scene;
 	struct WindComponent;
+	class Vector3;
 
 	// Inspector panel (issue #121): shows properties of the entity selected
 	// in the Scene panel. Separate dockable panel — can be moved anywhere.
 	// Selection state is shared via Editor::GetSelectedEntity().
 	class InspectorPanel final : public Panel
 	{
-	public:
+	  public:
 		explicit InspectorPanel();
 		~InspectorPanel() override = default;
 
 		void OnRender(Scene* scene) override;
 
-	private:
+	  private:
 		void DrawInspector(Scene* scene);
 		void DrawWindInspector(WindComponent& wind, entt::entity entity, bool enqueueCommands);
 		void DrawWaterInspector();
+
+		// Shared widget helpers — draw ImGui widgets and modify values in-place.
+		// Return true if any value changed. Used by both snapshot and direct paths.
+		bool DrawTransformWidgets(Vector3& position, Vector3& scale);
+		bool DrawCameraWidgets(float& aperture, float& shutterSpeed, float& iso, float& evComp, float ev100, float exposure);
+		bool DrawDirectionalLightWidgets(Vector3& direction, Vector3& color, float& illuminanceLux);
+		bool DrawPointLightWidgets(Vector3& color, float& powerLm, float& radius);
+		void DrawMeshInfo(uint64_t meshId, uint64_t materialId, uint64_t textureId);
 	};
 }
