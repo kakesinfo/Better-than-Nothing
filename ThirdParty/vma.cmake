@@ -15,7 +15,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(vma)
 
-add_library(VulkanMemoryAllocator STATIC ${CMAKE_CURRENT_LIST_DIR}/vma_wrapper.cpp)
+add_library(VulkanMemoryAllocator STATIC ${CMAKE_CURRENT_LIST_DIR}/vma/vma_wrapper.cpp)
 target_include_directories(VulkanMemoryAllocator PUBLIC ${vma_SOURCE_DIR}/include)
 target_link_libraries(VulkanMemoryAllocator PUBLIC Vulkan::Vulkan)
 set_target_properties(VulkanMemoryAllocator PROPERTIES POSITION_INDEPENDENT_CODE ON)
