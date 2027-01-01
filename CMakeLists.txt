@@ -57,7 +57,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
 # ==================================================================================================
 include(ThirdParty/sdl.cmake)
 include(ThirdParty/vulkan.cmake)
-add_subdirectory("ThirdParty/vma")
+include(ThirdParty/vma.cmake)
 include(ThirdParty/glm.cmake)
 include(ThirdParty/glslang.cmake)
 include(ThirdParty/spirv_cross.cmake)
