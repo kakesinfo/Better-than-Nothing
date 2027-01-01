@@ -1,7 +1,7 @@
 #include <RenderingDevice/DrawStream.hpp>
 #include <RenderingDevice/Types.hpp>
 #include <gtest/gtest.h>
-#include <vma/vk_mem_alloc.h>
+#include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
 
 using namespace BetterThanNothing;
