@@ -107,9 +107,34 @@ namespace BetterThanNothing
 		[[nodiscard]] ImTextureID GetViewportTextureId() const { return m_viewportTextureId.load(std::memory_order_acquire); }
 
 		// --- Viewport maximization (issue #121) ---
+		// When maximizing: close all panels except Viewport (save their state).
+		// When restoring: reopen panels that were open before maximizing.
 		void ToggleViewportMaximized()
 		{
 			m_viewportMaximized = !m_viewportMaximized;
+
+			if (m_viewportMaximized)
+			{
+				// Save current open state of all panels, then close all except Viewport
+				m_panelsOpenBeforeMaximize.clear();
+				for (const auto& panel : m_panels)
+				{
+					m_panelsOpenBeforeMaximize.push_back(panel->IsOpen());
+					if (panel->GetName() != "Viewport")
+						panel->SetOpen(false);
+				}
+			}
+			else
+			{
+				// Restore panels that were open before maximizing
+				for (size_t i = 0; i < m_panels.size() && i < m_panelsOpenBeforeMaximize.size(); ++i)
+				{
+					if (m_panels[i]->GetName() != "Viewport")
+						m_panels[i]->SetOpen(m_panelsOpenBeforeMaximize[i]);
+				}
+				m_panelsOpenBeforeMaximize.clear();
+			}
+
 			m_dockLayoutDirty = true;
 		}
 
@@ -202,7 +227,8 @@ namespace BetterThanNothing
 		int								   m_fpsHistoryOffset = 0;
 
 		// Viewport maximization (issue #121)
-		bool m_viewportMaximized = false;
-		bool m_dockLayoutDirty = false;
+		bool			   m_viewportMaximized = false;
+		bool			   m_dockLayoutDirty = false;
+		std::vector<bool> m_panelsOpenBeforeMaximize;
 	};
 }
