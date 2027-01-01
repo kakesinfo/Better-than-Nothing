@@ -288,19 +288,10 @@ namespace BetterThanNothing
 
 	void ScenePanel::DrawWaterInspector(WaterSystemComponent& water, const entt::entity entity, const bool enqueueCommands)
 	{
+		(void)water;
 		(void)entity;
 		(void)enqueueCommands;
 
-		UiTheme::SectionHeader("WATER SYSTEM");
-		ImGui::Text("Water Bodies: %zu", water.bodies.size());
-		for (size_t i = 0; i < water.bodies.size(); ++i)
-		{
-			const auto& body = water.bodies[i];
-			ImGui::TextDisabled("  [%zu] center=(%.0f, %.0f) radius=(%.0f, %.0f) level=%.1f",
-				i, body.centerX, body.centerZ, body.radiusX, body.radiusZ, body.waterLevel);
-		}
-
-		ImGui::Spacing();
 		UiTheme::SectionHeader("WATER SURFACE");
 		auto& settings = RenderSettings::Get();
 
