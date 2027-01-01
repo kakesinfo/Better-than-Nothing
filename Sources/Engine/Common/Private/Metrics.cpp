@@ -29,5 +29,4 @@ namespace BetterThanNothing
 	RenderMetricsData	  Metrics::s_currentFrameMetrics = {};
 	RenderMetricsData	  Metrics::s_lastFrameMetrics = {};
 	std::mutex			  Metrics::s_mutex = {};
-	float				  Metrics::s_smoothedFps = 0.0f;
 }

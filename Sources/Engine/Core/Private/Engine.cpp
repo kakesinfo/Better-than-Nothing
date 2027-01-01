@@ -357,6 +357,13 @@ namespace BetterThanNothing
 				   auto lastRenderTime = std::chrono::steady_clock::now();
 				   int	renderedFrames = 0;
 
+				   // FPS measured over a rolling time window for stable display.
+				   // Instantaneous 1/dt is too noisy (includes Acquire wait, vsync
+				   // pacing, sleep). Counting frames over 500ms gives a stable value.
+				   auto  fpsWindowStart = std::chrono::steady_clock::now();
+				   int   fpsFrameCount = 0;
+				   constexpr auto kFpsWindow = std::chrono::milliseconds(500);
+
 				   while (!stopRequested.load(std::memory_order_acquire))
 				   {
 					   const auto frameStart = std::chrono::steady_clock::now();
@@ -369,7 +376,6 @@ namespace BetterThanNothing
 
 					   Metrics::BeginRecording();
 					   Metrics::SetFrameTime(rawRenderDt * 1000.0f);
-					   Metrics::SetFps(rawRenderDt > 0.0f ? (1.0f / rawRenderDt) : 0.0f);
 
 					   const bool rendered = m_renderer->RenderFrame(renderSnapshot);
 
@@ -380,6 +386,17 @@ namespace BetterThanNothing
 					   }
 
 					   Metrics::EndRecording();
+
+					   // Update FPS once per window elapsed
+					   ++fpsFrameCount;
+					   const auto windowElapsed = std::chrono::steady_clock::now() - fpsWindowStart;
+					   if (windowElapsed >= kFpsWindow)
+					   {
+						   const float windowSeconds = std::chrono::duration<float>(windowElapsed).count();
+						   Metrics::SetFps(windowSeconds > 0.0f ? static_cast<float>(fpsFrameCount) / windowSeconds : 0.0f);
+						   fpsFrameCount = 0;
+						   fpsWindowStart = std::chrono::steady_clock::now();
+					   }
 
 					   if (maxFrames > 0 && ++renderedFrames >= maxFrames)
 					   {

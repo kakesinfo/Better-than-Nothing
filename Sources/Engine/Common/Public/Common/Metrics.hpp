@@ -172,18 +172,11 @@ namespace BetterThanNothing
 		static void SetFps(const float fps)
 		{
 			std::lock_guard lock(s_mutex);
-			const int instantFps = std::isfinite(fps) ? static_cast<int>(std::round(fps)) : 0;
-			s_currentFrameMetrics.fps = instantFps;
-
-			// Exponential moving average for stable UI display.
-			// alpha=0.90 gives ~10 frame time constant (~160ms at 60fps).
-			// First call initializes directly to avoid ramping up from 0.
-			constexpr float kAlpha = 0.90f;
-			if (s_smoothedFps <= 0.0f)
-				s_smoothedFps = static_cast<float>(instantFps);
-			else
-				s_smoothedFps = s_smoothedFps * kAlpha + static_cast<float>(instantFps) * (1.0f - kAlpha);
-			s_currentFrameMetrics.smoothedFps = static_cast<int>(std::round(s_smoothedFps));
+			// FPS is computed over a 500ms window in the Engine render loop,
+			// so the value is already stable. Both fields get the same value.
+			const int rounded = std::isfinite(fps) ? static_cast<int>(std::round(fps)) : 0;
+			s_currentFrameMetrics.fps = rounded;
+			s_currentFrameMetrics.smoothedFps = rounded;
 		}
 
 		static void SetCameraCoordinates(const float x, const float y, const float z)
@@ -259,6 +252,5 @@ namespace BetterThanNothing
 		static RenderMetricsData	 s_currentFrameMetrics;
 		static RenderMetricsData	 s_lastFrameMetrics;
 		static std::mutex			 s_mutex;
-		static float				 s_smoothedFps;
 	};
 }
