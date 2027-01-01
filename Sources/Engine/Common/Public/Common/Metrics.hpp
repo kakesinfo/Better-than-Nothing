@@ -38,8 +38,7 @@ namespace BetterThanNothing
 		uint64_t totalDrawCalls = 0;
 		uint64_t totalVerticesRendered = 0;
 		float	 frameTime = 0.0f;
-		int		 fps = 0;
-		int		 smoothedFps = 0; // EMA-smoothed FPS for stable UI display
+		int		 fps = 0; // Computed over a 500ms window in the Engine render loop
 
 		uint32_t gpuCullSubmitted = 0;
 		uint32_t gpuCullFrustumCulled = 0;
@@ -173,10 +172,8 @@ namespace BetterThanNothing
 		{
 			std::lock_guard lock(s_mutex);
 			// FPS is computed over a 500ms window in the Engine render loop,
-			// so the value is already stable. Both fields get the same value.
-			const int rounded = std::isfinite(fps) ? static_cast<int>(std::round(fps)) : 0;
-			s_currentFrameMetrics.fps = rounded;
-			s_currentFrameMetrics.smoothedFps = rounded;
+			// so the value is already stable.
+			s_currentFrameMetrics.fps = std::isfinite(fps) ? static_cast<int>(std::round(fps)) : 0;
 		}
 
 		static void SetCameraCoordinates(const float x, const float y, const float z)

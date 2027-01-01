@@ -149,8 +149,8 @@ namespace BetterThanNothing
 
 					// FPS text (dedicated row, larger font)
 					char fpsText[16];
-					std::snprintf(fpsText, sizeof(fpsText), "%d FPS", metrics.smoothedFps);
-					const ImVec4 fpsColor = metrics.smoothedFps >= 55 ? palette.Success : metrics.smoothedFps >= 30 ? palette.Amber : palette.Danger;
+					std::snprintf(fpsText, sizeof(fpsText), "%d FPS", metrics.fps);
+					const ImVec4 fpsColor = metrics.fps >= 55 ? palette.Success : metrics.fps >= 30 ? palette.Amber : palette.Danger;
 					drawList->AddText(ImVec2(overlayMin.x + 8.0f, overlayMin.y + 6.0f), ImGui::ColorConvertFloat4ToU32(fpsColor), fpsText);
 
 					// Frame time on the right side of the same row
