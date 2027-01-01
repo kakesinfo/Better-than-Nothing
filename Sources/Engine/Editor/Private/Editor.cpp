@@ -54,20 +54,6 @@ namespace BetterThanNothing
 
 		Handle			cachedViewportTarget{};
 		VkDescriptorSet cachedDescriptorSet = VK_NULL_HANDLE;
-
-		// Deferred ImGui descriptor set removal. The delay must be long enough
-		// for the GPU to finish with in-flight command buffers referencing the
-		// set, but SHORT enough that the set is removed BEFORE the RenderingDevice's
-		// frame deletion queue destroys the underlying image view (which flushes
-		// after maxFramesInFlight frames). We use maxFramesInFlight - 1 to ensure
-		// the descriptor set is retired one frame before the image view dies.
-		struct RetiredDescriptorSet
-		{
-			VkDescriptorSet set;
-			uint64_t		retireFrame;
-		};
-		std::deque<RetiredDescriptorSet> retiredSets;
-		uint64_t						 frameCounter = 0;
 	};
 
 	Editor::Editor(Platform* platform, RenderingDevice* renderingDevice) : m_platform(platform), m_renderingDevice(renderingDevice)
@@ -326,11 +312,6 @@ namespace BetterThanNothing
 
 		if (!textureHandle.IsValid() || !samplerHandle.IsValid())
 		{
-			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
-			{
-				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
-				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
-			}
 			m_internals->cachedViewportTarget = {};
 			m_viewportTextureId.store(ImTextureID_Invalid, std::memory_order_release);
 			m_viewportTextureWidth.store(0, std::memory_order_release);
@@ -340,18 +321,42 @@ namespace BetterThanNothing
 
 		if (textureHandle != m_internals->cachedViewportTarget)
 		{
-			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
-			{
-				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
-				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
-			}
-
 			RenderingApi::Texture* texture = m_renderingDevice->GetTexture(textureHandle);
 			RenderingApi::Sampler* sampler = m_renderingDevice->GetSampler(samplerHandle);
 
 			if (texture && texture->defaultView != VK_NULL_HANDLE && sampler && sampler->value != VK_NULL_HANDLE)
 			{
-				m_internals->cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(sampler->value, texture->defaultView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+				if (m_internals->cachedDescriptorSet == VK_NULL_HANDLE)
+				{
+					// First time: create the descriptor set via ImGui backend.
+					m_internals->cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(sampler->value, texture->defaultView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+				}
+				else
+				{
+					// Texture changed: update the EXISTING descriptor set in place
+					// via vkUpdateDescriptorSets. This avoids the create/destroy
+					// cycle that caused VUID-vkFreeDescriptorSets and
+					// VUID-vkDestroyImageView validation errors. The descriptor
+					// set is never freed until Editor destruction.
+					// The Renderer calls WaitIdle() before destroying the old
+					// texture, so the GPU is idle when we update the descriptor.
+					VkDescriptorImageInfo descImage{};
+					descImage.sampler = sampler->value;
+					descImage.imageView = texture->defaultView;
+					descImage.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+					VkWriteDescriptorSet writeDesc{};
+					writeDesc.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+					writeDesc.dstSet = m_internals->cachedDescriptorSet;
+					writeDesc.dstBinding = 0;
+					writeDesc.dstArrayElement = 0;
+					writeDesc.descriptorCount = 1;
+					writeDesc.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+					writeDesc.pImageInfo = &descImage;
+
+					VkDevice device = m_renderingDevice->GetDevice()->Handle();
+					vkUpdateDescriptorSets(device, 1, &writeDesc, 0, nullptr);
+				}
 				m_internals->cachedViewportTarget = textureHandle;
 			}
 		}
@@ -361,24 +366,6 @@ namespace BetterThanNothing
 			m_viewportTextureId.store(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_internals->cachedDescriptorSet)), std::memory_order_release);
 			m_viewportTextureWidth.store(width, std::memory_order_release);
 			m_viewportTextureHeight.store(height, std::memory_order_release);
-		}
-	}
-
-	void Editor::ProcessRetiredDescriptorSets() const
-	{
-		++m_internals->frameCounter;
-
-		// Conservative fixed delay: gives the main thread time to build new
-		// draw data with the new descriptor set, the render thread time to
-		// submit old draw data, and the GPU time to finish with in-flight
-		// command buffers. The Renderer also calls WaitIdle before destroying
-		// the old viewport target, providing a hard safety net.
-		constexpr uint64_t retireDelay = 3;
-
-		while (!m_internals->retiredSets.empty() && m_internals->frameCounter > m_internals->retiredSets.front().retireFrame + retireDelay)
-		{
-			ImGui_ImplVulkan_RemoveTexture(m_internals->retiredSets.front().set);
-			m_internals->retiredSets.pop_front();
 		}
 	}
 
@@ -650,7 +637,6 @@ namespace BetterThanNothing
 	void Editor::RenderDrawData() const
 	{
 		std::lock_guard lock(m_imguiContextMutex);
-		ProcessRetiredDescriptorSets();
 
 		if (!m_hasRenderedUiFrame.load(std::memory_order_acquire))
 			return;
