@@ -21,8 +21,6 @@ target_include_directories(${PROJECT_NAME}
     PRIVATE Private
 )
 
-target_include_directories(${PROJECT_NAME} PRIVATE ../../../ThirdParty/tinyobjloader)
-
 target_link_libraries(${PROJECT_NAME}
     PRIVATE
         Engine::Common
@@ -31,6 +29,7 @@ target_link_libraries(${PROJECT_NAME}
         stb
         meshoptimizer
         tinygltf
+        tinyobjloader
         glslang
         glslang-default-resource-limits
         SPIRV

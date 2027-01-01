@@ -66,6 +66,7 @@ include(ThirdParty/imgui.cmake)
 include(ThirdParty/entt.cmake)
 include(ThirdParty/meshoptimizer.cmake)
 include(ThirdParty/tinygltf.cmake)
+include(ThirdParty/tinyobjloader.cmake)
 include(ThirdParty/bc7enc.cmake)
 
 # ==================================================================================================
