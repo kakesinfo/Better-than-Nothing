@@ -503,9 +503,9 @@ namespace BetterThanNothing
 
 		const auto& metrics = Metrics::GetLastFrameMetrics();
 		char		fpsText[24];
-		std::snprintf(fpsText, sizeof(fpsText), "%d FPS", metrics.fps);
+		std::snprintf(fpsText, sizeof(fpsText), "%d FPS", metrics.smoothedFps);
 
-		const ImVec4 fpsColor = metrics.fps >= 55 ? palette.Success : metrics.fps >= 30 ? palette.Amber : palette.Danger;
+		const ImVec4 fpsColor = metrics.smoothedFps >= 55 ? palette.Success : metrics.smoothedFps >= 30 ? palette.Amber : palette.Danger;
 
 		if (const UiTheme::ThemeFonts& fonts = UiTheme::GetFonts(); fonts.Small)
 			ImGui::PushFont(fonts.Small);
@@ -539,7 +539,7 @@ namespace BetterThanNothing
 		{
 			m_fpsSampleTimer = 0.0f;
 			const auto& metrics = Metrics::GetLastFrameMetrics();
-			PushFpsSample(static_cast<float>(metrics.fps));
+			PushFpsSample(static_cast<float>(metrics.smoothedFps));
 		}
 
 		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace");

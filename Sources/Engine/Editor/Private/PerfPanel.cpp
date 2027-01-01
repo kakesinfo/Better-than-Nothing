@@ -49,8 +49,8 @@ namespace BetterThanNothing
 
 		// --- Header badges ---
 		char fpsLabel[32];
-		std::snprintf(fpsLabel, sizeof(fpsLabel), "%d FPS", m_cachedMetrics.fps);
-		UiTheme::BadgeAuto(fpsLabel, static_cast<float>(m_cachedMetrics.fps), 55.0f, 30.0f, true);
+		std::snprintf(fpsLabel, sizeof(fpsLabel), "%d FPS", m_cachedMetrics.smoothedFps);
+		UiTheme::BadgeAuto(fpsLabel, static_cast<float>(m_cachedMetrics.smoothedFps), 55.0f, 30.0f, true);
 
 		ImGui::SameLine();
 
@@ -62,7 +62,7 @@ namespace BetterThanNothing
 
 		// --- Metric cards row ---
 		char fpsValue[16], drawsValue[16], lightsValue[16];
-		std::snprintf(fpsValue, sizeof(fpsValue), "%d", m_cachedMetrics.fps);
+		std::snprintf(fpsValue, sizeof(fpsValue), "%d", m_cachedMetrics.smoothedFps);
 		std::snprintf(drawsValue, sizeof(drawsValue), "%u", m_cachedMetrics.drawCalls);
 		std::snprintf(lightsValue, sizeof(lightsValue), "%u", m_cachedMetrics.pointLights);
 
