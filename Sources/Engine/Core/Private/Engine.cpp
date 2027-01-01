@@ -354,12 +354,13 @@ namespace BetterThanNothing
 				   }
 #endif
 
-				   auto lastRenderTime = std::chrono::steady_clock::now();
 				   int	renderedFrames = 0;
 
-				   // FPS measured over a rolling time window for stable display.
-				   // Instantaneous 1/dt is too noisy (includes Acquire wait, vsync
-				   // pacing, sleep). Counting frames over 500ms gives a stable value.
+				   // FPS and frame time measured over a rolling time window for
+				   // stable display. Instantaneous 1/dt is too noisy (includes
+				   // Acquire wait, vsync pacing, sleep). Counting frames over
+				   // 500ms gives stable values. Frame time is derived as the
+				   // average ms per frame over the same window.
 				   auto  fpsWindowStart = std::chrono::steady_clock::now();
 				   int   fpsFrameCount = 0;
 				   constexpr auto kFpsWindow = std::chrono::milliseconds(500);
@@ -370,12 +371,7 @@ namespace BetterThanNothing
 					   if (!framePipeline.Acquire(renderSnapshot))
 						   break;
 
-					   const auto  now = std::chrono::steady_clock::now();
-					   const float rawRenderDt = std::chrono::duration<float>(now - lastRenderTime).count();
-					   lastRenderTime = now;
-
 					   Metrics::BeginRecording();
-					   Metrics::SetFrameTime(rawRenderDt * 1000.0f);
 
 					   const bool rendered = m_renderer->RenderFrame(renderSnapshot);
 
@@ -387,13 +383,20 @@ namespace BetterThanNothing
 
 					   Metrics::EndRecording();
 
-					   // Update FPS once per window elapsed
+					   // Update FPS and frame time once per window elapsed
 					   ++fpsFrameCount;
 					   const auto windowElapsed = std::chrono::steady_clock::now() - fpsWindowStart;
 					   if (windowElapsed >= kFpsWindow)
 					   {
 						   const float windowSeconds = std::chrono::duration<float>(windowElapsed).count();
-						   Metrics::SetFps(windowSeconds > 0.0f ? static_cast<float>(fpsFrameCount) / windowSeconds : 0.0f);
+						   if (windowSeconds > 0.0f && fpsFrameCount > 0)
+						   {
+							   const float fps = static_cast<float>(fpsFrameCount) / windowSeconds;
+							   Metrics::SetFps(fps);
+							   // Average ms per frame over the window — consistent
+							   // with the FPS value (frameTime = 1000 / fps).
+							   Metrics::SetFrameTime((windowSeconds * 1000.0f) / static_cast<float>(fpsFrameCount));
+						   }
 						   fpsFrameCount = 0;
 						   fpsWindowStart = std::chrono::steady_clock::now();
 					   }
