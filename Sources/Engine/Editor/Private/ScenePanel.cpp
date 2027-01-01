@@ -348,7 +348,9 @@ namespace BetterThanNothing
 			if (!node->name.empty())
 				ImGui::Text("Name: %s", node->name.c_str());
 
-			if (node->hasTransform)
+			// Hide Transform for pure data/system entities (WindSystem, WaterSystem)
+			const bool isSystemEntity = node->hasWind || node->hasWaterSystem;
+			if (node->hasTransform && !isSystemEntity)
 			{
 				float pos[3] = {node->position.GetX(), node->position.GetY(), node->position.GetZ()};
 				if (ImGui::DragFloat3("Position", pos, 0.05f))
@@ -559,7 +561,9 @@ namespace BetterThanNothing
 		if (const auto* nameComp = obj.TryGetComponent<NameComponent>())
 			ImGui::Text("Name: %s", nameComp->name.c_str());
 
-		if (auto* transform = obj.TryGetComponent<TransformComponent>())
+		// Hide Transform for pure data/system entities (WindSystem, WaterSystem)
+		const bool isSystemEntity = obj.TryGetComponent<WindComponent>() != nullptr || obj.TryGetComponent<WaterSystemComponent>() != nullptr;
+		if (auto* transform = obj.TryGetComponent<TransformComponent>(); transform && !isSystemEntity)
 		{
 			float pos[3] = {transform->position.GetX(), transform->position.GetY(), transform->position.GetZ()};
 			if (ImGui::DragFloat3("Position", pos, 0.05f))
