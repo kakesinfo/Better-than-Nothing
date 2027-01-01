@@ -3759,10 +3759,19 @@ namespace BetterThanNothing
 		const float aspectRatio =
 			(renderHeight > 0) ? static_cast<float>(renderWidth) / static_cast<float>(renderHeight) : m_renderingDevice->GetAspectRatio();
 
-		out.elapsedTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_startTime).count();
+		const auto	nowWallTime = std::chrono::steady_clock::now();
+		const float wallDt = std::max(0.0f, std::chrono::duration<float>(nowWallTime - m_lastRenderWallTime).count());
+		m_lastRenderWallTime = nowWallTime;
+
+		if (!snapshot.simulationPaused)
+			m_accumulatedRenderTime += wallDt;
+
+		out.elapsedTime = m_accumulatedRenderTime;
 		// Render-clock delta drives visual/render-only effects (water heightfield, shaders),
-		// independent of the fixed gameplay simulation timestep.
-		if (m_frameIndex > 0u && out.elapsedTime > m_lastFrameElapsedSeconds)
+		// independent of the fixed gameplay simulation timestep. Frozen when paused (Edit mode).
+		if (snapshot.simulationPaused)
+			out.deltaTime = 0.0f;
+		else if (m_frameIndex > 0u && out.elapsedTime > m_lastFrameElapsedSeconds)
 			out.deltaTime = std::clamp(out.elapsedTime - m_lastFrameElapsedSeconds, 0.001f, 0.1f);
 		else if (snapshot.deltaTime > 0.0f && std::isfinite(snapshot.deltaTime))
 			out.deltaTime = std::clamp(snapshot.deltaTime, 0.001f, 0.1f);

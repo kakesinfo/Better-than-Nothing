@@ -43,6 +43,7 @@ namespace BetterThanNothing
 		out.interpolationAlpha = std::clamp(interpolationAlpha, 0.0f, 1.0f);
 		out.simulationSteps = simulationSteps;
 		out.totalSimulationSteps = totalSimulationSteps;
+		out.simulationPaused = settings.editorSimulationPaused;
 		out.settings = settings;
 
 		const auto& registry = scene.GetRegistry();

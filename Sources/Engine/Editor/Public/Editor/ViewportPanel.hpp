@@ -19,6 +19,7 @@
 #pragma once
 
 #include "Panel.hpp"
+#include "ViewportGizmo.hpp"
 
 namespace BetterThanNothing
 {
@@ -28,16 +29,19 @@ namespace BetterThanNothing
 	// render inside a docked ImGui window via ImGui::Image().
 	// Reports its content region size back to the Editor so the Renderer can
 	// resize the offscreen target on the next frame (C3).
+	// Also hosts the Play/Stop toolbar button, Edit-mode transform gizmo, and
+	// light/camera billboards (issue #123).
 	class ViewportPanel final : public Panel
 	{
 	public:
 		explicit ViewportPanel(Editor* editor);
 		~ViewportPanel() override = default;
 
-		void OnRender(Scene* scene) override;
+		void			   OnRender(Scene* scene) override;
 		[[nodiscard]] bool IsViewportPanel() const override { return true; }
 
 	private:
-		Editor* m_editor;
+		Editor*		  m_editor;
+		ViewportGizmo m_gizmo;
 	};
 }

@@ -47,6 +47,7 @@
 #include <Scene/Scene.hpp>
 #include <Scene/SceneObject.hpp>
 #include <Scene/SceneObject_Components.hpp>
+#include <Scene/SceneStateBackup.hpp>
 #include <Scene/System/CameraSystem.hpp>
 #include <Scene/System/SystemManager.hpp>
 #include <Scene/System/TransformSystem.hpp>
@@ -434,6 +435,11 @@ namespace BetterThanNothing
 		RenderSettingsData		gameplaySettings = RenderSettings::Get();
 		FixedTimestepClock		simClock;
 		float					lastFixedDeltaTime = gameplaySettings.fixedDeltaTime;
+#ifndef NDEBUG
+		EEditorMode		   lastEditorMode = EEditorMode::Edit;
+		SceneStateBackup   prePlaySceneBackup;
+		RenderSettingsData prePlaySettingsBackup{};
+#endif
 		std::jthread			gameplayThread([&](std::stop_token) {
 			   try
 			   {
@@ -506,8 +512,9 @@ namespace BetterThanNothing
 				   auto		lastTime = std::chrono::steady_clock::now();
 				   uint64_t frameNumber = 0;
 #ifndef NDEBUG
-				   auto	  lastSceneSnapshotTime = lastTime;
-				   size_t lastSceneEntityCount = m_defaultScene->GetRegistry().storage<entt::entity>().free_list();
+				   auto			lastSceneSnapshotTime = lastTime;
+				   size_t		lastSceneEntityCount = m_defaultScene->GetRegistry().storage<entt::entity>().free_list();
+				   entt::entity lastSelectedEntity = entt::null;
 #endif
 
 				   while (!stopRequested.load(std::memory_order_acquire))
@@ -525,14 +532,59 @@ namespace BetterThanNothing
 
 #ifndef NDEBUG
 					   bool appliedSceneCommands = false;
+					   EEditorMode currentEditorMode = EEditorMode::Play;
 					   if (m_editor)
 					   {
 						   m_editor->ConsumePendingSettingsChanges(gameplaySettings);
 						   appliedSceneCommands = m_editor->ConsumeAndApplySceneCommands(*m_defaultScene);
+						   currentEditorMode = m_editor->GetEditorMode();
+
+						   if (currentEditorMode != lastEditorMode)
+						   {
+							   if (currentEditorMode == EEditorMode::Play)
+							   {
+								   prePlaySceneBackup.Capture(*m_defaultScene);
+								   prePlaySettingsBackup = gameplaySettings;
+								   simClock.Reset();
+							   }
+							   else
+							   {
+								   prePlaySceneBackup.Restore(*m_defaultScene);
+								   // Restore weather / heightfield runtime fields modified during Play.
+								   gameplaySettings.weatherPreset = prePlaySettingsBackup.weatherPreset;
+								   gameplaySettings.atmosphereMieAnisotropy = prePlaySettingsBackup.atmosphereMieAnisotropy;
+								   gameplaySettings.atmosphereDensityScale = prePlaySettingsBackup.atmosphereDensityScale;
+								   gameplaySettings.atmosphereMultiScatteringFactor = prePlaySettingsBackup.atmosphereMultiScatteringFactor;
+								   gameplaySettings.cloudCoverage = prePlaySettingsBackup.cloudCoverage;
+								   gameplaySettings.cloudDensity = prePlaySettingsBackup.cloudDensity;
+								   gameplaySettings.cloudLayerBottomM = prePlaySettingsBackup.cloudLayerBottomM;
+								   gameplaySettings.cloudLayerTopM = prePlaySettingsBackup.cloudLayerTopM;
+								   gameplaySettings.cloudAmbientIntensity = prePlaySettingsBackup.cloudAmbientIntensity;
+								   gameplaySettings.cloudAmbientOcclusion = prePlaySettingsBackup.cloudAmbientOcclusion;
+								   gameplaySettings.cloudCoverageContrast = prePlaySettingsBackup.cloudCoverageContrast;
+								   gameplaySettings.cloudDetailStrength = prePlaySettingsBackup.cloudDetailStrength;
+								   gameplaySettings.cloudShadowStrength = prePlaySettingsBackup.cloudShadowStrength;
+								   gameplaySettings.skyLuminanceNits = prePlaySettingsBackup.skyLuminanceNits;
+								   gameplaySettings.irradianceIntensity = prePlaySettingsBackup.irradianceIntensity;
+								   gameplaySettings.enableWaterHeightfieldPrototype = prePlaySettingsBackup.enableWaterHeightfieldPrototype;
+								   gameplaySettings.waterHeightfieldRightMouseActive = false;
+								   gameplaySettings.waterHeightfieldRightMousePressed = false;
+								   simClock.Reset();
+								   m_editor->PublishSceneSnapshot(*m_defaultScene);
+								   appliedSceneCommands = true;
+							   }
+							   lastEditorMode = currentEditorMode;
+						   }
+
 						   gameplaySettings.editorViewportHovered = m_editor->IsViewportHovered();
 						   gameplaySettings.editorViewportFocused = m_editor->IsViewportFocused();
 						   gameplaySettings.editorViewportActive = m_editor->HasViewportTexture();
+						   gameplaySettings.editorViewportGizmoActive = m_editor->IsViewportOverlayConsumingMouse();
+						   gameplaySettings.editorSimulationPaused = (currentEditorMode == EEditorMode::Edit);
 					   }
+					   const bool isEditMode = (currentEditorMode == EEditorMode::Edit);
+#else
+					   const bool isEditMode = false;
 #endif
 
 					   // Clear per-frame latched press edge once per iteration; Runtime::OnUpdate
@@ -566,25 +618,47 @@ namespace BetterThanNothing
 								   LegacyInputManager::ScopedThreadSnapshot bindInput(stepInput);
 								   RenderSettings::ScopedThreadSnapshot		bindSettings(gameplaySettings);
 
-								   DirectionalLightComponent::BeginSimulationStep(m_defaultScene->GetRegistry());
-								   m_application->OnUpdate(m_defaultScene.get(), step.fixedDeltaTime);
-								   m_systemManager->Update(*m_defaultScene, step.fixedDeltaTime);
-								   weatherController.Apply(gameplaySettings, step.fixedDeltaTime);
+								   if (isEditMode)
+								   {
+									   // Edit mode: no physics, gameplay, or animation updates — only free viewport camera navigation.
+									   if (auto* camCtrl = m_systemManager->GetSystem<CameraControllerSystem>())
+										   camCtrl->Update(*m_defaultScene, step.fixedDeltaTime);
+									   TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
+									   CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
+								   }
+								   else
+								   {
+									   DirectionalLightComponent::BeginSimulationStep(m_defaultScene->GetRegistry());
+									   m_application->OnUpdate(m_defaultScene.get(), step.fixedDeltaTime);
+									   m_systemManager->Update(*m_defaultScene, step.fixedDeltaTime);
+									   weatherController.Apply(gameplaySettings, step.fixedDeltaTime);
+								   }
 							   }
 							   if (substep == 0u)
 								   stepInput.ClearEdgesAndDeltas();
 						   }
 					   }
+#ifndef NDEBUG
+					   else if (appliedSceneCommands)
+					   {
+						   TransformSystem::UpdateTransforms(m_defaultScene->GetRegistry());
+						   CameraSystem::UpdateCameras(m_defaultScene->GetRegistry());
+					   }
+#endif
 
 #ifndef NDEBUG
 					   if (m_editor)
 					   {
-						   const size_t entityCount = m_defaultScene->GetRegistry().storage<entt::entity>().free_list();
-						   if (appliedSceneCommands || entityCount != lastSceneEntityCount || (currentTime - lastSceneSnapshotTime) >= std::chrono::milliseconds(50))
+						   const size_t		  entityCount = m_defaultScene->GetRegistry().storage<entt::entity>().free_list();
+						   const entt::entity currentSelectedEntity = m_editor->GetSelectedEntity();
+						   if (appliedSceneCommands || entityCount != lastSceneEntityCount ||
+							   currentSelectedEntity != lastSelectedEntity ||
+							   (currentTime - lastSceneSnapshotTime) >= std::chrono::milliseconds(50))
 						   {
 							   m_editor->PublishSceneSnapshot(*m_defaultScene);
-							   lastSceneSnapshotTime = currentTime;
+							   lastSceneSnapshotTime = std::chrono::steady_clock::now();
 							   lastSceneEntityCount = entityCount;
+							   lastSelectedEntity = currentSelectedEntity;
 						   }
 						   m_editor->PublishSettingsSnapshot(gameplaySettings);
 					   }
