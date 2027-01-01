@@ -367,7 +367,6 @@ namespace BetterThanNothing
 	void Editor::ProcessRetiredDescriptorSets() const
 	{
 		++m_internals->frameCounter;
-		const uint64_t maxFramesInFlight = m_renderingDevice->GetMaxFramesInFlight();
 
 		// Conservative fixed delay: gives the main thread time to build new
 		// draw data with the new descriptor set, the render thread time to
