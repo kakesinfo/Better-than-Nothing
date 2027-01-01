@@ -274,15 +274,32 @@ namespace BetterThanNothing
 		const ImVec2&			   vpSize,
 		const bool				   vpHovered)
 	{
-		if (!snapshot.hasCameraMatrices || vpSize.x <= 1.0f || vpSize.y <= 1.0f)
+		if (vpSize.x <= 1.0f || vpSize.y <= 1.0f)
 		{
 			ResetInteraction();
 			return false;
 		}
 
-		const float	  aspect = vpSize.x / vpSize.y;
-		const Matrix4 proj = Matrix4::Perspective(snapshot.cameraFov, aspect, snapshot.cameraNearPlane, snapshot.cameraFarPlane);
-		const Matrix4 viewProj = proj * snapshot.cameraViewMatrix;
+		const EditorViewportCamera& liveCam = editor.GetActiveUiViewportCamera();
+		Matrix4						viewProj = Matrix4::Identity;
+		Vector3						camWorldPos = Vector3::Zero;
+		if (liveCam.valid)
+		{
+			viewProj = liveCam.viewProj;
+			camWorldPos = liveCam.worldPosition;
+		}
+		else if (snapshot.hasCameraMatrices)
+		{
+			const float	  aspect = vpSize.x / vpSize.y;
+			const Matrix4 proj = Matrix4::Perspective(snapshot.cameraFov, aspect, snapshot.cameraNearPlane, snapshot.cameraFarPlane);
+			viewProj = proj * snapshot.cameraViewMatrix;
+			camWorldPos = snapshot.cameraWorldPosition;
+		}
+		else
+		{
+			ResetInteraction();
+			return false;
+		}
 		const Matrix4 invViewProj = viewProj.Inverted();
 
 		ImDrawList*	   drawList = ImGui::GetWindowDrawList();
@@ -350,7 +367,7 @@ namespace BetterThanNothing
 			c.icon = icon;
 			c.worldPos = entitySnap.worldMatrix.GetTranslation();
 			c.tint = tint;
-			const Vector3 toCam = c.worldPos - snapshot.cameraWorldPosition;
+			const Vector3 toCam = c.worldPos - camWorldPos;
 			c.distanceSq = toCam.SquaredMagnitude();
 			billboards.push_back(c);
 		}
@@ -484,7 +501,7 @@ namespace BetterThanNothing
 			const Vector3 gizmoOrigin = sel->hasBounds
 				? sel->worldMatrix.TransformPoint((bMin + bMax) * 0.5f)
 				: sel->worldMatrix.GetTranslation();
-			const float camDist = (gizmoOrigin - snapshot.cameraWorldPosition).Magnitude();
+			const float camDist = (gizmoOrigin - camWorldPos).Magnitude();
 			const float armLen = std::clamp(camDist * 0.14f, 0.35f, 50.0f);
 			const Quaternion worldRot = ExtractRotationNormalized(sel->worldMatrix);
 

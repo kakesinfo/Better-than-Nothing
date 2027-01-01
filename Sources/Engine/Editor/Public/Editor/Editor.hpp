@@ -60,6 +60,13 @@ namespace BetterThanNothing
 		Count
 	};
 
+	struct EditorViewportCamera
+	{
+		bool	valid = false;
+		Matrix4 viewProj = Matrix4::Identity;
+		Vector3 worldPosition = Vector3::Zero;
+	};
+
 	class Editor
 	{
 	public:
@@ -104,6 +111,15 @@ namespace BetterThanNothing
 		[[nodiscard]] const EditorLoadingSnapshot& GetActiveUiLoadingSnapshot() const noexcept
 		{
 			return m_uiLoadingSnapshot;
+		}
+
+		// --- Thread-safe per-frame rendered viewport camera (Render -> Main) ---
+		// Keeps Edit-mode billboards and transform gizmos locked to the exact
+		// camera that rendered the current viewport image (no 20 Hz snapshot lag).
+		void PublishViewportCamera(const Matrix4& viewProj, const Vector3& worldPosition);
+		[[nodiscard]] const EditorViewportCamera& GetActiveUiViewportCamera() const noexcept
+		{
+			return m_uiViewportCamera;
 		}
 
 		// --- Viewport offscreen rendering (issue #60 C) ---
@@ -229,6 +245,11 @@ namespace BetterThanNothing
 		mutable std::mutex	  m_loadingSnapshotMutex;
 		EditorLoadingSnapshot m_publishedLoadingSnapshot{};
 		EditorLoadingSnapshot m_uiLoadingSnapshot{};
+
+		// Per-frame rendered viewport camera (issue #123)
+		mutable std::mutex	 m_viewportCameraMutex;
+		EditorViewportCamera m_publishedViewportCamera{};
+		EditorViewportCamera m_uiViewportCamera{};
 
 		// Viewport state (issue #60 C) — atomics for lock-free Main <-> Render <-> Gameplay reads
 		std::atomic<ImTextureID> m_viewportTextureId{ImTextureID_Invalid};

@@ -39,6 +39,7 @@ namespace BetterThanNothing
 		if (ctx.editorViewportActive && ctx.editorViewportTarget.IsValid() && ctx.linearClampSampler.IsValid())
 		{
 			ctx.editor->RegisterViewportTexture(ctx.editorViewportTarget, ctx.linearClampSampler, ctx.editorViewportWidth, ctx.editorViewportHeight);
+			ctx.editor->PublishViewportCamera(ctx.unjitteredViewProj, ctx.cameraPosition);
 		}
 		else
 		{

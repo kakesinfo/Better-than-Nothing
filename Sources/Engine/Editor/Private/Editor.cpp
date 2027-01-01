@@ -405,6 +405,14 @@ namespace BetterThanNothing
 		m_publishedLoadingSnapshot = snapshot;
 	}
 
+	void Editor::PublishViewportCamera(const Matrix4& viewProj, const Vector3& worldPosition)
+	{
+		std::lock_guard lock(m_viewportCameraMutex);
+		m_publishedViewportCamera.valid = true;
+		m_publishedViewportCamera.viewProj = viewProj;
+		m_publishedViewportCamera.worldPosition = worldPosition;
+	}
+
 	void Editor::ConsumePendingSettingsChanges(RenderSettingsData& settings)
 	{
 		RenderSettingsData pending{};
@@ -852,6 +860,10 @@ namespace BetterThanNothing
 		{
 			std::lock_guard lock(m_loadingSnapshotMutex);
 			m_uiLoadingSnapshot = m_publishedLoadingSnapshot;
+		}
+		{
+			std::lock_guard lock(m_viewportCameraMutex);
+			m_uiViewportCamera = m_publishedViewportCamera;
 		}
 
 		RenderSettingsData baseSettings{};
