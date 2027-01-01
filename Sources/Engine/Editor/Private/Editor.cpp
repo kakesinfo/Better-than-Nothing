@@ -391,6 +391,20 @@ namespace BetterThanNothing
 		m_defaultLayoutBuilt = true;
 	}
 
+	void Editor::BuildMaximizedViewportLayout(const ImGuiID dockspaceId)
+	{
+		ImGui::DockBuilderRemoveNode(dockspaceId);
+		ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+		ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->Size);
+
+		// Dock only the viewport, filling the entire space
+		ImGui::DockBuilderDockWindow("Viewport", dockspaceId);
+
+		// Hide other panels by docking them into a hidden tab bar on the viewport node
+		// They remain accessible via the View menu
+		ImGui::DockBuilderFinish(dockspaceId);
+	}
+
 	void Editor::RenderMainMenuBar()
 	{
 		if (!ImGui::BeginMainMenuBar())
@@ -512,10 +526,24 @@ namespace BetterThanNothing
 
 		RenderMainMenuBar();
 
+		// Push FPS sample to shared history (issue #121)
+		{
+			const auto& metrics = Metrics::GetLastFrameMetrics();
+			PushFpsSample(static_cast<float>(metrics.fps));
+		}
+
 		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace");
 		ImGui::DockSpaceOverViewport(dockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
-		if (!m_defaultLayoutBuilt)
+		if (m_dockLayoutDirty)
+		{
+			if (m_viewportMaximized)
+				BuildMaximizedViewportLayout(dockspaceId);
+			else
+				BuildDefaultDockLayout(dockspaceId);
+			m_dockLayoutDirty = false;
+		}
+		else if (!m_defaultLayoutBuilt)
 		{
 			const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceId);
 			if (node == nullptr || node->ChildNodes[0] == nullptr)

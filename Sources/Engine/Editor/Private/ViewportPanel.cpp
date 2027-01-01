@@ -18,6 +18,7 @@
 
 #include <Editor/ViewportPanel.hpp>
 
+#include <Common/Metrics.hpp>
 #include <Common/RenderSettings.hpp>
 #include <Editor/Editor.hpp>
 #include <Editor/EditorLoadingSnapshot.hpp>
@@ -121,6 +122,97 @@ namespace BetterThanNothing
 				// is preferable to complex crop/letterbox logic.
 				const ImVec2 imgMin = ImGui::GetCursorScreenPos();
 				ImGui::Image(m_editor->GetViewportTextureId(), contentSize);
+
+				// --- FPS overlay (issue #121): small graph in top-right corner ---
+				{
+					const auto& palette = UiTheme::GetPalette();
+					const auto& metrics = Metrics::GetLastFrameMetrics();
+					const auto& history = m_editor->GetFpsHistory();
+					const int	 offset = m_editor->GetFpsHistoryOffset();
+
+					constexpr float kOverlayWidth = 160.0f;
+					constexpr float kOverlayHeight = 54.0f;
+					constexpr float kPadding = 8.0f;
+
+					const ImVec2 overlayMin(imgMin.x + contentSize.x - kOverlayWidth - kPadding, imgMin.y + kPadding);
+					const ImVec2 overlayMax(overlayMin.x + kOverlayWidth, overlayMin.y + kOverlayHeight);
+
+					ImDrawList* drawList = ImGui::GetWindowDrawList();
+					drawList->PushClipRect(imgMin, ImVec2(imgMin.x + contentSize.x, imgMin.y + contentSize.y), true);
+
+					// Semi-transparent background
+					drawList->AddRectFilled(overlayMin, overlayMax, IM_COL32(14, 18, 25, 200), 4.0f);
+					drawList->AddRect(overlayMin, overlayMax, IM_COL32(56, 68, 87, 255), 4.0f);
+
+					// FPS text (dedicated row, larger font)
+					char fpsText[16];
+					std::snprintf(fpsText, sizeof(fpsText), "%d FPS", metrics.fps);
+					const ImVec4 fpsColor = metrics.fps >= 55 ? palette.Success : metrics.fps >= 30 ? palette.Amber : palette.Danger;
+					drawList->AddText(ImVec2(overlayMin.x + 8.0f, overlayMin.y + 6.0f), ImGui::ColorConvertFloat4ToU32(fpsColor), fpsText);
+
+					// Frame time on the right side of the same row
+					char msText[16];
+					std::snprintf(msText, sizeof(msText), "%.1f ms", metrics.frameTime);
+					const float msWidth = ImGui::CalcTextSize(msText).x;
+					drawList->AddText(ImVec2(overlayMax.x - msWidth - 8.0f, overlayMin.y + 6.0f), ImGui::ColorConvertFloat4ToU32(palette.TextSecondary), msText);
+
+					// Separator line
+					drawList->AddLine(ImVec2(overlayMin.x + 4.0f, overlayMin.y + 22.0f), ImVec2(overlayMax.x - 4.0f, overlayMin.y + 22.0f), IM_COL32(56, 68, 87, 128), 1.0f);
+
+					// Mini plot area (below the text row)
+					const ImVec2 plotMin(overlayMin.x + 6.0f, overlayMin.y + 26.0f);
+					const ImVec2 plotMax(overlayMax.x - 6.0f, overlayMax.y - 6.0f);
+					const float  plotWidth = plotMax.x - plotMin.x;
+					const float  plotHeight = plotMax.y - plotMin.y;
+
+					const float maxFps = 120.0f;
+					const int	  count = Editor::kFpsHistorySize;
+
+					// Draw FPS line
+					for (int i = 1; i < count; ++i)
+					{
+						const float fps0 = history[(offset + i - 1) % count];
+						const float fps1 = history[(offset + i) % count];
+						const float x0 = plotMin.x + (static_cast<float>(i - 1) / static_cast<float>(count - 1)) * plotWidth;
+						const float x1 = plotMin.x + (static_cast<float>(i) / static_cast<float>(count - 1)) * plotWidth;
+						const float y0 = plotMax.y - (std::clamp(fps0, 0.0f, maxFps) / maxFps) * plotHeight;
+						const float y1 = plotMax.y - (std::clamp(fps1, 0.0f, maxFps) / maxFps) * plotHeight;
+						drawList->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), ImGui::ColorConvertFloat4ToU32(palette.Accent), 1.0f);
+					}
+
+					// 60 FPS reference line
+					const float refY = plotMax.y - (60.0f / maxFps) * plotHeight;
+					drawList->AddLine(ImVec2(plotMin.x, refY), ImVec2(plotMax.x, refY), IM_COL32(34, 197, 94, 80), 1.0f);
+
+					drawList->PopClipRect();
+				}
+
+				// --- Viewport maximize/restore button (issue #121) ---
+				{
+					const auto& palette = UiTheme::GetPalette();
+					const bool  maximized = m_editor->IsViewportMaximized();
+					const char* buttonLabel = maximized ? "Restore" : "Maximize";
+
+					constexpr float kButtonWidth = 80.0f;
+					constexpr float kButtonHeight = 24.0f;
+					constexpr float kPadding = 8.0f;
+
+					// Position: top-left corner
+					const ImVec2 buttonPos(imgMin.x + kPadding, imgMin.y + kPadding);
+					ImGui::SetCursorScreenPos(buttonPos);
+
+					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.071f, 0.098f, 0.85f));
+					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.157f, 0.204f, 0.275f, 0.95f));
+					ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.196f, 0.255f, 0.341f, 1.0f));
+					ImGui::PushStyleColor(ImGuiCol_Text, palette.TextSecondary);
+					ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+
+					if (ImGui::Button(buttonLabel, ImVec2(kButtonWidth, kButtonHeight)))
+						m_editor->ToggleViewportMaximized();
+
+					ImGui::PopStyleVar();
+					ImGui::PopStyleColor(4);
+				}
 
 				// In-world 3D wind vector field visualization (issue #92).
 				const auto&				   settings = RenderSettings::Get();

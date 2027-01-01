@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <concepts>
 #include <deque>
@@ -105,6 +106,27 @@ namespace BetterThanNothing
 		[[nodiscard]] bool		  HasViewportTexture() const { return m_viewportTextureId.load(std::memory_order_acquire) != ImTextureID_Invalid; }
 		[[nodiscard]] ImTextureID GetViewportTextureId() const { return m_viewportTextureId.load(std::memory_order_acquire); }
 
+		// --- Viewport maximization (issue #121) ---
+		void ToggleViewportMaximized()
+		{
+			m_viewportMaximized = !m_viewportMaximized;
+			m_dockLayoutDirty = true;
+		}
+
+		[[nodiscard]] bool IsViewportMaximized() const { return m_viewportMaximized; }
+
+		// --- Shared FPS history (issue #121): used by ViewportPanel overlay + PerfPanel ---
+		static constexpr int kFpsHistorySize = 120;
+
+		void PushFpsSample(const float fps)
+		{
+			m_fpsHistory[m_fpsHistoryOffset] = fps;
+			m_fpsHistoryOffset = (m_fpsHistoryOffset + 1) % kFpsHistorySize;
+		}
+
+		[[nodiscard]] const std::array<float, kFpsHistorySize>& GetFpsHistory() const { return m_fpsHistory; }
+		[[nodiscard]] int										GetFpsHistoryOffset() const { return m_fpsHistoryOffset; }
+
 		// --- Panel-internal reporting (called by ViewportPanel) ---
 		void ReportViewportContentSize(const uint32_t width, const uint32_t height)
 		{
@@ -124,6 +146,7 @@ namespace BetterThanNothing
 	private:
 		void RenderPanelsUnlocked(Scene* scene);
 		void BuildDefaultDockLayout(ImGuiID dockspaceId);
+		void BuildMaximizedViewportLayout(ImGuiID dockspaceId);
 		void RenderMainMenuBar();
 		void RenderSettingsDialog();
 		void ProcessRetiredDescriptorSets() const;
@@ -173,5 +196,13 @@ namespace BetterThanNothing
 		std::unique_ptr<SettingsPanel> m_settingsPanel;
 		bool						   m_showSettingsDialog = false;
 		ESettingsSection			   m_settingsDialogSection = ESettingsSection::PostProcessing;
+
+		// Shared FPS history (issue #121): ViewportPanel overlay + PerfPanel
+		std::array<float, kFpsHistorySize> m_fpsHistory{};
+		int								   m_fpsHistoryOffset = 0;
+
+		// Viewport maximization (issue #121)
+		bool m_viewportMaximized = false;
+		bool m_dockLayoutDirty = false;
 	};
 }
