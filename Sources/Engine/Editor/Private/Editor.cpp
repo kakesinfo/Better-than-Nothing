@@ -33,8 +33,12 @@
 #include <RenderingApi/Resources/Sampler.hpp>
 #include <RenderingApi/Resources/Texture.hpp>
 #include <RenderingDevice/RenderingDevice.hpp>
+#include <RenderingDevice/SamplerDescription.hpp>
+#include <RenderingDevice/TextureDescription.hpp>
 
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -55,7 +59,130 @@ namespace BetterThanNothing
 		Handle			cachedViewportTarget{};
 		Handle			cachedSamplerHandle{};
 		VkDescriptorSet cachedDescriptorSet = VK_NULL_HANDLE;
+
+		Handle													  billboardSampler{};
+		std::array<Handle, static_cast<size_t>(EBillboardIcon::Count)>		  billboardTextures{};
+		std::array<VkDescriptorSet, static_cast<size_t>(EBillboardIcon::Count)> billboardDescriptorSets{};
 	};
+
+	namespace
+	{
+		float SdCircle(const float px, const float py, const float cx, const float cy, const float r)
+		{
+			return std::hypot(px - cx, py - cy) - r;
+		}
+
+		float SdBox(const float px, const float py, const float cx, const float cy, const float hx, const float hy)
+		{
+			const float dx = std::abs(px - cx) - hx;
+			const float dy = std::abs(py - cy) - hy;
+			return std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f);
+		}
+
+		float SdSegment(const float px, const float py, const float ax, const float ay, const float bx, const float by)
+		{
+			const float pax = px - ax;
+			const float pay = py - ay;
+			const float bax = bx - ax;
+			const float bay = by - ay;
+			const float denom = bax * bax + bay * bay;
+			const float h = denom > 1e-6f ? std::clamp((pax * bax + pay * bay) / denom, 0.0f, 1.0f) : 0.0f;
+			return std::hypot(pax - bax * h, pay - bay * h);
+		}
+
+		float SdTriangle(const float px, const float py, const float ax, const float ay, const float bx, const float by, const float cx, const float cy)
+		{
+			auto edgeDist = [&](const float x0, const float y0, const float x1, const float y1) {
+				return SdSegment(px, py, x0, y0, x1, y1);
+			};
+			const float d = std::min({edgeDist(ax, ay, bx, by), edgeDist(bx, by, cx, cy), edgeDist(cx, cy, ax, ay)});
+			const float c0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+			const float c1 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+			const float c2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+			const bool	inside = (c0 >= 0.0f && c1 >= 0.0f && c2 >= 0.0f) || (c0 <= 0.0f && c1 <= 0.0f && c2 <= 0.0f);
+			return inside ? -d : d;
+		}
+
+		void GenerateBillboardIconPixels(const EBillboardIcon icon, const uint32_t size, std::vector<uint8_t>& outRgba)
+		{
+			outRgba.assign(static_cast<size_t>(size) * static_cast<size_t>(size) * 4u, 0u);
+			const float invSize = 1.0f / static_cast<float>(size);
+			const float aa = 1.4f * invSize;
+			const float outlineW = 0.045f;
+
+			for (uint32_t y = 0; y < size; ++y)
+			{
+				const float v = (static_cast<float>(y) + 0.5f) * invSize;
+				for (uint32_t x = 0; x < size; ++x)
+				{
+					const float u = (static_cast<float>(x) + 0.5f) * invSize;
+					float		sd = 1.0f;
+
+					switch (icon)
+					{
+						case EBillboardIcon::PointLight: {
+							const float bulb = SdCircle(u, v, 0.50f, 0.37f, 0.21f);
+							const float neck = SdBox(u, v, 0.50f, 0.60f, 0.095f, 0.075f);
+							const float line1 = SdSegment(u, v, 0.40f, 0.72f, 0.60f, 0.72f) - 0.025f;
+							const float line2 = SdSegment(u, v, 0.43f, 0.81f, 0.57f, 0.81f) - 0.025f;
+							sd = std::min({bulb, neck, line1, line2});
+							// Rays around bulb
+							constexpr float kPi = 3.14159265359f;
+							for (int k = 0; k < 5; ++k)
+							{
+								const float angle = (-160.0f + static_cast<float>(k) * 35.0f) * (kPi / 180.0f);
+								const float dx = std::cos(angle);
+								const float dy = std::sin(angle);
+								const float ray = SdSegment(u, v, 0.50f + dx * 0.29f, 0.37f + dy * 0.29f, 0.50f + dx * 0.39f, 0.37f + dy * 0.39f) - 0.022f;
+								sd = std::min(sd, ray);
+							}
+							break;
+						}
+						case EBillboardIcon::DirectionalLight: {
+							sd = SdCircle(u, v, 0.50f, 0.50f, 0.18f);
+							constexpr float kPi = 3.14159265359f;
+							for (int k = 0; k < 8; ++k)
+							{
+								const float angle = static_cast<float>(k) * (kPi * 0.25f);
+								const float dx = std::cos(angle);
+								const float dy = std::sin(angle);
+								const float ray = SdSegment(u, v, 0.50f + dx * 0.27f, 0.50f + dy * 0.27f, 0.50f + dx * 0.41f, 0.50f + dy * 0.41f) - 0.028f;
+								sd = std::min(sd, ray);
+							}
+							break;
+						}
+						case EBillboardIcon::SpotLight: {
+							const float body = SdCircle(u, v, 0.32f, 0.34f, 0.14f);
+							const float cone = SdTriangle(u, v, 0.38f, 0.40f, 0.84f, 0.52f, 0.54f, 0.84f);
+							const float cap = SdSegment(u, v, 0.22f, 0.24f, 0.34f, 0.14f) - 0.045f;
+							sd = std::min({body, cone, cap});
+							break;
+						}
+						case EBillboardIcon::Camera: {
+							const float body = SdBox(u, v, 0.38f, 0.54f, 0.24f, 0.18f) - 0.03f;
+							const float topHandle = SdBox(u, v, 0.32f, 0.31f, 0.12f, 0.045f) - 0.015f;
+							const float lens = SdTriangle(u, v, 0.62f, 0.54f, 0.88f, 0.36f, 0.88f, 0.72f);
+							sd = std::min({body, topHandle, lens});
+							break;
+						}
+						default:
+							break;
+					}
+
+					const float fgAlpha = std::clamp(0.5f - sd / aa, 0.0f, 1.0f);
+					const float bgAlpha = std::clamp(0.5f - (sd - outlineW) / aa, 0.0f, 1.0f);
+					const float outAlpha = fgAlpha + bgAlpha * (1.0f - fgAlpha) * 0.65f;
+
+					const float lum = outAlpha > 1e-4f ? (fgAlpha / outAlpha) : 0.0f;
+					const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(size) + static_cast<size_t>(x)) * 4u;
+					outRgba[idx + 0] = static_cast<uint8_t>(std::clamp(lum * 255.0f, 0.0f, 255.0f));
+					outRgba[idx + 1] = static_cast<uint8_t>(std::clamp(lum * 255.0f, 0.0f, 255.0f));
+					outRgba[idx + 2] = static_cast<uint8_t>(std::clamp(lum * 255.0f, 0.0f, 255.0f));
+					outRgba[idx + 3] = static_cast<uint8_t>(std::clamp(outAlpha * 255.0f, 0.0f, 255.0f));
+				}
+			}
+		}
+	}
 
 	Editor::Editor(Platform* platform, RenderingDevice* renderingDevice) : m_platform(platform), m_renderingDevice(renderingDevice)
 	{
@@ -109,6 +236,54 @@ namespace BetterThanNothing
 		if (!ImGui_ImplVulkan_Init(&initInfo))
 			throw std::runtime_error("failed to initialize ImGui");
 
+		// Procedural billboard icon textures (issue #123): 64x64 RGBA8 icons
+		// used in Edit mode to visualize lights and non-active cameras.
+		{
+			SamplerDescription samplerDesc{};
+			samplerDesc.magFilter = SamplerFilter::Linear;
+			samplerDesc.minFilter = SamplerFilter::Linear;
+			samplerDesc.mipmapMode = SamplerMipmapMode::Linear;
+			samplerDesc.addressModeU = SamplerAddressMode::ClampToEdge;
+			samplerDesc.addressModeV = SamplerAddressMode::ClampToEdge;
+			samplerDesc.addressModeW = SamplerAddressMode::ClampToEdge;
+			samplerDesc.anisotropyEnable = false;
+			m_internals->billboardSampler = m_renderingDevice->GetOrCreateTextureSampler(samplerDesc);
+
+			RenderingApi::Sampler* sampler = m_renderingDevice->GetSampler(m_internals->billboardSampler);
+			if (sampler && sampler->value != VK_NULL_HANDLE)
+			{
+				constexpr uint32_t	 kIconSize = 64u;
+				std::vector<uint8_t> pixels;
+				for (size_t i = 0; i < static_cast<size_t>(EBillboardIcon::Count); ++i)
+				{
+					GenerateBillboardIconPixels(static_cast<EBillboardIcon>(i), kIconSize, pixels);
+
+					TextureFromDataDescription texDesc{};
+					texDesc.data = pixels.data();
+					texDesc.dataSize = pixels.size();
+					texDesc.width = kIconSize;
+					texDesc.height = kIconSize;
+					texDesc.depth = 1;
+					texDesc.channels = 4;
+					texDesc.format = TextureFormat::R8G8B8A8_UNORM;
+					texDesc.generateMipmaps = false;
+
+					m_internals->billboardTextures[i] = m_renderingDevice->CreateTextureFromData(texDesc);
+				}
+
+				m_renderingDevice->FlushPendingUploads();
+
+				for (size_t i = 0; i < static_cast<size_t>(EBillboardIcon::Count); ++i)
+				{
+					if (RenderingApi::Texture* tex = m_renderingDevice->GetTexture(m_internals->billboardTextures[i]); tex && tex->defaultView != VK_NULL_HANDLE)
+					{
+						m_internals->billboardDescriptorSets[i] =
+							ImGui_ImplVulkan_AddTexture(sampler->value, tex->defaultView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+					}
+				}
+			}
+		}
+
 		m_platform->SetEventCallback([this](const SDL_Event& event) -> bool {
 			bool wantCaptureMouse = false;
 			bool wantCaptureKeyboard = false;
@@ -122,7 +297,7 @@ namespace BetterThanNothing
 
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && wantCaptureMouse)
 			{
-				if (!m_viewportHovered.load(std::memory_order_acquire))
+				if (!m_viewportHovered.load(std::memory_order_acquire) || m_viewportOverlayConsumingMouse.load(std::memory_order_acquire))
 					return true;
 			}
 			if (event.type == SDL_EVENT_MOUSE_WHEEL && wantCaptureMouse)
@@ -157,6 +332,23 @@ namespace BetterThanNothing
 			ImGui::DestroyContext();
 		}
 
+		if (m_renderingDevice && m_internals)
+		{
+			for (auto& tex : m_internals->billboardTextures)
+			{
+				if (tex.IsValid())
+				{
+					m_renderingDevice->DestroyTexture(tex);
+					tex = {};
+				}
+			}
+			if (m_internals->billboardSampler.IsValid())
+			{
+				m_renderingDevice->DestroyTextureSampler(m_internals->billboardSampler);
+				m_internals->billboardSampler = {};
+			}
+		}
+
 		if (m_renderingDevice && m_internals && m_internals->imguiPool != VK_NULL_HANDLE)
 			vkDestroyDescriptorPool(m_renderingDevice->GetDevice()->Handle(), m_internals->imguiPool, nullptr);
 	}
@@ -169,7 +361,7 @@ namespace BetterThanNothing
 	void Editor::PublishSceneSnapshot(const Scene& scene)
 	{
 		auto next = std::make_shared<EditorSceneSnapshot>();
-		ExtractEditorSceneSnapshot(scene, *next);
+		ExtractEditorSceneSnapshot(scene, *next, GetSelectedEntity());
 		std::lock_guard lock(m_sceneSnapshotMutex);
 		m_publishedSceneSnapshot = std::move(next);
 	}
@@ -239,6 +431,8 @@ namespace BetterThanNothing
 		const bool	   savedViewportHovered = settings.editorViewportHovered;
 		const bool	   savedViewportFocused = settings.editorViewportFocused;
 		const bool	   savedViewportActive = settings.editorViewportActive;
+		const bool	   savedViewportGizmoActive = settings.editorViewportGizmoActive;
+		const bool	   savedSimulationPaused = settings.editorSimulationPaused;
 		const float	   savedTerrainHfOriginX = settings.terrainHeightfieldOriginX;
 		const float	   savedTerrainHfOriginZ = settings.terrainHeightfieldOriginZ;
 		const float	   savedTerrainHfExtentX = settings.terrainHeightfieldExtentX;
@@ -279,6 +473,8 @@ namespace BetterThanNothing
 		settings.editorViewportHovered = savedViewportHovered;
 		settings.editorViewportFocused = savedViewportFocused;
 		settings.editorViewportActive = savedViewportActive;
+		settings.editorViewportGizmoActive = savedViewportGizmoActive;
+		settings.editorSimulationPaused = savedSimulationPaused;
 		settings.terrainHeightfieldOriginX = savedTerrainHfOriginX;
 		settings.terrainHeightfieldOriginZ = savedTerrainHfOriginZ;
 		settings.terrainHeightfieldExtentX = savedTerrainHfExtentX;
@@ -416,6 +612,47 @@ namespace BetterThanNothing
 		// and remain accessible via the View menu.
 		ImGui::DockBuilderDockWindow("Viewport", dockspaceId);
 		ImGui::DockBuilderFinish(dockspaceId);
+	}
+
+	ImTextureID Editor::GetBillboardTextureId(const EBillboardIcon icon) const noexcept
+	{
+		const size_t idx = static_cast<size_t>(icon);
+		if (!m_internals || idx >= m_internals->billboardDescriptorSets.size())
+			return ImTextureID_Invalid;
+		const VkDescriptorSet ds = m_internals->billboardDescriptorSets[idx];
+		return ds != VK_NULL_HANDLE ? static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(ds)) : ImTextureID_Invalid;
+	}
+
+	void Editor::EnterPlayMode()
+	{
+		if (m_editorMode.load(std::memory_order_acquire) == EEditorMode::Play)
+			return;
+
+		m_editorMode.store(EEditorMode::Play, std::memory_order_release);
+		m_viewportOverlayConsumingMouse.store(false, std::memory_order_release);
+
+		if (!m_viewportMaximized)
+			ToggleViewportMaximized();
+	}
+
+	void Editor::ExitPlayMode()
+	{
+		if (m_editorMode.load(std::memory_order_acquire) == EEditorMode::Edit)
+			return;
+
+		m_editorMode.store(EEditorMode::Edit, std::memory_order_release);
+		m_viewportOverlayConsumingMouse.store(false, std::memory_order_release);
+
+		if (m_viewportMaximized)
+			ToggleViewportMaximized();
+	}
+
+	void Editor::TogglePlayMode()
+	{
+		if (IsPlaying())
+			ExitPlayMode();
+		else
+			EnterPlayMode();
 	}
 
 	void Editor::ToggleViewportMaximized()

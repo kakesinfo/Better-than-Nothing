@@ -45,6 +45,21 @@ namespace BetterThanNothing
 
 	struct EditorInternals;
 
+	enum class EEditorMode : uint8_t
+	{
+		Edit = 0,
+		Play = 1
+	};
+
+	enum class EBillboardIcon : uint8_t
+	{
+		PointLight = 0,
+		DirectionalLight,
+		SpotLight,
+		Camera,
+		Count
+	};
+
 	class Editor
 	{
 	public:
@@ -108,10 +123,35 @@ namespace BetterThanNothing
 		[[nodiscard]] ImTextureID GetViewportTextureId() const { return m_viewportTextureId.load(std::memory_order_acquire); }
 
 		// --- Shared entity selection (issue #121) ---
-		// Shared between ScenePanel (hierarchy) and InspectorPanel.
-		// Both run on the Main thread under m_imguiContextMutex.
-		void					   SetSelectedEntity(const entt::entity entity) { m_selectedEntity = entity; }
-		[[nodiscard]] entt::entity GetSelectedEntity() const { return m_selectedEntity; }
+		// Shared between ScenePanel (hierarchy), InspectorPanel, and the
+		// gameplay thread snapshot extractor (atomic for lock-free reads).
+		void					   SetSelectedEntity(const entt::entity entity) noexcept { m_selectedEntity.store(entity, std::memory_order_release); }
+		[[nodiscard]] entt::entity GetSelectedEntity() const noexcept { return m_selectedEntity.load(std::memory_order_acquire); }
+
+		// --- Edit / Play mode (issue #123) ---
+		// Edit mode (default): simulation paused, viewport camera free, gizmos & billboards active.
+		// Play mode: maximizes viewport and runs simulation; exiting restores layout and pre-Play scene.
+		void EnterPlayMode();
+		void ExitPlayMode();
+		void TogglePlayMode();
+
+		[[nodiscard]] EEditorMode GetEditorMode() const noexcept { return m_editorMode.load(std::memory_order_acquire); }
+		[[nodiscard]] bool		  IsPlaying() const noexcept { return GetEditorMode() == EEditorMode::Play; }
+		[[nodiscard]] bool		  IsEditMode() const noexcept { return GetEditorMode() == EEditorMode::Edit; }
+
+		// --- Viewport overlay mouse consumption (issue #123) ---
+		// True when toolbar buttons, gizmo handles, or billboards are hovered or actively dragged.
+		void ReportViewportOverlayConsumingMouse(const bool consuming) noexcept
+		{
+			m_viewportOverlayConsumingMouse.store(consuming, std::memory_order_release);
+		}
+		[[nodiscard]] bool IsViewportOverlayConsumingMouse() const noexcept
+		{
+			return m_viewportOverlayConsumingMouse.load(std::memory_order_acquire);
+		}
+
+		// --- Billboard icon textures (issue #123) ---
+		[[nodiscard]] ImTextureID GetBillboardTextureId(EBillboardIcon icon) const noexcept;
 
 		// --- Viewport maximization (issue #121) ---
 		// When maximizing: close all panels except Viewport (save their state).
@@ -205,8 +245,8 @@ namespace BetterThanNothing
 		// All dialog state is owned by SettingsDialog.
 		std::unique_ptr<SettingsDialog> m_settingsDialog;
 
-		// Shared entity selection (issue #121): ScenePanel + InspectorPanel
-		entt::entity m_selectedEntity = entt::null;
+		// Shared entity selection (issue #121): ScenePanel + InspectorPanel + snapshot extraction
+		std::atomic<entt::entity> m_selectedEntity{static_cast<entt::entity>(entt::null)};
 
 		// Shared FPS history (issue #121): ViewportPanel overlay
 		std::array<float, kFpsHistorySize> m_fpsHistory{};
@@ -217,5 +257,9 @@ namespace BetterThanNothing
 		bool								   m_viewportMaximized = false;
 		bool								   m_dockLayoutDirty = false;
 		std::unordered_map<const Panel*, bool> m_panelsOpenBeforeMaximize;
+
+		// Edit / Play mode & viewport overlay mouse state (issue #123)
+		std::atomic<EEditorMode> m_editorMode{EEditorMode::Edit};
+		std::atomic<bool>		 m_viewportOverlayConsumingMouse{false};
 	};
 }

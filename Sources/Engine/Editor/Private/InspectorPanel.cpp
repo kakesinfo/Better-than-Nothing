@@ -45,7 +45,7 @@ namespace BetterThanNothing
 	// decides how to apply the changes (EnqueueSceneCommand vs direct write).
 	// Returns true if any value was modified.
 
-	bool InspectorPanel::DrawTransformWidgets(Vector3& position, Vector3& scale)
+	bool InspectorPanel::DrawTransformWidgets(Vector3& position, Quaternion& rotation, Vector3& scale)
 	{
 		bool changed = false;
 
@@ -53,6 +53,14 @@ namespace BetterThanNothing
 		if (ImGui::DragFloat3("Position", pos, 0.05f))
 		{
 			position = Vector3(pos[0], pos[1], pos[2]);
+			changed = true;
+		}
+
+		Vector3 eulerDeg = rotation.ToEulerDegrees();
+		float	rot[3] = {eulerDeg.GetX(), eulerDeg.GetY(), eulerDeg.GetZ()};
+		if (ImGui::DragFloat3("Rotation", rot, 0.5f))
+		{
+			rotation = Quaternion::FromEulerDegrees(Vector3(rot[0], rot[1], rot[2])).Normalized();
 			changed = true;
 		}
 
@@ -368,16 +376,18 @@ namespace BetterThanNothing
 			const bool isSystemEntity = node->hasWind || node->hasWaterSystem;
 			if (node->hasTransform && !isSystemEntity)
 			{
-				Vector3 pos = node->position;
-				Vector3 scale = node->scale;
-				if (DrawTransformWidgets(pos, scale))
+				Vector3	   pos = node->position;
+				Quaternion rot = node->rotation;
+				Vector3	   scale = node->scale;
+				if (DrawTransformWidgets(pos, rot, scale))
 				{
-					m_ownerEditor->EnqueueSceneCommand([entity, pos, scale](Scene& s) {
+					m_ownerEditor->EnqueueSceneCommand([entity, pos, rot, scale](Scene& s) {
 						if (s.GetRegistry().valid(entity))
 						{
 							if (auto* t = s.GetRegistry().try_get<TransformComponent>(entity))
 							{
 								t->SetPosition(pos);
+								t->SetRotation(rot);
 								t->SetScale(scale);
 								t->ResetInterpolationHistory();
 							}
@@ -479,11 +489,13 @@ namespace BetterThanNothing
 		const bool isSystemEntity = obj.TryGetComponent<WindComponent>() != nullptr || obj.TryGetComponent<WaterSystemComponent>() != nullptr;
 		if (auto* transform = obj.TryGetComponent<TransformComponent>(); transform && !isSystemEntity)
 		{
-			Vector3 pos = transform->position;
-			Vector3 scale = transform->scale;
-			if (DrawTransformWidgets(pos, scale))
+			Vector3	   pos = transform->position;
+			Quaternion rot = transform->rotation;
+			Vector3	   scale = transform->scale;
+			if (DrawTransformWidgets(pos, rot, scale))
 			{
 				transform->SetPosition(pos);
+				transform->SetRotation(rot);
 				transform->SetScale(scale);
 				transform->ResetInterpolationHistory();
 				if (auto* cam = obj.TryGetComponent<CameraComponent>())

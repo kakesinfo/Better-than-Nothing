@@ -196,6 +196,7 @@ namespace BetterThanNothing
 		float								interpolationAlpha = 1.0f;
 		uint32_t							simulationSteps = 0u;
 		uint64_t							totalSimulationSteps = 0u;
+		bool								simulationPaused = false;
 		RenderSettingsData					settings{};
 		CameraSnapshot						camera{};
 		DirectionalLightSnapshot			directionalLight{};

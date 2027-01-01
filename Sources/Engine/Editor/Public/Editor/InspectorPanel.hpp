@@ -25,6 +25,7 @@ namespace BetterThanNothing
 {
 	class Scene;
 	struct WindComponent;
+	class Quaternion;
 	class Vector3;
 
 	// Inspector panel (issue #121): shows properties of the entity selected
@@ -45,7 +46,7 @@ namespace BetterThanNothing
 
 		// Shared widget helpers — draw ImGui widgets and modify values in-place.
 		// Return true if any value changed. Used by both snapshot and direct paths.
-		bool DrawTransformWidgets(Vector3& position, Vector3& scale);
+		bool DrawTransformWidgets(Vector3& position, Quaternion& rotation, Vector3& scale);
 		bool DrawCameraWidgets(float& aperture, float& shutterSpeed, float& iso, float& evComp, float ev100, float exposure);
 		bool DrawDirectionalLightWidgets(Vector3& direction, Vector3& color, float& illuminanceLux);
 		bool DrawPointLightWidgets(Vector3& color, float& powerLm, float& radius);

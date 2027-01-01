@@ -296,6 +296,8 @@ namespace BetterThanNothing
 		bool editorViewportHovered = false;
 		bool editorViewportFocused = false;
 		bool editorViewportActive = false; // true when the offscreen viewport path is in use
+		bool editorViewportGizmoActive = false; // true when hovering/dragging gizmo, billboards, or viewport overlay
+		bool editorSimulationPaused = false; // true in Edit mode; false in Play mode and Release builds
 
 		// Wind debug visualization controls (issue #92).
 		bool  debugShowWindVectors = false;

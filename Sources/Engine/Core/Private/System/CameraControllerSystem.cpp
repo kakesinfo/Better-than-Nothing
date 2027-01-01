@@ -48,7 +48,7 @@ namespace BetterThanNothing
 			auto& controller = view.get<CameraControllerComponent>(entity);
 			auto& transform = view.get<TransformComponent>(entity);
 
-			if (!inputGateClosed && LegacyInputManager::IsMouseButtonPressed(EMouseButton::Left))
+			if (!inputGateClosed && !settings.editorViewportGizmoActive && LegacyInputManager::IsMouseButtonPressed(EMouseButton::Left))
 			{
 				const Vector2 delta = LegacyInputManager::GetMouseDelta();
 				if (delta.GetX() != 0.0f || delta.GetY() != 0.0f)

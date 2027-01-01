@@ -19,8 +19,9 @@
 #pragma once
 
 #include <Common/ResourceId.hpp>
+#include <Math/Matrix4.hpp>
+#include <Math/Quaternion.hpp>
 #include <Math/Vector3.hpp>
-#include <Scene/Scene.hpp>
 #include <Scene/SceneObject_Components.hpp>
 #include <entt/entt.hpp>
 #include <optional>
@@ -30,6 +31,8 @@
 
 namespace BetterThanNothing
 {
+	class Scene;
+
 	struct EditorEntitySnapshot
 	{
 		entt::entity			  entity = entt::null;
@@ -37,9 +40,16 @@ namespace BetterThanNothing
 		entt::entity			  parent = entt::null;
 		std::vector<entt::entity> children;
 
-		bool	hasTransform = false;
-		Vector3 position = Vector3::Zero;
-		Vector3 scale = Vector3::One;
+		bool	   hasTransform = false;
+		Vector3	   position = Vector3::Zero;
+		Quaternion rotation = Quaternion::Identity;
+		Vector3	   scale = Vector3::One;
+		Matrix4	   worldMatrix = Matrix4::Identity;
+		Matrix4	   parentWorldMatrix = Matrix4::Identity;
+
+		bool	hasBounds = false;
+		Vector3 boundsMin = Vector3(-0.5f);
+		Vector3 boundsMax = Vector3(0.5f);
 
 		bool  hasCamera = false;
 		float aperture = 11.0f;
@@ -59,6 +69,8 @@ namespace BetterThanNothing
 		float	pointLightPowerLm = 0.0f;
 		float	pointLightRadius = 25.0f;
 
+		Vector3 spotLightColor = Vector3::One;
+
 		bool	   hasMesh = false;
 		ResourceId meshId = InvalidResourceId;
 		ResourceId materialId = InvalidResourceId;
@@ -76,30 +88,34 @@ namespace BetterThanNothing
 
 	struct EditorSceneSnapshot
 	{
-		std::vector<EditorEntitySnapshot>		  entities;
-		std::unordered_map<entt::entity, size_t>  entityIndex;
-		std::vector<entt::entity>				  rootEntities;
-		std::optional<Vector3>					  primaryDirectionalLightDirection;
-		entt::entity							  primaryDirectionalLightEntity = entt::null;
-		std::optional<WindComponent>			  wind;
-		entt::entity							  windEntity = entt::null;
+		std::vector<EditorEntitySnapshot>		 entities;
+		std::unordered_map<entt::entity, size_t> entityIndex;
+		std::vector<entt::entity>				 rootEntities;
+		std::vector<size_t>						 billboardEntityIndices;
+		std::optional<Vector3>					 primaryDirectionalLightDirection;
+		entt::entity							 primaryDirectionalLightEntity = entt::null;
+		std::optional<WindComponent>			 wind;
+		entt::entity							 windEntity = entt::null;
 
-		bool	hasCameraMatrices = false;
-		Matrix4 cameraViewMatrix = Matrix4::Identity;
-		Vector3 cameraWorldPosition = Vector3::Zero;
-		float	cameraFov = 55.0f;
-		float	cameraNearPlane = 0.1f;
-		float	cameraFarPlane = 1000.0f;
+		entt::entity activeCameraEntity = entt::null;
+		bool		 hasCameraMatrices = false;
+		Matrix4		 cameraViewMatrix = Matrix4::Identity;
+		Vector3		 cameraWorldPosition = Vector3::Zero;
+		float		 cameraFov = 55.0f;
+		float		 cameraNearPlane = 0.1f;
+		float		 cameraFarPlane = 1000.0f;
 
 		void Clear() noexcept
 		{
 			entities.clear();
 			entityIndex.clear();
 			rootEntities.clear();
+			billboardEntityIndices.clear();
 			primaryDirectionalLightDirection.reset();
 			primaryDirectionalLightEntity = entt::null;
 			wind.reset();
 			windEntity = entt::null;
+			activeCameraEntity = entt::null;
 			hasCameraMatrices = false;
 		}
 
@@ -110,118 +126,15 @@ namespace BetterThanNothing
 				return nullptr;
 			return &entities[it->second];
 		}
+
+		[[nodiscard]] EditorEntitySnapshot* FindMutable(const entt::entity entity) noexcept
+		{
+			const auto it = entityIndex.find(entity);
+			if (it == entityIndex.end())
+				return nullptr;
+			return &entities[it->second];
+		}
 	};
 
-	inline void ExtractEditorSceneSnapshot(const Scene& scene, EditorSceneSnapshot& out)
-	{
-		out.Clear();
-		const auto& registry = scene.GetRegistry();
-
-		if (const auto dirView = scene.GetView<DirectionalLightComponent>(); dirView.begin() != dirView.end())
-		{
-			const entt::entity e = *dirView.begin();
-			out.primaryDirectionalLightEntity = e;
-			out.primaryDirectionalLightDirection = dirView.get<DirectionalLightComponent>(e).direction;
-		}
-
-		if (const auto windView = scene.GetView<WindComponent>(); windView.begin() != windView.end())
-		{
-			const entt::entity e = *windView.begin();
-			out.windEntity = e;
-			out.wind = windView.get<WindComponent>(e);
-		}
-
-		if (scene.HasCamera())
-		{
-			if (const auto* cam = registry.try_get<CameraComponent>(scene.GetCameraEntity()))
-			{
-				out.hasCameraMatrices = true;
-				out.cameraViewMatrix = cam->viewMatrix;
-				out.cameraWorldPosition = cam->worldPosition;
-				out.cameraFov = cam->fov;
-				out.cameraNearPlane = cam->nearPlane;
-				out.cameraFarPlane = cam->farPlane;
-			}
-		}
-
-		const auto nameView = scene.GetView<NameComponent>();
-		out.entities.reserve(nameView.size());
-		for (const entt::entity entity : nameView)
-		{
-			EditorEntitySnapshot snap{};
-			snap.entity = entity;
-			snap.name = nameView.get<NameComponent>(entity).name;
-
-			if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity))
-			{
-				snap.parent = hierarchy->parent;
-				entt::entity child = hierarchy->firstChild;
-				while (child != entt::null && registry.valid(child))
-				{
-					snap.children.push_back(child);
-					if (const auto* childHierarchy = registry.try_get<HierarchyComponent>(child))
-						child = childHierarchy->nextSibling;
-					else
-						break;
-				}
-			}
-
-			if (const auto* transform = registry.try_get<TransformComponent>(entity))
-			{
-				snap.hasTransform = true;
-				snap.position = transform->position;
-				snap.scale = transform->scale;
-			}
-
-			if (const auto* cam = registry.try_get<CameraComponent>(entity))
-			{
-				snap.hasCamera = true;
-				snap.aperture = cam->aperture;
-				snap.shutterSpeed = cam->shutterSpeed;
-				snap.iso = cam->iso;
-				snap.evCompensation = cam->evCompensation;
-				snap.ev100 = cam->GetEV100();
-				snap.exposure = cam->GetExposure();
-			}
-
-			if (const auto* dirLight = registry.try_get<DirectionalLightComponent>(entity))
-			{
-				snap.hasDirectionalLight = true;
-				snap.dirLightDirection = dirLight->direction;
-				snap.dirLightColor = dirLight->color;
-				snap.dirLightIlluminanceLux = dirLight->illuminanceLux;
-			}
-
-			if (const auto* pointLight = registry.try_get<PointLightComponent>(entity))
-			{
-				snap.hasPointLight = true;
-				snap.pointLightColor = pointLight->color;
-				snap.pointLightPowerLm = pointLight->luminousPowerLm;
-				snap.pointLightRadius = pointLight->radius;
-			}
-
-			if (const auto* meshComp = registry.try_get<MeshComponent>(entity))
-			{
-				snap.hasMesh = true;
-				snap.meshId = meshComp->meshId;
-				snap.materialId = meshComp->materialId;
-				snap.textureId = meshComp->textureId;
-			}
-
-			// Component flags for icon detection (issue #121)
-			snap.hasWind = registry.try_get<WindComponent>(entity) != nullptr;
-			snap.hasWaterSystem = registry.try_get<WaterSystemComponent>(entity) != nullptr;
-			snap.hasSpotLight = registry.try_get<SpotLightComponent>(entity) != nullptr;
-			snap.hasModel = registry.try_get<ModelComponent>(entity) != nullptr;
-			snap.hasTerrainChunk = registry.try_get<TerrainChunkComponent>(entity) != nullptr;
-			snap.hasGrassChunk = registry.try_get<GrassChunkComponent>(entity) != nullptr;
-			snap.hasWaterChunk = registry.try_get<WaterChunkComponent>(entity) != nullptr;
-
-			const size_t idx = out.entities.size();
-			out.entityIndex[entity] = idx;
-			if (snap.parent == entt::null)
-				out.rootEntities.push_back(entity);
-			out.entities.push_back(std::move(snap));
-		}
-	}
+	void ExtractEditorSceneSnapshot(const Scene& scene, EditorSceneSnapshot& out, entt::entity selectedEntity = entt::null);
 }
