@@ -38,7 +38,7 @@ namespace BetterThanNothing
 		uint64_t totalDrawCalls = 0;
 		uint64_t totalVerticesRendered = 0;
 		float	 frameTime = 0.0f;
-		int		 fps = 0;
+		int		 fps = 0; // Computed over a 500ms window in the Engine render loop
 
 		uint32_t gpuCullSubmitted = 0;
 		uint32_t gpuCullFrustumCulled = 0;
@@ -171,6 +171,8 @@ namespace BetterThanNothing
 		static void SetFps(const float fps)
 		{
 			std::lock_guard lock(s_mutex);
+			// FPS is computed over a 500ms window in the Engine render loop,
+			// so the value is already stable.
 			s_currentFrameMetrics.fps = std::isfinite(fps) ? static_cast<int>(std::round(fps)) : 0;
 		}
 
@@ -199,7 +201,9 @@ namespace BetterThanNothing
 			s_currentFrameMetrics.verticesRendered = 0;
 			s_currentFrameMetrics.vertexBufferBinds = 0;
 			s_currentFrameMetrics.indexBufferBinds = 0;
-			s_currentFrameMetrics.frameTime = 0.0f;
+			// NOTE: frameTime and fps are NOT reset here — they are computed
+			// over a 500ms window in the Engine render loop and should persist
+			// across frames until the next window update.
 			s_currentFrameMetrics.gpuCullSubmitted = 0;
 			s_currentFrameMetrics.gpuCullFrustumCulled = 0;
 			s_currentFrameMetrics.gpuCullOcclusionCulled = 0;

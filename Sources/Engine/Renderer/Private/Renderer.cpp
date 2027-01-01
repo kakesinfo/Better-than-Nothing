@@ -2968,6 +2968,12 @@ namespace BetterThanNothing
 	{
 		if (m_editorViewportTarget.IsValid())
 		{
+			// The Editor holds an ImGui descriptor set referencing this texture's
+			// image view. Wait for the GPU to finish all in-flight work before
+			// destroying, so the image view is not destroyed while still referenced
+			// by a descriptor set bound to an in-flight command buffer.
+			// This is a debug-only path (editor viewport), infrequent (resize only).
+			m_renderingDevice->WaitIdle();
 			m_renderingDevice->DestroyTexture(m_editorViewportTarget);
 			m_editorViewportTarget = {};
 		}

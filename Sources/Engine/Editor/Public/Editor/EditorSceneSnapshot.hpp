@@ -63,6 +63,15 @@ namespace BetterThanNothing
 		ResourceId meshId = InvalidResourceId;
 		ResourceId materialId = InvalidResourceId;
 		ResourceId textureId = InvalidResourceId;
+
+		// Component flags for icon detection (issue #121)
+		bool hasWind = false;
+		bool hasWaterSystem = false;
+		bool hasSpotLight = false;
+		bool hasModel = false;
+		bool hasTerrainChunk = false;
+		bool hasGrassChunk = false;
+		bool hasWaterChunk = false;
 	};
 
 	struct EditorSceneSnapshot
@@ -198,6 +207,15 @@ namespace BetterThanNothing
 				snap.materialId = meshComp->materialId;
 				snap.textureId = meshComp->textureId;
 			}
+
+			// Component flags for icon detection (issue #121)
+			snap.hasWind = registry.try_get<WindComponent>(entity) != nullptr;
+			snap.hasWaterSystem = registry.try_get<WaterSystemComponent>(entity) != nullptr;
+			snap.hasSpotLight = registry.try_get<SpotLightComponent>(entity) != nullptr;
+			snap.hasModel = registry.try_get<ModelComponent>(entity) != nullptr;
+			snap.hasTerrainChunk = registry.try_get<TerrainChunkComponent>(entity) != nullptr;
+			snap.hasGrassChunk = registry.try_get<GrassChunkComponent>(entity) != nullptr;
+			snap.hasWaterChunk = registry.try_get<WaterChunkComponent>(entity) != nullptr;
 
 			const size_t idx = out.entities.size();
 			out.entityIndex[entity] = idx;

@@ -35,6 +35,7 @@ namespace BetterThanNothing
 		~ViewportPanel() override = default;
 
 		void OnRender(Scene* scene) override;
+		[[nodiscard]] bool IsViewportPanel() const override { return true; }
 
 	private:
 		Editor* m_editor;

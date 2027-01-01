@@ -18,12 +18,14 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <concepts>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -31,6 +33,7 @@
 #include <Editor/EditorLoadingSnapshot.hpp>
 #include <Editor/EditorSceneSnapshot.hpp>
 #include <Editor/Panel.hpp>
+#include <Editor/SettingsDialog.hpp>
 #include <RenderingDevice/Handle.hpp>
 #include <imgui.h>
 
@@ -104,6 +107,37 @@ namespace BetterThanNothing
 		[[nodiscard]] bool		  HasViewportTexture() const { return m_viewportTextureId.load(std::memory_order_acquire) != ImTextureID_Invalid; }
 		[[nodiscard]] ImTextureID GetViewportTextureId() const { return m_viewportTextureId.load(std::memory_order_acquire); }
 
+		// --- Shared entity selection (issue #121) ---
+		// Shared between ScenePanel (hierarchy) and InspectorPanel.
+		// Both run on the Main thread under m_imguiContextMutex.
+		void					   SetSelectedEntity(const entt::entity entity) { m_selectedEntity = entity; }
+		[[nodiscard]] entt::entity GetSelectedEntity() const { return m_selectedEntity; }
+
+		// --- Viewport maximization (issue #121) ---
+		// When maximizing: close all panels except Viewport (save their state).
+		// When restoring: reopen panels that were open before maximizing.
+		// Implemented in Editor.cpp.
+		void ToggleViewportMaximized();
+
+		[[nodiscard]] bool IsViewportMaximized() const { return m_viewportMaximized; }
+
+		// Called when a panel's open state is toggled via the View menu.
+		// If the viewport is maximized and a non-viewport panel is opened,
+		// automatically exit maximized mode to avoid floating panels.
+		void OnPanelToggled(Panel* panel, bool isOpen);
+
+		// --- Shared FPS history (issue #121): used by ViewportPanel overlay ---
+		static constexpr int kFpsHistorySize = 120;
+
+		void PushFpsSample(const float fps)
+		{
+			m_fpsHistory[m_fpsHistoryOffset] = fps;
+			m_fpsHistoryOffset = (m_fpsHistoryOffset + 1) % kFpsHistorySize;
+		}
+
+		[[nodiscard]] const std::array<float, kFpsHistorySize>& GetFpsHistory() const { return m_fpsHistory; }
+		[[nodiscard]] int										GetFpsHistoryOffset() const { return m_fpsHistoryOffset; }
+
 		// --- Panel-internal reporting (called by ViewportPanel) ---
 		void ReportViewportContentSize(const uint32_t width, const uint32_t height)
 		{
@@ -123,8 +157,8 @@ namespace BetterThanNothing
 	private:
 		void RenderPanelsUnlocked(Scene* scene);
 		void BuildDefaultDockLayout(ImGuiID dockspaceId);
+		void BuildMaximizedViewportLayout(ImGuiID dockspaceId);
 		void RenderMainMenuBar();
-		void ProcessRetiredDescriptorSets() const;
 
 		Platform*							m_platform;
 		RenderingDevice*					m_renderingDevice;
@@ -165,5 +199,23 @@ namespace BetterThanNothing
 		std::atomic<bool>		 m_viewportHovered{false};
 		std::atomic<bool>		 m_viewportFocused{false};
 		bool					 m_defaultLayoutBuilt = false;
+
+		// Render settings dialog (issue #121): File > Settings opens a modal
+		// with section list on the left, section content on the right.
+		// All dialog state is owned by SettingsDialog.
+		std::unique_ptr<SettingsDialog> m_settingsDialog;
+
+		// Shared entity selection (issue #121): ScenePanel + InspectorPanel
+		entt::entity m_selectedEntity = entt::null;
+
+		// Shared FPS history (issue #121): ViewportPanel overlay
+		std::array<float, kFpsHistorySize> m_fpsHistory{};
+		int								   m_fpsHistoryOffset = 0;
+		float							   m_fpsSampleTimer = 0.0f;
+
+		// Viewport maximization (issue #121)
+		bool								   m_viewportMaximized = false;
+		bool								   m_dockLayoutDirty = false;
+		std::unordered_map<const Panel*, bool> m_panelsOpenBeforeMaximize;
 	};
 }

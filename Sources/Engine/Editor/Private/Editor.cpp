@@ -53,20 +53,14 @@ namespace BetterThanNothing
 		std::vector<VkFormat>			 formats;
 
 		Handle			cachedViewportTarget{};
+		Handle			cachedSamplerHandle{};
 		VkDescriptorSet cachedDescriptorSet = VK_NULL_HANDLE;
-
-		struct RetiredDescriptorSet
-		{
-			VkDescriptorSet set;
-			uint64_t		retireFrame;
-		};
-		std::deque<RetiredDescriptorSet> retiredSets;
-		uint64_t						 frameCounter = 0;
 	};
 
 	Editor::Editor(Platform* platform, RenderingDevice* renderingDevice) : m_platform(platform), m_renderingDevice(renderingDevice)
 	{
 		m_internals = std::make_unique<EditorInternals>();
+		m_settingsDialog = std::make_unique<SettingsDialog>();
 
 		const VkDescriptorPoolSize pool_sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLER, 1000}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1000}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1000}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1000}};
 
@@ -319,34 +313,65 @@ namespace BetterThanNothing
 
 		if (!textureHandle.IsValid() || !samplerHandle.IsValid())
 		{
-			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
-			{
-				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
-				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
-			}
 			m_internals->cachedViewportTarget = {};
+			m_internals->cachedSamplerHandle = {};
 			m_viewportTextureId.store(ImTextureID_Invalid, std::memory_order_release);
 			m_viewportTextureWidth.store(0, std::memory_order_release);
 			m_viewportTextureHeight.store(0, std::memory_order_release);
 			return;
 		}
 
-		if (textureHandle != m_internals->cachedViewportTarget)
+		if (textureHandle != m_internals->cachedViewportTarget || samplerHandle != m_internals->cachedSamplerHandle)
 		{
-			if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
-			{
-				m_internals->retiredSets.push_back({m_internals->cachedDescriptorSet, m_internals->frameCounter});
-				m_internals->cachedDescriptorSet = VK_NULL_HANDLE;
-			}
-
 			RenderingApi::Texture* texture = m_renderingDevice->GetTexture(textureHandle);
 			RenderingApi::Sampler* sampler = m_renderingDevice->GetSampler(samplerHandle);
 
-			if (texture && texture->defaultView != VK_NULL_HANDLE && sampler && sampler->value != VK_NULL_HANDLE)
+			// Guard: if the lookup fails, invalidate the viewport texture instead of
+			// publishing a descriptor set that may reference a destroyed image view.
+			if (!texture || texture->defaultView == VK_NULL_HANDLE || !sampler || sampler->value == VK_NULL_HANDLE)
 			{
-				m_internals->cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(sampler->value, texture->defaultView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-				m_internals->cachedViewportTarget = textureHandle;
+				m_internals->cachedViewportTarget = {};
+				m_internals->cachedSamplerHandle = {};
+				m_viewportTextureId.store(ImTextureID_Invalid, std::memory_order_release);
+				m_viewportTextureWidth.store(0, std::memory_order_release);
+				m_viewportTextureHeight.store(0, std::memory_order_release);
+				return;
 			}
+
+			if (m_internals->cachedDescriptorSet == VK_NULL_HANDLE)
+			{
+				// First time: create the descriptor set via ImGui backend.
+				m_internals->cachedDescriptorSet = ImGui_ImplVulkan_AddTexture(sampler->value, texture->defaultView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+			}
+			else
+			{
+				// Texture or sampler changed: update the EXISTING descriptor set in
+				// place via vkUpdateDescriptorSets. This avoids the create/destroy
+				// cycle that caused VUID-vkFreeDescriptorSets and
+				// VUID-vkDestroyImageView validation errors. The descriptor set is
+				// never freed until Editor destruction (pool teardown).
+				// Precondition: the Renderer calls WaitIdle() in
+				// DestroyEditorViewportTarget() before the old texture is destroyed,
+				// so the GPU is idle when we update the descriptor.
+				VkDescriptorImageInfo descImage{};
+				descImage.sampler = sampler->value;
+				descImage.imageView = texture->defaultView;
+				descImage.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+				VkWriteDescriptorSet writeDesc{};
+				writeDesc.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				writeDesc.dstSet = m_internals->cachedDescriptorSet;
+				writeDesc.dstBinding = 0;
+				writeDesc.dstArrayElement = 0;
+				writeDesc.descriptorCount = 1;
+				writeDesc.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				writeDesc.pImageInfo = &descImage;
+
+				VkDevice device = m_renderingDevice->GetDevice()->Handle();
+				vkUpdateDescriptorSets(device, 1, &writeDesc, 0, nullptr);
+			}
+			m_internals->cachedViewportTarget = textureHandle;
+			m_internals->cachedSamplerHandle = samplerHandle;
 		}
 
 		if (m_internals->cachedDescriptorSet != VK_NULL_HANDLE)
@@ -357,38 +382,94 @@ namespace BetterThanNothing
 		}
 	}
 
-	void Editor::ProcessRetiredDescriptorSets() const
-	{
-		++m_internals->frameCounter;
-		const uint64_t maxFramesInFlight = m_renderingDevice->GetMaxFramesInFlight();
-
-		while (!m_internals->retiredSets.empty() && m_internals->frameCounter > m_internals->retiredSets.front().retireFrame + maxFramesInFlight + 1)
-		{
-			ImGui_ImplVulkan_RemoveTexture(m_internals->retiredSets.front().set);
-			m_internals->retiredSets.pop_front();
-		}
-	}
-
 	void Editor::BuildDefaultDockLayout(const ImGuiID dockspaceId)
 	{
 		ImGui::DockBuilderRemoveNode(dockspaceId);
 		ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
 		ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->Size);
 
-		ImGuiID dockLeft = 0, dockRight = 0, dockBottom = 0, dockCenter = 0;
+		ImGuiID dockLeft = 0, dockRight = 0, dockBottom = 0, dockCenter = 0, dockLeftBottom = 0;
 		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Left, 0.22f, &dockLeft, &dockCenter);
 		ImGui::DockBuilderSplitNode(dockCenter, ImGuiDir_Right, 0.28f, &dockRight, &dockCenter);
 		ImGui::DockBuilderSplitNode(dockCenter, ImGuiDir_Down, 0.25f, &dockBottom, &dockCenter);
+		ImGui::DockBuilderSplitNode(dockLeft, ImGuiDir_Down, 0.50f, &dockLeftBottom, &dockLeft);
 
 		ImGui::DockBuilderDockWindow("Viewport", dockCenter);
-		ImGui::DockBuilderDockWindow("Scene Panel", dockLeft);
-		ImGui::DockBuilderDockWindow("Settings", dockRight);
+		ImGui::DockBuilderDockWindow("Scene", dockLeft);
+		ImGui::DockBuilderDockWindow("Inspector", dockLeftBottom);
 		ImGui::DockBuilderDockWindow("World Settings", dockRight);
 		ImGui::DockBuilderDockWindow("Performance Metrics", dockBottom);
 		ImGui::DockBuilderDockWindow("Log", dockBottom);
 
 		ImGui::DockBuilderFinish(dockspaceId);
 		m_defaultLayoutBuilt = true;
+	}
+
+	void Editor::BuildMaximizedViewportLayout(const ImGuiID dockspaceId)
+	{
+		ImGui::DockBuilderRemoveNode(dockspaceId);
+		ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+		ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->Size);
+
+		// Dock only the viewport, filling the entire space.
+		// Other panels are closed via SetOpen(false) in ToggleViewportMaximized()
+		// and remain accessible via the View menu.
+		ImGui::DockBuilderDockWindow("Viewport", dockspaceId);
+		ImGui::DockBuilderFinish(dockspaceId);
+	}
+
+	void Editor::ToggleViewportMaximized()
+	{
+		m_viewportMaximized = !m_viewportMaximized;
+
+		if (m_viewportMaximized)
+		{
+			// Save current open state of all panels (keyed by pointer, not position),
+			// then close all except the Viewport.
+			m_panelsOpenBeforeMaximize.clear();
+			for (const auto& panel : m_panels)
+			{
+				m_panelsOpenBeforeMaximize[panel.get()] = panel->IsOpen();
+				if (!panel->IsViewportPanel())
+					panel->SetOpen(false);
+			}
+		}
+		else
+		{
+			// Restore panels that were open before maximizing.
+			for (const auto& panel : m_panels)
+			{
+				if (panel->IsViewportPanel())
+					continue;
+				const auto it = m_panelsOpenBeforeMaximize.find(panel.get());
+				if (it != m_panelsOpenBeforeMaximize.end())
+					panel->SetOpen(it->second);
+			}
+			m_panelsOpenBeforeMaximize.clear();
+		}
+
+		m_dockLayoutDirty = true;
+	}
+
+	void Editor::OnPanelToggled(Panel* panel, const bool isOpen)
+	{
+		// If the viewport is maximized and the user opens a non-viewport panel
+		// via the View menu, exit maximized mode so the panel docks properly
+		// instead of floating outside the dock space.
+		if (m_viewportMaximized && isOpen && panel && !panel->IsViewportPanel())
+		{
+			m_viewportMaximized = false;
+			m_panelsOpenBeforeMaximize.clear();
+			m_dockLayoutDirty = true;
+		}
+
+		// If the Viewport panel is closed, reset the requested size so the
+		// Renderer stops rendering the offscreen target for nothing.
+		if (panel && panel->IsViewportPanel() && !isOpen)
+		{
+			m_requestedViewportWidth.store(0, std::memory_order_release);
+			m_requestedViewportHeight.store(0, std::memory_order_release);
+		}
 	}
 
 	void Editor::RenderMainMenuBar()
@@ -400,6 +481,9 @@ namespace BetterThanNothing
 
 		if (ImGui::BeginMenu("File"))
 		{
+			if (ImGui::MenuItem("Settings..."))
+				m_settingsDialog->Open();
+			ImGui::Separator();
 			if (ImGui::MenuItem("Exit", "Esc"))
 			{
 				SDL_Event quitEvent{};
@@ -412,7 +496,10 @@ namespace BetterThanNothing
 		if (ImGui::BeginMenu("View"))
 		{
 			for (const auto& panel : m_panels)
-				ImGui::MenuItem(panel->GetName().c_str(), nullptr, panel->GetOpenPtr());
+			{
+				if (ImGui::MenuItem(panel->GetName().c_str(), nullptr, panel->GetOpenPtr()))
+					OnPanelToggled(panel.get(), panel->IsOpen());
+			}
 			ImGui::EndMenu();
 		}
 
@@ -445,10 +532,33 @@ namespace BetterThanNothing
 
 		RenderMainMenuBar();
 
-		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace");
+		// Push FPS sample to shared history (issue #121).
+		// Throttled to ~10 Hz: BuildUiFrame is called on every SDL event,
+		// not once per rendered frame, so unthrottled sampling would fill
+		// the ring buffer with duplicate values during mouse movement.
+		m_fpsSampleTimer += ImGui::GetIO().DeltaTime;
+		if (m_fpsSampleTimer >= 0.1f)
+		{
+			m_fpsSampleTimer = 0.0f;
+			const auto& metrics = Metrics::GetLastFrameMetrics();
+			PushFpsSample(static_cast<float>(metrics.fps));
+		}
+
+		// Bumped to v3: forces a fresh dock layout when panel names change
+		// (e.g. "Scene Panel" → "Scene", new "Inspector" panel), since imgui.ini
+		// caches window positions by name and orphaned entries cause detached windows.
+		const ImGuiID dockspaceId = ImGui::GetID("EditorDockSpace_v3");
 		ImGui::DockSpaceOverViewport(dockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
-		if (!m_defaultLayoutBuilt)
+		if (m_dockLayoutDirty)
+		{
+			if (m_viewportMaximized)
+				BuildMaximizedViewportLayout(dockspaceId);
+			else
+				BuildDefaultDockLayout(dockspaceId);
+			m_dockLayoutDirty = false;
+		}
+		else if (!m_defaultLayoutBuilt)
 		{
 			const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceId);
 			if (node == nullptr || node->ChildNodes[0] == nullptr)
@@ -471,6 +581,8 @@ namespace BetterThanNothing
 
 			ImGui::End();
 		}
+
+		m_settingsDialog->Render(RenderSettings::Get());
 
 		if (scene != nullptr)
 		{
@@ -541,7 +653,6 @@ namespace BetterThanNothing
 	void Editor::RenderDrawData() const
 	{
 		std::lock_guard lock(m_imguiContextMutex);
-		ProcessRetiredDescriptorSets();
 
 		if (!m_hasRenderedUiFrame.load(std::memory_order_acquire))
 			return;

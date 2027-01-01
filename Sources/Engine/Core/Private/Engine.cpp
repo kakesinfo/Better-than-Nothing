@@ -33,10 +33,10 @@
 #include <Core/System/CameraControllerSystem.hpp>
 #include <Editor/Editor.hpp>
 #include <Editor/EditorLoadingSnapshot.hpp>
+#include <Editor/InspectorPanel.hpp>
 #include <Editor/LogPanel.hpp>
 #include <Editor/PerfPanel.hpp>
 #include <Editor/ScenePanel.hpp>
-#include <Editor/SettingsPanel.hpp>
 #include <Editor/ViewportPanel.hpp>
 #include <Editor/WorldSettingsPanel.hpp>
 #include <Platform/LegacyInputManager.hpp>
@@ -224,7 +224,7 @@ namespace BetterThanNothing
 		m_editor = Editor::Create(m_platform.get(), m_renderingDevice.get());
 		m_editor->AddPanel<ViewportPanel>(m_editor.get());
 		m_editor->AddPanel<ScenePanel>();
-		m_editor->AddPanel<SettingsPanel>();
+		m_editor->AddPanel<InspectorPanel>();
 		m_editor->AddPanel<WorldSettingsPanel>();
 		m_editor->AddPanel<PerfPanel>();
 		m_editor->AddPanel<LogPanel>();
@@ -356,8 +356,16 @@ namespace BetterThanNothing
 				   }
 #endif
 
-				   auto lastRenderTime = std::chrono::steady_clock::now();
 				   int	renderedFrames = 0;
+
+				   // FPS and frame time measured over a rolling time window for
+				   // stable display. Instantaneous 1/dt is too noisy (includes
+				   // Acquire wait, vsync pacing, sleep). Counting frames over
+				   // 500ms gives stable values. Frame time is derived as the
+				   // average ms per frame over the same window.
+				   auto			  fpsWindowStart = std::chrono::steady_clock::now();
+				   int			  fpsFrameCount = 0;
+				   constexpr auto kFpsWindow = std::chrono::milliseconds(500);
 
 				   while (!stopRequested.load(std::memory_order_acquire))
 				   {
@@ -365,20 +373,39 @@ namespace BetterThanNothing
 					   if (!framePipeline.Acquire(renderSnapshot))
 						   break;
 
-					   const auto  now = std::chrono::steady_clock::now();
-					   const float rawRenderDt = std::chrono::duration<float>(now - lastRenderTime).count();
-					   lastRenderTime = now;
-
 					   Metrics::BeginRecording();
-					   Metrics::SetFrameTime(rawRenderDt * 1000.0f);
-					   Metrics::SetFps(rawRenderDt > 0.0f ? (1.0f / rawRenderDt) : 0.0f);
 
 					   const bool rendered = m_renderer->RenderFrame(renderSnapshot);
 
 					   if (!rendered)
 					   {
+						   // Window minimized or frame skipped — reset the FPS window
+						   // so the first frame after restore doesn't produce a spike.
+						   fpsFrameCount = 0;
+						   fpsWindowStart = std::chrono::steady_clock::now();
 						   std::this_thread::sleep_for(std::chrono::milliseconds(5));
 						   continue;
+					   }
+
+					   // Update FPS and frame time once per window elapsed.
+					   // Must be BEFORE EndRecording() so the values are copied
+					   // into s_lastFrameMetrics.
+					   ++fpsFrameCount;
+					   const auto now = std::chrono::steady_clock::now();
+					   const auto windowElapsed = now - fpsWindowStart;
+					   if (windowElapsed >= kFpsWindow)
+					   {
+						   const float windowSeconds = std::chrono::duration<float>(windowElapsed).count();
+						   if (windowSeconds > 0.0f && fpsFrameCount > 0)
+						   {
+							   const float fps = static_cast<float>(fpsFrameCount) / windowSeconds;
+							   Metrics::SetFps(fps);
+							   // Average ms per frame over the window — consistent
+							   // with the FPS value (frameTime = 1000 / fps).
+							   Metrics::SetFrameTime((windowSeconds * 1000.0f) / static_cast<float>(fpsFrameCount));
+						   }
+						   fpsFrameCount = 0;
+						   fpsWindowStart = now;
 					   }
 
 					   Metrics::EndRecording();

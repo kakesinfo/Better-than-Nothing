@@ -42,14 +42,12 @@ namespace BetterThanNothing
 		{
 			m_cachedMetrics = Metrics::GetLastFrameMetrics();
 			m_updateTimer = 0.0f;
-
-			m_fpsHistory[m_historyOffset] = static_cast<float>(m_cachedMetrics.fps);
-			m_historyOffset = (m_historyOffset + 1) % kHistorySize;
 		}
 
 		const auto& palette = UiTheme::GetPalette();
+		const auto& settings = RenderSettings::Get();
 
-		// --- FPS badge + metric cards row (issue #60 A3) ---
+		// --- Header badges ---
 		char fpsLabel[32];
 		std::snprintf(fpsLabel, sizeof(fpsLabel), "%d FPS", m_cachedMetrics.fps);
 		UiTheme::BadgeAuto(fpsLabel, static_cast<float>(m_cachedMetrics.fps), 55.0f, 30.0f, true);
@@ -62,7 +60,7 @@ namespace BetterThanNothing
 
 		ImGui::Spacing();
 
-		// Metric cards row
+		// --- Metric cards row ---
 		char fpsValue[16], drawsValue[16], lightsValue[16];
 		std::snprintf(fpsValue, sizeof(fpsValue), "%d", m_cachedMetrics.fps);
 		std::snprintf(drawsValue, sizeof(drawsValue), "%u", m_cachedMetrics.drawCalls);
@@ -78,73 +76,69 @@ namespace BetterThanNothing
 		UiTheme::MetricCard("Lights", lightsValue, palette.Amber, cardSize);
 
 		ImGui::Spacing();
-
-		// --- FPS history plot ---
-		UiTheme::SectionHeader("FPS HISTORY");
-
-		const float maxRecorded = *std::ranges::max_element(m_fpsHistory);
-		const float scaleMax = std::max(60.0f, maxRecorded * 1.25f);
-
-		const ImVec2 pos = ImGui::GetCursorScreenPos();
-		const ImVec2 size = ImVec2(ImGui::GetContentRegionAvail().x, 80.0f);
-
-		char overlay[32];
-		std::snprintf(overlay, sizeof(overlay), "FPS: %d", m_cachedMetrics.fps);
-		ImGui::PlotLines("##FPS", m_fpsHistory.data(), kHistorySize, m_historyOffset, overlay, 0.0f, scaleMax, ImVec2(-1.0f, 80.0f));
-
-		// 60 FPS reference line
-		const float lineY = pos.y + size.y * (1.0f - 60.0f / scaleMax);
-		ImGui::GetWindowDrawList()->AddLine(ImVec2(pos.x, lineY), ImVec2(pos.x + size.x, lineY), IM_COL32(34, 197, 94, 100), 1.0f);
-
+		ImGui::Separator();
 		ImGui::Spacing();
 
-		// --- Detailed metrics ---
-		UiTheme::SectionHeader("DETAILS");
-
-		ImGui::Text("Frame Time: %.3f ms", m_cachedMetrics.frameTime);
-		ImGui::Text("Draw Calls: %u (culled: %u)", m_cachedMetrics.drawCalls, m_cachedMetrics.culledDrawCalls);
-		ImGui::Text("Culled Lights: %u", m_cachedMetrics.culledLights);
-		ImGui::TextDisabled(
-			"Vertices: %u | Total draws: %llu", m_cachedMetrics.verticesRendered, static_cast<unsigned long long>(m_cachedMetrics.totalDrawCalls)
-		);
-
-		if (RenderSettings::Get().enableGPUCulling)
+		// --- Two-column layout for detailed metrics (issue #121) ---
+		if (ImGui::BeginTable("##PerfColumns", 2, ImGuiTableFlags_SizingStretchSame))
 		{
-			ImGui::Spacing();
-			UiTheme::SectionHeader("GPU CULLING");
+			ImGui::TableNextRow();
 
-			const uint32_t submitted = m_cachedMetrics.gpuCullSubmitted;
-			const uint32_t visible = m_cachedMetrics.gpuCullVisible;
-			const uint32_t frustumCulled = m_cachedMetrics.gpuCullFrustumCulled;
-			const uint32_t occlusionCulled = m_cachedMetrics.gpuCullOcclusionCulled;
-			const float	   invSubmitted = submitted > 0u ? (100.0f / static_cast<float>(submitted)) : 0.0f;
+			// === Left column ===
+			ImGui::TableNextColumn();
 
-			ImGui::Text("Submitted: %u | Visible: %u (%.1f%%)", submitted, visible, static_cast<float>(visible) * invSubmitted);
-			ImGui::Text("Frustum Culled: %u (%.1f%%)", frustumCulled, static_cast<float>(frustumCulled) * invSubmitted);
-			ImGui::Text("Occlusion Culled: %u (%.1f%%)", occlusionCulled, static_cast<float>(occlusionCulled) * invSubmitted);
-			ImGui::Text("Cull Setup Time: %.3f ms", m_cachedMetrics.gpuCullTimeMs);
-			if (RenderSettings::Get().validateGPUCulling)
+			UiTheme::SectionHeader("FRAME");
+			ImGui::Text("Frame Time: %.3f ms", m_cachedMetrics.frameTime);
+			ImGui::Text("Draw Calls: %u (culled: %u)", m_cachedMetrics.drawCalls, m_cachedMetrics.culledDrawCalls);
+			ImGui::Text("Culled Lights: %u", m_cachedMetrics.culledLights);
+			ImGui::TextDisabled("Vertices: %u", m_cachedMetrics.verticesRendered);
+			ImGui::TextDisabled("Total draws: %llu", static_cast<unsigned long long>(m_cachedMetrics.totalDrawCalls));
+
+			if (settings.enableGPUCulling)
 			{
-				const ImVec4 col = m_cachedMetrics.gpuCullValidationMismatches > 0u ? palette.Danger : palette.Success;
-				ImGui::TextColored(col, "CPU/GPU Mismatches: %u", m_cachedMetrics.gpuCullValidationMismatches);
+				ImGui::Spacing();
+				UiTheme::SectionHeader("GPU CULLING");
+
+				const uint32_t submitted = m_cachedMetrics.gpuCullSubmitted;
+				const uint32_t visible = m_cachedMetrics.gpuCullVisible;
+				const uint32_t frustumCulled = m_cachedMetrics.gpuCullFrustumCulled;
+				const uint32_t occlusionCulled = m_cachedMetrics.gpuCullOcclusionCulled;
+				const float	   invSubmitted = submitted > 0u ? (100.0f / static_cast<float>(submitted)) : 0.0f;
+
+				ImGui::Text("Submitted: %u", submitted);
+				ImGui::Text("Visible: %u (%.1f%%)", visible, static_cast<float>(visible) * invSubmitted);
+				ImGui::Text("Frustum: %u (%.1f%%)", frustumCulled, static_cast<float>(frustumCulled) * invSubmitted);
+				ImGui::Text("Occlusion: %u (%.1f%%)", occlusionCulled, static_cast<float>(occlusionCulled) * invSubmitted);
+				ImGui::Text("Setup: %.3f ms", m_cachedMetrics.gpuCullTimeMs);
+				if (settings.validateGPUCulling)
+				{
+					const ImVec4 col = m_cachedMetrics.gpuCullValidationMismatches > 0u ? palette.Danger : palette.Success;
+					ImGui::TextColored(col, "Mismatches: %u", m_cachedMetrics.gpuCullValidationMismatches);
+				}
 			}
+
+			// === Right column ===
+			ImGui::TableNextColumn();
+
+			UiTheme::SectionHeader("CLOUDS & ATMOSPHERE");
+			static constexpr const char* kCloudPresetLabels[] = {"Low", "Medium", "High"};
+			const uint32_t				 presetIdx = std::min(m_cachedMetrics.cloudQualityPreset, 2u);
+			ImGui::Text("Preset: %s", kCloudPresetLabels[presetIdx]);
+			ImGui::Text("Max Steps: %u", m_cachedMetrics.cloudMaxSteps);
+			ImGui::Text("Shadow Map: %ux%u", m_cachedMetrics.cloudShadowMapRes, m_cachedMetrics.cloudShadowMapRes);
+			ImGui::Text("Froxel AP: %s", m_cachedMetrics.froxelAPActive ? "ON" : "OFF");
+
+			ImGui::Spacing();
+			UiTheme::SectionHeader("TESSELLATION");
+			const char*	   tessStatus = !settings.tessellationSupported ? "UNSUPPORTED" : (settings.enableTessellation ? "ON" : "OFF");
+			const uint32_t baseTris = m_cachedMetrics.tessBaseTriangles;
+			const uint32_t subTris = m_cachedMetrics.tessSubdividedTriangles;
+			const float	   ratio = baseTris > 0u ? (static_cast<float>(subTris) / static_cast<float>(baseTris)) : 1.0f;
+			ImGui::Text("Status: %s", tessStatus);
+			ImGui::Text("Chunks: %u terrain, %u water", m_cachedMetrics.tessTerrainChunks, m_cachedMetrics.tessWaterChunks);
+			ImGui::Text("Tris: %u -> %u (%.2fx)", baseTris, subTris, ratio);
+
+			ImGui::EndTable();
 		}
-
-		ImGui::Spacing();
-		UiTheme::SectionHeader("CLOUDS & ATMOSPHERE");
-		static constexpr const char* kCloudPresetLabels[] = {"Low", "Medium", "High"};
-		const uint32_t				 presetIdx = std::min(m_cachedMetrics.cloudQualityPreset, 2u);
-		ImGui::Text("Preset: %s | Max Steps: %u", kCloudPresetLabels[presetIdx], m_cachedMetrics.cloudMaxSteps);
-		ImGui::Text("Shadow Map: %ux%u | Froxel AP: %s", m_cachedMetrics.cloudShadowMapRes, m_cachedMetrics.cloudShadowMapRes, m_cachedMetrics.froxelAPActive ? "ON" : "OFF");
-
-		ImGui::Spacing();
-		UiTheme::SectionHeader("TESSELLATION");
-		const auto& tessSettings = RenderSettings::Get();
-		const char* tessStatus = !tessSettings.tessellationSupported ? "UNSUPPORTED" : (tessSettings.enableTessellation ? "ON" : "OFF");
-		const uint32_t baseTris = m_cachedMetrics.tessBaseTriangles;
-		const uint32_t subTris = m_cachedMetrics.tessSubdividedTriangles;
-		const float	   ratio = baseTris > 0u ? (static_cast<float>(subTris) / static_cast<float>(baseTris)) : 1.0f;
-		ImGui::Text("Status: %s | Chunks: %u terrain, %u water", tessStatus, m_cachedMetrics.tessTerrainChunks, m_cachedMetrics.tessWaterChunks);
-		ImGui::Text("Triangles Before: %u | After: %u (%.2fx)", baseTris, subTris, ratio);
 	}
 }

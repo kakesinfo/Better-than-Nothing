@@ -33,6 +33,10 @@ namespace BetterThanNothing
 
 		virtual void OnRender(Scene* scene) = 0;
 
+		// Returns true for the ViewportPanel. Used by Editor for viewport
+		// maximization logic instead of fragile string comparison.
+		[[nodiscard]] virtual bool IsViewportPanel() const { return false; }
+
 		void							 SetEditor(Editor* editor) { m_ownerEditor = editor; }
 		void							 SetOpen(const bool isOpen) { m_isOpen = isOpen; }
 		[[nodiscard]] bool				 IsOpen() const { return m_isOpen; }

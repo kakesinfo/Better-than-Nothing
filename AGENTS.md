@@ -25,6 +25,12 @@ Every change in the codebase MUST take into account that the engine must remain 
 - Run tests with `ctest --test-dir .build/debug --output-on-failure`.
 - Use `--seed <uint64>` (decimal) to reproduce a run and `--deterministic` to force `JobSystem` to 1 worker (`ParallelFor` runs sequentially on the caller) when diagnosing nondeterminism.
 
+## Commit & PR Guidelines
+
+- **Never add `Co-authored-by:` trailers** in commit messages or PR descriptions. Commits must be authored solely by the person making the change.
+- Commit messages use an emoji prefix followed by a concise description (e.g. `✨ Add feature`, `🐛 Fix bug`, `♻️ Refactor`, `🎨 UI change`, `🧹 Cleanup`).
+- Write commit messages and PR descriptions in English.
+
 ### Available CLI Options (`./.build/debug/bin/Runtime [options]`)
 
 All options support `--option <value>` and `--option=<value>` (except boolean flags). When repeated, the last occurrence wins.
