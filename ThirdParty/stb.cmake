@@ -12,10 +12,7 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/nothings/stb.git
     GIT_TAG e8d72614ccdafa40307fca83a71f09c5b44532bf
 )
-FetchContent_GetProperties(stb)
-if(NOT stb_POPULATED)
-    FetchContent_Populate(stb)
-endif()
+FetchContent_MakeAvailable(stb)
 
 add_library(stb STATIC ${CMAKE_CURRENT_LIST_DIR}/stb_image.cpp)
 target_include_directories(stb PUBLIC ${stb_SOURCE_DIR})
