@@ -22,6 +22,18 @@
 
 namespace BetterThanNothing
 {
+	enum class EWorldSettingsSection : int
+	{
+		Sun = 0,
+		Wind,
+		Atmosphere,
+		WeatherPresets,
+		VolumetricClouds,
+		ProceduralGrass,
+		WaterSurface,
+		Count
+	};
+
 	// World/environment settings panel (issue #60 split from DebugPanel):
 	// sky, atmosphere, clouds, grass, water.
 	// Uses two-column layout (label left, control right).
@@ -32,5 +44,8 @@ namespace BetterThanNothing
 		~WorldSettingsPanel() override = default;
 
 		void OnRender(Scene* scene) override;
+
+	private:
+		EWorldSettingsSection m_activeSection = EWorldSettingsSection::Sun;
 	};
 }

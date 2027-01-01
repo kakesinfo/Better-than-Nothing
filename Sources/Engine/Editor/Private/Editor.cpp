@@ -67,6 +67,7 @@ namespace BetterThanNothing
 	Editor::Editor(Platform* platform, RenderingDevice* renderingDevice) : m_platform(platform), m_renderingDevice(renderingDevice)
 	{
 		m_internals = std::make_unique<EditorInternals>();
+		m_settingsPanel = std::make_unique<SettingsPanel>();
 
 		const VkDescriptorPoolSize pool_sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLER, 1000}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1000}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1000}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1000}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1000}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1000}};
 
@@ -382,7 +383,6 @@ namespace BetterThanNothing
 
 		ImGui::DockBuilderDockWindow("Viewport", dockCenter);
 		ImGui::DockBuilderDockWindow("Scene Panel", dockLeft);
-		ImGui::DockBuilderDockWindow("Settings", dockRight);
 		ImGui::DockBuilderDockWindow("World Settings", dockRight);
 		ImGui::DockBuilderDockWindow("Performance Metrics", dockBottom);
 		ImGui::DockBuilderDockWindow("Log", dockBottom);
@@ -400,6 +400,9 @@ namespace BetterThanNothing
 
 		if (ImGui::BeginMenu("File"))
 		{
+			if (ImGui::MenuItem("Settings..."))
+				m_showSettingsDialog = true;
+			ImGui::Separator();
 			if (ImGui::MenuItem("Exit", "Esc"))
 			{
 				SDL_Event quitEvent{};
@@ -437,6 +440,70 @@ namespace BetterThanNothing
 		ImGui::EndMainMenuBar();
 	}
 
+	void Editor::RenderSettingsDialog()
+	{
+		if (!m_showSettingsDialog)
+			return;
+
+		const auto& palette = UiTheme::GetPalette();
+		auto&		settings = RenderSettings::Get();
+
+		ImGui::OpenPopup("Render Settings");
+		const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+		ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		ImGui::SetNextWindowSize(ImVec2(700.0f, 500.0f), ImGuiCond_Appearing);
+
+		if (ImGui::BeginPopupModal("Render Settings", &m_showSettingsDialog, ImGuiWindowFlags_NoResize))
+		{
+			UiTheme::DrawWindowTopAccent();
+
+			// --- Left pane: section list ---
+			constexpr float kLeftPaneWidth = 180.0f;
+			if (ImGui::BeginChild("##SectionList", ImVec2(kLeftPaneWidth, 0.0f), ImGuiChildFlags_Borders))
+			{
+				UiTheme::SectionHeader("SECTIONS");
+				for (int i = 0; i < SettingsPanel::GetSectionCount(); ++i)
+				{
+					const auto			  section = static_cast<ESettingsSection>(i);
+					const char*			  name = SettingsPanel::GetSectionName(section);
+					const bool			  isSelected = (m_settingsDialogSection == section);
+					if (isSelected)
+						ImGui::PushStyleColor(ImGuiCol_Text, palette.Accent);
+					if (ImGui::Selectable(name, isSelected))
+						m_settingsDialogSection = section;
+					if (isSelected)
+						ImGui::PopStyleColor();
+				}
+			}
+			ImGui::EndChild();
+
+			ImGui::SameLine();
+
+			// --- Right pane: section content ---
+			if (ImGui::BeginChild("##SectionContent", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders))
+			{
+				UiTheme::SectionHeader(SettingsPanel::GetSectionName(m_settingsDialogSection));
+				ImGui::Spacing();
+				m_settingsPanel->RenderSectionContent(m_settingsDialogSection, settings);
+			}
+			ImGui::EndChild();
+
+			ImGui::Spacing();
+			ImGui::Separator();
+			if (UiTheme::PrimaryButton("Close"))
+			{
+				m_showSettingsDialog = false;
+				ImGui::CloseCurrentPopup();
+			}
+
+			ImGui::EndPopup();
+		}
+		else
+		{
+			m_showSettingsDialog = false;
+		}
+	}
+
 	void Editor::RenderPanelsUnlocked(Scene* scene)
 	{
 		ImGui_ImplVulkan_NewFrame();
@@ -471,6 +538,8 @@ namespace BetterThanNothing
 
 			ImGui::End();
 		}
+
+		RenderSettingsDialog();
 
 		if (scene != nullptr)
 		{

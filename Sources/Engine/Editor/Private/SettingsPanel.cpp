@@ -22,7 +22,6 @@
 #include <Common/RenderSettings.hpp>
 #include <Editor/SettingsPanel.hpp>
 #include <Editor/UiTheme.hpp>
-#include <Scene/Scene.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -30,12 +29,30 @@
 
 namespace BetterThanNothing
 {
-	SettingsPanel::SettingsPanel() : Panel("Settings") {}
+	SettingsPanel::SettingsPanel() = default;
 
-	void SettingsPanel::OnRender(Scene* scene)
+	const char* SettingsPanel::GetSectionName(const ESettingsSection section)
 	{
-		(void)scene;
+		static constexpr const char* kSectionNames[] = {
+			"Debug View",
+			"Performance",
+			"Simulation",
+			"Post-Processing",
+			"Light Tiling",
+			"GPU Culling",
+			"Tessellation",
+			"Ray-Traced Shadows",
+			"Screen-Space Shadows",
+			"Ambient Occlusion",
+		};
+		const int idx = static_cast<int>(section);
+		if (idx >= 0 && idx < IM_ARRAYSIZE(kSectionNames))
+			return kSectionNames[idx];
+		return "Unknown";
+	}
 
+	void SettingsPanel::RenderSectionContent(const ESettingsSection section, RenderSettingsData& settings)
+	{
 		m_updateTimer += ImGui::GetIO().DeltaTime;
 		if (m_updateTimer > 0.1f)
 		{
@@ -43,191 +60,202 @@ namespace BetterThanNothing
 			m_updateTimer = 0.0f;
 		}
 
-		auto&		settings = RenderSettings::Get();
-		const auto& palette = UiTheme::GetPalette();
-
-		UiTheme::DrawWindowTopAccent();
-
-		// --- Header badges ---
-		char fpsBadge[32], drawsBadge[32];
-		std::snprintf(fpsBadge, sizeof(fpsBadge), "%d FPS", m_cachedMetrics.fps);
-		std::snprintf(drawsBadge, sizeof(drawsBadge), "%u draws", m_cachedMetrics.drawCalls);
-		UiTheme::BadgeAuto(fpsBadge, static_cast<float>(m_cachedMetrics.fps), 55.0f, 30.0f, true);
-		ImGui::SameLine();
-		UiTheme::Badge(drawsBadge, palette.TextSecondary);
-
-		ImGui::Spacing();
-
-		// --- Debug View ---
-		UiTheme::SectionHeader("DEBUG VIEW");
-		static constexpr const char* kDebugViewNames[] = {
-			"Final",
-			"Albedo",
-			"Octahedral Normal",
-			"Metallic",
-			"Roughness",
-			"Motion Vectors",
-			"RT Shadows (FFX)",
-			"Ambient Occlusion",
-			"Diffuse Irradiance",
-			"Depth",
-			"Screen Space Shadows (Bend)",
-			"Cloud Transmittance",
-			"Light Tile Heatmap",
-			"Hi-Z Pyramid",
-			"Aerial Perspective Froxels",
-			"Cloud Density",
-			"Cloud Step Count",
-			"Cloud Shadow Map",
-			"Cloud Weather Map",
-			"Cloud Tile Cost Heatmap",
-			"Wind Field Slice (RGB)",
-			"Wind Field Magnitude",
-		};
-		int debugViewIdx = static_cast<int>(settings.debugView);
-		if (UiTheme::LabelCombo("View Mode", &debugViewIdx, kDebugViewNames, IM_ARRAYSIZE(kDebugViewNames)))
-			settings.debugView = static_cast<EDebugViewMode>(debugViewIdx);
-
-		// --- Performance ---
-		UiTheme::SectionHeader("PERFORMANCE");
-		static constexpr const char* kFpsLabels[] = {"VSync Only", "30 FPS", "60 FPS", "90 FPS", "120 FPS"};
-		static constexpr int		 kFpsValues[] = {0, 30, 60, 90, 120};
-		int							 fpsIdx = 2;
-		for (int i = 0; i < IM_ARRAYSIZE(kFpsValues); ++i)
+		switch (section)
 		{
-			if (settings.targetFps == kFpsValues[i])
+			case ESettingsSection::DebugView:
 			{
-				fpsIdx = i;
+				static constexpr const char* kDebugViewNames[] = {
+					"Final",
+					"Albedo",
+					"Octahedral Normal",
+					"Metallic",
+					"Roughness",
+					"Motion Vectors",
+					"RT Shadows (FFX)",
+					"Ambient Occlusion",
+					"Diffuse Irradiance",
+					"Depth",
+					"Screen Space Shadows (Bend)",
+					"Cloud Transmittance",
+					"Light Tile Heatmap",
+					"Hi-Z Pyramid",
+					"Aerial Perspective Froxels",
+					"Cloud Density",
+					"Cloud Step Count",
+					"Cloud Shadow Map",
+					"Cloud Weather Map",
+					"Cloud Tile Cost Heatmap",
+					"Wind Field Slice (RGB)",
+					"Wind Field Magnitude",
+				};
+				int debugViewIdx = static_cast<int>(settings.debugView);
+				if (UiTheme::LabelCombo("View Mode", &debugViewIdx, kDebugViewNames, IM_ARRAYSIZE(kDebugViewNames)))
+					settings.debugView = static_cast<EDebugViewMode>(debugViewIdx);
 				break;
 			}
-		}
-		if (UiTheme::LabelCombo("FPS Limit", &fpsIdx, kFpsLabels, IM_ARRAYSIZE(kFpsLabels)))
-			settings.targetFps = kFpsValues[fpsIdx];
 
-		// --- Simulation ---
-		UiTheme::SectionHeader("SIMULATION");
-		static constexpr const char* kSimRateLabels[] = {"30 Hz", "60 Hz", "120 Hz", "Custom"};
-		static constexpr float		 kSimDtValues[] = {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 120.0f};
-		int							 simRateIdx = 3;
-		for (int i = 0; i < IM_ARRAYSIZE(kSimDtValues); ++i)
-		{
-			if (std::abs(settings.fixedDeltaTime - kSimDtValues[i]) < 1e-4f)
+			case ESettingsSection::Performance:
 			{
-				simRateIdx = i;
+				static constexpr const char* kFpsLabels[] = {"VSync Only", "30 FPS", "60 FPS", "90 FPS", "120 FPS"};
+				static constexpr int		 kFpsValues[] = {0, 30, 60, 90, 120};
+				int							 fpsIdx = 2;
+				for (int i = 0; i < IM_ARRAYSIZE(kFpsValues); ++i)
+				{
+					if (settings.targetFps == kFpsValues[i])
+					{
+						fpsIdx = i;
+						break;
+					}
+				}
+				if (UiTheme::LabelCombo("FPS Limit", &fpsIdx, kFpsLabels, IM_ARRAYSIZE(kFpsLabels)))
+					settings.targetFps = kFpsValues[fpsIdx];
 				break;
 			}
-		}
-		if (UiTheme::LabelCombo("Fixed Timestep", &simRateIdx, kSimRateLabels, IM_ARRAYSIZE(kSimRateLabels)))
-		{
-			if (simRateIdx < IM_ARRAYSIZE(kSimDtValues))
-				settings.fixedDeltaTime = kSimDtValues[simRateIdx];
-		}
-		UiTheme::LabelSliderInt("Max Substeps", &settings.maxSimulationSubsteps, 1, 64, "%d");
-		UiTheme::LabelToggle("Render Interpolation", &settings.enableRenderInterpolation);
 
-		// --- Post-Processing ---
-		UiTheme::SectionHeader("POST-PROCESSING");
-		static constexpr const char* kToneMapNames[] = {"AgX", "ACES", "Reinhard"};
-		int							 toneMapIdx = static_cast<int>(settings.toneMapMode);
-		if (UiTheme::LabelCombo("Tone Map", &toneMapIdx, kToneMapNames, IM_ARRAYSIZE(kToneMapNames)))
-			settings.toneMapMode = static_cast<EToneMapMode>(toneMapIdx);
-
-		UiTheme::LabelToggle("TAA", &settings.enableTAA);
-		if (settings.enableTAA)
-			UiTheme::LabelSliderFloat("TAA Blend", &settings.taaBlendFactor, 0.02f, 0.5f, "%.2f");
-
-		UiTheme::LabelToggle("Bloom", &settings.enableBloom);
-		if (settings.enableBloom)
-		{
-			UiTheme::LabelSliderFloat("Bloom Threshold", &settings.bloomThreshold, 0.0f, 10.0f, "%.2f");
-			UiTheme::LabelSliderFloat("Bloom Intensity", &settings.bloomIntensity, 0.0f, 2.0f, "%.3f");
-		}
-		UiTheme::LabelSliderFloat("Emissive Intensity", &settings.emissiveIntensity, 0.0f, 50000.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
-
-		UiTheme::LabelToggle("RCAS Sharpening", &settings.fsrEnableSharpening);
-		if (settings.fsrEnableSharpening)
-			UiTheme::LabelSliderFloat("Sharpness", &settings.fsrSharpness, 0.0f, 2.0f, "%.2f");
-
-		// --- Light Tiling ---
-		UiTheme::SectionHeader("LIGHT TILING");
-		UiTheme::LabelToggle("Clustered Culling", &settings.enableLightTiling);
-		UiTheme::LabelSliderInt("Max Point Lights", &settings.maxPointLights, 64, 16384, "%d", 180.0f, ImGuiSliderFlags_Logarithmic);
-
-		// --- GPU Culling (Hi-Z) ---
-		UiTheme::SectionHeader("GPU CULLING");
-		UiTheme::LabelToggle("GPU Culling", &settings.enableGPUCulling);
-		if (settings.enableGPUCulling)
-		{
-			UiTheme::LabelToggle("Hi-Z Occlusion", &settings.enableHiZOcclusion);
-			UiTheme::LabelToggle("Freeze Culling", &settings.freezeCulling);
-			UiTheme::LabelToggle("Show Culled (Flat)", &settings.debugShowCulled);
-			UiTheme::LabelToggle("Validate vs CPU", &settings.validateGPUCulling);
-			UiTheme::LabelSliderFloat("Hi-Z Depth Bias", &settings.hiZDepthBias, 0.0f, 0.001f, "%.6f", 180.0f, ImGuiSliderFlags_Logarithmic);
-			UiTheme::LabelSliderInt("Hi-Z Debug Mip", &settings.hiZDebugMip, 0, 11, "%d");
-		}
-
-		// --- Hardware Tessellation (Terrain & Water) ---
-		UiTheme::SectionHeader("TESSELLATION");
-		if (settings.tessellationSupported)
-		{
-			UiTheme::LabelToggle("Hardware Tessellation", &settings.enableTessellation);
-			if (settings.enableTessellation)
+			case ESettingsSection::Simulation:
 			{
-				if (UiTheme::LabelSliderFloat("Min Distance", &settings.tessMinDistance, 2.0f, 200.0f, "%.0f m"))
-					settings.tessMaxDistance = std::max(settings.tessMaxDistance, settings.tessMinDistance + 5.0f);
-				if (UiTheme::LabelSliderFloat("Max Distance", &settings.tessMaxDistance, 20.0f, 1500.0f, "%.0f m"))
-					settings.tessMinDistance = std::min(settings.tessMinDistance, settings.tessMaxDistance - 5.0f);
-				UiTheme::LabelSliderFloat("Terrain Max Factor", &settings.tessMaxFactor, 1.0f, 32.0f, "%.1fx");
-				UiTheme::LabelSliderFloat("Water Max Factor", &settings.waterTessMaxFactor, 1.0f, 16.0f, "%.1fx");
+				static constexpr const char* kSimRateLabels[] = {"30 Hz", "60 Hz", "120 Hz", "Custom"};
+				static constexpr float		 kSimDtValues[] = {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 120.0f};
+				int							 simRateIdx = 3;
+				for (int i = 0; i < IM_ARRAYSIZE(kSimDtValues); ++i)
+				{
+					if (std::abs(settings.fixedDeltaTime - kSimDtValues[i]) < 1e-4f)
+					{
+						simRateIdx = i;
+						break;
+					}
+				}
+				if (UiTheme::LabelCombo("Fixed Timestep", &simRateIdx, kSimRateLabels, IM_ARRAYSIZE(kSimRateLabels)))
+				{
+					if (simRateIdx < IM_ARRAYSIZE(kSimDtValues))
+						settings.fixedDeltaTime = kSimDtValues[simRateIdx];
+				}
+				UiTheme::LabelSliderInt("Max Substeps", &settings.maxSimulationSubsteps, 1, 64, "%d");
+				UiTheme::LabelToggle("Render Interpolation", &settings.enableRenderInterpolation);
+				break;
 			}
-		}
-		else
-		{
-			ImGui::TextDisabled("HW Tessellation: unsupported");
-		}
 
-		// --- Ray-Traced Shadows ---
-		UiTheme::SectionHeader("RAY-TRACED SHADOWS");
-		if (settings.rtSupported)
-		{
-			UiTheme::LabelToggle("RT Shadows", &settings.enableRTShadows);
-			if (settings.enableRTShadows)
-				UiTheme::LabelSliderFloat("Sun Radius", &settings.sunAngularRadius, 0.0f, 0.06f, "%.3f");
-			UiTheme::LabelToggle("RT Light Shadows", &settings.enableRTLightShadows);
-			UiTheme::LabelToggle("Exclude Heavy Meshes", &settings.excludeHeavyMeshesFromRT);
-			if (settings.excludeHeavyMeshesFromRT)
-				UiTheme::LabelSliderInt("Heavy Mesh Threshold", &settings.rtHeavyMeshTriangleThreshold, 100000, 20000000, "%d", 180.0f, ImGuiSliderFlags_Logarithmic);
-		}
-		else
-		{
-			ImGui::TextDisabled("HW Ray Query: unsupported");
-		}
+			case ESettingsSection::PostProcessing:
+			{
+				static constexpr const char* kToneMapNames[] = {"AgX", "ACES", "Reinhard"};
+				int							 toneMapIdx = static_cast<int>(settings.toneMapMode);
+				if (UiTheme::LabelCombo("Tone Map", &toneMapIdx, kToneMapNames, IM_ARRAYSIZE(kToneMapNames)))
+					settings.toneMapMode = static_cast<EToneMapMode>(toneMapIdx);
 
-		// --- Screen-Space Shadows (Bend SSS) ---
-		UiTheme::SectionHeader("SCREEN-SPACE SHADOWS");
-		UiTheme::LabelToggle("Bend SSS", &settings.enableScreenSpaceShadows);
-		if (settings.enableScreenSpaceShadows)
-		{
-			UiTheme::LabelSliderFloat("Thickness", &settings.sssSurfaceThickness, 0.0005f, 0.05f, "%.4f");
-			UiTheme::LabelSliderFloat("Bilinear Thresh", &settings.sssBilinearThreshold, 0.001f, 0.1f, "%.3f");
-			UiTheme::LabelSliderFloat("Contrast", &settings.sssShadowContrast, 1.0f, 8.0f, "%.2f");
-			UiTheme::LabelToggle("Ignore Edge Pixels", &settings.sssIgnoreEdgePixels);
-			UiTheme::LabelToggle("Bilinear Offset Mode", &settings.sssBilinearOffsetMode);
-			UiTheme::LabelToggle("Early Out", &settings.sssUseEarlyOut);
-			static constexpr const char* kSssDebugNames[] = {"None", "Edge Mask", "Thread Index", "Wave Index"};
-			UiTheme::LabelCombo("SSS Debug", &settings.sssDebugMode, kSssDebugNames, IM_ARRAYSIZE(kSssDebugNames));
-		}
+				UiTheme::LabelToggle("TAA", &settings.enableTAA);
+				if (settings.enableTAA)
+					UiTheme::LabelSliderFloat("TAA Blend", &settings.taaBlendFactor, 0.02f, 0.5f, "%.2f");
 
-		// --- Ambient Occlusion ---
-		UiTheme::SectionHeader("AMBIENT OCCLUSION");
-		static constexpr const char* kAoModeNames[] = {"Off", "GTAO (Screen-Space)", "RTAO (Ray Query)"};
-		int							 aoModeIdx = static_cast<int>(settings.aoMode);
-		if (UiTheme::LabelCombo("AO Mode", &aoModeIdx, kAoModeNames, settings.rtSupported ? 3 : 2))
-			settings.aoMode = static_cast<EAOMode>(aoModeIdx);
-		if (settings.aoMode != EAOMode::Off)
-		{
-			UiTheme::LabelSliderFloat("AO Radius", &settings.aoRadius, 0.1f, 5.0f, "%.2f m");
-			UiTheme::LabelSliderFloat("AO Strength", &settings.aoStrength, 0.1f, 3.0f, "%.2f");
+				UiTheme::LabelToggle("Bloom", &settings.enableBloom);
+				if (settings.enableBloom)
+				{
+					UiTheme::LabelSliderFloat("Bloom Threshold", &settings.bloomThreshold, 0.0f, 10.0f, "%.2f");
+					UiTheme::LabelSliderFloat("Bloom Intensity", &settings.bloomIntensity, 0.0f, 2.0f, "%.3f");
+				}
+				UiTheme::LabelSliderFloat("Emissive Intensity", &settings.emissiveIntensity, 0.0f, 50000.0f, "%.0f", 180.0f, ImGuiSliderFlags_Logarithmic);
+
+				UiTheme::LabelToggle("RCAS Sharpening", &settings.fsrEnableSharpening);
+				if (settings.fsrEnableSharpening)
+					UiTheme::LabelSliderFloat("Sharpness", &settings.fsrSharpness, 0.0f, 2.0f, "%.2f");
+				break;
+			}
+
+			case ESettingsSection::LightTiling:
+			{
+				UiTheme::LabelToggle("Clustered Culling", &settings.enableLightTiling);
+				UiTheme::LabelSliderInt("Max Point Lights", &settings.maxPointLights, 64, 16384, "%d", 180.0f, ImGuiSliderFlags_Logarithmic);
+				break;
+			}
+
+			case ESettingsSection::GPUCulling:
+			{
+				UiTheme::LabelToggle("GPU Culling", &settings.enableGPUCulling);
+				if (settings.enableGPUCulling)
+				{
+					UiTheme::LabelToggle("Hi-Z Occlusion", &settings.enableHiZOcclusion);
+					UiTheme::LabelToggle("Freeze Culling", &settings.freezeCulling);
+					UiTheme::LabelToggle("Show Culled (Flat)", &settings.debugShowCulled);
+					UiTheme::LabelToggle("Validate vs CPU", &settings.validateGPUCulling);
+					UiTheme::LabelSliderFloat("Hi-Z Depth Bias", &settings.hiZDepthBias, 0.0f, 0.001f, "%.6f", 180.0f, ImGuiSliderFlags_Logarithmic);
+					UiTheme::LabelSliderInt("Hi-Z Debug Mip", &settings.hiZDebugMip, 0, 11, "%d");
+				}
+				break;
+			}
+
+			case ESettingsSection::Tessellation:
+			{
+				if (settings.tessellationSupported)
+				{
+					UiTheme::LabelToggle("Hardware Tessellation", &settings.enableTessellation);
+					if (settings.enableTessellation)
+					{
+						if (UiTheme::LabelSliderFloat("Min Distance", &settings.tessMinDistance, 2.0f, 200.0f, "%.0f m"))
+							settings.tessMaxDistance = std::max(settings.tessMaxDistance, settings.tessMinDistance + 5.0f);
+						if (UiTheme::LabelSliderFloat("Max Distance", &settings.tessMaxDistance, 20.0f, 1500.0f, "%.0f m"))
+							settings.tessMinDistance = std::min(settings.tessMinDistance, settings.tessMaxDistance - 5.0f);
+						UiTheme::LabelSliderFloat("Terrain Max Factor", &settings.tessMaxFactor, 1.0f, 32.0f, "%.1fx");
+						UiTheme::LabelSliderFloat("Water Max Factor", &settings.waterTessMaxFactor, 1.0f, 16.0f, "%.1fx");
+					}
+				}
+				else
+				{
+					ImGui::TextDisabled("HW Tessellation: unsupported");
+				}
+				break;
+			}
+
+			case ESettingsSection::RayTracedShadows:
+			{
+				if (settings.rtSupported)
+				{
+					UiTheme::LabelToggle("RT Shadows", &settings.enableRTShadows);
+					if (settings.enableRTShadows)
+						UiTheme::LabelSliderFloat("Sun Radius", &settings.sunAngularRadius, 0.0f, 0.06f, "%.3f");
+					UiTheme::LabelToggle("RT Light Shadows", &settings.enableRTLightShadows);
+					UiTheme::LabelToggle("Exclude Heavy Meshes", &settings.excludeHeavyMeshesFromRT);
+					if (settings.excludeHeavyMeshesFromRT)
+						UiTheme::LabelSliderInt("Heavy Mesh Threshold", &settings.rtHeavyMeshTriangleThreshold, 100000, 20000000, "%d", 180.0f, ImGuiSliderFlags_Logarithmic);
+				}
+				else
+				{
+					ImGui::TextDisabled("HW Ray Query: unsupported");
+				}
+				break;
+			}
+
+			case ESettingsSection::ScreenSpaceShadows:
+			{
+				UiTheme::LabelToggle("Bend SSS", &settings.enableScreenSpaceShadows);
+				if (settings.enableScreenSpaceShadows)
+				{
+					UiTheme::LabelSliderFloat("Thickness", &settings.sssSurfaceThickness, 0.0005f, 0.05f, "%.4f");
+					UiTheme::LabelSliderFloat("Bilinear Thresh", &settings.sssBilinearThreshold, 0.001f, 0.1f, "%.3f");
+					UiTheme::LabelSliderFloat("Contrast", &settings.sssShadowContrast, 1.0f, 8.0f, "%.2f");
+					UiTheme::LabelToggle("Ignore Edge Pixels", &settings.sssIgnoreEdgePixels);
+					UiTheme::LabelToggle("Bilinear Offset Mode", &settings.sssBilinearOffsetMode);
+					UiTheme::LabelToggle("Early Out", &settings.sssUseEarlyOut);
+					static constexpr const char* kSssDebugNames[] = {"None", "Edge Mask", "Thread Index", "Wave Index"};
+					UiTheme::LabelCombo("SSS Debug", &settings.sssDebugMode, kSssDebugNames, IM_ARRAYSIZE(kSssDebugNames));
+				}
+				break;
+			}
+
+			case ESettingsSection::AmbientOcclusion:
+			{
+				static constexpr const char* kAoModeNames[] = {"Off", "GTAO (Screen-Space)", "RTAO (Ray Query)"};
+				int							 aoModeIdx = static_cast<int>(settings.aoMode);
+				if (UiTheme::LabelCombo("AO Mode", &aoModeIdx, kAoModeNames, settings.rtSupported ? 3 : 2))
+					settings.aoMode = static_cast<EAOMode>(aoModeIdx);
+				if (settings.aoMode != EAOMode::Off)
+				{
+					UiTheme::LabelSliderFloat("AO Radius", &settings.aoRadius, 0.1f, 5.0f, "%.2f m");
+					UiTheme::LabelSliderFloat("AO Strength", &settings.aoStrength, 0.1f, 3.0f, "%.2f");
+				}
+				break;
+			}
+
+			case ESettingsSection::Count:
+				break;
 		}
 	}
 }

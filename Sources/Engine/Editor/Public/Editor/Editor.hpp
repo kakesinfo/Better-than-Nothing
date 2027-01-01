@@ -31,6 +31,7 @@
 #include <Editor/EditorLoadingSnapshot.hpp>
 #include <Editor/EditorSceneSnapshot.hpp>
 #include <Editor/Panel.hpp>
+#include <Editor/SettingsPanel.hpp>
 #include <RenderingDevice/Handle.hpp>
 #include <imgui.h>
 
@@ -124,6 +125,7 @@ namespace BetterThanNothing
 		void RenderPanelsUnlocked(Scene* scene);
 		void BuildDefaultDockLayout(ImGuiID dockspaceId);
 		void RenderMainMenuBar();
+		void RenderSettingsDialog();
 		void ProcessRetiredDescriptorSets() const;
 
 		Platform*							m_platform;
@@ -165,5 +167,11 @@ namespace BetterThanNothing
 		std::atomic<bool>		 m_viewportHovered{false};
 		std::atomic<bool>		 m_viewportFocused{false};
 		bool					 m_defaultLayoutBuilt = false;
+
+		// Render settings dialog (issue #121): File > Settings opens a modal
+		// with section list on the left, section content on the right.
+		std::unique_ptr<SettingsPanel> m_settingsPanel;
+		bool						   m_showSettingsDialog = false;
+		ESettingsSection			   m_settingsDialogSection = ESettingsSection::PostProcessing;
 	};
 }

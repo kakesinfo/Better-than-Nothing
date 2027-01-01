@@ -18,21 +18,43 @@
 
 #pragma once
 
-#include "Panel.hpp"
 #include <Common/Metrics.hpp>
+#include <Common/RenderSettings.hpp>
 
 namespace BetterThanNothing
 {
-	// Graphics/rendering settings panel (issue #60 split from DebugPanel):
-	// vsync, TAA, bloom, RCAS, shadows, AO, SSS, tone mapping, etc.
-	// Uses two-column layout (label left, control right).
-	class SettingsPanel final : public Panel
+	enum class ESettingsSection : int
+	{
+		DebugView = 0,
+		Performance,
+		Simulation,
+		PostProcessing,
+		LightTiling,
+		GPUCulling,
+		Tessellation,
+		RayTracedShadows,
+		ScreenSpaceShadows,
+		AmbientOcclusion,
+		Count
+	};
+
+	// Render settings content renderer (issue #121).
+	// Not a docked Panel anymore: rendered inside a modal dialog (File > Settings).
+	// Exposes per-section content rendering for the dialog's right pane.
+	class SettingsPanel
 	{
 	public:
-		explicit SettingsPanel();
-		~SettingsPanel() override = default;
+		SettingsPanel();
+		~SettingsPanel() = default;
 
-		void OnRender(Scene* scene) override;
+		// Renders the content of a single section (no header, no selector).
+		void RenderSectionContent(ESettingsSection section, RenderSettingsData& settings);
+
+		// Returns the display name for a section.
+		static const char* GetSectionName(ESettingsSection section);
+
+		// Returns the total number of sections.
+		static constexpr int GetSectionCount() { return static_cast<int>(ESettingsSection::Count); }
 
 	private:
 		float			  m_updateTimer = 0.0f;
