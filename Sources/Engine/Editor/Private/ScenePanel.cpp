@@ -35,7 +35,7 @@
 
 namespace BetterThanNothing
 {
-	ScenePanel::ScenePanel() : Panel("Scene Panel") {}
+	ScenePanel::ScenePanel() : Panel("Scene") {}
 
 	// Shared icon+color selection based on component flags. Both the snapshot
 	// path and the direct scene path compute these flags from their respective
@@ -388,18 +388,27 @@ namespace BetterThanNothing
 	{
 		const EditorSceneSnapshot* snapshot = m_ownerEditor ? m_ownerEditor->GetActiveUiSceneSnapshot() : nullptr;
 
+		UiTheme::SectionHeader("Inspector");
+
+		if (m_selectedEntity == entt::null)
+		{
+			ImGui::TextDisabled("No entity selected.");
+			ImGui::TextDisabled("Click an entity in the hierarchy above.");
+			return;
+		}
+
 		if (snapshot && m_ownerEditor)
 		{
 			const EditorEntitySnapshot* node = snapshot->Find(m_selectedEntity);
 			if (!node)
 			{
 				m_selectedEntity = entt::null;
+				ImGui::TextDisabled("No entity selected.");
 				return;
 			}
 
 			const entt::entity entity = m_selectedEntity;
 
-			UiTheme::SectionHeader("Inspector");
 			if (!node->name.empty())
 				ImGui::Text("Name: %s", node->name.c_str());
 
@@ -611,7 +620,6 @@ namespace BetterThanNothing
 
 		const SceneObject obj = scene->GetObject(m_selectedEntity);
 
-		UiTheme::SectionHeader("Inspector");
 		if (const auto* nameComp = obj.TryGetComponent<NameComponent>())
 			ImGui::Text("Name: %s", nameComp->name.c_str());
 
@@ -736,7 +744,9 @@ namespace BetterThanNothing
 			return;
 
 		UiTheme::SectionHeader("Hierarchy");
-		const float hierarchyHeight = m_selectedEntity != entt::null ? ImGui::GetContentRegionAvail().y * 0.55f : 0.0f;
+		// Always reserve ~45% of the panel height for the inspector below,
+		// even when no entity is selected (inspector is always visible).
+		const float hierarchyHeight = ImGui::GetContentRegionAvail().y * 0.55f;
 		if (ImGui::BeginChild("SceneHierarchy", ImVec2(0.0f, hierarchyHeight), false))
 		{
 			if (snapshot)

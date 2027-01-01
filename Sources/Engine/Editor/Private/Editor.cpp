@@ -394,7 +394,7 @@ namespace BetterThanNothing
 		ImGui::DockBuilderSplitNode(dockCenter, ImGuiDir_Down, 0.25f, &dockBottom, &dockCenter);
 
 		ImGui::DockBuilderDockWindow("Viewport", dockCenter);
-		ImGui::DockBuilderDockWindow("Scene Panel", dockLeft);
+		ImGui::DockBuilderDockWindow("Scene", dockLeft);
 		ImGui::DockBuilderDockWindow("World Settings", dockRight);
 		ImGui::DockBuilderDockWindow("Performance Metrics", dockBottom);
 		ImGui::DockBuilderDockWindow("Log", dockBottom);

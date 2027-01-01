@@ -34,7 +34,7 @@ namespace BetterThanNothing
 
 	// World/environment settings panel (issue #60 split from DebugPanel):
 	// sky, atmosphere, clouds, grass. Wind and Water are edited contextually
-	// in the Scene Panel inspector when selecting WindSystem/WaterSystem entities.
+	// in the Scene panel inspector when selecting WindSystem/WaterSystem entities.
 	// Uses two-column layout (label left, control right).
 	class WorldSettingsPanel final : public Panel
 	{

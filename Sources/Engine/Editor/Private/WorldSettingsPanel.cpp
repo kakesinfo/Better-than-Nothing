@@ -168,7 +168,7 @@ namespace BetterThanNothing
 
 					UiTheme::LabelSliderFloat("Coverage", &settings.cloudCoverage, 0.0f, 0.92f, "%.2f");
 					UiTheme::LabelSliderFloat("Density", &settings.cloudDensity, 0.1f, 2.5f, "%.2f");
-					ImGui::TextDisabled("Wind: select WindSystem in Scene Panel.");
+					ImGui::TextDisabled("Wind: select WindSystem in Scene panel.");
 					UiTheme::LabelSliderFloat("Ground Shadow", &settings.cloudShadowStrength, 0.0f, 1.0f, "%.2f");
 
 					UiTheme::SectionHeader("CLOUD LAYER");
@@ -234,7 +234,7 @@ namespace BetterThanNothing
 				if (settings.enableProceduralGrass)
 				{
 					UiTheme::LabelToggle("GPU Instanced Grass", &settings.enableGpuGrass);
-					ImGui::TextDisabled("Wind: select WindSystem in Scene Panel.");
+					ImGui::TextDisabled("Wind: select WindSystem in Scene panel.");
 					UiTheme::LabelSliderFloat("Fade Distance", &settings.grassFadeDistance, 25.0f, 220.0f, "%.0f m");
 					UiTheme::LabelSliderFloat("Density Scale", &settings.grassDensityScale, 0.0f, 2.0f, "%.2f");
 					UiTheme::LabelSliderFloat("Translucency", &settings.grassTranslucency, 0.0f, 2.0f, "%.2f");
