@@ -205,8 +205,8 @@ namespace BetterThanNothing
 		float							   m_fpsSampleTimer = 0.0f;
 
 		// Viewport maximization (issue #121)
-		bool										  m_viewportMaximized = false;
-		bool										  m_dockLayoutDirty = false;
+		bool								   m_viewportMaximized = false;
+		bool								   m_dockLayoutDirty = false;
 		std::unordered_map<const Panel*, bool> m_panelsOpenBeforeMaximize;
 	};
 }

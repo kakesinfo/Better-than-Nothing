@@ -43,11 +43,7 @@ namespace BetterThanNothing
 
 		// --- Section selector ---
 		static constexpr const char* kSectionNames[] = {
-			"Sun",
-			"Atmosphere & IBL",
-			"Weather Presets",
-			"Volumetric Clouds",
-			"Procedural Grass",
+			"Sun", "Atmosphere & IBL", "Weather Presets", "Volumetric Clouds", "Procedural Grass",
 		};
 		int sectionIdx = static_cast<int>(m_activeSection);
 		if (UiTheme::LabelCombo("Section", &sectionIdx, kSectionNames, IM_ARRAYSIZE(kSectionNames)))
@@ -60,8 +56,7 @@ namespace BetterThanNothing
 		// --- Render only the active section ---
 		switch (m_activeSection)
 		{
-			case EWorldSettingsSection::Sun:
-			{
+			case EWorldSettingsSection::Sun: {
 				UiTheme::SectionHeader("SUN");
 				Vector3 currentDir{};
 				bool	hasDirLight = false;
@@ -95,8 +90,8 @@ namespace BetterThanNothing
 					sunChanged |= UiTheme::LabelSliderFloat("Azimuth", &azimuthDeg, 0.0f, 360.0f, "%.1f deg");
 					if (sunChanged)
 					{
-						const float	  elevRad = elevationDeg * kDegToRad;
-						const float	  azimRad = azimuthDeg * kDegToRad;
+						const float elevRad = elevationDeg * kDegToRad;
+						const float azimRad = azimuthDeg * kDegToRad;
 						const Vector3 newSunDir(std::cos(elevRad) * std::cos(azimRad), std::sin(elevRad), std::cos(elevRad) * std::sin(azimRad));
 						const Vector3 newDir = (newSunDir * -1.0f).Normalized();
 						if (m_ownerEditor && snapshot)
@@ -124,8 +119,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case EWorldSettingsSection::Atmosphere:
-			{
+			case EWorldSettingsSection::Atmosphere: {
 				UiTheme::SectionHeader("ATMOSPHERE & IBL");
 				const bool atmoPresetActive = settings.weatherPreset != EWeatherPreset::Custom;
 				if (atmoPresetActive)
@@ -145,8 +139,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case EWorldSettingsSection::WeatherPresets:
-			{
+			case EWorldSettingsSection::WeatherPresets: {
 				UiTheme::SectionHeader("WEATHER PRESETS");
 				static constexpr const char* kWeatherPresetNames[] = {"Custom", "Clear", "Partly Cloudy", "Overcast", "Rain", "Fog"};
 				int							 weatherIdx = static_cast<int>(settings.weatherPreset);
@@ -161,8 +154,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case EWorldSettingsSection::VolumetricClouds:
-			{
+			case EWorldSettingsSection::VolumetricClouds: {
 				UiTheme::SectionHeader("VOLUMETRIC CLOUDS");
 				UiTheme::LabelToggle("Clouds", &settings.enableClouds);
 				if (settings.enableClouds)
@@ -236,8 +228,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case EWorldSettingsSection::ProceduralGrass:
-			{
+			case EWorldSettingsSection::ProceduralGrass: {
 				UiTheme::SectionHeader("PROCEDURAL GRASS");
 				UiTheme::LabelToggle("Grass", &settings.enableProceduralGrass);
 				if (settings.enableProceduralGrass)

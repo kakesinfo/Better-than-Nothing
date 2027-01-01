@@ -30,16 +30,8 @@ namespace BetterThanNothing
 	const char* SettingsDialog::GetSectionName(const ESettingsSection section)
 	{
 		static constexpr const char* kSectionNames[] = {
-			"Debug View",
-			"Performance",
-			"Simulation",
-			"Post-Processing",
-			"Light Tiling",
-			"GPU Culling",
-			"Tessellation",
-			"Ray-Traced Shadows",
-			"Screen-Space Shadows",
-			"Ambient Occlusion",
+			"Debug View",  "Performance",  "Simulation",		 "Post-Processing",		 "Light Tiling",
+			"GPU Culling", "Tessellation", "Ray-Traced Shadows", "Screen-Space Shadows", "Ambient Occlusion",
 		};
 		const int idx = static_cast<int>(section);
 		if (idx >= 0 && idx < IM_ARRAYSIZE(kSectionNames))
@@ -82,9 +74,9 @@ namespace BetterThanNothing
 				UiTheme::SectionHeader("SECTIONS");
 				for (int i = 0; i < GetSectionCount(); ++i)
 				{
-					const auto		 section = static_cast<ESettingsSection>(i);
-					const char*		 name = GetSectionName(section);
-					const bool		 isSelected = (m_activeSection == section);
+					const auto	section = static_cast<ESettingsSection>(i);
+					const char* name = GetSectionName(section);
+					const bool	isSelected = (m_activeSection == section);
 					if (isSelected)
 						ImGui::PushStyleColor(ImGuiCol_Text, palette.Accent);
 					if (ImGui::Selectable(name, isSelected))
@@ -124,8 +116,7 @@ namespace BetterThanNothing
 	{
 		switch (section)
 		{
-			case ESettingsSection::DebugView:
-			{
+			case ESettingsSection::DebugView: {
 				static constexpr const char* kDebugViewNames[] = {
 					"Final",
 					"Albedo",
@@ -156,8 +147,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case ESettingsSection::Performance:
-			{
+			case ESettingsSection::Performance: {
 				static constexpr const char* kFpsLabels[] = {"VSync Only", "30 FPS", "60 FPS", "90 FPS", "120 FPS"};
 				static constexpr int		 kFpsValues[] = {0, 30, 60, 90, 120};
 				int							 fpsIdx = 2;
@@ -174,8 +164,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case ESettingsSection::Simulation:
-			{
+			case ESettingsSection::Simulation: {
 				static constexpr const char* kSimRateLabels[] = {"30 Hz", "60 Hz", "120 Hz", "Custom"};
 				static constexpr float		 kSimDtValues[] = {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 120.0f};
 				int							 simRateIdx = 3;
@@ -197,8 +186,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case ESettingsSection::PostProcessing:
-			{
+			case ESettingsSection::PostProcessing: {
 				static constexpr const char* kToneMapNames[] = {"AgX", "ACES", "Reinhard"};
 				int							 toneMapIdx = static_cast<int>(settings.toneMapMode);
 				if (UiTheme::LabelCombo("Tone Map", &toneMapIdx, kToneMapNames, IM_ARRAYSIZE(kToneMapNames)))
@@ -222,15 +210,13 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case ESettingsSection::LightTiling:
-			{
+			case ESettingsSection::LightTiling: {
 				UiTheme::LabelToggle("Clustered Culling", &settings.enableLightTiling);
 				UiTheme::LabelSliderInt("Max Point Lights", &settings.maxPointLights, 64, 16384, "%d", 180.0f, ImGuiSliderFlags_Logarithmic);
 				break;
 			}
 
-			case ESettingsSection::GPUCulling:
-			{
+			case ESettingsSection::GPUCulling: {
 				UiTheme::LabelToggle("GPU Culling", &settings.enableGPUCulling);
 				if (settings.enableGPUCulling)
 				{
@@ -244,8 +230,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case ESettingsSection::Tessellation:
-			{
+			case ESettingsSection::Tessellation: {
 				if (settings.tessellationSupported)
 				{
 					UiTheme::LabelToggle("Hardware Tessellation", &settings.enableTessellation);
@@ -266,8 +251,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case ESettingsSection::RayTracedShadows:
-			{
+			case ESettingsSection::RayTracedShadows: {
 				if (settings.rtSupported)
 				{
 					UiTheme::LabelToggle("RT Shadows", &settings.enableRTShadows);
@@ -285,8 +269,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case ESettingsSection::ScreenSpaceShadows:
-			{
+			case ESettingsSection::ScreenSpaceShadows: {
 				UiTheme::LabelToggle("Bend SSS", &settings.enableScreenSpaceShadows);
 				if (settings.enableScreenSpaceShadows)
 				{
@@ -302,8 +285,7 @@ namespace BetterThanNothing
 				break;
 			}
 
-			case ESettingsSection::AmbientOcclusion:
-			{
+			case ESettingsSection::AmbientOcclusion: {
 				static constexpr const char* kAoModeNames[] = {"Off", "GTAO (Screen-Space)", "RTAO (Ray Query)"};
 				int							 aoModeIdx = static_cast<int>(settings.aoMode);
 				if (UiTheme::LabelCombo("AO Mode", &aoModeIdx, kAoModeNames, settings.rtSupported ? 3 : 2))

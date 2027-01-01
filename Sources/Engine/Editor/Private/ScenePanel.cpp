@@ -30,8 +30,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <string_view>
 #include <imgui.h>
+#include <string_view>
 
 namespace BetterThanNothing
 {
@@ -40,23 +40,64 @@ namespace BetterThanNothing
 	// Shared icon+color selection based on component flags. Both the snapshot
 	// path and the direct scene path compute these flags from their respective
 	// data sources, then delegate here to avoid duplicating the priority order.
-	static UiTheme::EntityIcon SelectEntityIcon(const bool hasCamera, const bool hasDirLight, const bool hasPointLight,
-												const bool hasSpotLight, const bool hasWind, const bool hasWaterSystem,
-												const bool hasTerrainChunk, const bool hasGrassChunk, const bool hasWaterChunk,
-												const bool hasMesh, const bool hasChildren, ImVec4& outColor)
+	static UiTheme::EntityIcon SelectEntityIcon(const bool hasCamera, const bool hasDirLight, const bool hasPointLight, const bool hasSpotLight, const bool hasWind, const bool hasWaterSystem, const bool hasTerrainChunk, const bool hasGrassChunk, const bool hasWaterChunk, const bool hasMesh, const bool hasChildren, ImVec4& outColor)
 	{
 		const auto& palette = UiTheme::GetPalette();
-		if (hasCamera)			 { outColor = palette.Accent;		 return UiTheme::EntityIcon::Camera; }
-		if (hasDirLight)		 { outColor = palette.Amber;		 return UiTheme::EntityIcon::DirectionalLight; }
-		if (hasPointLight)		 { outColor = palette.Amber;		 return UiTheme::EntityIcon::PointLight; }
-		if (hasSpotLight)		 { outColor = palette.Amber;		 return UiTheme::EntityIcon::SpotLight; }
-		if (hasWind)			 { outColor = palette.TextSecondary; return UiTheme::EntityIcon::Wind; }
-		if (hasWaterSystem)		 { outColor = palette.Accent;		 return UiTheme::EntityIcon::WaterSystem; }
-		if (hasTerrainChunk)	 { outColor = palette.TextMuted;	 return UiTheme::EntityIcon::TerrainChunk; }
-		if (hasGrassChunk)		 { outColor = palette.Success;		 return UiTheme::EntityIcon::GrassChunk; }
-		if (hasWaterChunk)		 { outColor = palette.Accent;		 return UiTheme::EntityIcon::WaterChunk; }
-		if (hasMesh)			 { outColor = palette.Success;		 return UiTheme::EntityIcon::Mesh; }
-		if (hasChildren)		 { outColor = palette.TextMuted;	 return UiTheme::EntityIcon::Folder; }
+		if (hasCamera)
+		{
+			outColor = palette.Accent;
+			return UiTheme::EntityIcon::Camera;
+		}
+		if (hasDirLight)
+		{
+			outColor = palette.Amber;
+			return UiTheme::EntityIcon::DirectionalLight;
+		}
+		if (hasPointLight)
+		{
+			outColor = palette.Amber;
+			return UiTheme::EntityIcon::PointLight;
+		}
+		if (hasSpotLight)
+		{
+			outColor = palette.Amber;
+			return UiTheme::EntityIcon::SpotLight;
+		}
+		if (hasWind)
+		{
+			outColor = palette.TextSecondary;
+			return UiTheme::EntityIcon::Wind;
+		}
+		if (hasWaterSystem)
+		{
+			outColor = palette.Accent;
+			return UiTheme::EntityIcon::WaterSystem;
+		}
+		if (hasTerrainChunk)
+		{
+			outColor = palette.TextMuted;
+			return UiTheme::EntityIcon::TerrainChunk;
+		}
+		if (hasGrassChunk)
+		{
+			outColor = palette.Success;
+			return UiTheme::EntityIcon::GrassChunk;
+		}
+		if (hasWaterChunk)
+		{
+			outColor = palette.Accent;
+			return UiTheme::EntityIcon::WaterChunk;
+		}
+		if (hasMesh)
+		{
+			outColor = palette.Success;
+			return UiTheme::EntityIcon::Mesh;
+		}
+		if (hasChildren)
+		{
+			outColor = palette.TextMuted;
+			return UiTheme::EntityIcon::Folder;
+		}
 		outColor = palette.TextPrimary;
 		return UiTheme::EntityIcon::Entity;
 	}
@@ -65,26 +106,16 @@ namespace BetterThanNothing
 	{
 		if (snapshot)
 		{
-			return SelectEntityIcon(snapshot->hasCamera, snapshot->hasDirectionalLight, snapshot->hasPointLight,
-				snapshot->hasSpotLight, snapshot->hasWind, snapshot->hasWaterSystem,
-				snapshot->hasTerrainChunk, snapshot->hasGrassChunk, snapshot->hasWaterChunk,
-				snapshot->hasMesh || snapshot->hasModel, hasChildren, outColor);
+			return SelectEntityIcon(
+				snapshot->hasCamera, snapshot->hasDirectionalLight, snapshot->hasPointLight, snapshot->hasSpotLight, snapshot->hasWind,
+				snapshot->hasWaterSystem, snapshot->hasTerrainChunk, snapshot->hasGrassChunk, snapshot->hasWaterChunk,
+				snapshot->hasMesh || snapshot->hasModel, hasChildren, outColor
+			);
 		}
 
 		if (obj)
 		{
-			return SelectEntityIcon(
-				obj->TryGetComponent<CameraComponent>() != nullptr,
-				obj->TryGetComponent<DirectionalLightComponent>() != nullptr,
-				obj->TryGetComponent<PointLightComponent>() != nullptr,
-				obj->TryGetComponent<SpotLightComponent>() != nullptr,
-				obj->TryGetComponent<WindComponent>() != nullptr,
-				obj->TryGetComponent<WaterSystemComponent>() != nullptr,
-				obj->TryGetComponent<TerrainChunkComponent>() != nullptr,
-				obj->TryGetComponent<GrassChunkComponent>() != nullptr,
-				obj->TryGetComponent<WaterChunkComponent>() != nullptr,
-				obj->TryGetComponent<MeshComponent>() != nullptr || obj->TryGetComponent<ModelComponent>() != nullptr,
-				hasChildren, outColor);
+			return SelectEntityIcon(obj->TryGetComponent<CameraComponent>() != nullptr, obj->TryGetComponent<DirectionalLightComponent>() != nullptr, obj->TryGetComponent<PointLightComponent>() != nullptr, obj->TryGetComponent<SpotLightComponent>() != nullptr, obj->TryGetComponent<WindComponent>() != nullptr, obj->TryGetComponent<WaterSystemComponent>() != nullptr, obj->TryGetComponent<TerrainChunkComponent>() != nullptr, obj->TryGetComponent<GrassChunkComponent>() != nullptr, obj->TryGetComponent<WaterChunkComponent>() != nullptr, obj->TryGetComponent<MeshComponent>() != nullptr || obj->TryGetComponent<ModelComponent>() != nullptr, hasChildren, outColor);
 		}
 
 		const auto& palette = UiTheme::GetPalette();
@@ -139,7 +170,7 @@ namespace BetterThanNothing
 
 			// Avoid std::string copy: use string_view directly into the snapshot
 			// name, with a stack buffer only for the fallback case.
-			char		  fallbackName[32];
+			char			 fallbackName[32];
 			std::string_view name;
 			if (!node->name.empty())
 			{
@@ -175,7 +206,7 @@ namespace BetterThanNothing
 
 		// Avoid std::string copy: use string_view directly into the component
 		// name, with a stack buffer only for the fallback case.
-		char		  fallbackName[32];
+		char			 fallbackName[32];
 		std::string_view name;
 		if (const auto* nameComp = obj.TryGetComponent<NameComponent>(); nameComp && !nameComp->name.empty())
 		{
@@ -217,9 +248,9 @@ namespace BetterThanNothing
 		bool windChanged = false;
 
 		static constexpr const char* kBeaufortLabels[] = {
-			"0 - Calm", "1 - Light air", "2 - Light breeze", "3 - Gentle breeze",
-			"4 - Moderate breeze", "5 - Fresh breeze", "6 - Strong breeze", "7 - High wind",
-			"8 - Gale", "9 - Strong gale", "10 - Storm", "11 - Violent storm", "12 - Hurricane",
+			"0 - Calm",			"1 - Light air",	  "2 - Light breeze", "3 - Gentle breeze", "4 - Moderate breeze",
+			"5 - Fresh breeze", "6 - Strong breeze",  "7 - High wind",	  "8 - Gale",		   "9 - Strong gale",
+			"10 - Storm",		"11 - Violent storm", "12 - Hurricane",
 		};
 		int beaufort = SpeedToBeaufort(wind.baseSpeed);
 		if (UiTheme::LabelCombo("Beaufort Scale", &beaufort, kBeaufortLabels, IM_ARRAYSIZE(kBeaufortLabels)))
@@ -336,8 +367,9 @@ namespace BetterThanNothing
 		UiTheme::LabelSliderFloat("Underwater Fog", &settings.waterUnderwaterFogDensity, 0.0f, 0.5f, "%.3f");
 		UiTheme::LabelSliderFloat("Specular AA", &settings.waterSpecularAAStrength, 0.0f, 3.0f, "%.2f");
 
-		static constexpr const char* kWaterPresetNames[] = {"Clear lake", "Jerlov I", "Jerlov IA", "Jerlov IB", "Jerlov II", "Jerlov III", "Humic lake"};
-		int waterPresetIdx = std::clamp(static_cast<int>(std::lround(settings.waterMurkiness * 6.0f)), 0, 6);
+		static constexpr const char* kWaterPresetNames[] = {"Clear lake", "Jerlov I",	"Jerlov IA", "Jerlov IB",
+															"Jerlov II",  "Jerlov III", "Humic lake"};
+		int							 waterPresetIdx = std::clamp(static_cast<int>(std::lround(settings.waterMurkiness * 6.0f)), 0, 6);
 		if (UiTheme::LabelCombo("Optical Preset", &waterPresetIdx, kWaterPresetNames, IM_ARRAYSIZE(kWaterPresetNames)))
 			settings.waterMurkiness = static_cast<float>(waterPresetIdx) / 6.0f;
 		UiTheme::LabelSliderFloat("Preset Blend", &settings.waterMurkiness, 0.0f, 1.0f, "%.3f");

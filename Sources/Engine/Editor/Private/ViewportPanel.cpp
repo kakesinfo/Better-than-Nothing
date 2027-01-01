@@ -131,7 +131,7 @@ namespace BetterThanNothing
 					const auto& palette = UiTheme::GetPalette();
 					const auto& metrics = Metrics::GetLastFrameMetrics();
 					const auto& history = m_editor->GetFpsHistory();
-					const int	 offset = m_editor->GetFpsHistoryOffset();
+					const int	offset = m_editor->GetFpsHistoryOffset();
 
 					constexpr float kOverlayWidth = 160.0f;
 					constexpr float kOverlayHeight = 54.0f;
@@ -165,11 +165,11 @@ namespace BetterThanNothing
 					// Mini plot area (below the text row)
 					const ImVec2 plotMin(overlayMin.x + 6.0f, overlayMin.y + 26.0f);
 					const ImVec2 plotMax(overlayMax.x - 6.0f, overlayMax.y - 6.0f);
-					const float  plotWidth = plotMax.x - plotMin.x;
-					const float  plotHeight = plotMax.y - plotMin.y;
+					const float	 plotWidth = plotMax.x - plotMin.x;
+					const float	 plotHeight = plotMax.y - plotMin.y;
 
 					const float maxFps = 120.0f;
-					const int	  count = Editor::kFpsHistorySize;
+					const int	count = Editor::kFpsHistorySize;
 
 					// Draw FPS line as a single polyline (one draw call instead of 119)
 					ImVec2 points[Editor::kFpsHistorySize];
@@ -191,7 +191,7 @@ namespace BetterThanNothing
 				// --- Viewport maximize/restore button (issue #121) ---
 				{
 					const auto& palette = UiTheme::GetPalette();
-					const bool  maximized = m_editor->IsViewportMaximized();
+					const bool	maximized = m_editor->IsViewportMaximized();
 					const char* buttonLabel = maximized ? "Restore" : "Maximize";
 
 					constexpr float kButtonWidth = 80.0f;

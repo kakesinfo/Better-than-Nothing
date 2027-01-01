@@ -700,16 +700,15 @@ namespace BetterThanNothing::UiTheme
 				drawList->AddQuadFilled(pt(0.64f, 0.42f), pt(0.94f, 0.26f), pt(0.94f, 0.76f), pt(0.64f, 0.60f), col);
 				break;
 
-			case EntityIcon::DirectionalLight:
-			{
+			case EntityIcon::DirectionalLight: {
 				const ImVec2 center = pt(0.50f, 0.50f);
 				drawList->AddCircleFilled(center, size * 0.21f, col, 16);
 				constexpr float kPi = 3.14159265359f;
 				for (int k = 0; k < 8; ++k)
 				{
-					const float angle = static_cast<float>(k) * (kPi * 0.25f);
-					const float dx = std::cos(angle);
-					const float dy = std::sin(angle);
+					const float	 angle = static_cast<float>(k) * (kPi * 0.25f);
+					const float	 dx = std::cos(angle);
+					const float	 dy = std::sin(angle);
 					const ImVec2 p0(center.x + dx * size * 0.31f, center.y + dy * size * 0.31f);
 					const ImVec2 p1(center.x + dx * size * 0.46f, center.y + dy * size * 0.46f);
 					drawList->AddLine(p0, p1, col, stroke);
@@ -756,8 +755,7 @@ namespace BetterThanNothing::UiTheme
 				drawList->AddBezierCubic(pt(0.64f, 0.86f), pt(0.70f, 0.60f), pt(0.78f, 0.46f), pt(0.86f, 0.34f), col, stroke * 1.15f);
 				break;
 
-			case EntityIcon::WaterChunk:
-			{
+			case EntityIcon::WaterChunk: {
 				const float w = stroke * 1.15f;
 				drawList->AddBezierCubic(pt(0.08f, 0.35f), pt(0.20f, 0.20f), pt(0.38f, 0.20f), pt(0.50f, 0.35f), col, w);
 				drawList->AddBezierCubic(pt(0.50f, 0.35f), pt(0.62f, 0.50f), pt(0.80f, 0.50f), pt(0.92f, 0.35f), col, w);
@@ -766,8 +764,7 @@ namespace BetterThanNothing::UiTheme
 				break;
 			}
 
-			case EntityIcon::Mesh:
-			{
+			case EntityIcon::Mesh: {
 				const ImVec2 top = pt(0.50f, 0.08f);
 				const ImVec2 tr = pt(0.88f, 0.29f);
 				const ImVec2 br = pt(0.88f, 0.71f);

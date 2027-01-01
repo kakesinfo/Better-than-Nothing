@@ -130,7 +130,7 @@ namespace BetterThanNothing
 
 			ImGui::Spacing();
 			UiTheme::SectionHeader("TESSELLATION");
-			const char* tessStatus = !settings.tessellationSupported ? "UNSUPPORTED" : (settings.enableTessellation ? "ON" : "OFF");
+			const char*	   tessStatus = !settings.tessellationSupported ? "UNSUPPORTED" : (settings.enableTessellation ? "ON" : "OFF");
 			const uint32_t baseTris = m_cachedMetrics.tessBaseTriangles;
 			const uint32_t subTris = m_cachedMetrics.tessSubdividedTriangles;
 			const float	   ratio = baseTris > 0u ? (static_cast<float>(subTris) / static_cast<float>(baseTris)) : 1.0f;
