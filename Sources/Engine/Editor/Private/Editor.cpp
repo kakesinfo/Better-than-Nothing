@@ -409,11 +409,10 @@ namespace BetterThanNothing
 		ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
 		ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->Size);
 
-		// Dock only the viewport, filling the entire space
+		// Dock only the viewport, filling the entire space.
+		// Other panels are closed via SetOpen(false) in ToggleViewportMaximized()
+		// and remain accessible via the View menu.
 		ImGui::DockBuilderDockWindow("Viewport", dockspaceId);
-
-		// Hide other panels by docking them into a hidden tab bar on the viewport node
-		// They remain accessible via the View menu
 		ImGui::DockBuilderFinish(dockspaceId);
 	}
 

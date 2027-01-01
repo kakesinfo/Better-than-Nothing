@@ -124,6 +124,9 @@ namespace BetterThanNothing
 				ImGui::Image(m_editor->GetViewportTextureId(), contentSize);
 
 				// --- FPS overlay (issue #121): small graph in top-right corner ---
+				// Hidden when the viewport is too narrow to avoid overlapping
+				// with the Maximize/Restore button on the left.
+				if (contentSize.x >= 280.0f && contentSize.y >= 80.0f)
 				{
 					const auto& palette = UiTheme::GetPalette();
 					const auto& metrics = Metrics::GetLastFrameMetrics();
